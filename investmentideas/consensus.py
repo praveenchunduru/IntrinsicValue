@@ -1067,6 +1067,31 @@ def unavailable_note(requested):
             'valuation, so their values and how they were combined are not shown.')
 
 
+def _structure_differences(record):
+    """How the samples' structures differ, from their saved structures (memo audit, 2026-11-27).
+
+    "No two used the same structure" overstated three Walmart samples that differed only in what
+    they named one revenue line.
+    """
+    rows = [row.get('structure') for row in record.get('samples') or [] if isinstance(row.get('structure'), dict)]
+    if len(rows) < 2:
+        return 'no two used the same structure'
+    parts = []
+    if len({str(row.get('earnings_mode')) for row in rows}) > 1:
+        parts.append('built earnings differently')
+    names = [set(row.get('components') or []) for row in rows]
+    if len({frozenset(item) for item in names}) > 1:
+        shared = set.intersection(*names)
+        odd = sorted(set.union(*names) - shared)
+        parts.append('named or split their revenue lines differently' +
+                     (f' ({_names(odd)})' if odd and len(odd) <= 6 else ''))
+    if len({str(row.get('horizon')) for row in rows}) > 1:
+        parts.append('used different horizons')
+    if len({(str(row.get('discount_rate')), str(row.get('beta_calculation'))) for row in rows}) > 1:
+        parts.append('built the discount rate differently')
+    return 'the samples ' + (' and '.join(parts) if parts else 'used different structures')
+
+
 def method_notes(record, style, requested=None):
     """The Method notes on how the forecast was built from several samples.
 
@@ -1105,9 +1130,9 @@ def method_notes(record, style, requested=None):
                 f'forecast valued is the sample closest to their per-year median revenue and EBIT paths, sample '
                 f'{record.get("representative_sample")}.{values}{left}')
     elif record.get('method') == 'closest_single_sample':
-        note = (f'The forecast was built from {_samples(requested)}, but no two used the same structure, so the '
-                'forecast valued is the sample closest to their per-year median revenue and EBIT paths, sample '
-                f'{record.get("representative_sample")}.{values}{left}')
+        note = (f'The forecast was built from {_samples(requested)}, but {_structure_differences(record)}, so no two '
+                'could be combined input by input. The forecast valued is the sample closest to their per-year median '
+                f'revenue and EBIT paths, sample {record.get("representative_sample")}.{values}{left}')
     else:
         note = (f'The run requested {_samples(requested)}; one passed validation and is the forecast valued.{left}')
     notes = [note]

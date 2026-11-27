@@ -3638,7 +3638,7 @@ def _requirement_cells(row, result=None, style=None):
             needed=memo_style.points(row['needed']) if row['status']=='solved' else None
     else:
         capital=row.get('house_sales_to_capital_path')
-        house=(f'{capital[0]:.2f} to {capital[-1]:.2f}' if capital else level(row.get('house')))
+        house=(f'{_ratio_text3(capital[0])} to {_ratio_text3(capital[-1])}' if capital else level(row.get('house')))
         needed=level(row['needed']) if row['status']=='solved' else None
     effect=_growth_effect(result,row,style) if result is not None else None
     if effect:
@@ -3993,6 +3993,91 @@ def _dated_tests(result, count=3):
     return sorted(rows,key=lambda row:str(row.get('review_by') or '9999'))[:count]
 
 
+OVERRIDE_WORDS = {'growth_rates': 'revenue growth', 'gross_margins': 'gross margin', 'ebit_margins': 'EBIT margin',
+                  'tax_rate': 'tax rate', 'terminal_tax_rate': 'terminal tax rate', 'sales_to_capital': 'sales-to-capital',
+                  'terminal_growth': 'terminal growth', 'wacc': 'discount rate'}
+
+
+def _rate_words(value, ratio=False):
+    if ratio:
+        return _ratio_text3(value)
+    whole=abs(value*100-round(value*100))<1e-9
+    return memo_style.pct(value,0 if whole else 1)
+
+
+def _path_words(values, ratio=False):
+    """'12% in year 1, moving to 3% by year 10'; '27.6% in every year'; '5.5% in year 1, then 3.5%'."""
+    values=[value for value in values if _finite_number(value)]
+    if not values:
+        return ''
+    if all(abs(value-values[0])<1e-12 for value in values):
+        return f'{_rate_words(values[0],ratio)} in every year'
+    last=values[-1]
+    settle=next(index for index in range(len(values)) if all(abs(value-last)<1e-12 for value in values[index:]))
+    if settle==1:
+        return f'{_rate_words(values[0],ratio)} in year 1, then {_rate_words(last,ratio)}'
+    return f'{_rate_words(values[0],ratio)} in year 1, moving to {_rate_words(last,ratio)} by year {settle+1}'
+
+
+def _component_label(name, sources=None):
+    """A plan component named as the filing names the matching segment or product line, else in plain words."""
+    plain=_plain(name)
+    key=re.sub(r'[^a-z0-9]','',plain.lower())
+    text=_filing_text(sources) if sources else ''
+    for source in sources or ():
+        data=source.get('data') if isinstance(source,dict) and isinstance(source.get('data'),dict) else {}
+        tables=(source.get('breakdown_tables') if isinstance(source,dict) else None) or data.get('breakdown_tables') or {}
+        for table in tables.values() if isinstance(tables,dict) else ():
+            for entry in (table or {}).get('members') or []:
+                label=str(entry.get('label') or '')
+                if ' in ' not in label and re.sub(r'[^a-z0-9]','',label.lower())==key:
+                    return filing_spelling(label,text)
+    return plain
+
+
+def _override_words(overrides, sources=None):
+    """What a named case changes, read from its saved overrides: 'Walmart US gross margin 27.6% in every year'.
+
+    The case and test names are the plan's identifiers, and one ("slower membership advertising fees")
+    named a line the test does not change (memo audits, 2026-11-27).
+    """
+    if not isinstance(overrides,dict):
+        return ''
+    parts=[]
+    components=((overrides.get('operating_overrides') or {}).get('components') or {})
+    for name,fields in components.items():
+        for field,values in (fields or {}).items():
+            if isinstance(values,list):
+                word='growth' if field=='growth_rates' else OVERRIDE_WORDS.get(field,field.replace('_',' '))
+                parts.append(f'{_component_label(name,sources)} {word} {_path_words(values)}')
+    for field,value in overrides.items():
+        if field=='operating_overrides':
+            continue
+        word=OVERRIDE_WORDS.get(field,field.replace('_',' '))
+        if isinstance(value,list):
+            parts.append(f'{word} {_path_words(value,field=="sales_to_capital")}')
+        elif _finite_number(value):
+            parts.append(f'{word} {_rate_words(value,field=="sales_to_capital")} in every year')
+        elif isinstance(value,dict) and _finite_number(value.get('year1')) and _finite_number(value.get('target')):
+            ratio=field=='sales_to_capital'
+            parts.append(f'{word} {_rate_words(value["year1"],ratio)} in year 1, moving to {_rate_words(value["target"],ratio)}'+
+                         (f' by year {value["target_year"]}' if isinstance(value.get('target_year'),int) else ''))
+    text='; '.join(part for part in parts if part.strip())
+    return text[:1].upper()+text[1:]
+
+
+def _case_words(result, name, sources=None):
+    """A named case described by what it changes, else its name in words."""
+    case=((result or {}).get('counterfactuals') or {}).get(name) if name else None
+    words=_override_words((case or {}).get('overrides'),sources) if isinstance(case,dict) else ''
+    if not words and name:
+        comparison=next((row for row in (result or {}).get('calibration_comparisons') or []
+                         if isinstance(row,dict) and row.get('name')==name),None)
+        if comparison:
+            words=f'Discount rate built with {_lower_first(_plain(name))}'
+    return words or _plain(name)
+
+
 def _threshold_text(row, style):
     text=str(row.get('threshold') or '').strip().rstrip('.')
     text=dollar_amounts(text) if style.code=='USD' else text
@@ -4099,13 +4184,15 @@ def computed_summary(plan, result, brief=None, sources=()):
     tests=_dated_tests(result)
     if tests:
         u=style.unit('')
-        lines+=['','**Dated tests.** Each value applies the test\'s forecast changes to the base case.','']
-        lines+=_table(['Review by','Observation',f'Value per share ({u})',f'Change ({u})'],
+        lines+=['','**Dated tests.** Each value applies the forecast change tested to the base case. Crossing an '
+                'observation does not change the base value by itself.','']
+        lines+=_table(['Review by','Observation','Forecast change tested',f'Value per share ({u})',f'Change ({u})'],
                       [[row.get('review_by') or 'n/a',_threshold_text(row,style),
+                        _case_words(result,row.get('counterfactual') or row.get('calibration_comparison'),sources),
                         memo_style.bare_per_share(row['conditional_per_share_value']),
                         _change(row['conditional_per_share_value'],row.get('base_per_share_value'))
                         if _finite_number(row.get('base_per_share_value')) else 'n/a'] for row in tests],
-                      ['---','---','---:','---:'])
+                      ['---','---','---','---:','---:'])
     top=_top_conventions(result,2)
     if top:
         parts=[f'{_lower_first(_panel_label(row,result))} ({style.per_share(row["per_share_value"])})' for row in top]
@@ -4920,7 +5007,7 @@ def _implied_parts(result, style):
                 change=f'{shifted} in every forecast year'+(f', {memo_style.pct(path["year1"])} in year 1' if isinstance(path,dict) else '')
             else:
                 capital=row.get('house_sales_to_capital_path')
-                house=f'{capital[0]:.2f} to {capital[-1]:.2f}' if capital else level(row.get('house'))
+                house=f'{_ratio_text3(capital[0])} to {_ratio_text3(capital[-1])}' if capital else level(row.get('house'))
                 change=level(row['needed'] if row['status']=='solved' else row.get('at'))
             effect=_growth_effect(result,row,style)
             searched=row.get('searched')
@@ -5702,7 +5789,7 @@ def _sensitivity_parts(result, style, plan=None):
     return lines,[]
 
 
-def _cases_parts(result, style, shown=()):
+def _cases_parts(result, style, shown=(), sources=None):
     """One table for the monitoring tests and the named cases behind them: (lines, notes).
 
     The counterfactual table repeated the monitoring values (readability review, 2026-11-27).
@@ -5725,7 +5812,7 @@ def _cases_parts(result, style, shown=()):
         linked.add(case)
         value=row.get('conditional_per_share_value')
         reference=row.get('base_per_share_value') if _finite_number(row.get('base_per_share_value')) else base
-        cells=[_plain(case or row.get('name')),row.get('review_by') or '']
+        cells=[_case_words(result,case,sources) if case else _plain(row.get('name')),row.get('review_by') or '']
         if with_threshold:
             cells.append(_threshold_text(row,style))
         cells+=[memo_style.bare_per_share(value),_change(value,reference),share(case)]
@@ -5733,10 +5820,10 @@ def _cases_parts(result, style, shown=()):
     for name,case in cases.items():
         if name in linked or not isinstance(case,dict):
             continue
-        cells=[_plain(name),'none']+(['none'] if with_threshold else [])
+        cells=[_case_words(result,name,sources),'none']+(['none'] if with_threshold else [])
         cells+=[memo_style.bare_per_share(case.get('per_share_value')),_change(case.get('per_share_value'),base),share(name)]
         body.append(cells)
-    header=['Case','Review by']+(['Threshold'] if with_threshold else [])+[f'Value per share ({u})',f'Change ({u})',
+    header=['Forecast change tested','Review by']+(['Threshold'] if with_threshold else [])+[f'Value per share ({u})',f'Change ({u})',
                                                                             'Terminal value share of EV']
     lines=['','### What would change the value','',
            'Each value applies the named case\'s forecast changes to the base case. The cases overlap, so they do not add.',
@@ -5913,7 +6000,7 @@ def _appendix_parts(plan, result, sources=None):
     reverse=_reverse_growth(result)
     rates_table,rates_notes=base_rates.memo_exhibit(result.get('base_rates'),style,
                                                     reverse[0][0] if reverse and len(reverse[0])==1 else None)
-    cases,_=_cases_parts(result,style,_dated_tests(result))
+    cases,_=_cases_parts(result,style,_dated_tests(result),sources)
     _,monitoring_notes=_monitoring_parts(result,style)
     buybacks,buyback_notes=_buyback_parts(result,style)
     exits,exit_notes=_exit_parts(result,style)
@@ -5985,14 +6072,119 @@ def _method_notes_lines(groups):
     return out
 
 
+def _forecast_inputs(plan):
+    """The forecast inputs consensus.fingerprint digests, as (path, number) pairs."""
+    model=plan.get('operating_model') if isinstance(plan.get('operating_model'),dict) else {}
+    rate=plan.get('discount_rate') if isinstance(plan.get('discount_rate'),dict) else {}
+    beta=rate.get('unlevered_beta') if isinstance(rate.get('unlevered_beta'),dict) else {}
+    inputs={'scenarios':{name:{key:value for key,value in (scenario or {}).items()
+                               if key in ('tax_rate','terminal_tax_rate','sales_to_capital','growth_rates','ebit_margins',
+                                          'terminal_growth','wacc')}
+                         for name,scenario in (plan.get('scenarios') or {}).items() if isinstance(scenario,dict)},
+            'operating':{name:{'components':(scenario or {}).get('components'),'expenses':(scenario or {}).get('expenses')}
+                         for name,scenario in (model.get('scenarios') or {}).items() if isinstance(scenario,dict)},
+            'beta':{str(item.get('sector')):item.get('weight') for item in beta.get('sectors') or [] if isinstance(item,dict)}}
+    out={}
+    def walk(value,path):
+        if isinstance(value,dict):
+            for key,item in value.items():
+                walk(item,path+(str(key),))
+        elif isinstance(value,list):
+            for index,item in enumerate(value):
+                walk(item,path+(str(index),))
+        elif _finite_number(value):
+            out[path]=float(value)
+    walk(inputs,())
+    return out
+
+
+def _stage_samples(state):
+    """A sample record rebuilt from the plan samples a saved run holds, for runs saved without one, or None.
+
+    A replay made before records were carried kept all three Microsoft sample responses but no record of how
+    they were combined, and the memo said the record was unavailable (memo audit, 2026-11-27). The record is
+    rebuilt with consensus.consensus_plan, as the run built it; no sample is valued, so none has a value.
+    """
+    state=state or {}
+    if _consensus_record(state.get('valuation')) or state.get('plan_consensus') or not isinstance(state.get('plan'),dict):
+        return None
+    latest={}
+    for name,text in (state.get('stages') or {}).items():
+        number=_sample_of_stage(name)
+        if number is not None and isinstance(text,str):
+            latest[number]=text
+    proposals,numbers=[],[]
+    for number in sorted(latest):
+        try:
+            proposal,_=_response_json(latest[number])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(proposal,dict) and not proposal.get('unavailable'):
+            proposals.append(proposal)
+            numbers.append(number)
+    if len(proposals)<2:
+        return None
+    try:
+        candidate,report=consensus.consensus_plan(proposals,numbers=numbers)
+        locked,_=_lock_plan(candidate,state.get('sources') or [])
+    except Exception:  # noqa: BLE001 - a description of saved data; the note says it cannot be rebuilt
+        return {'written':len(proposals),'requested':_requested_samples(state),'report':None}
+    combined,valued=_forecast_inputs(locked),_forecast_inputs(state['plan'])
+    differ=sum(1 for path in set(combined)|set(valued)
+               if path not in combined or path not in valued or
+               abs(combined[path]-valued[path])>max(1e-9,abs(combined[path])*1e-3))
+    return {'written':len(proposals),'requested':_requested_samples(state),'report':report,'inputs_differ':differ}
+
+
+def _stage_sample_note(rebuilt):
+    """The forecast-sample note for a record rebuilt from saved sample responses."""
+    count=NUMBER_WORDS.get(rebuilt['written'],str(rebuilt['written']))
+    text=f'This run wrote {count} forecast samples of the same request.'
+    report=rebuilt.get('report')
+    unvalued=(' This saved run does not keep the samples\' own valuations, so no per-sample value is shown.')
+    if not report:
+        return text+' Their combination could not be rebuilt from the saved responses.'+unvalued
+    decision=report.get('structure_decision') or {}
+    group,excluded=decision.get('group') or [],decision.get('excluded') or []
+    rows={row.get('sample'):row for row in report.get('samples') or []}
+    def samples(numbers):
+        return ('sample ' if len(numbers)==1 else 'samples ')+_words_list(str(number) for number in numbers)
+    if report.get('method') in ('mean','median') and len(group)>1:
+        lines=consensus._names((decision.get('structure') or {}).get('components'))
+        how='averages' if report.get('method')=='mean' or len(group)==2 else 'takes the median of'
+        text+=(f' {samples(group)[:1].upper()+samples(group)[1:]} forecast the same revenue lines'+
+               (f' ({lines})' if lines else '')+f', and the base case {how} their inputs year by year')
+        differ=rebuilt.get('inputs_differ') or 0
+        text+=('.' if not differ else f'; the plan valued differs from that combination in {differ} input'
+               f'{"s" if differ!=1 else ""} by more than 0.1%, so it was edited after the combination.')
+        for number in excluded:
+            own=(rows.get(number) or {}).get('structure') or {}
+            lines=consensus._names(own.get('components'))
+            text+=(f' Sample {number} forecast other revenue lines'+(f' ({lines})' if lines else '')+
+                   ' and was set aside, because its inputs cannot be averaged with theirs line by line.')
+    else:
+        text+=(f' No two could be combined input by input, so the forecast valued is sample '
+               f'{report.get("representative_sample")}, the one closest to their per-year median revenue and EBIT paths.')
+    return text+unvalued
+
+
+def _sample_notes(result, style, state):
+    """The Method notes on the forecast samples: the saved record's, else one rebuilt from the saved responses."""
+    notes=consensus.method_notes(consensus.enrich(_consensus_record(result),(state or {}).get('plan_consensus')),
+                                 style,requested=_requested_samples(state or {}))
+    rebuilt=_stage_samples(state)
+    if rebuilt and (not notes or 'not available' in notes[0]):
+        return [_stage_sample_note(rebuilt)]
+    return notes
+
+
 def _sample_note(result, style, state):
     """One line on how the forecast samples were combined, or None."""
     sentence=consensus.first_page_sentence(_consensus_record(result),style)
     if sentence:
         return sentence
-    notes=consensus.method_notes(consensus.enrich(_consensus_record(result),(state or {}).get('plan_consensus')),
-                                 style,requested=_requested_samples(state or {}))
-    return notes[0] if notes and 'not available' in notes[0] else None
+    notes=_sample_notes(result,style,state)
+    return notes[0] if notes and ('not available' in notes[0] or notes[0].startswith('This run wrote')) else None
 
 
 def _without_concepts(text):
@@ -6026,8 +6218,7 @@ def _memo_parts(memo, sources, plan, result, ticker='', state=None):
     front=title+'\n\n'+(summary+'\n' if summary else '')+prose+'\n'
     detail,groups=_appendix_parts(plan,result,sources)
     history,history_notes=_reported_parts(sources)
-    groups=groups+[('Forecast samples',consensus.method_notes(consensus.enrich(_consensus_record(result),state.get('plan_consensus')),
-                                                              style,requested=_requested_samples(state))),
+    groups=groups+[('Forecast samples',_sample_notes(result,style,state)),
                    ('Reported history',history_notes),
                    ('Review',['Software checks and model reviews do not establish investment truth or forecast accuracy.'])]
     specific,house=_split_notes(groups)
@@ -6111,16 +6302,87 @@ def _source_line(source, short=True, plan=None, result=None):
             f'{_source_title(source,plan,result)}, {url}; retrieved {when[:10] if short else when}')
 
 
-def _review_record(state):
+def _squash(text):
+    return ' '.join(str(text or '').replace('\\|','|').split())
+
+
+def _review_currency(state, current=None, notes=''):
+    """How this copy relates to the last review: (rendered afterwards, {finding id: quoted text still present}).
+
+    The review hashed the reader view it read (manifest memo_sha256). A copy re-rendered after the review
+    differs from it, and a finding whose quoted text is gone is no longer open against this copy; it is not
+    shown as resolved either, because no review read the new text (memo audits, 2026-11-27).
+    """
+    latest=state['review_history'][-1] if state.get('review_history') else {}
+    reviewed=(latest.get('manifest') or {}).get('memo_sha256')
+    later=bool(reviewed and current is not None and hashlib.sha256(current.encode()).hexdigest()!=reviewed)
+    present={}
+    if later:
+        text=_squash((current or '')+'\n'+(notes or ''))
+        for finding in latest.get('findings') or []:
+            excerpt=_squash(finding.get('current_excerpt'))
+            if finding.get('id') and excerpt:
+                present[finding['id']]=excerpt in text
+    return later,present
+
+
+def _trace_words(state, finding):
+    """What the figure trace matched for a refuted figure finding, figure by figure, or ''.
+
+    The trace accepts a figure that displays the same as any number in a source or the computed output at a
+    scale of one, a thousand, a million or a billion, so a per-share figure can match an amount in billions.
+    """
+    if not str(finding.get('check_reason') or '').startswith('Python traced every figure'):
+        return ''
+    plan,result=state.get('plan') or {},state.get('valuation')
+    if not result:
+        return ''
+    try:
+        from .quality import _figures, _traced, trace_pools
+        pools=trace_pools(state.get('sources') or [],(result,plan,_computed_tables(state.get('sources') or []))+
+                          _rounded_inputs(plan,result))
+        figures=list(_figures(finding.get('current_excerpt') or ''))
+    except Exception:  # noqa: BLE001 - a description only; the record stands without it
+        return ''
+    computed,source,scaled=[],[],[]
+    for display,number,decimals,unit in figures:
+        if _traced(number,decimals,unit or 'x',pools[2]):
+            computed.append(display)
+        elif _traced(number,decimals,unit or 'x',pools[0]):
+            source.append(display)
+        else:
+            scaled.append(display)
+    if not source and not scaled:
+        return ''
+    parts=[]
+    if computed:
+        parts.append(f'{_words_list(computed)} {"matches" if len(computed)==1 else "match"} a computed value')
+    if source:
+        parts.append(f'{_words_list(source)} {"matches" if len(source)==1 else "match"} only a number in a source or a '
+                     'computed value used elsewhere')
+    if scaled:
+        parts.append(f'{_words_list(scaled)} {"matches" if len(scaled)==1 else "match"} only an amount of another size')
+    return (' The trace accepts a figure that displays the same as any number in a source or the computed output, at '
+            'a scale of one, a thousand, a million or a billion; here '+'; '.join(parts)+', so this record does not '
+            'confirm the figures.')
+
+
+def _review_record(state, current=None, notes=''):
     """The full review record: status, open findings, findings not upheld, the central weakness and the models."""
     unresolved=state['review_history'][-1].get('findings',[]) if state.get('review_history') else []
+    later,present=_review_currency(state,current,notes)
+    def mark(finding):
+        if not later or finding.get('id') not in present:
+            return ''
+        return (' (its quoted text is still in this copy)' if present[finding['id']] else
+                ' (the text it quotes no longer appears in this copy, which no review has read)')
     computed_text=state.get('computed_text_findings') or {}
     latest_iteration=(state['review_history'][-1].get('iteration') if state.get('review_history') else None)
     on_computed=set(computed_text.get('ids') or []) if computed_text.get('iteration')==latest_iteration else set()
-    note='\n'.join(f'- {f["severity"]}: {f["issue"]}' for f in unresolved if f.get('id') not in on_computed)
+    note='\n'.join(f'- {f["severity"]}: {f["issue"]}{mark(f)}' for f in unresolved if f.get('id') not in on_computed)
     if on_computed:
         note+=(('\n\n' if note else '')+COMPUTED_TEXT_HEADING+'\n'+
-               '\n'.join(f'- {f["severity"]}: {f["issue"]}' for f in unresolved if f.get('id') in on_computed))
+               '\n'.join(f'- {f["severity"]}: {f["issue"]}{mark(f)}' for f in unresolved if f.get('id') in on_computed))
     if not note:
         note=('No material finding is recorded. A model review is an assessment and certifies nothing.'
               if state.get('complete') else 'Review is incomplete; unresolved issues are not yet determined.')
@@ -6128,7 +6390,7 @@ def _review_record(state):
     refuted=(latest.get('finding_check') or {}).get('refuted') or []
     if refuted:
         note+=('\n\nRaised by the reviewer and not upheld on a second check:\n'+
-               '\n'.join(f'- {f["severity"]}: {f["issue"]} Check: {f["check_reason"]}' for f in refuted))
+               '\n'.join(f'- {f["severity"]}: {f["issue"]} Check: {f["check_reason"]}{_trace_words(state,f)}' for f in refuted))
     weakness=latest.get('central_weakness')
     if isinstance(weakness,dict):
         note+=(f"\n\nReviewer's central weakness: {weakness['claim']}\n\nComputed effect: "
@@ -6139,24 +6401,52 @@ def _review_record(state):
         note+=(f"\n\nReview model: {latest['review_model']}"+
                (f"; author model: {latest['author_model']}" if latest.get('author_model') else '')+
                ('. The same model wrote and reviewed this memo.' if same else '.'))
-    return 'Review status: '+state.get('quality_status','in_progress')+'\n\n'+note
+    status=str(state.get('quality_status','in_progress')).replace('_',' ')
+    when=(f' This record is as of the last review (round {latest.get("iteration")}); this copy was rendered afterwards, '
+          'so the findings are marked by whether the text they quote is still in it.' if later else '')
+    return 'Review status: '+status+'.'+when+'\n\n'+note
 
 
-def _review_footer(state):
+def _review_footer(state, current=None, notes=''):
     """Two lines: the review status in words with what remains open, and where the record is."""
     status=str(state.get('quality_status') or 'in_progress').replace('_',' ')
     latest=state['review_history'][-1] if state.get('review_history') else {}
     findings=latest.get('findings') or []
-    counts={}
-    for finding in findings:
-        counts[finding.get('severity','unrated')]=counts.get(finding.get('severity','unrated'),0)+1
-    order=['blocker','major','minor']+sorted(name for name in counts if name not in ('blocker','major','minor'))
-    open_text=', '.join(f'{NUMBER_WORDS.get(counts[name],counts[name])} {name}' for name in order if counts.get(name))
-    if latest:
+    later,present=_review_currency(state,current,notes)
+    def count_words(items):
+        counts={}
+        for finding in items:
+            counts[finding.get('severity','unrated')]=counts.get(finding.get('severity','unrated'),0)+1
+        order=['blocker','major','minor']+sorted(name for name in counts if name not in ('blocker','major','minor'))
+        return ', '.join(f'{NUMBER_WORDS.get(counts[name],counts[name])} {name}' for name in order if counts.get(name)),sum(counts.values())
+    open_text,total=count_words(findings)
+    if latest and later:
+        same=latest.get('review_model') and latest.get('review_model')==latest.get('author_model')
+        who='The model that wrote this memo also reviewed it' if same else 'A second model reviewed this memo'
+        first=(f'Review status: {status}, as of the last review. {who}'+
+               (f'; at that review {open_text} finding{"s" if total!=1 else ""} remained open.' if open_text else
+                '; no finding remained open at that review.'))
+        gone=[finding for finding in findings if present.get(finding.get('id')) is False]
+        kept=[finding for finding in findings if present.get(finding.get('id')) is True]
+        first+=' This copy was rendered after that review'
+        if findings:
+            def many(count):
+                return NUMBER_WORDS.get(count,str(count))
+            if gone and len(gone)==total:
+                first+=': the text all of them quote no longer appears in it, and no review has read the new text.'
+            elif gone:
+                first+=(f': the text {many(len(gone))} of them quote{"s" if len(gone)==1 else ""} no longer appears in it, '
+                        f'and no review has read the new text; the text the other {many(len(kept))} quote'
+                        f'{"s" if len(kept)==1 else ""} is still in it.')
+            else:
+                first+=': the text each finding quotes is still in it.'
+        else:
+            first+='.'
+    elif latest:
         same=latest.get('review_model') and latest.get('review_model')==latest.get('author_model')
         first=(f'Review status: {status}. '+('The model that wrote this memo also reviewed it' if same else
                                               'A second model reviewed this memo')+
-               (f'; {open_text} finding{"s" if sum(counts.values())!=1 else ""} remain{"" if sum(counts.values())!=1 else "s"} open.'
+               (f'; {open_text} finding{"s" if total!=1 else ""} remain{"" if total!=1 else "s"} open.'
                 if open_text else '; no finding remains open.'))
     else:
         first=f'Review status: {status}. No model review is recorded.'
@@ -6175,12 +6465,13 @@ def _render(memo, sources, gaps, plan, result, state):
     refs='\n'.join(_source_line(source,plan=plan,result=result) for source in listed) or '- No source is cited.'
     shown=_reader_gaps(gaps)
     limits=('\n\nEvidence not retrieved: '+' '.join(gap.rstrip('.')+'.' for gap in shown)) if shown else ''
-    return body+'\n\n## Sources\n'+refs+limits+'\n\n## Review\n'+_review_footer(state)+'\n'
+    notes=method_notes_document(memo,sources,gaps,plan,result,state,record=False)
+    return body+'\n\n## Sources\n'+refs+limits+'\n\n## Review\n'+_review_footer(state,body,notes)+'\n'
 
 
-def method_notes_document(memo, sources, gaps, plan, result, state):
+def method_notes_document(memo, sources, gaps, plan, result, state, record=True):
     """method-notes.md: the house method notes for this run, every source collected and the run record."""
-    _,_,house=_memo_parts(memo,sources,plan,result,state.get('ticker',''),state)
+    body,specific,house=_memo_parts(memo,sources,plan,result,state.get('ticker',''),state)
     style=_style(plan,result)
     title=memo_title(plan,result,sources,state.get('ticker','')).replace(': intrinsic value',': method notes')
     lines=[title,'',f'How the numbers in [memo.md](memo.md) are built for this run. Most notes on this company\'s own '
@@ -6189,10 +6480,13 @@ def method_notes_document(memo, sources, gaps, plan, result, state):
     lines+=['','## Method notes']+_method_notes_lines(house)
     # The source list is printed as stored: no number formatting reaches a title or a web address.
     listed=['','## Sources collected','']+[_source_line(source,short=False,plan=plan,result=result) for source in sources]
-    record=['','## Run record','']+(['Retrieval gaps:']+['- '+str(gap) for gap in gaps] if gaps else ['No retrieval gap is recorded.'])
-    record+=['',_review_record(state)]
-    return (memo_style.compact('\n'.join(lines),style)+'\n'+'\n'.join(listed)+'\n'+
-            memo_style.compact('\n'.join(record)+'\n',style))
+    head=memo_style.compact('\n'.join(lines),style)+'\n'+'\n'.join(listed)+'\n'
+    if not record:
+        return head
+    current=body.rstrip()+'\n'+_label_unverified(memo_style.compact('\n'.join(_memo_notes_lines(specific)),style),sources)
+    run=['','## Run record','']+(['Retrieval gaps:']+['- '+str(gap) for gap in gaps] if gaps else ['No retrieval gap is recorded.'])
+    run+=['',_review_record(state,current,head)]
+    return head+memo_style.compact('\n'.join(run)+'\n',style)
 
 
 def _write_memo(folder, memo, sources, gaps, plan, result, state):
