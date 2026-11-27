@@ -490,8 +490,23 @@ def _short(position, real=False):
     return f'{position["compound_growth"]:.1%} ({words})'
 
 
-def memo_exhibit(comparison, style=None):
-    """The memo exhibit and its method notes: (lines, notes)."""
+def constant_positions(comparison, rate, years=10):
+    """Where one constant growth rate, held for every forecast year, falls at each published horizon up to ``years``."""
+    if not isinstance(comparison, dict) or comparison.get('status') != 'computed' or not isinstance(rate, (int, float)):
+        return {}
+    rows = {}
+    for key, reference in (comparison.get('references') or {}).items():
+        if int(key) <= years:
+            rows[key] = dict(position_in(reference, _stats(reference)[int(key)], rate), years=int(key))
+    return rows
+
+
+def memo_exhibit(comparison, style=None, constant=None):
+    """The memo exhibit and its method notes: (lines, notes).
+
+    ``constant`` is the constant growth rate at which value equals the price (the reverse DCF), when one solves;
+    it gets its own row, so the shifted path that does not reach the price is never read as the rate that does.
+    """
     if not isinstance(comparison, dict):
         return [], []
     heading = ['', '### Revenue growth against base rates', '']
@@ -519,9 +534,13 @@ def memo_exhibit(comparison, style=None):
     requirement = comparison.get('price_requirement')
     if requirement:
         shift = f'{requirement["growth_shift"] * 100:+.1f} points in every forecast year'
-        label = (f'Growth the price needs ({shift})' if requirement['status'] == 'solved' else
-                 f'Closest to the price ({shift}, the edge of the range tested; not reached)')
+        label = (f'Base path {shift} (reaches the price)' if requirement['status'] == 'solved' else
+                 f'Base path {shift} (the edge of the range tested; does not reach the price)')
         lines.append(row(label, requirement['horizons']))
+    if isinstance(constant, (int, float)) and not isinstance(constant, bool):
+        positions = constant_positions(comparison, constant)
+        if positions:
+            lines.append(row('One constant rate in every forecast year (reaches the price)', positions))
     lines.append('| Reference class mean, standard deviation | ' + ' | '.join(
         f'{refs[key]["mean"]:.1%}, {refs[key]["standard_deviation"]:.1%}' + (' real' if key in real_keys else ' nominal')
         for key in keys) + ' |')

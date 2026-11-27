@@ -199,14 +199,29 @@ def dollar_amounts(text):
     return _TRAILING_USD.sub(trailing, text)
 
 
+# Text that is printed exactly as stored: web addresses, SEC accession numbers and timestamps.
+# The amount formatter once rewrote 000165204426000018 inside a filing link as "165,204B"
+# and broke every source link in the method notes (memo audits, 2026-11-27).
+PROTECTED = re.compile(r'https?://\S+|\b\d{10}-\d{2}-\d{6}\b|'
+                       r'\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?')
+
+
 def compact(text, style=None):
     """Model-written text as the memo prints it: "USD" amounts in symbols, long numbers as 2.74M or $34.3B.
 
     The figure trace accepts these forms: '2.74M' traces to 2,735,053 within its
-    displayed precision.
+    displayed precision. Web addresses, accession numbers and timestamps are left as written.
     """
     if not isinstance(text, str):
         return text
+    out, last = [], 0
+    for match in PROTECTED.finditer(text):
+        out += [_compact_plain(text[last:match.start()], style), match.group(0)]
+        last = match.end()
+    return ''.join(out + [_compact_plain(text[last:], style)])
+
+
+def _compact_plain(text, style=None):
     dollars = style is None or style.code == 'USD'
     if dollars:
         text = dollar_amounts(text)

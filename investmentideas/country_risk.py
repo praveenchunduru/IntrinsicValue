@@ -573,8 +573,31 @@ def prompt_summary(data):
     return summary
 
 
-def render_parts(panel, ref_label=lambda ref: f'[{ref}]'):
-    """The exposure table under the country risk row and its method notes: (lines, notes)."""
+def _residual_words(where, exposures):
+    """'the world less the countries reported separately' named by the exposures the run actually separates."""
+    others = [item.get('label') for item in exposures if item.get('label') and item.get('mapped_to') != where]
+    if where and 'the world less the countries reported separately' in where and others:
+        named = others[0] if len(others) == 1 else ', '.join(others[:-1]) + ' and ' + others[-1]
+        return where.replace('the world less the countries reported separately', f'the world less {named}')
+    return where
+
+
+def _gdp_choice(unused):
+    """Why countries are weighted by GDP, true for this run; ``unused`` are reported lines the weighting leaves out."""
+    if unused:
+        named = unused[0] if len(unused) == 1 else ', '.join(unused[:-1]) + ' and ' + unused[-1]
+        return ('Within a region, countries are weighted by GDP. The company also reports revenue for ' + named +
+                '; the weighting uses only the lines in the table above, so those sales carry the premium of the line '
+                'that contains them.')
+    return 'Within a region, countries are weighted by GDP, because the revenue lines used report regions rather than each country.'
+
+
+def render_parts(panel, ref_label=lambda ref: f'[{ref}]', reported_labels=None):
+    """The exposure table under the country risk row and its method notes: (lines, notes).
+
+    ``reported_labels`` are geography lines the company reports and the weighting leaves out, so the GDP
+    note names them (memo audit, 2026-11-27).
+    """
     if not isinstance(panel, dict):
         return [], []
     row = next((item for item in panel.get('rows') or [] if item.get('name') == 'country_risk_premium_revenue_weighted'), None)
@@ -592,7 +615,7 @@ def render_parts(panel, ref_label=lambda ref: f'[{ref}]'):
              + (' ' + ' '.join(ref_label(ref) for ref in tables) if tables else '') + '.', '',
              '| Region | Share of revenue | Premium over US (points) | Damodaran basis |', '|---|---:|---:|---|']
     for item in reference.get('exposures') or []:
-        where = item.get('mapped_to')
+        where = _residual_words(item.get('mapped_to'), reference.get('exposures') or [])
         lines.append(f'| {item["label"]} | {item["share_of_revenue"]:.1%} | {item["premium_over_us"] * 100:+.2f} | '
                      + (where if where and where != item['label'] else '') + ' |')
     for item in reference.get('unmapped') or []:
@@ -601,12 +624,15 @@ def render_parts(panel, ref_label=lambda ref: f'[{ref}]'):
         lines += ['', f'The weighted premium of {row["weighted_country_risk_premium"] * 100:.2f} points is added to the cost '
                       f'of equity in every year and in the terminal value. With equity at {row["equity_weight"]:.1%} of '
                       f'capital, every discount rate rises by {row["discount_rate_change"] * 100:.2f} points.']
-    notes = ['The country risk row is an exhibit. It is not ranked with the convention rows and carries no probability.',
+    notes = ['The country risk row is an exhibit. It is not ranked with the rows that change a house rule and carries no '
+             'probability.',
              'The S&P 500 implied premium already reflects US companies\' foreign revenue, so the country risk row '
              'overstates the adjustment against the market benchmark.']
     if isinstance(us, (int, float)):
         notes.append(f'Country premiums are stated over the US premium of {us * 100:.2f} points.')
-    notes += [_CHOICE_TEXT.get(text, text) for text in [*(reference.get('choices') or []), *(reference.get('notes') or [])]]
+    notes += [_gdp_choice(reported_labels)
+              if _CHOICE_TEXT.get(text, text) == _GDP_CHOICE else _CHOICE_TEXT.get(text, text)
+              for text in [*(reference.get('choices') or []), *(reference.get('notes') or [])]]
     return lines, notes
 
 

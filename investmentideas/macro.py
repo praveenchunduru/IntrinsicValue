@@ -700,16 +700,16 @@ def gather_us_calibration(fetch_bytes, *, as_of=None, country_risk=False):
          'Damodaran dated US implied ERP and matched Treasury proxy', 'academic_market_data',
          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'),
         ('damodaran_us_sector_betas', BETAS_URL, parse_sector_betas,
-         'Damodaran US sector beta table; no issuer sector assigned', 'academic_market_data', 'text/html', '.html'),
+         'Damodaran US sector beta table', 'academic_market_data', 'text/html', '.html'),
         ('fred_us_aa_effective_yield', AA_URL, parse_fred_aa,
          'FRED ICE BofA AA US Corporate Index Effective Yield; issuer debt-cost proxy', 'official_market_data', 'text/csv', '.csv'))
     if country_risk:
         tasks += (
             ('damodaran_country_risk_premiums', COUNTRY_RISK_URL, parse_country_risk_premiums,
-             'Damodaran country risk premiums by sovereign rating; no issuer exposure assigned', 'academic_market_data',
+             'Damodaran country risk premiums by sovereign rating', 'academic_market_data',
              'text/html', '.html'),
             ('damodaran_regional_country_risk', REGIONAL_RISK_URL, parse_regional_risk_premiums,
-             'Damodaran GDP-weighted regional country risk premiums; no issuer exposure assigned', 'academic_market_data',
+             'Damodaran GDP-weighted regional country risk premiums', 'academic_market_data',
              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'))
     for dataset, url, parse, title, tier, media_type, suffix in tasks:
         try:

@@ -1251,7 +1251,11 @@ def _basis_notes(rows, source_id, filing_id):
         notes.append(('Depreciation column: ' if only else 'D&A column: ') +
                      by_concept('depreciation_amortization_concept', lambda row, concept: True) +
                      ('. us-gaap:Depreciation is depreciation only, reported where no depreciation-and-amortization '
-                      'total is' if any(row.get('depreciation_only') for row in rows) else ''))
+                      'total is' if any(row.get('depreciation_only') for row in rows) else '') +
+                     # A broader issuer line is named, as the acquisitions line is (memo audit, 2026-11-27).
+                     ('. The issuer\'s depreciation, amortization and other line can include more than depreciation '
+                      'and amortization' if any('AndOther' in (row.get('depreciation_amortization_concept') or '')
+                                                for row in rows) else ''))
     text = by_concept('selling_general_administrative_concept', lambda row, concept: concept.startswith('derived'))
     if text:
         notes.append('SG&A column: ' + text + ', summed')
@@ -1270,17 +1274,24 @@ def _basis_notes(rows, source_id, filing_id):
         notes.append('Average buyback price: ' + text)
     label, differing = repurchase_price_basis(rows)
     if differing:
-        notes.append(f'Average buyback price is the {label}. Cash buybacks over the same shares give a different '
-                     'price: ' + '; '.join(f'{end} {price:,.2f} against {cash:,.2f}' for end, price, cash in differing))
+        style = memo_style.Style((rows[-1] or {}).get('currency') or 'USD')
+        tolerance = {row['fiscal_year_end']: row.get('average_repurchase_price_tolerance') or 0 for row in rows}
+        notes.append(f'Average buyback price is the {label}. Where cash buybacks divided by the same shares differ from it '
+                     'by more than 0.5%, both prices are: ' + '; '.join(
+                         f'{end} {"about " if tolerance.get(end, 0) > .005 else ""}{style.price(price)} against '
+                         f'{style.price(cash)} from cash buybacks' for end, price, cash in differing))
     outside = {}
     for row in rows:
         for field in row.get('outside_filings_scanned') or []:
             outside.setdefault(field, []).append(row['fiscal_year_end'])
     for field, _, name in SUPPLEMENT_FIELDS:
         if field in outside:
-            notes.append(f'{name} for the fiscal years ending {", ".join(outside[field])} is shown as outside filings '
-                         f'scanned: the figure comes from the annual filing{f" [{filing_id}]" if filing_id else ""}, whose '
-                         'periods do not include those years; older filings report it')
+            ends = outside[field]
+            many = len(ends) > 1
+            notes.append(f'{name} for the fiscal year{"s" if many else ""} ending {", ".join(ends)} {"are" if many else "is"} shown as outside '
+                         f'filings scanned: the other years come from the annual filing{f" [{filing_id}]" if filing_id else ""}, '
+                         f'whose periods do not include {"those years" if many else "that year"}; older filings report '
+                         f'{"them" if many else "it"}')
     rounded = [f'±{row["average_repurchase_price_tolerance"] * 100:.1f}% for FY{row["fiscal_year_end"][:4]}' for row in rows
                if row.get('average_repurchase_price') is not None and (row.get('average_repurchase_price_tolerance') or 0) > .005]
     if rounded:
@@ -1330,11 +1341,15 @@ def depreciation_phrase(rows):
     """
     used = [row for row in rows or [] if row.get('depreciation_amortization') is not None]
     only = [row['fiscal_year_end'] for row in used if row.get('depreciation_only')]
+    other = [row['fiscal_year_end'] for row in used if 'AndOther' in (row.get('depreciation_amortization_concept') or '')]
     if used and len(only) == len(used):
         return 'depreciation (the filings report no depreciation-and-amortization total)'
+    parts = []
     if only:
-        return ('depreciation and amortization (depreciation only for the fiscal years ending ' + ', '.join(only) + ')')
-    return 'depreciation and amortization'
+        parts.append('depreciation only for the fiscal years ending ' + ', '.join(only))
+    if other:
+        parts.append('the issuer\'s depreciation, amortization and other line for the fiscal years ending ' + ', '.join(other))
+    return 'depreciation and amortization' + (' (' + '; '.join(parts) + ')' if parts else '')
 
 
 def repurchase_price_basis(rows):
@@ -1601,7 +1616,9 @@ def _return(row, key):
     return _pct(row.get(key))
 
 
-TAX_BASES = {'cash': 'the cash tax rate (provision less deferred tax expense, over pretax income)',
+# The rate roic.cash_tax_rate computes: the current tax provision over pretax income. It is not taxes paid
+# over pretax income, which the history rows also carry as cash_tax_rate (memo audits, 2026-11-27).
+TAX_BASES = {'cash': 'the current tax rate',
              'effective': 'the effective tax rate, because deferred tax expense is not tagged or puts the cash rate outside 0-50%',
              'statutory': 'a 25% rate, because neither rate is between 0% and 50%'}
 
@@ -1617,6 +1634,9 @@ def _nopat_note(rows):
     else:
         tax = 'NOPAT is EBITA after ' + '; '.join(f'{TAX_BASES[basis]} for the fiscal years ending {", ".join(ends)}'
                                                 for basis, ends in years.items()) + '.'
+    if 'cash' in years:
+        tax += (' The current tax rate is the income tax provision less deferred tax expense, divided by pretax income; '
+                'it can differ from income taxes paid in cash over pretax income.')
     if any(row.get('deferred_tax_basis') for row in rows):
         tax += ' Deferred tax expense is the sum of its federal, state and foreign parts where no total is tagged.'
     interest = [row for row in rows if row.get('nopat') is not None]
@@ -1642,7 +1662,13 @@ def _roic_lines(rows, ref, scale=1e9):
               ('ROIC with intangibles capitalized | ' if adjusted else '') + '3-year incremental ROIC | NOPAT tax rate')
     lines = ['', f'Return on invested capital{ref}, Mauboussin and Callahan method (Counterpoint Global, October 2022); '
              'computed by Python from reported values, billions of the reporting currency.', header]
-    tags = {'split': ' (split)', 'one_line': ' (one line)'}
+    # Basis markers only when years differ in basis; one basis is stated once in the note (memo audit, 2026-11-27).
+    marked_bases = {row.get('intangibles_basis') for row in rows
+                    if row.get('adjusted_return') is not None or row.get('adjusted_return_unbounded')}
+    tags = ({'split': ' (lines apart)', 'one_line': ' (one line)'} if len(marked_bases) > 1 else {})
+    small = any(row.get('incremental_return_status') == 'small_capital_change' or
+                (row.get('incremental_return') is None and row.get('incremental_capital_change') is not None)
+                for row in rows)
     for row in rows:
         turnover = row.get('capital_turnover')
         incremental = row.get('incremental_return')
@@ -1666,17 +1692,20 @@ def _roic_lines(rows, ref, scale=1e9):
     absent = {'no_split': 'the method applies separate shares to selling and marketing and to G&A, which the filings '
                           'do not report apart',
               'no_sga': 'no SG&A line is reported',
-              'no_rnd': 'no R&D line is reported, and the method does not take a missing line as zero',
+              'no_rnd': 'the company reports no R&D line, and the method needs one; it does not take a missing line as zero',
               'short_history': 'the reported history is shorter than the six-year R&D life'}
     bases = {row.get('intangibles_basis') for row in rows
              if row.get('adjusted_return') is not None or row.get('adjusted_return_unbounded')}
     capitalization = []
     if 'split' in bases:
-        capitalization.append('Years marked (split), where selling and marketing and G&A are reported apart, use the '
-                              'company method the paper applies to Microsoft: 100% of R&D is treated as investment over six '
+        capitalization.append(('Years marked (lines apart), where' if len(bases) > 1 else 'Selling and marketing and G&A '
+                               'are reported apart in every year shown, so the table uses the') +
+                              (' selling and marketing and G&A are reported apart, use the' if len(bases) > 1 else '') +
+                              ' company method the paper applies to Microsoft: 100% of R&D is treated as investment over six '
                               'years, and 70% of selling and marketing and 20% of G&A over two years each.')
     if 'one_line' in bases:
-        capitalization.append('Years marked (one line), where SG&A is one line, use the shares of Peters and Taylor that '
+        capitalization.append(('Years marked (one line), where SG&A is one line, use' if len(bases) > 1 else
+                               'SG&A is one line in every year shown, so the table uses') + ' the shares of Peters and Taylor that '
                               'Mauboussin and Callahan state ("ROIC and Intangible Assets", November 2022): 100% of R&D over '
                               'six years and 30% of SG&A, taken as non-R&D SG&A, over two years.' +
                               (' R&D is reported inside SG&A (revenue less cost of revenue less SG&A equals operating '
@@ -1704,8 +1733,8 @@ def _roic_lines(rows, ref, scale=1e9):
               'ROIC divides NOPAT by the average of opening and closing invested capital.',
               '- Incremental ROIC is the NOPAT change over three years divided by the change in invested capital over the '
               'three years ending a year earlier. It is noisy, and the method warns against comparing it directly with the '
-              'cost of capital. It is n/m when capital fell or rose by less than a tenth of the average of the two capital '
-              'figures.',
+              'cost of capital.' + (' It is n/m when capital fell or rose by less than a tenth of the average of the two '
+                                    'capital figures.' if small else ''),
               *tax,
               ('- Intangibles capitalized. ' + ' '.join(capitalization) + ' Amortization is straight line from the year '
                'after the spending; NOPAT adds the year\'s investment less its amortization and invested capital adds the '
@@ -1717,7 +1746,8 @@ def _roic_lines(rows, ref, scale=1e9):
               (', and a tax rate outside 0-50% falls back as noted.' if any(row.get('nopat_tax_basis') == 'statutory'
                                                                             for row in rows) else '.'),
               '- Mauboussin and Callahan report a median 2021 ROIC of 8.8% for Russell 3000 companies outside financials '
-              'and real estate, and 9.0% with intangibles capitalized ("ROIC and Intangible Assets", November 2022).']
+              'and real estate' + (', and 9.0% with intangibles capitalized' if adjusted and capitalization else '') +
+              ' ("ROIC and Intangible Assets", November 2022).']
     return lines
 
 
@@ -1755,6 +1785,8 @@ def _reader_label(label):
 
 
 SEGMENT_SUM_GAP = .01
+# Revenue a segment table leaves out or double counts is named above half a percent of revenue.
+SEGMENT_REVENUE_GAP = .005
 
 
 def segment_operating_note(table, consolidated=None, currency='USD'):
@@ -1775,11 +1807,58 @@ def segment_operating_note(table, consolidated=None, currency='USD'):
             'records outside its segments, so a segment margin is not comparable with the consolidated operating margin.')
 
 
-def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_operating_income=None):
+_SHORT_CAPS = re.compile(r'^[A-Z]{2,3}$')
+
+
+def _token_pattern(token):
+    """A token as the filing may spell it: 'US' as U.S., 'Sams' as Sam's, a glued 'Healthand' as 'Health and'."""
+    if _SHORT_CAPS.match(token):
+        return r'\.?'.join(re.escape(letter) for letter in token) + r'\.?'
+    if len(token) >= 4 and token.endswith('s') and token[:-1].isalpha() and token[0].isupper():
+        return re.escape(token[:-1]) + r"['\u2019]?s"
+    if len(token) >= 7 and token.endswith('and') and token.isalpha():
+        return r'(?:' + re.escape(token) + r'|' + re.escape(token[:-3]) + r'\s+and)'
+    return re.escape(token)
+
+
+def filing_spelling(label, text):
+    """A breakdown label in the filing's own spelling where the filing text holds it, else the label.
+
+    Member names drop apostrophes and periods ("SamsClubUSMember" is Sam's Club U.S.) and glue a
+    lowercase "and" ("HealthandWellness"). The run's filing text decides; nothing is invented
+    (memo audit, 2026-11-27).
+    """
+    if not text or not label:
+        return label
+    parts = []
+    for part in label.split(' in '):
+        tokens = part.split()
+        pattern = r'(?<![\w])' + r'\s+'.join(_token_pattern(token) for token in tokens) + r'(?![\w])'
+        found = re.search(pattern, text)
+        if found:
+            part = ' '.join(found.group(0).split())
+        else:
+            # A glued "and" absent from the filing as one word is two words.
+            words = []
+            for token in tokens:
+                glued = re.fullmatch(r'([A-Z][a-z]{3,})and', token)
+                words.append(f'{glued.group(1)} and' if glued and not re.search(r'(?i)\b' + re.escape(token) + r'\b', text)
+                             else token)
+            part = ' '.join(words)
+        parts.append(part)
+    return ' in '.join(parts)
+
+
+AXIS_HEADERS = {'product_or_service': 'Product or service', 'segment': 'Segment', 'geography': 'Region'}
+
+
+def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_operating_income=None, filing_text='',
+                       consolidated_revenue=None):
     """The memo's breakdown tables, one revenue table per axis and a margin table where margins exist: (lines, notes).
 
     ``consolidated_operating_income`` (fiscal year end -> amount) lets the segment note
-    set the segment sum beside the consolidated figure.
+    set the segment sum beside the consolidated figure; ``consolidated_revenue`` does the same for
+    revenue. ``filing_text`` gives labels the filing's own spelling.
     """
     if not tables:
         return [], []
@@ -1794,12 +1873,13 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
         members = table['members']
         prefixes = _issuer_prefixes({entry.get('member') for entry in members if isinstance(entry.get('member'), str)})
         # Labels are recomputed from the member, so a saved table gets the current names.
-        name = lambda entry: (_member_label(entry['member'], prefixes) if isinstance(entry.get('member'), str)
-                              else entry['label'])
+        name = lambda entry: filing_spelling(_member_label(entry['member'], prefixes) if isinstance(entry.get('member'), str)
+                                             else entry['label'], filing_text)
+        first = AXIS_HEADERS.get(axis, 'Line')
         letter, scale = scale_of(value for entry in members for value in entry['revenue'] + (entry.get('operating_income') or []))
         unit = memo_style.Style(currency).unit(letter)
         lines += ['', f'### {titles.get(axis, axis)}', '', f'Fiscal years ending {", ".join(ends)}{ref}.', '']
-        lines += ['| Member | ' + ' | '.join(f'{year} ({unit})' for year in years) + ' | ' +
+        lines += [f'| {first} | ' + ' | '.join(f'{year} ({unit})' for year in years) + ' | ' +
                   ' | '.join(f'Growth {year}' for year in years[:-1]) + ' |',
                   '|---|' + '---:|' * (2 * len(years) - 1)]
         for entry in members:
@@ -1811,7 +1891,7 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
         if margins:
             gross = any('gross_margin' in entry for entry in margins)
             operating = any('operating_margin' in entry for entry in margins)
-            header = (['Member'] + ([f'Gross margin {year}' for year in years] if gross else []) +
+            header = ([first] + ([f'Gross margin {year}' for year in years] if gross else []) +
                       ([f'Operating margin {year}' for year in years] if operating else []))
             lines += ['', '| ' + ' | '.join(header) + ' |', '|---|' + '---:|' * (len(header) - 1)]
             for entry in margins:
@@ -1819,7 +1899,7 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
                         ([_pct(v) for v in entry.get('operating_margin') or [None] * len(years)] if operating else [])
                 lines.append(f'| {_reader_label(name(entry))} | ' + ' | '.join(cells) + ' |')
             if operating:
-                lines += ['', '| Member | ' + ' | '.join(f'Operating income {year} ({unit})' for year in years) + ' |',
+                lines += ['', f'| {first} | ' + ' | '.join(f'Operating income {year} ({unit})' for year in years) + ' |',
                           '|---|' + '---:|' * len(years)]
                 for entry in margins:
                     if 'operating_income' in entry:
@@ -1829,4 +1909,16 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
             note = segment_operating_note(table, consolidated_operating_income, currency)
             if note:
                 notes.append(note)
+            total = (consolidated_revenue or {}).get(ends[0]) if ends else None
+            parts = [entry['revenue'][0] for entry in members if entry.get('revenue') and
+                     isinstance(entry['revenue'][0], (int, float)) and ' within ' not in str(entry.get('member') or '')]
+            if isinstance(total, (int, float)) and total > 0 and parts and abs(sum(parts) / total - 1) > SEGMENT_REVENUE_GAP:
+                style = memo_style.Style(currency)
+                gap = total - sum(parts)
+                def money(value):
+                    return f'{style.symbol}{value / 1e9:,.1f}B' if abs(value) >= 1e9 else style.amount(value)
+                notes.append(f'The reportable segments\' revenue sums to {money(sum(parts))} against consolidated '
+                             f'revenue of {money(total)} for the fiscal year ending {ends[0]}; ' +
+                             (f'{money(gap)} of revenue is in no segment shown.' if gap > 0 else
+                              f'the segments\' total exceeds it by {money(-gap)}.'))
     return lines, notes
