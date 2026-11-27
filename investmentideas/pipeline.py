@@ -4575,12 +4575,20 @@ def _later_balances(plan, sources, anchor, until, shares=None):
     table,source_id=_context_table(sources)
     if not table or not anchor:
         return []
-    values={}
+    values,at_anchor={},{}
     for row in table:
         if (isinstance(row,dict) and row.get('status')=='reported' and _finite_number(row.get('value')) and
-                isinstance(row.get('instant'),str) and anchor<row['instant']<=str(until or '9999') and
-                not row.get('dimensions')):
-            values[(row.get('concept'),row['instant'])]=row['value']
+                isinstance(row.get('instant'),str) and not row.get('dimensions')):
+            if anchor<row['instant']<=str(until or '9999'):
+                values[(row.get('concept'),row['instant'])]=row['value']
+            elif row['instant']==anchor:
+                at_anchor[row.get('concept')]=row['value']
+    def split(concept, amount):
+        # A total reported later only as its current and noncurrent parts: the parts sum to it on the bridge date.
+        parts=[concept+'Current',concept+'Noncurrent']
+        if all(part in at_anchor for part in parts) and abs(sum(at_anchor[part] for part in parts)-amount)<=max(1.0,abs(amount)*.005):
+            return [(part,at_anchor[part]) for part in parts]
+        return [(concept,amount)]
     out=[]
     for label,components in _bridge_groups(plan):
         parts=[]
@@ -4592,7 +4600,9 @@ def _later_balances(plan, sources, anchor, until, shares=None):
             if len(concepts)!=1:
                 parts=None
                 break
-            parts.append((name,concepts[0],item['value']))
+            reported=any(concept==concepts[0] for concept,_ in values)
+            parts+=[(name,concept,amount) for concept,amount in
+                    ([(concepts[0],item['value'])] if reported or not item['value'] else split(concepts[0],item['value']))]
         if not parts:
             continue
         dates=sorted({instant for (concept,instant) in values if concept in {concept for _,concept,_ in parts}},reverse=True)
@@ -4601,10 +4611,11 @@ def _later_balances(plan, sources, anchor, until, shares=None):
             out.append((label,sum(values.get((concept,whole),0) for _,concept,_ in parts),whole,
                         sum(amount for _,_,amount in parts),source_id))
             continue
+        names={name for name,_,_ in parts}
         for name,concept,amount in parts:
             later=sorted((instant for (item,instant) in values if item==concept),reverse=True)
             if later:
-                out.append((_component_words(name) if len(parts)>1 else label,values[(concept,later[0])],later[0],
+                out.append((_component_words(name) if len(names)>1 else label,values[(concept,later[0])],later[0],
                             amount,source_id))
     # The balance-sheet count first, the cover-page count where the balance sheet has none.
     for concept in ('us-gaap:CommonStockSharesOutstanding','dei:EntityCommonStockSharesOutstanding'):

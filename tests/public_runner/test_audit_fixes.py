@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import unittest
 
-from investmentideas import memo_style, pipeline
+from investmentideas import evidence_tables, memo_style, pipeline
 
 from tests.public_runner.test_stab_memo import saved_runs
 
@@ -85,6 +85,147 @@ class SavedRunSourceTests(unittest.TestCase):
                             for line in hit:
                                 self.assertIn(title, line)
                     self.assertNotRegex(section, r'no issuer (?:sector|exposure) assigned')
+
+
+
+class RuleTests(unittest.TestCase):
+    def test_case_labels_come_from_the_saved_overrides(self):
+        overrides = {'operating_overrides': {'components': {'membership_other_income': {
+            'growth_rates': [0.12, 0.09, 0.07, 0.06, 0.05, 0.05, 0.04, 0.04, 0.035, 0.03]}}}}
+        self.assertEqual(pipeline._override_words(overrides),
+                         'Membership other income growth 12% in year 1, moving to 3% by year 10')
+        self.assertEqual(pipeline._override_words({'growth_rates': [0.055] + [0.035] * 9}),
+                         'Revenue growth 5.5% in year 1, then 3.5%')
+        self.assertEqual(pipeline._override_words({'tax_rate': 0.226}), 'Tax rate 22.6% in every year')
+        self.assertEqual(pipeline._override_words({'sales_to_capital': {'year1': 0.4, 'target': 0.65, 'target_year': 8}}),
+                         'Sales-to-capital 0.40 in year 1, moving to 0.65 by year 8')
+        result = {'counterfactuals': {'slower_fees': {'overrides': overrides}}}
+        self.assertNotIn('fees', pipeline._case_words(result, 'slower_fees').lower())
+        self.assertEqual(pipeline._case_words({}, None), 'not recorded')
+
+    def test_periods_and_spans_are_named_by_their_length(self):
+        self.assertEqual(pipeline._period_words({'start_date': '2026-01-01', 'end_date': '2026-09-30'}),
+                         'the nine months to 2026-09-30')
+        self.assertEqual(pipeline._period_words({'start_date': '2026-07-01', 'end_date': '2026-09-30'}),
+                         'the three months to 2026-09-30')
+        self.assertEqual(pipeline._period_words({'start_date': '2025-10-01', 'end_date': '2026-09-30'}),
+                         'the twelve months to 2026-09-30')
+        self.assertEqual(pipeline._compound_span('2021', '2025', 4), 'over the four years from FY2021 to FY2025')
+        self.assertEqual(pipeline._ratio_text3(0.475), '0.475')
+        self.assertEqual(pipeline._ratio_text3(0.6), '0.60')
+
+    def test_the_opening_settlement_runs_the_way_the_bridge_does(self):
+        style = memo_style.Style('USD')
+        def result(net_debt, claims, assets, per_share):
+            return {'scenarios': {'base': {'net_debt': net_debt, 'other_equity_claims': claims, 'nonoperating_assets': assets,
+                                           'fixed_exit_return_at_market_price': {
+                                               'opening_bridge_distribution_per_share': per_share}}}}
+        cash = pipeline._opening_settlement(result(-78e9, 2.5e9, 68.7e9, 11.84), style)
+        self.assertTrue(cash.startswith('net cash and non-operating investments, less other claims, are paid out'))
+        debt = pipeline._opening_settlement(result(31.6e9, 2.1e9, 22.9e9, -2.52), style)
+        self.assertTrue(debt.startswith('net debt and other claims exceed non-operating investments by $10.8B'))
+        self.assertIn('$2.52 a share', debt)
+        only = pipeline._opening_settlement(result(34e9, 13.3e9, 0, -5.91), style)
+        self.assertTrue(only.startswith('net debt and other claims are added to the outlay'))
+
+    def test_an_unmeasured_claim_is_never_nothing_to_deduct(self):
+        rows = [['Less unfunded pension obligations, before tax', '0', "zero by assumption; no pension or postretirement "
+                 "liability is tagged for the whole company on the date, and the filing's plan-level values were not read"],
+                ['Less preferred stock', '0', 'assumption: no concept reported on the date; zero by assumption'],
+                ['Plus non-operating investments', '0', 'none reported'],
+                ['Less finance leases', '0', 'within net debt']]
+        notes = pipeline._zero_line_notes(rows, {'additional_unidentified_claims_basis': 'assumed', 'additional_unidentified_claims': 0})
+        text = ' '.join(notes)
+        self.assertIn('Bridge lines with nothing to add or deduct: less finance leases (within net debt).', text)
+        self.assertIn('Not measured: unfunded pension obligations, before tax.', text)
+        self.assertIn('any unfunded amount would lower the value', text)
+        self.assertIn('preferred stock and non-operating investments', text)
+        self.assertIn('any such investment would raise it', text)
+        self.assertNotRegex(text, r'nothing to add or deduct[^.]*pension')
+
+    def test_labels_take_the_filings_spelling_where_the_run_holds_it(self):
+        text = "Sam's Club U.S. net sales grew; Walmart U.S. comparable sales rose."
+        self.assertEqual(evidence_tables.filing_spelling('Grocery in Sams Club US', text), "Grocery in Sam's Club U.S.")
+        self.assertEqual(evidence_tables.filing_spelling('Healthand Wellness in Walmart US', text),
+                         'Health and Wellness in Walmart U.S.')
+        self.assertEqual(evidence_tables.filing_spelling('Google Cloud', text), 'Google Cloud')
+
+    def test_abbreviations_are_spelled_out_once_outside_table_headers(self):
+        seen = set()
+        text = '| Year | FCFF ($B) |\n|---|---:|\n| 1 | 2 |\n\nFCFF and ROIC rise; FCFF again.'
+        out = pipeline._spell_out(text, seen)
+        self.assertIn('| Year | FCFF ($B) |', out)
+        self.assertIn('FCFF (free cash flow to the firm) and ROIC (return on invested capital) rise; FCFF again.', out)
+        self.assertEqual(pipeline._spell_out('ROIC again', seen), 'ROIC again')
+        self.assertEqual(pipeline._spell_out('a (reverse DCF) row', set()), 'a (reverse DCF) row')
+
+    def test_sample_differences_are_named_from_their_structures(self):
+        from investmentideas import consensus
+        record = {'samples': [{'structure': {'earnings_mode': 'm', 'components': ['a', 'x1'], 'horizon': [10]}},
+                              {'structure': {'earnings_mode': 'm', 'components': ['a', 'x2'], 'horizon': [10]}}]}
+        words = consensus._structure_differences(record)
+        self.assertEqual(words, 'the samples named or split their revenue lines differently (x1 and x2)')
+
+    def test_a_copy_rendered_after_its_review_says_so(self):
+        state = {'quality_status': 'reviewed_draft', 'review_history': [{
+            'iteration': 1, 'manifest': {'memo_sha256': 'reviewed'}, 'review_model': 'r', 'author_model': 'a',
+            'findings': [{'id': 'F1', 'severity': 'minor', 'issue': 'Gone.', 'current_excerpt': 'old words'},
+                         {'id': 'F2', 'severity': 'minor', 'issue': 'Kept.', 'current_excerpt': 'kept words'}]}]}
+        footer = pipeline._review_footer(state, 'the kept words stay', '')
+        self.assertIn('as of the last review', footer)
+        self.assertIn('the text one of them quotes no longer appears in it', footer)
+        record = pipeline._review_record(state, 'the kept words stay', '')
+        self.assertIn('Gone. (the text it quotes no longer appears in this copy', record)
+        self.assertIn('Kept. (its quoted text is still in this copy)', record)
+        import hashlib
+        same = hashlib.sha256('same'.encode()).hexdigest()
+        state['review_history'][0]['manifest']['memo_sha256'] = same
+        self.assertIn('two minor findings remain open', pipeline._review_footer(state, 'same', ''))
+
+
+FORBIDDEN = ('Convention rows', 'convention rows', 'parallel shift', 'reported-input snapshot', 'Rate method:', '(split)',
+             '| Member |', 'steady-state years', 'no glide', 'the S&P 500 row', 'Best reported figure', 'year to date',
+             'no issuer sector assigned', 'no issuer exposure assigned', 'The same method values', 'base method',
+             'Exhibit 25:', 'selected cash and investments less debt', 'debt less selected cash and investments')
+
+
+class SavedRunRuleTests(unittest.TestCase):
+    """The rules above hold in every saved run named in INTRINSICVALUE_SAVED_RUNS."""
+
+    def test_saved_runs_hold_the_audit_rules(self):
+        runs = saved_runs()
+        if not runs:
+            self.skipTest('INTRINSICVALUE_SAVED_RUNS names no saved run')
+        tool = rerender_tool()
+        for folder in runs:
+            state = saved_state(folder)
+            memo, notes = tool.rerender(folder), tool.method_notes(folder)
+            result = state.get('valuation') or {}
+            with self.subTest(run=Path(folder).name):
+                computed = memo.split('\n## 1.')[0] + memo[memo.find('\n## Appendix A'):] if '\n## Appendix A' in memo else memo
+                for phrase in FORBIDDEN:
+                    self.assertNotIn(phrase, computed + notes)
+                reverse = pipeline._reverse_growth(result)
+                if reverse and len(reverse[0]) == 1:
+                    rate = memo_style.pct(reverse[0][0])
+                    first = next(line for line in memo.split('\n') if line.startswith('| Revenue growth, one constant rate'))
+                    self.assertIn(f'{rate} a year', first)
+                self.assertNotRegex(computed, r'nothing to add or deduct[^\n]*not read')
+                claims = (state.get('plan') or {}).get('other_claims_bridge') or {}
+                table = next((source['data']['financial_context_table'] for source in state['sources']
+                              if isinstance(source.get('data'), dict) and source['data'].get('financial_context_table')), [])
+                anchor = ((result.get('discounting') or {}).get('timing') or {}).get('anchor_date')
+                later = [row for row in table if 'FinanceLease' in str(row.get('concept')) and not row.get('dimensions')
+                         and str(row.get('instant') or '') > str(anchor or '9999') and row.get('status') == 'reported']
+                if claims.get('finance_lease_claim') and not claims.get('finance_leases_included_in_net_debt') and later \
+                        and '| Balance-sheet date |' in memo:
+                    self.assertIn('Later balance: finance leases on', memo)
+                for name in (result.get('counterfactuals') or {}):
+                    self.assertNotIn(f'| {pipeline._plain(name)} |', memo)
+                samples = {pipeline._sample_of_stage(key) for key in state.get('stages') or {}} - {None}
+                if len(samples) > 1 and not (result.get('forecast_consensus') or state.get('plan_consensus')):
+                    self.assertIn('This run wrote', memo)
+                    self.assertNotIn('record of those samples is not available', memo + notes)
 
 
 if __name__ == '__main__':
