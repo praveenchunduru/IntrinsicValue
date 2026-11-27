@@ -1288,7 +1288,9 @@ def _basis_notes(rows, source_id, filing_id):
         if field in outside:
             ends = outside[field]
             many = len(ends) > 1
-            notes.append(f'{name} for the fiscal year{"s" if many else ""} ending {", ".join(ends)} {"are" if many else "is"} shown as outside '
+            cell = name if name.isupper() or '&' in name else name[:1].lower() + name[1:]
+            notes.append(f'The {cell} cell{"s" if many else ""} for the fiscal year{"s" if many else ""} ending {", ".join(ends)} '
+                         f'{"are" if many else "is"} shown as outside '
                          f'filings scanned: the other years come from the annual filing{f" [{filing_id}]" if filing_id else ""}, '
                          f'whose periods do not include {"those years" if many else "that year"}; older filings report '
                          f'{"them" if many else "it"}')

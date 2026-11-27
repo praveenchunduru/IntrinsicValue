@@ -205,7 +205,7 @@ class HistoryBasisTests(unittest.TestCase):
         notes = et._basis_notes(rows, 'S2', 'S4')
         # Changed 2026-11-27 (memo audits): the verb agrees with the years, and the note says the other years come
         # from the filing.
-        self.assertTrue(any(note.startswith('Acquisitions for the fiscal years ending 2022-06-30, 2023-06-30 are shown as '
+        self.assertTrue(any(note.startswith('The acquisitions cells for the fiscal years ending 2022-06-30, 2023-06-30 are shown as '
                                             'outside filings scanned: the other years come from') for note in notes))
 
     def test_buyback_price_basis_is_named_where_it_differs_from_cash(self):

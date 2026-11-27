@@ -5845,7 +5845,7 @@ def _cases_parts(result, style, shown=(), sources=None):
     header=['Forecast change tested','Review by']+(['Threshold'] if with_threshold else [])+[f'Value per share ({u})',f'Change ({u})',
                                                                             'Terminal value share of EV']
     lines=['','### What would change the value','',
-           'Each value applies the named case\'s forecast changes to the base case. The cases overlap, so they do not add.',
+           'Each value applies the forecast change in its row to the base case. The changes overlap, so they do not add.',
            '']+_table(header,body,['---','---']+(['---'] if with_threshold else [])+['---:','---:','---:'])
     return lines,[]
 
