@@ -550,7 +550,8 @@ class FullPipelineTests(unittest.TestCase):
             self.assertEqual(len(state['sources']),3)
             self.assertFalse(state['complete'])
             self.assertEqual(state['quality_status'],'needs_review')
-            self.assertIn('Review status: needs review.',(folder/'memo.md').read_text())
+            # Changed 2026-11-27 (memo audits): a copy rendered after the review says so.
+            self.assertIn('Review status: needs review',(folder/'memo.md').read_text())
             from investmentideas import memo_style
             self.assertIn(memo_style.Style('USD').per_share(state['valuation']['weighted_per_share_value']),(folder/'memo.md').read_text())
             frozen=(folder/'revisions'/'memo-0.md').read_text()
@@ -744,7 +745,8 @@ class FullPipelineTests(unittest.TestCase):
             self.assertFalse(state['complete'])
             self.assertEqual(state['quality_status'],'needs_review')
             self.assertEqual(state['review_model'],'synthetic/other')
-            self.assertIn('Review status: needs review.',(folder/'memo.md').read_text())
+            # Changed 2026-11-27 (memo audits): a copy rendered after the review says so.
+            self.assertIn('Review status: needs review',(folder/'memo.md').read_text())
 
     def test_primary_focus_preserves_source_identity_and_checks_archive_integrity(self):
         document='<html><h2>Research and Development</h2><p>R&D expense increased due to infrastructure and headcount expenses.</p></html>'
@@ -818,7 +820,8 @@ class FullPipelineTests(unittest.TestCase):
             state=json.loads((folder/'state.json').read_text())
             self.assertFalse(state['complete'])
             self.assertEqual(state['quality_status'],'needs_review')
-            self.assertIn('Review status: needs review.',(folder/'memo.md').read_text())
+            # Changed 2026-11-27 (memo audits): a copy rendered after the review says so.
+            self.assertIn('Review status: needs review',(folder/'memo.md').read_text())
 
     def test_combined_verdict_and_final_memo_status_are_consistent(self):
         finding={'id':'D1','severity':'major','issue':'Synthetic discrepancy','source_refs':['S1'],'fix':'Investigate'}

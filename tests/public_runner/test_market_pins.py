@@ -132,7 +132,7 @@ class PinTests(unittest.TestCase):
         result = pipeline.evaluate(value)
         text = pipeline.valuation_section(value, result)
         for expected in ('Discount rate: ', '### What the price needs, in full', '### Sensitivity',
-                         'Regression beta', 'discounted to the valuation date, 2026-03-31'):
+                         'regression beta', 'discounted to the valuation date, 2026-03-31'):
             self.assertIn(expected, text)
         self.assertNotIn('upside', text.lower())
 

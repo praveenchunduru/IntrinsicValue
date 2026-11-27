@@ -321,7 +321,7 @@ class MarginCeilingTests(unittest.TestCase):
         pipeline._check_continuity(value, result, SOURCES)
         # Changed 2026-11-27 (memo redesign): the continuity checks are one table.
         text = '\n'.join(sum(pipeline._continuity_parts(result, memo_style.Style('USD')), []))
-        self.assertIn('| Final-year EBIT margin | peak ', text)
+        self.assertIn('| Final-year EBIT margin | five-year peak ', text)
         self.assertIn('| 5.0% |', text)
         self.assertIn('| Final-year margin ceiling |  | 10.7% |', text)
         value['scenarios']['bear']['ebit_margins'] = [.12] * 10
@@ -432,7 +432,9 @@ class ReturnOnCapitalTests(unittest.TestCase):
         measures, status = roic.history(rows)
         table = [dict(item, intangibles_capitalization=status) for item in measures[-5:]]
         text = render_roic({'rows': table}, 'S2')
-        self.assertTrue(all(line.split(' | ')[8].endswith('(one line)') for line in text.split('\n')[3:7]))
+        # Changed 2026-11-27 (memo audits): one basis in every year is stated once in the note, not marked in each cell.
+        self.assertFalse(any('(one line)' in line for line in text.split('\n')[3:7]))
+        self.assertIn('SG&A is one line in every year shown', text)
         self.assertIn('100% of R&D over six years and 30% of SG&A', text)
         self.assertIn('Peters and Taylor', text)
         self.assertNotIn('Years marked (split)', text)
@@ -566,7 +568,7 @@ class PipelineReviewFixTests(unittest.TestCase):
         # Changed again 2026-11-27 (readability review): one sensitivity table holds them.
         table = detail[detail.index('### Sensitivity'):]
         self.assertRegex(table, r'Competitive advantage period of [\d / ]*20 years')
-        self.assertIn('highest (', table)
+        self.assertIn('highest value (', table)
 
     def test_minor_wording_fixes(self):
         self.assertIn('base-rate tables may be cited', pipeline.FORECAST_SCHEMA)

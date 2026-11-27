@@ -166,8 +166,11 @@ class ContinuityShapeTests(unittest.TestCase):
                                              invested_capital_change=5.9e9, invested_capital_sales_to_capital=.83,
                                              capital_expenditure_sales_to_capital=1.37, incremental_sales_to_capital=.83))
         self.assertIn('3.6 over FY2023-25 (1.5 in FY2025), computed', text)
-        self.assertIn('| 1.37 over FY2023-25, computed |', text)
-        self.assertIn('on the change in invested capital it is 0.83. The continuity check uses the lower, 0.83.', notes)
+        # Changed 2026-11-27 (memo audits): both bases are in the cell, and the note gives both.
+        self.assertIn('| 1.37 on net reinvestment; 0.83 on the change in invested capital; over FY2023-25, computed |', text)
+        self.assertIn('is 1.37 on net reinvestment and 0.83 on the change in invested capital. The continuity check uses '
+                      'the lower, 0.83.', notes)
+        self.assertIn('it leaves out working capital, which the forecast\'s net reinvestment includes', text)
         self.assertNotIn('Goodwill and acquired intangibles count only up to', notes)
         self.assertIn('unless the cell names another period', text)
 
@@ -189,13 +192,19 @@ class DataHookTests(unittest.TestCase):
              'reason': 'the available-for-sale total is used only when no other investment category is reported'}]}
         lines, notes = pipeline._equity_bridge_parts(value, result, STYLE)
         text = ' '.join(notes)
-        self.assertIn('less unfunded pension obligations, before tax (no pension or postretirement liability is tagged '
-                      'for the whole company on the date, and the filing\'s plan-level values were not read, zero by '
-                      'assumption)', text)
-        self.assertIn('less preferred stock (no concept reported on the date, zero by assumption)', text)
+        # Changed 2026-11-27 (memo audits): an unmeasured claim gets its own sentence, never "nothing to deduct",
+        # and every line zero by assumption says which way a real amount would move the value.
+        self.assertIn('Not measured: unfunded pension obligations, before tax. No pension or postretirement liability is '
+                      'tagged for the whole company on the date, and the filing\'s plan-level values were not read, so the '
+                      'deduction is set to zero by assumption; any unfunded amount would lower the value.', text)
+        self.assertIn('Bridge lines set to zero by assumption, because no concept is reported for them on the '
+                      'balance-sheet date:', text)
+        self.assertIn('preferred stock', text)
+        self.assertNotIn('nothing to add or deduct: less unfunded pension', text)
         self.assertNotIn('not a reported fact', text)
-        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge: the '
-                      'available-for-sale total is used only when no other investment category is reported.', text)
+        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge, because the '
+                      'available-for-sale total is used only when no other investment category is reported. Leaving them '
+                      'out avoids counting a holding twice and can understate value by up to $1.8B.', text)
         omitted = pipeline._assumption_notes('An omitted investment category counts as zero by assumption.', result, value)
         self.assertEqual(omitted, [])
 
@@ -399,7 +408,7 @@ def requirement_failures(case, memo, result, plan):
             rate = memo_style.pct(reverse[0][0])
             if f'{rate} a year' not in line:
                 failures.append(f'{case}: revenue cell omits the reverse-DCF answer {rate}')
-            if 'Revenue growth, one constant rate in every forecast year (reverse DCF)' not in computed:
+            if computed.count('Revenue growth, one constant rate in every forecast year') < 2:
                 failures.append(f'{case}: detail table omits the reverse-DCF row')
         elif line and 'not reached within the range tested' not in line and 'does not change the value' not in line:
             failures.append(f'{case}: unreached {row.get("input")} cell does not say what was tested: {line[:120]}')

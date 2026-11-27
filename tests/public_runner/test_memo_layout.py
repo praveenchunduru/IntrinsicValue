@@ -59,11 +59,13 @@ class FirstPageTests(unittest.TestCase):
         memo, _, result = rendered()
         index = result['index_benchmark']['value_to_price']
         base = result['scenarios']['base']['value_to_price']
-        self.assertIn(f'The same method values a stylized S&P 500 benchmark at {index:.2f} of its constructed benchmark price', memo)
+        # Changed 2026-11-27 (memo audits): the sentence says how the benchmark is valued.
+        self.assertIn(f'is worth {index:.2f} of its constructed price', memo)
+        self.assertNotIn('The same method values', memo)
         self.assertIn(f'| Relative to the stylized S&P 500 benchmark at {index:.2f} |', memo)
         self.assertIn(f'at {base / index:.2f} times the benchmark.', memo)
         # The benchmark is stylized and its price constructed; the memo never calls it the index's own price.
-        self.assertIn('a stylized S&P 500 benchmark', memo)
+        self.assertIn('A stylized S&P 500 benchmark', memo)
         self.assertNotIn('values the S&P 500 at', memo)
         self.assertNotIn('(stylized)', memo.split('## 1.')[0])
 
@@ -95,7 +97,9 @@ class FirstPageTests(unittest.TestCase):
                                  'conditional_per_share_value': 9.0, 'base_per_share_value': 10.0}]
         page = pipeline.computed_summary(value, result)
         self.assertLess(page.index('2027-02-28'), page.index('2027-09-30'))
-        self.assertIn('| 2027-02-28 | Growth below 5% | 9.00 | -1.00 |', page)
+        # Changed 2026-11-27 (memo audits): the forecast change each test applies sits beside the observation.
+        self.assertIn('| 2027-02-28 | Growth below 5% | not recorded | 9.00 | -1.00 |', page)
+        self.assertIn('| Review by | Observation | Forecast change tested |', page)
         result['monitoring'] = []
         self.assertNotIn('Dated tests', pipeline.computed_summary(value, result))
 
@@ -167,12 +171,18 @@ class AppendixTests(unittest.TestCase):
                  {'concept': 'us-gaap:CommonStockSharesOutstanding', 'instant': '2026-09-30', 'status': 'reported', 'value': 105e6}]
         sources = [{'id': 'S2', 'data': {'financial_context_table': table}}]
         found = pipeline._later_balances(plan, sources, '2025-12-31', '2026-11-27', shares=100e6)
-        self.assertIn(('Debt', 123e9, '2026-09-30', 48e9, 'S2'), found)
+        self.assertIn(('debt', 123e9, '2026-09-30', 48e9, 'S2'), found)
         self.assertIn(('shares', 105e6, '2026-09-30', 100e6, 'S2'), found)
-        # A change under 1% is left out.
+        # Changed 2026-11-27 (memo audits): every bridge line with a later figure is shown, a small change included.
         table[-1]['value'] = 100.2e6
-        self.assertFalse(any(item[0] == 'shares' for item in
-                             pipeline._later_balances(plan, sources, '2025-12-31', '2026-11-27', shares=100e6)))
+        self.assertTrue(any(item[0] == 'shares' for item in
+                            pipeline._later_balances(plan, sources, '2025-12-31', '2026-11-27', shares=100e6)))
+        # A component reported alone on a later date is shown alone.
+        table[0]['instant'] = '2026-03-31'
+        table.pop(1)
+        found = pipeline._later_balances(plan, sources, '2025-12-31', '2026-11-27', shares=100e6)
+        self.assertIn(('noncurrent', 90e9, '2026-06-30', 46e9, 'S2'), found)
+        self.assertIn(('current', 3e9, '2026-03-31', 2e9, 'S2'), found)
 
     def test_change_in_shares_row_is_dropped_from_history(self):
         notes = []

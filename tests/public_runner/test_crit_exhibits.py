@@ -408,12 +408,13 @@ class PipelineTests(unittest.TestCase):
         # Changed 2026-11-27 (memo redesign): the index's basis is a method note.
         # Changed again 2026-11-27 (readability review): each ratio sits beside the index ratio.
         self.assertIn(f'| Relative to the stylized S&P 500 benchmark at {ratio:.2f} |', summary)
-        self.assertIn(f'values a stylized S&P 500 benchmark at {ratio:.2f} of its constructed benchmark price', summary)
+        # Changed 2026-11-27 (memo audits): the sentence states how the benchmark is valued instead of "the same method".
+        self.assertIn(f'is worth {ratio:.2f} of its constructed price', summary)
         panel = pipeline.valuation_section(value, result)
         self.assertIn('The S&P 500 ratio values a stylized index discounted at the 2026-03-01 Treasury rate of 4.50%', panel)
         # Changed again 2026-11-27 (readability review): one sensitivity table holds horizons and rate regimes.
         for text in ('### Sensitivity', 'Competitive advantage period of', 'Monthly Treasury rate and premium pairs',
-                     'Horizon rows change only', 'Convention rows are alternatives'):
+                     'Horizon rows change only', 'The sensitivity rows that change one house rule are alternatives'):
             self.assertIn(text, panel)
         self.assertIn('- No industry-fade row', panel)
         self.assertEqual(pipeline.computed_summary(value, result).count('Of the method\'s conventions'), 1)

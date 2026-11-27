@@ -460,7 +460,9 @@ class OpusReviewFixTests(unittest.TestCase):
             delta = row['needed'] if row['status'] == 'solved' else row['at']
             self.assertAlmostEqual(path['year1'], row['house'] + delta)
         summary = pipeline.computed_summary(value, result)
-        self.assertIn('| Revenue growth, 10-year compound |', summary)
+        # Changed 2026-11-27 (memo audits): the first page names which revenue-growth test it shows.
+        self.assertRegex(summary, r'\| Revenue growth, (?:base path [+-][\d.]+ points in every forecast year, 10-year '
+                                  r'compound|one constant rate in every forecast year) \|')
         self.assertIn('| EBIT margin, 10-year average |', summary)
         self.assertIn('points in every forecast year, ', pipeline.valuation_section(value, result))
 

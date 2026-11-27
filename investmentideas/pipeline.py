@@ -4075,7 +4075,7 @@ def _case_words(result, name, sources=None):
                          if isinstance(row,dict) and row.get('name')==name),None)
         if comparison:
             words=f'Discount rate built with {_lower_first(_plain(name))}'
-    return words or _plain(name)
+    return words or (_plain(name) if name else 'not recorded')
 
 
 def _threshold_text(row, style):
@@ -4790,7 +4790,7 @@ def _forecast_parts(result, style, sources=None):
     has_operating=any(row.get('gross_profit') is not None for row in flows)
     u=style.unit(unit)
     header=['Year',f'Revenue ({u})','Growth']+([f'Gross profit ({u})',f'Operating expenses ({u})'] if has_operating else [])
-    header+=[f'EBIT ({u})','EBIT margin',f'Net reinvestment ({u})',f'FCFF ({u})']+(['ROIC'] if with_roic else [])
+    header+=[f'EBIT ({u})','EBIT margin',f'Net reinvestment ({u})',f'Free cash flow to the firm ({u})']+(['ROIC'] if with_roic else [])
     rows=[]
     for row in flows:
         flow=by_year.get(row.get('year')) or row
@@ -4998,6 +4998,8 @@ def _implied_parts(result, style):
         rows=[]
         for row in requirements:
             label=REQUIREMENT_LABELS.get(row.get('input'),row.get('label','input'))
+            if row.get('kind')=='shift' and row.get('input')=='revenue_growth':
+                label+=', base path moved by the same points every year'
             level=memo_style.ratio if row.get('input')=='sales_to_capital' else memo_style.pct
             if row.get('kind')=='shift':
                 house=f'{memo_style.pct(row.get("house"))} in year 1'
@@ -5028,7 +5030,7 @@ def _implied_parts(result, style):
             if reverse:
                 rates,caveat,years=reverse
                 path=row.get('house_path') if isinstance(row.get('house_path'),dict) else {}
-                rows.append(['Revenue growth, one constant rate in every forecast year (reverse DCF)',
+                rows.append(['Revenue growth, one constant rate in every forecast year',
                              f'{memo_style.pct(path.get("over_forecast"))} compound' if path else 'n/a',
                              ', '.join(f'{memo_style.pct(rate)} a year' for rate in rates),
                              'reaches the price'+(f'; {caveat}' if caveat else '')])
@@ -5253,13 +5255,18 @@ def _opening_settlement(result, style):
     each=f' ({style.price(abs(opening))} a share)' if _finite_number(opening) else ''
     def words(items):
         return ' and '.join(items)
+    def verb(items, one, many):
+        return one if len(items)==1 and not minus_plural(items) else many
+    def minus_plural(items):
+        return any(item.endswith('claims') or item.endswith('investments') for item in items)
     if gain>=0 and plus:
-        text=words(plus)+(f', less {words(minus)},' if minus else '')+' are paid out to the holder at the start'+each
+        text=(words(plus)+(f', less {words(minus)},' if minus else '')+
+              f' {verb(plus,"is","are")} paid out to the holder at the start'+each)
     elif plus:
-        text=(f'{words(minus)} exceed {words(plus)} by {style.amount(-gain)}, which is added to the outlay at the start'
-              +each)
+        text=(f'{words(minus)} {verb(minus,"exceeds","exceed")} {words(plus)} by {style.amount(-gain)}, which is added '
+              'to the outlay at the start'+each)
     elif minus:
-        text=f'{words(minus)} are added to the outlay at the start'+each
+        text=f'{words(minus)} {verb(minus,"is","are")} added to the outlay at the start'+each
     else:
         text='the opening bridge is zero'
     return text
@@ -5463,9 +5470,9 @@ def _continuity_parts(result, style, history_rows=None):
                          f'The continuity check uses{lower} {reference:.2f}.')
         if on_net:
             # History and forecast reinvestment are on different bases (memo audit, 2026-11-27).
-            extra.append(f'History net reinvestment is capital expenditure less {"depreciation" if history_rows and all(row.get("depreciation_only") for row in _span_rows(history_rows,reinvestment)) else "depreciation and amortization"}, plus cash '
-                         'acquisitions and finance-lease additions where reported; it leaves out working capital, which '
-                         'the forecast\'s net reinvestment includes.')
+            extra.append(f'History net reinvestment is capital expenditure less {"depreciation" if history_rows and all(row.get("depreciation_only") for row in _span_rows(history_rows,reinvestment)) else "depreciation and amortization"}, plus '
+                         'the acquisitions line of the annual results and finance-lease additions where reported; it leaves '
+                         'out working capital, which the forecast\'s net reinvestment includes.')
         elif _finite_number(capital_ratio) or _finite_number(capex_ratio):
             notes.append('Only the '+('change-in-invested-capital' if _finite_number(capital_ratio) else 'net-reinvestment')+
                          ' sales-to-capital is computed here, and the continuity check uses it.')
@@ -5573,26 +5580,27 @@ def _rate_line(result, style):
     if _finite_number(calculation.get('relevered_beta')):
         # Which beta: the industry (or stated) unlevered beta and its relevered value (memo audit, 2026-11-27).
         if beta.get('calculation')=='bottom_up_sector_weighted' and _finite_number(beta.get('value')):
-            kind='an industry' if len(beta.get('sectors') or [])==1 else 'a revenue-weighted industry'
-            inputs.append(f'{kind} beta of {beta["value"]:.2f} unlevered, {calculation["relevered_beta"]:.2f} relevered')
+            kind='an industry' if len(beta.get('sectors') or [])==1 else 'a weighted industry'
+            inputs.append(f'{kind} beta of {beta["value"]:.2f} unlevered ({calculation["relevered_beta"]:.2f} relevered)')
         elif _finite_number(beta.get('value')):
-            inputs.append(f'an unlevered beta of {beta["value"]:.2f}, {calculation["relevered_beta"]:.2f} relevered')
+            inputs.append(f'an unlevered beta of {beta["value"]:.2f} ({calculation["relevered_beta"]:.2f} relevered)')
         else:
             inputs.append(f'a relevered beta of {calculation["relevered_beta"]:.2f}')
     if _finite_number(calculation.get('debt_weight')):
         leases=calculation.get('finance_lease_debt')
-        what='debt and finance leases' if _finite_number(leases) and leases>0 else 'debt'
+        what='debt including finance leases' if _finite_number(leases) and leases>0 else 'debt'
         pretax=(provenance.get('pretax_cost_of_debt') or {}).get('value') if isinstance(provenance.get('pretax_cost_of_debt'),dict) else None
         marginal=(provenance.get('marginal_tax_rate') or {}).get('value') if isinstance(provenance.get('marginal_tax_rate'),dict) else None
         cost=''
         if _finite_number(pretax):
-            cost=f' costing {memo_style.pct(pretax,2)} before tax'
+            cost=f', costing {memo_style.pct(pretax,2)} before tax'
             if _finite_number(calculation.get('after_tax_cost_of_debt')):
                 cost+=(f' and {memo_style.pct(calculation["after_tax_cost_of_debt"],2)} after'+
                        (f' a {memo_style.pct(marginal,0)} tax rate' if _finite_number(marginal) else ' tax'))
         inputs.append(f'{what} at {memo_style.pct(calculation["debt_weight"])} of capital{cost}')
     if inputs:
-        text+='. Year 1 combines '+(inputs[0] if len(inputs)==1 else ', '.join(inputs[:-1])+' and '+inputs[-1])
+        text+='. Year 1 combines '+(inputs[0] if len(inputs)==1 else ', '.join(inputs[:-1])+
+                                    (', and ' if len(inputs)>2 else ' and ')+inputs[-1])
     text+='.'
     if _finite_number(risk_free):
         text+=' '+_terminal_growth_sentence(result,risk_free)
@@ -6204,6 +6212,39 @@ def _without_concepts(text):
         text=text[:match.start()]+text[end:]
 
 
+# Abbreviations spelled out where code-written text first uses them in a file (memo audits, 2026-11-27).
+SPELLED = (('FCFF', 'free cash flow to the firm'), ('SBC', 'stock-based compensation'),
+           ('NOPAT', 'net operating profit after tax'), ('ROIC', 'return on invested capital'),
+           ('EBITA', 'earnings before interest, taxes and amortization of acquired intangibles'),
+           ('EBIT', 'earnings before interest and taxes'), ('DCF', 'discounted cash flow'))
+
+
+def _spell_out(text, seen):
+    """``text`` with each abbreviation in SPELLED written out at its first use outside headings and table headers.
+
+    ``seen`` holds the abbreviations already spelled out earlier in the same file; it is updated.
+    """
+    lines=text.split('\n')
+    separator=re.compile(r'\|[-:| ]+\|$')
+    def skipped(index):
+        line=lines[index]
+        if line.startswith('#') or separator.match(line.strip()):
+            return True
+        return line.startswith('|') and index+1<len(lines) and bool(separator.match(lines[index+1].strip()))
+    for abbreviation,words in SPELLED:
+        if abbreviation in seen:
+            continue
+        # Not inside parentheses already: "(reverse DCF)" would nest.
+        pattern=re.compile(r'(?<![\w-])'+abbreviation+r'(?![\w-])(?![^()]*\))')
+        for index,line in enumerate(lines):
+            match=None if skipped(index) else pattern.search(line)
+            if match:
+                lines[index]=line[:match.end()]+f' ({words})'+line[match.end():]
+                seen.add(abbreviation)
+                break
+    return '\n'.join(lines)
+
+
 def _memo_parts(memo, sources, plan, result, ticker='', state=None):
     """(the memo up to the notes, the company-specific notes, the house note groups)."""
     state=state or {}
@@ -6228,6 +6269,11 @@ def _memo_parts(memo, sources, plan, result, ticker='', state=None):
     if sample:
         specific.insert(0,sample)
     computed=memo_style.compact('\n'.join(detail)+'\n'+'\n'.join(history),style)
+    seen=set()
+    summary_text=_spell_out(title+'\n\n'+(summary+'\n' if summary else ''),seen)
+    computed=_spell_out(computed,seen)
+    specific=[_spell_out(note,seen) for note in specific]
+    front=summary_text+prose+'\n'
     body=_label_unverified(front.rstrip()+'\n'+computed,sources)
     return body,specific,house
 
@@ -6477,7 +6523,7 @@ def method_notes_document(memo, sources, gaps, plan, result, state, record=True)
     lines=[title,'',f'How the numbers in [memo.md](memo.md) are built for this run. Most notes on this company\'s own '
                     'figures are in the memo; the notes below describe the method, with this run\'s inputs where a method '
                     'depends on them.']
-    lines+=['','## Method notes']+_method_notes_lines(house)
+    lines+=['','## Method notes']+_spell_out('\n'.join(_method_notes_lines(house)),set()).split('\n')
     # The source list is printed as stored: no number formatting reaches a title or a web address.
     listed=['','## Sources collected','']+[_source_line(source,short=False,plan=plan,result=result) for source in sources]
     head=memo_style.compact('\n'.join(lines),style)+'\n'+'\n'.join(listed)+'\n'
@@ -6538,7 +6584,7 @@ HISTORY_LABELS = {
     'operating margin': 'Operating margin', 'operating income growth': 'Operating income growth',
     'R&D/rev': 'R&D / revenue', 'SG&A/rev': 'SG&A / revenue', 'effective tax': 'Effective tax rate',
     'capex/rev': 'Capex / revenue', 'D&A/rev': 'D&A / revenue', 'depreciation only/rev': 'Depreciation / revenue',
-    'SBC/rev': 'SBC / revenue', 'buybacks (cash)': 'Buybacks, cash ({B})', 'avg buyback price': 'Average buyback price ({U})',
+    'SBC/rev': 'Stock compensation / revenue', 'buybacks (cash)': 'Buybacks, cash ({B})', 'avg buyback price': 'Average buyback price ({U})',
     'dividends': 'Dividends ({B})', 'diluted EPS': 'Diluted EPS ({U})', 'EPS growth': 'EPS growth',
     'shares outstanding at FY end (millions)': 'Shares outstanding, year end (M)',
     'change in shares outstanding (millions)': 'Change in shares outstanding (M)',
