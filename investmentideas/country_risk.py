@@ -589,7 +589,7 @@ def _gdp_choice(unused):
         return ('Within a region, countries are weighted by GDP. The company also reports revenue for ' + named +
                 '; the weighting uses only the lines in the table above, so those sales carry the premium of the line '
                 'that contains them.')
-    return 'Within a region, countries are weighted by GDP, because the revenue lines used report regions rather than each country.'
+    return 'Within a region, countries are weighted by GDP; the revenue lines used are regions, with no sales by country.'
 
 
 def render_parts(panel, ref_label=lambda ref: f'[{ref}]', reported_labels=None):

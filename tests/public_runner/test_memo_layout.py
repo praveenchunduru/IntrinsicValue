@@ -203,6 +203,9 @@ class NotesTests(unittest.TestCase):
         memo = pipeline._render(PROSE, SOURCES, [], value, result, state)
         document = pipeline.method_notes_document(PROSE, SOURCES, [], value, result, state)
         combined = ' '.join((memo + '\n' + document).split())
+        # Abbreviations are spelled out where each file first uses them (memo audits, 2026-11-27).
+        for _, words in pipeline.SPELLED:
+            combined = combined.replace(f' ({words})', '')
         for note in everything:
             self.assertIn(pipeline._without_concepts(note), combined)
         self.assertIn('[method-notes.md](method-notes.md)', memo)

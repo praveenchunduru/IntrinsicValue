@@ -97,7 +97,7 @@ def check_conditions(case, memo, result, plan):
     cash = ((plan.get('net_debt_bridge') or {}).get('cash_coverage') or {}).get('excluded_reported_categories')
     if cash and 'An omitted investment category counts as zero by assumption.' in computed:
         failures.append(f'{case}: omitted-category note beside the listed excluded categories')
-    if cash and 'are left out of the bridge:' not in computed:
+    if cash and 'left out of the bridge:' not in computed:
         failures.append(f'{case}: excluded cash categories not listed')
     annual = computed.split('### Annual results')[1].split('###')[0] if '### Annual results' in computed else ''
     if '| outside filings scanned' in annual.lower() and 'older filings report' not in annual:
@@ -196,13 +196,12 @@ class DataHookTests(unittest.TestCase):
         # and every line zero by assumption says which way a real amount would move the value.
         self.assertIn('Not measured: unfunded pension obligations, before tax. No pension or postretirement liability is '
                       'tagged for the whole company on the date, and the filing\'s plan-level values were not read, so the '
-                      'deduction is set to zero by assumption; any unfunded amount would lower the value.', text)
-        self.assertIn('Bridge lines set to zero by assumption, because no concept is reported for them on the '
-                      'balance-sheet date:', text)
+                      'deduction is zero by assumption; any unfunded amount would lower the value.', text)
+        self.assertIn('Zero by assumption, with no concept reported on the balance-sheet date:', text)
         self.assertIn('preferred stock', text)
         self.assertNotIn('nothing to add or deduct: less unfunded pension', text)
         self.assertNotIn('not a reported fact', text)
-        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge, because the '
+        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge: the '
                       'available-for-sale total is used only when no other investment category is reported. Leaving them '
                       'out avoids counting a holding twice and can understate value by up to $1.8B.', text)
         omitted = pipeline._assumption_notes('An omitted investment category counts as zero by assumption.', result, value)
@@ -312,7 +311,8 @@ def wording_failures(case, memo, result, sources=()):
     if 'Every rate test moves the terminal return' in computed:
         failures.append(f'{case}: fixed rate-test sentence')
     if line:
-        shown = {'the rate methods': '| Rate method' in computed, 'the beta checks': 'Regression beta' in computed,
+        shown = {'the discount rates built another way': '| Discount rate built with' in computed,
+                 'the beta checks': 'regression beta' in computed.lower(),
                  'the country-risk row': '| Country risk premium' in computed,
                  'the implied return': 'One flat discount rate' in computed or 'flat discount rate' in computed}
         for phrase, present in shown.items():
@@ -379,7 +379,9 @@ class WordingRoundTests(unittest.TestCase):
                                'rate, and so the terminal return, unchanged.')
         self.assertNotIn('rate methods', text)
         result['calibration_comparisons'] = [{'name': 'historical_issuer_beta', 'terminal_rate': .0950}]
-        self.assertIn('the rate methods and the implied return, the terminal return', pipeline._rate_test_note(result))
+        # Changed 2026-11-27 (memo audits): the rate methods are named by what they do.
+        self.assertIn('the discount rates built another way and the implied return, the terminal return',
+                      pipeline._rate_test_note(result))
 
     def test_saved_runs_hold_the_wording_round(self):
         runs = list(rerender_saved())

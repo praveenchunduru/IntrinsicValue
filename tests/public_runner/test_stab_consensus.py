@@ -762,7 +762,7 @@ class ReplayRecordTests(unittest.TestCase):
         memo = pipeline._render(old['current_memo'], old['sources'], [], old['plan'], old['valuation'],
                                 {**old, 'budget_preflight': {'plan_samples': 3}})
         # Changed 2026-11-27 (memo audits): the saved sample responses rebuild the record; without them it is unavailable.
-        self.assertIn('This run wrote three forecast samples of the same request.', memo)
+        self.assertIn('This run wrote three forecast samples.', memo)
         self.assertNotIn('the record of those samples is not available', memo)
         bare = {**old, 'stages': {key: text for key, text in old['stages'].items() if pipeline._sample_of_stage(key) is None},
                 'budget_preflight': {'plan_samples': 3}}

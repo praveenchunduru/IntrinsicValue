@@ -139,7 +139,8 @@ class RuleTests(unittest.TestCase):
         self.assertIn('Bridge lines with nothing to add or deduct: less finance leases (within net debt).', text)
         self.assertIn('Not measured: unfunded pension obligations, before tax.', text)
         self.assertIn('any unfunded amount would lower the value', text)
-        self.assertIn('preferred stock and non-operating investments', text)
+        self.assertIn('Zero by assumption, with no concept reported on the balance-sheet date: preferred stock and '
+                      'non-operating investments', text)
         self.assertIn('any such investment would raise it', text)
         self.assertNotRegex(text, r'nothing to add or deduct[^.]*pension')
 

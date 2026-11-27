@@ -4348,7 +4348,7 @@ def _rate_test_note(result):
         moving.append('the risk-free-plus-premium row')
     if 'country_risk_premium_revenue_weighted' in rows:
         moving.append('the country-risk row')
-    for key,name in (('calibration_comparisons','the rate methods'),('beta_cross_checks','the beta checks')):
+    for key,name in (('calibration_comparisons','the discount rates built another way'),('beta_cross_checks','the beta checks')):
         tests=[row for row in (result or {}).get(key) or [] if _finite_number(row.get('terminal_rate'))]
         if tests:
             (still if all(same(row['terminal_rate']) for row in tests) else moving).append(name)
@@ -4468,7 +4468,7 @@ def _zero_line_notes(empty, claims):
     claims_zero=[bare(label) for label in assumed if label.startswith('Less')]
     assets_zero=[bare(label) for label in assumed if label.startswith('Plus')]
     if claims_zero or assets_zero:
-        text='Bridge lines set to zero by assumption, because no concept is reported for them on the balance-sheet date: '
+        text='Zero by assumption, with no concept reported on the balance-sheet date: '
         text+=_words_list(claims_zero+assets_zero)+'.'
         if claims_zero:
             text+=' Any such claim would lower the value'+('; any such investment would raise it.' if assets_zero else '.')
@@ -4478,10 +4478,10 @@ def _zero_line_notes(empty, claims):
     for label,basis in unmeasured:
         reason=re.sub(r',?\s*zero by assumption$','',basis).strip()
         reason=reason[:1].upper()+reason[1:]
-        notes.append(_Specific(f'Not measured: {bare(label)[0].lower()+bare(label)[1:]}. {reason}, so the deduction is set to '
-                               'zero by assumption; any unfunded amount would lower the value.'))
+        notes.append(_Specific(f'Not measured: {bare(label)[0].lower()+bare(label)[1:]}. {reason}, so the deduction is zero '
+                               'by assumption; any unfunded amount would lower the value.'))
     if (claims or {}).get('additional_unidentified_claims_basis') and not (claims or {}).get('additional_unidentified_claims'):
-        notes.append(_Specific('Equity claims beyond the lines shown are set to zero by assumption; any would lower the value.'))
+        notes.append('Equity claims beyond the lines shown are set to zero by assumption; any would lower the value.')
     return notes
 
 
@@ -4755,21 +4755,31 @@ def _equity_bridge_parts(plan, result, style, sources=None):
         # The quoted value covers the listed stakes only; the bridge line is every equity-method investment.
         held=(added.get('equity_method_investments') or {}).get('value') if isinstance(added,dict) else None
         notes.append(_Specific(('The bridge carries all equity-method investments at their '
-                                f'{style.amount(held)} book value. The listed stakes among them have a reported quoted '
-                                f'market value of {style.amount(quoted["value"])}{_cite(quoted.get("source_refs"))}; '
-                                'their own book value is not separated here.') if _finite_number(held) else
+                                f'{style.amount(held)} book value; the listed stakes among them have a quoted market value '
+                                f'of {style.amount(quoted["value"])}{_cite(quoted.get("source_refs"))}, and their own book '
+                                'value is not separated.') if _finite_number(held) else
                                ('The bridge carries the listed equity-method stakes at book value. Their reported quoted '
                                 f'market value is {style.amount(quoted["value"])}{_cite(quoted.get("source_refs"))}.')))
     excluded=(((plan or {}).get('net_debt_bridge') or {}).get('cash_coverage') or {}).get('excluded_reported_categories') or []
-    for item in excluded:
-        if isinstance(item,dict) and _finite_number(item.get('value')):
+    excluded=[item for item in excluded if isinstance(item,dict) and _finite_number(item.get('value'))]
+    if excluded and all('overlap' in str(item.get('reason') or '') for item in excluded):
+        # One sentence: each line can overlap what the bridge holds (memo audits, 2026-11-27).
+        total=sum(item['value'] for item in excluded)
+        named=_words_list(f'{item.get("label")} of {style.amount(item["value"])}{_cite(item.get("source_refs"))}'
+                          for item in excluded)
+        notes.append(_Specific(f'Reported {named} {"are" if len(excluded)>1 or str(excluded[0].get("label") or "").endswith("s") else "is"} '
+                               f'left out of the bridge: each can overlap the selected cash or the investments added. '
+                               f'Leaving them out avoids counting a holding twice and can understate value by up to '
+                               f'{style.amount(total)}.'))
+    else:
+        for item in excluded:
             reason=str(item.get('reason') or '').rstrip('.')
             # "Partly or wholly outside ... and can overlap it" contradicted itself (memo audit, 2026-11-27).
             reason=re.sub(r'^it lies partly or wholly outside the selected (.*?) and can overlap it',
                           r'the line is reported apart from the selected \1 and can overlap them',reason)
             plural=str(item.get('label') or '').endswith('s')
             notes.append(_Specific(f'Reported {item.get("label")} of {style.amount(item["value"])}{_cite(item.get("source_refs"))} '
-                         f'{"are" if plural else "is"} left out of the bridge, because {reason}. Leaving '
+                         f'{"are" if plural else "is"} left out of the bridge: {reason}. Leaving '
                          f'{"them" if plural else "it"} out avoids counting a holding twice and can understate value by '
                          f'up to {style.amount(item["value"])}.'))
     if assets or components is not None:
@@ -5482,8 +5492,8 @@ def _continuity_parts(result, style, history_rows=None):
         if on_net:
             # History and forecast reinvestment are on different bases (memo audit, 2026-11-27).
             extra.append(f'History net reinvestment is capital expenditure less {"depreciation" if history_rows and all(row.get("depreciation_only") for row in _span_rows(history_rows,reinvestment)) else "depreciation and amortization"}, plus '
-                         'the acquisitions line of the annual results and finance-lease additions where reported; it leaves '
-                         'out working capital, which the forecast\'s net reinvestment includes.')
+                         'the acquisitions line and finance-lease additions of the annual results; it leaves out working '
+                         'capital, which the forecast\'s net reinvestment includes.')
         elif _finite_number(capital_ratio) or _finite_number(capex_ratio):
             notes.append('Only the '+('change-in-invested-capital' if _finite_number(capital_ratio) else 'net-reinvestment')+
                          ' sales-to-capital is computed here, and the continuity check uses it.')
@@ -5785,14 +5795,15 @@ def _sensitivity_parts(result, style, plan=None):
     def held(items):
         return bool(items) and all(_finite_number(row.get('terminal_rate')) and _finite_number(house) and
                                    abs(row['terminal_rate']-house)<1e-9 for row in items)
-    still=(['beta'] if held(checks) else [])+(['rate-method'] if held(methods) else [])
-    moved=(['beta'] if checks and not held(checks) else [])+(['rate-method'] if methods and not held(methods) else [])
-    moving+=moved
+    built='rows that build the discount rate another way'
+    still=(['beta rows'] if held(checks) else [])+([built] if held(methods) else [])
+    moved=(['beta rows'] if checks and not held(checks) else [])+([built] if methods and not held(methods) else [])
     def words(items):
         return items[0] if len(items)==1 else ', '.join(items[:-1])+' and '+items[-1]
     foot=[]
-    if moving:
-        foot.append(f'In the {words(moving)} rows, the terminal return on new capital moves with the terminal rate the '
+    if moving or moved:
+        shown=([words(moving)+' rows'] if moving else [])+moved
+        foot.append(f'In the {words(shown)}, the terminal return on new capital moves with the terminal rate the '
                     'row sets.')
         house_growth=((result.get('scenarios') or {}).get('base') or {}).get('terminal_growth')
         growth=[name for prefix,name in (('treasury_rate_','Treasury'),('rate_history_','monthly'))
@@ -5801,7 +5812,7 @@ def _sensitivity_parts(result, style, plan=None):
         if growth:
             foot.append(f'In the {words(growth)} rows, terminal growth also moves to the row\'s risk-free rate.')
     if still:
-        foot.append(f'The {words(still)} rows change the rates before the terminal rate is reached and leave the '
+        foot.append(f'The {words(still)} change the rates before the terminal rate is reached and leave the '
                     'terminal rate unchanged.')
     if foot:
         lines+=['',' '.join(foot)]
@@ -6158,9 +6169,9 @@ def _stage_samples(state):
 def _stage_sample_note(rebuilt):
     """The forecast-sample note for a record rebuilt from saved sample responses."""
     count=NUMBER_WORDS.get(rebuilt['written'],str(rebuilt['written']))
-    text=f'This run wrote {count} forecast samples of the same request.'
+    text=f'This run wrote {count} forecast samples.'
     report=rebuilt.get('report')
-    unvalued=(' This saved run does not keep the samples\' own valuations, so no per-sample value is shown.')
+    unvalued=' The saved run keeps no per-sample values.'
     if not report:
         return text+' Their combination could not be rebuilt from the saved responses.'+unvalued
     decision=report.get('structure_decision') or {}
@@ -6171,16 +6182,16 @@ def _stage_sample_note(rebuilt):
     if report.get('method') in ('mean','median') and len(group)>1:
         lines=consensus._names((decision.get('structure') or {}).get('components'))
         how='averages' if report.get('method')=='mean' or len(group)==2 else 'takes the median of'
-        text+=(f' {samples(group)[:1].upper()+samples(group)[1:]} forecast the same revenue lines'+
-               (f' ({lines})' if lines else '')+f', and the base case {how} their inputs year by year')
+        text+=(f' The base case {how} the inputs of {samples(group)}, which forecast the same revenue lines'+
+               (f' ({lines})' if lines else '')+', year by year')
         differ=rebuilt.get('inputs_differ') or 0
         text+=('.' if not differ else f'; the plan valued differs from that combination in {differ} input'
                f'{"s" if differ!=1 else ""} by more than 0.1%, so it was edited after the combination.')
         for number in excluded:
             own=(rows.get(number) or {}).get('structure') or {}
             lines=consensus._names(own.get('components'))
-            text+=(f' Sample {number} forecast other revenue lines'+(f' ({lines})' if lines else '')+
-                   ' and was set aside, because its inputs cannot be averaged with theirs line by line.')
+            text+=(f' Sample {number} forecast other lines'+(f' ({lines})' if lines else '')+
+                   ' and was set aside, since its inputs cannot be averaged line by line.')
     else:
         text+=(f' No two could be combined input by input, so the forecast valued is sample '
                f'{report.get("representative_sample")}, the one closest to their per-year median revenue and EBIT paths.')

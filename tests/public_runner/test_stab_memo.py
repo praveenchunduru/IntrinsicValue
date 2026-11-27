@@ -340,7 +340,7 @@ class BridgeTests(unittest.TestCase):
         notes = pipeline.method_notes_document(PROSE, SOURCES, [], value, evaluate(value),
                                                {'ticker': 'EXMP', 'quality_status': 'reviewed_draft', 'review_history': []})
         # Changed 2026-11-27 (memo audits): lines zero by assumption are named as such, in the memo's notes.
-        self.assertRegex(memo, r'Bridge lines (?:with nothing to add or deduct|set to zero by assumption)')
+        self.assertRegex(memo, r'Bridge lines with nothing to add or deduct|Zero by assumption, with no concept reported')
         self.assertNotIn('Bridge lines', notes)
 
 

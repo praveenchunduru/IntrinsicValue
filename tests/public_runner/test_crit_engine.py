@@ -503,7 +503,7 @@ class ForecastReturnOnCapitalTests(unittest.TestCase):
         self.assertIn("EBIT after the plan's tax rate", text)
         # Changed 2026-11-27 (readability review): the memo shows the base ROIC as the forecast's last column.
         section = pipeline.valuation_section(value, result)
-        self.assertIn('| FCFF ($', section)
+        self.assertIn('| Free cash flow to the firm ($', section)
         self.assertIn(f'| {base["years"][0]["return_on_invested_capital"]:.1%} |', section)
         self.assertEqual(pipeline._forecast_roic_parts(evaluate(constant_plan()), memo_style.Style('USD')), ([], []))
 

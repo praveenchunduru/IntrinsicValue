@@ -1919,7 +1919,9 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
                 gap = total - sum(parts)
                 def money(value):
                     return f'{style.symbol}{value / 1e9:,.1f}B' if abs(value) >= 1e9 else style.amount(value)
-                notes.append(f'The reportable segments\' revenue sums to {money(sum(parts))} against consolidated '
+                # Printed under the segment table it describes (memo audit, 2026-11-27).
+                lines.append('')
+                lines.append(f'The reportable segments\' revenue sums to {money(sum(parts))} against consolidated '
                              f'revenue of {money(total)} for the fiscal year ending {ends[0]}; ' +
                              (f'{money(gap)} of revenue is in no segment shown.' if gap > 0 else
                               f'the segments\' total exceeds it by {money(-gap)}.'))
