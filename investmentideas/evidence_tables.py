@@ -1277,9 +1277,9 @@ def _basis_notes(rows, source_id, filing_id):
         style = memo_style.Style((rows[-1] or {}).get('currency') or 'USD')
         tolerance = {row['fiscal_year_end']: row.get('average_repurchase_price_tolerance') or 0 for row in rows}
         notes.append(f'Average buyback price is the {label}. Where cash buybacks divided by the same shares differ from it '
-                     'by more than 0.5%, both prices are shown: ' + '; '.join(
-                         f'{end} {"about " if tolerance.get(end, 0) > .005 else ""}{style.price(price)} against '
-                         f'{style.price(cash)} from cash buybacks' for end, price, cash in differing))
+                     'by more than 0.5%, both prices are shown, the first being this price: ' + '; '.join(
+                         f'FY{end[:4]} {"about " if tolerance.get(end, 0) > .005 else ""}{style.price(price)} against '
+                         f'{style.price(cash)}' for end, price, cash in differing) + ' from cash buybacks')
     outside = {}
     for row in rows:
         for field in row.get('outside_filings_scanned') or []:

@@ -6279,9 +6279,9 @@ def _stage_sample_note(rebuilt, sources=None):
         lines=_words_list(_component_label(name,sources) for name in (decision.get('structure') or {}).get('components') or [])
         how='averages' if report.get('method')=='mean' or len(group)==2 else 'takes the median of'
         start=rebuilt.get('starting_revenue_from')
-        text+=(f' The base case {how} the forecast inputs of {samples(group)}, which forecast the same revenue lines'+
-               (f' ({lines})' if lines else '')+', year by year'+
-               (f', and starts from sample {start}\'s starting revenue for each line' if start else ''))
+        text+=(f' The base case {how} the forecast inputs of {samples(group)}, which forecast the same lines'+
+               (f' ({lines})' if lines else '')+
+               (f', from sample {start}\'s starting revenues' if start else ''))
         differ=rebuilt.get('inputs_differ') or 0
         text+=('.' if not differ else f'; the plan valued differs from that combination in {differ} input'
                f'{"s" if differ!=1 else ""} by more than 0.1%, so it was edited after the combination.')
@@ -6289,7 +6289,7 @@ def _stage_sample_note(rebuilt, sources=None):
             own=(rows.get(number) or {}).get('structure') or {}
             lines=_words_list(_component_label(name,sources) for name in own.get('components') or [])
             text+=(f' Sample {number} forecast other lines'+(f' ({lines}, as separate lines)' if lines and ' and ' in lines else f' ({lines})' if lines else '')+
-                   ' and was set aside, since its inputs cannot be averaged line by line.')
+                   ' and was set aside.')
     else:
         text+=(f' No two could be combined input by input, so the forecast valued is sample '
                f'{report.get("representative_sample")}, the one closest to their per-year median revenue and EBIT paths.')
