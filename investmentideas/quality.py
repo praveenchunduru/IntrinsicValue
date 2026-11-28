@@ -509,15 +509,36 @@ def _numeric_leaves(value, out, parent=None):
     return out
 
 
-def _traced(number, decimals, unit, pool):
-    """True when a pool value displays as this number at its own precision."""
+def _traced(number, decimals, unit, pool, scales=None, fractional=False):
+    """True when a pool value displays as this number at its own precision.
+
+    ``scales`` replaces the scales tried for the unit. ``fractional`` accepts only pool values
+    that are not whole numbers.
+    """
     tolerance = 0.5 * 10 ** -decimals + 1e-9
-    for scale in _SCALES.get((unit or '').strip().lower(), (1, 1e3, 1e6, 1e9)):
+    for scale in scales or _SCALES.get((unit or '').strip().lower(), (1, 1e3, 1e6, 1e9)):
         low, high = (number - tolerance) * scale, (number + tolerance) * scale
         index = bisect.bisect_left(pool, low)
-        if index < len(pool) and pool[index] <= high:
-            return True
+        while index < len(pool) and pool[index] <= high:
+            if not fractional or abs(pool[index] - round(pool[index])) > 1e-9:
+                return True
+            index += 1
     return False
+
+
+def _dollar_figure_traced(number, decimals, pools):
+    """A dollar amount written with no unit ("$351", "$35.7") is dollars: a value per share, a price, a per-unit figure.
+
+    It traces at face value only, never as thousands, millions or billions. A whole-dollar
+    amount must also match a computed value, or a source value that carries cents, because
+    nearly every whole number from 100 to 999 occurs somewhere in a filing as a count or as
+    an amount in millions. The Microsoft review of 2026-11-27 lost a valid finding this way:
+    $351, $347 and $371 "traced" to unrelated integers and to amounts such as $351.1B.
+    """
+    if decimals:
+        return _traced(number, decimals, None, pools[0], (1,))
+    house = pools[2] if len(pools) > 2 else []
+    return _traced(number, decimals, None, house, (1,)) or _traced(number, decimals, None, pools[0], (1,), fractional=True)
 
 
 # The computed first page and the computed sections after the prose, in the current
@@ -757,7 +778,8 @@ def _figures(text):
     """(display, number, decimals, unit) for each checkable figure: no citations, years, dates or small whole numbers."""
     clean = re.sub(r'\[[^\]]*S\d[^\]]*\]', '', text)
     clean = re.sub(r'\b(?:S&P|Nasdaq|Russell|FTSE|Stoxx|Nikkei|MSCI)\s*\d+\b', '', clean, flags=re.I)
-    clean = re.sub(r'\b(?:19|20)\d\d(?:-\d\d-\d\d)?\b|\bFY\s?\d+|\bQ[1-4]\b|\b\d+(?:st|nd|rd|th)\b|\(\d\)|\b\d+\.\s', '', clean)
+    # A list number opens a line ("1. "). A figure that ends a sentence ("... is $378. The") is a figure.
+    clean = re.sub(r'\b(?:19|20)\d\d(?:-\d\d-\d\d)?\b|\bFY\s?\d+|\bQ[1-4]\b|\b\d+(?:st|nd|rd|th)\b|\(\d\)|(?m:^\s*\d+\.\s)', '', clean)
     for match in _NUMBER.finditer(clean):
         raw = match.group(1).replace('$', '').replace(',', '')
         try:
@@ -777,7 +799,13 @@ def untraced_figures(text, pools):
     figures = list(_figures(text or ''))
     if not figures:
         return None
-    return [display for display, number, decimals, unit in figures if not _traced(number, decimals, unit, pools[0])]
+    missing = []
+    for display, number, decimals, unit in figures:
+        dollars = display.lstrip('-').startswith('$') and not (unit or '').strip()
+        found = _dollar_figure_traced(number, decimals, pools) if dollars else _traced(number, decimals, unit, pools[0])
+        if not found:
+            missing.append(display)
+    return missing
 
 
 # A company fact resting only on unverified web excerpts (rule M1). Every saved first review
