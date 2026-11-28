@@ -26,6 +26,8 @@ distribution of company margins, so no margin percentile is computed.
 """
 from __future__ import annotations
 
+from . import memo_style as _ms
+
 import re
 
 import json
@@ -486,8 +488,8 @@ def _short(position, real=False):
     """'7.1% nominal, 5.0% real (68th)': the plan's growth, and the percentile of the figure the class is measured in."""
     words = position['description'].replace(' percentile', '').replace('the ', '')
     if real:
-        return f'{position["compound_growth"]:.1%} nominal, {position["compared_growth"]:.1%} real ({words})'
-    return f'{position["compound_growth"]:.1%} ({words})'
+        return f'{_ms.fmt(position["compound_growth"],_ms.P1)} nominal, {_ms.fmt(position["compared_growth"],_ms.P1)} real ({words})'
+    return f'{_ms.fmt(position["compound_growth"],_ms.P1)} ({words})'
 
 
 def constant_positions(comparison, rate, years=10):
@@ -512,7 +514,7 @@ def memo_exhibit(comparison, style=None, constant=None):
     heading = ['', '### Revenue growth against base rates', '']
     if comparison.get('status') != 'computed':
         return heading + [f'Not shown. {comparison.get("reason", "")}'.strip()], []
-    amount = style.amount if style is not None else (lambda value: f'{value / 1e9:,.1f}B')
+    amount = style.amount if style is not None else (lambda value: f'{_ms.fmt(value / 1e9,_ms.C1)}B')
     refs = comparison['references']
     keys = sorted(refs, key=int)
     classes = []
@@ -533,7 +535,7 @@ def memo_exhibit(comparison, style=None, constant=None):
         lines.append(row(name.title(), comparison['scenarios'].get(name) or {}))
     requirement = comparison.get('price_requirement')
     if requirement:
-        shift = f'{requirement["growth_shift"] * 100:+.1f} points in every forecast year'
+        shift = f'{_ms.fmt(requirement["growth_shift"] * 100,_ms.S1)} points in every forecast year'
         label = (f'Base path {shift} (reaches the price)' if requirement['status'] == 'solved' else
                  f'Base path {shift} (the edge of the range tested; does not reach the price)')
         lines.append(row(label, requirement['horizons']))
@@ -542,7 +544,7 @@ def memo_exhibit(comparison, style=None, constant=None):
         if positions:
             lines.append(row('One constant rate in every forecast year (reaches the price)', positions))
     lines.append('| Reference class mean, standard deviation | ' + ' | '.join(
-        f'{refs[key]["mean"]:.1%}, {refs[key]["standard_deviation"]:.1%}' + (' real' if key in real_keys else ' nominal')
+        f'{_ms.fmt(refs[key]["mean"],_ms.P1)}, {_ms.fmt(refs[key]["standard_deviation"],_ms.P1)}' + (' real' if key in real_keys else ' nominal')
         for key in keys) + ' |')
     notes = ['The base-rate table describes the plan against history. No forecast input is set from it.']
     groups = {}
@@ -566,7 +568,7 @@ def memo_exhibit(comparison, style=None, constant=None):
                      f'p{reference["page"]}{counts}.')
     if real:
         inflation = comparison.get('inflation_assumption', INFLATION)
-        notes.append(f'Plan growth is restated after inflation at {inflation:.1%} a year, the Federal Reserve\'s longer-run '
+        notes.append(f'Plan growth is restated after inflation at {_ms.fmt(inflation,_ms.P1)} a year, the Federal Reserve\'s longer-run '
                      'inflation goal (FOMC, Statement on Longer-Run Goals and Monetary Policy Strategy). One more point of '
                      'inflation lowers real growth by about one point. Starting sales are restated with the US CPI-U. The '
                      'mean and standard deviation row is real growth.')

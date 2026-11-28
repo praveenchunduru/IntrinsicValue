@@ -681,7 +681,7 @@ def _scope_breach(quote, replacement, finding, values):
         names=[match.group(1).lower() for match in _SCENARIO_WORD.finditer(sentence.split(display)[0])]
         if not names or names[-1] not in values or not _shows(number,decimals,values[names[-1]]):
             return (f'replacement writes {display} for a valued figure; the computed '
-                    +(f'{names[-1]} value is {values[names[-1]]:.2f}' if names and names[-1] in values else 'value its sentence names is not that'))
+                    +(f'{names[-1]} value is {memo_style.fmt(values[names[-1]],memo_style.F2)}' if names and names[-1] in values else 'value its sentence names is not that'))
     return None
 
 
@@ -1128,7 +1128,7 @@ def reinvestment_reference(sources, anchor_revenue=None):
                         'Callahan method, which includes working capital and operating leases), in which growth in '
                         'goodwill and acquired intangibles counts only up to the cash paid for acquisitions, so a '
                         'stock-funded deal adds no investment on either measure'+
-                        (f' ({uncounted/1e9:,.1f} billion of it is left out here)' if uncounted else '')+
+                        (f' ({memo_style.fmt(uncounted/1e9,memo_style.C1)} billion of it is left out here)' if uncounted else '')+
                         '. The lower rate is the reference. The reinvestment floor uses the last year of net '
                         'reinvestment, where it is positive.'}
     return None
@@ -1257,7 +1257,7 @@ def _margin_ceiling(name, reference):
     if latest and isinstance(latest.get('operating_margin'),(int,float)) and latest['operating_margin']>peak:
         peak,label=latest['operating_margin'],latest.get('label') or 'the latest reported operating margin'
     allowance=_continuity_band(peak)
-    return peak+allowance,f'{label} plus {allowance*100:.1f} points'
+    return peak+allowance,f'{label} plus {memo_style.fmt(allowance*100,memo_style.F1)} points'
 
 
 def cost_path_continuity(plan, result):
@@ -1307,12 +1307,12 @@ def _cost_path_breaks(locked, result, known, prior):
     check=result.get('cost_path_continuity')
     if not check:
         return []
-    breaks=[f'{name} {row["final_ebit_margin"]:.1%} against {row["ceiling_basis"]} of {row["ceiling"]:.1%}'
+    breaks=[f'{name} {memo_style.fmt(row["final_ebit_margin"],memo_style.P1)} against {row["ceiling_basis"]} of {memo_style.fmt(row["ceiling"],memo_style.P1)}'
             for name,row in check['scenarios'].items() if not row['within_band']]
     if not breaks:
         return []
     return ['Final-year EBIT margin exceeds the house ceiling (reported five-year operating margins: peak '
-            f'{check["max_operating_margin"]:.1%}, average {check["average_operating_margin"]:.1%} '
+            f'{memo_style.fmt(check["max_operating_margin"],memo_style.P1)}, average {memo_style.fmt(check["average_operating_margin"],memo_style.P1)} '
             f'[{", ".join(check["source_refs"])}]'+_run_rate_text(check)+') in: '+', '.join(breaks)+
             '. Lower the margin path (gross margins or expense shares) so the final year is at or below the ceiling; '
             'there is no exception']
@@ -1323,7 +1323,7 @@ def _run_rate_text(reference):
     if not latest:
         return ''
     kind='twelve months' if latest.get('basis')=='trailing_twelve_months' else 'year to date'
-    return (f'; {kind} to {(latest.get("period") or {}).get("end_date")}: {latest["operating_margin"]:.1%} '
+    return (f'; {kind} to {(latest.get("period") or {}).get("end_date")}: {memo_style.fmt(latest["operating_margin"],memo_style.P1)} '
             f'[{", ".join(latest.get("source_refs") or [])}]')
 
 
@@ -1359,28 +1359,28 @@ def _reinvestment_breaks(locked, result, known, prior):
         if not row['within_band'] and not (isinstance(basis,str) and len(basis.strip())>=40 and cited):
             efficiency=row['sales_to_capital']
             floor=row.get('reinvestment_floor')
-            breaks.append(f'{name} {row["net_reinvestment"]/1e9:,.1f} billion over years 1-{row["years"]}'+
-                          (f' against a floor of {floor/1e9:,.1f} billion' if floor is not None else '')+
-                          (f', sales-to-capital {efficiency:.2f}' if efficiency is not None else ''))
+            breaks.append(f'{name} {memo_style.fmt(row["net_reinvestment"]/1e9,memo_style.C1)} billion over years 1-{row["years"]}'+
+                          (f' against a floor of {memo_style.fmt(floor/1e9,memo_style.C1)} billion' if floor is not None else '')+
+                          (f', sales-to-capital {memo_style.fmt(efficiency,memo_style.F2)}' if efficiency is not None else ''))
     if not breaks:
         return []
     base=check.get('net_reinvestment')
     floor_text=(f'net reinvestment must be at least two thirds of {REINVESTMENT_WINDOW} years at the reported '
-                f'{base/1e9:,.1f} billion (fiscal year ending {check["fiscal_year_end"]}: capital expenditure '
-                f'{check["capital_expenditure"]/1e9:,.1f} billion less depreciation and amortization '
-                f'{check["depreciation_amortization"]/1e9:,.1f} billion plus acquisitions'+
+                f'{memo_style.fmt(base/1e9,memo_style.C1)} billion (fiscal year ending {check["fiscal_year_end"]}: capital expenditure '
+                f'{memo_style.fmt(check["capital_expenditure"]/1e9,memo_style.C1)} billion less depreciation and amortization '
+                f'{memo_style.fmt(check["depreciation_amortization"]/1e9,memo_style.C1)} billion plus acquisitions'+
                 (' and finance-lease additions' if check.get('finance_lease_additions') else '')+'), and '
                 if isinstance(base,(int,float)) and base>0 else '')
     acquired=check.get('acquisitions_over_years')
     both=all(isinstance(check.get(key),(int,float)) for key in ('capital_expenditure_sales_to_capital',
                                                                  'invested_capital_sales_to_capital'))
     counts=' Both rates count' if both else ' The rate counts'
-    deals=(f'{counts} the {acquired/1e9:,.1f} billion paid in cash for acquisitions over those years as investment.'
+    deals=(f'{counts} the {memo_style.fmt(acquired/1e9,memo_style.C1)} billion paid in cash for acquisitions over those years as investment.'
            if isinstance(acquired,(int,float)) and acquired>0 else
            f'{counts} cash paid for acquisitions as investment, and none was reported in those years.')
     return [f'Reinvestment over forecast years 1-{REINVESTMENT_WINDOW} departs from the reported run-rate: '+floor_text+
             f'sales-to-capital may be at most {REINVESTMENT_RATIO:g} times the {check["years"]}-year incremental rate (computed from reported lines) of '
-            f'{check["incremental_sales_to_capital"]:.2f}'+_rate_basis_text(check)+f' [{", ".join(check["source_refs"])}].'+deals+
+            f'{memo_style.fmt(check["incremental_sales_to_capital"],memo_style.F2)}'+_rate_basis_text(check)+f' [{", ".join(check["source_refs"])}].'+deals+
             ' Outside the band: '+', '.join(breaks)+
             '. Either bring sales_to_capital and reinvestment within the band, or keep the forecast and state its evidence in '
             'capital_efficiency_basis.<scenario> with [S#] citations to sources in the evidence: for example that past growth '
@@ -1396,7 +1396,7 @@ def _rate_basis_text(reference):
     chosen=reference.get('sales_to_capital_basis')
     if chosen not in rates:
         return ''
-    other=[f'{value:.2f} on {label}' for name,(value,label) in rates.items() if name!=chosen and value is not None]
+    other=[f'{memo_style.fmt(value,memo_style.F2)} on {label}' for name,(value,label) in rates.items() if name!=chosen and value is not None]
     return f' on {rates[chosen][1]}'+(f', against {other[0]}' if other else '')
 
 
@@ -1443,7 +1443,7 @@ def _check_continuity(locked, result, sources=(), prior=None):
         carried=row.get('basis_carried_from_prior_plan')
         explained=carried or (isinstance(basis,str) and len(basis.strip())>=40 and bool(cited))
         if not row['within_band'] and not explained:
-            breaks.append(f'{name} {row["year_one_ebit_margin"]:.1%}')
+            breaks.append(f'{name} {memo_style.fmt(row["year_one_ebit_margin"],memo_style.P1)}')
     if not breaks:
         if reinvestment:
             raise ValueError('. '.join(reinvestment))
@@ -1451,7 +1451,7 @@ def _check_continuity(locked, result, sources=(), prior=None):
     lines=continuity['reported_lines']
     def billions(key):
         value=lines.get(key)
-        return f'{value/1e9:,.1f} billion' if isinstance(value,(int,float)) else "not in this run's collected facts"
+        return f'{memo_style.fmt(value/1e9,memo_style.C1)} billion' if isinstance(value,(int,float)) else "not in this run's collected facts"
     expenses=''
     operating=locked.get('operating_model') or {}
     if operating.get('earnings_mode')=='gross_profit_less_expenses':
@@ -1461,16 +1461,16 @@ def _check_continuity(locked, result, sources=(), prior=None):
             first={line:values[0] for line,values in amounts.items()
                    if isinstance(values,list) and values and isinstance(values[0],(int,float))}
             if first:
-                planned.append(name+' '+', '.join(f'{line} {value/1e9:,.1f} billion' for line,value in first.items()))
+                planned.append(name+' '+', '.join(f'{line} {memo_style.fmt(value/1e9,memo_style.C1)} billion' for line,value in first.items()))
         if planned:
             expenses=' Year-1 expenses in the plan: '+'; '.join(planned)+'.'
     period=(continuity.get('period') or {}).get('end_date','the last reported year')
     ytd=continuity.get('year_to_date')
     ytd_text=(f' The year to date ending {(ytd.get("period") or {}).get("end_date")} reports a '
-              f'{ytd["operating_margin"]:.1%} operating margin [{", ".join(ytd["source_refs"])}].' if ytd else '')
+              f'{memo_style.fmt(ytd["operating_margin"],memo_style.P1)} operating margin [{", ".join(ytd["source_refs"])}].' if ytd else '')
     raise ValueError(
-        f'Year-1 EBIT margin breaks from the reported {continuity["reported_operating_margin"]:.1%} operating margin '
-        f'(fiscal year ending {period}) by more than {continuity["band_percentage_points"]:.1f} points in: '+', '.join(breaks)+
+        f'Year-1 EBIT margin breaks from the reported {memo_style.fmt(continuity["reported_operating_margin"],memo_style.P1)} operating margin '
+        f'(fiscal year ending {period}) by more than {memo_style.fmt(continuity["band_percentage_points"],memo_style.F1)} points in: '+', '.join(breaks)+
         '.'+ytd_text+f' Reported for that year: gross profit {billions("gross_profit")}, R&D {billions("research_and_development")}, '
         f'SG&A {billions("selling_general_administrative")}, operating expenses excluding cost of revenue '
         f'{billions("operating_expenses")}, operating income {billions("operating_income")} [{", ".join(continuity["source_refs"])}].'+
@@ -2476,7 +2476,7 @@ def _pin_market_conventions(locked, sources, reported, valuation_day, changes):
                                     'basis':erp.get('monthly_history_basis') or 'Monthly Treasury rate and implied premium pairs.'}
     marginal=(rate.get('marginal_tax_rate') or {}).get('value') if isinstance(rate.get('marginal_tax_rate'),dict) else None
     if locked.get('currency')=='USD' and isinstance(marginal,(int,float)) and marginal<.21:
-        raise ValueError(f'discount_rate.marginal_tax_rate {marginal:.1%} is below the 21% US federal statutory rate. The '
+        raise ValueError(f'discount_rate.marginal_tax_rate {memo_style.fmt(marginal,memo_style.P1)} is below the 21% US federal statutory rate. The '
                          'marginal rate is the statutory federal plus state rate (about 25%), never the reported effective rate; '
                          'the effective rate belongs in scenario tax_rate')
     rows={row['sector']:row for row in (table or {}).get('data',{}).get('sectors',[]) if isinstance(row,dict)}
@@ -2514,7 +2514,7 @@ def _pin_market_conventions(locked, sources, reported, valuation_day, changes):
                 'source_refs':[regression['id']],'label':label}}
         checks=[]
         if beta.get('calculation')!='historical_issuer_cash_corrected':
-            checks.append(case('regression_beta',f'Five-year weekly regression equity beta {measured:.3f} against '
+            checks.append(case('regression_beta',f'Five-year weekly regression equity beta {memo_style.fmt(measured,memo_style.F3)} against '
                                f'{regression["data"].get("benchmark_symbol","the index")}, cash-corrected and relevered',measured))
         checks.append(case('blume_adjusted_regression_beta','Regression beta moved one third toward one (2/3 x measured + 1/3), '
                            'the common adjustment for estimation error',2/3*measured+1/3))
@@ -2953,7 +2953,7 @@ def _lock_plan(plan, sources, *, apply_conventions=True):
                 if conflicts:
                     worst=max(gaps.items(),key=lambda item:item[1],default=None)
                     derived_note=('The plan also stated growth or EBIT-margin paths that its operating drivers do not produce'+
-                                  (f' (largest gap {worst[1]*100:.1f} points, {worst[0][0]} {worst[0][1].replace("_"," ")})' if worst else '')+
+                                  (f' (largest gap {memo_style.fmt(worst[1]*100,memo_style.F1)} points, {worst[0][0]} {worst[0][1].replace("_"," ")})' if worst else '')+
                                   '; the drivers govern and the stated paths are recorded with the input changes.')
                     locked['_derived_path_note']=derived_note
     opted_in=((isinstance(locked.get('discount_rate'),dict) and
@@ -3402,7 +3402,7 @@ def _reinvestment_row_note(result, style):
     ratio=row.get('forecast_sales_to_capital')
     text='The forecast-capital-efficiency row keeps the year-10 sales-to-capital'
     if _finite_number(ratio):
-        text+=f' of {ratio:.2f}'
+        text+=f' of {memo_style.fmt(ratio,memo_style.F2)}'
     if _finite_number(continued) and _finite_number(house) and explicit and _finite_number(explicit[-1].get('net_reinvestment')):
         text+=(f' after year 10, so continuing-value reinvestment is {style.amount(continued)}, against '
                f'{style.amount(explicit[-1]["net_reinvestment"])} in year 10 and {style.amount(house)} under the house rule.')
@@ -3422,8 +3422,8 @@ def _earlier_rule_note(plan, result):
         return 'The earlier house rule, the five-year median ROIC capped at 15%, adds no separate row here.'
     rule=min(max(median,rate),MARKET_TERMINAL_ROIC)
     which=('the 15% row' if abs(rule-MARKET_TERMINAL_ROIC)<1e-9 else 'the house value' if abs(rule-rate)<1e-9 else
-           f'{rule:.1%}')
-    return (f'The earlier house rule takes the five-year median ROIC computed from reported values, {median:.1%}, capped '
+           f'{memo_style.fmt(rule,memo_style.P1)}')
+    return (f'The earlier house rule takes the five-year median ROIC computed from reported values, {memo_style.fmt(median,memo_style.P1)}, capped '
             f'at 15% and never below the terminal rate. Here it gives {which}, so it has no row of its own.')
 BETA_LABELS = {'regression_beta': 'Regression beta, cash-corrected',
                'blume_adjusted_regression_beta': 'Regression beta moved a third toward one'}
@@ -3435,7 +3435,7 @@ def _beta_label(row, checks=()):
                        if item.get('name')=='regression_beta'),None)
         if measured:
             adjusted=2/3*float(measured.group(1))+1/3
-            return f'Regression beta moved a third toward one (equity {adjusted:.3f}), cash-corrected'
+            return f'Regression beta moved a third toward one (equity {memo_style.fmt(adjusted,memo_style.F3)}), cash-corrected'
     return BETA_LABELS.get(row.get('name')) or str(row.get('label') or '').split(',')[0]
 
 
@@ -3445,8 +3445,8 @@ def _beta_note(row, house=None):
         # The unlevered value is printed: the memo shows no beta table (memo audits, 2026-11-27).
         unlevered=row.get('unlevered_beta')
         return (f'The regression beta is the five-year weekly equity beta of {match.group(1)} against {match.group(2)}, '
-                'corrected for cash to an unlevered beta of '+(f'{unlevered:.2f}' if _finite_number(unlevered) else 'the value shown')+
-                (f' (the house beta is {house:.2f} unlevered)' if _finite_number(house) else '')+
+                'corrected for cash to an unlevered beta of '+(f'{memo_style.fmt(unlevered,memo_style.F2)}' if _finite_number(unlevered) else 'the value shown')+
+                (f' (the house beta is {memo_style.fmt(house,memo_style.F2)} unlevered)' if _finite_number(house) else '')+
                 ' and relevered at the firm\'s leverage for the discount rate.')
     if row.get('name')=='blume_adjusted_regression_beta':
         return ('The adjusted beta is two thirds of the measured beta plus one third, the common adjustment for '
@@ -3472,17 +3472,17 @@ def _panel_label(row, result=None):
         size=int(match.group(2))/100
         rate=row.get('risk_free_rate')
         return (f'Treasury rate {size:g} point{"s" if size!=1 else ""} {"lower" if match.group(1)=="minus" else "higher"}'+
-                (f', at {rate:.2%}' if _finite_number(rate) else ''))
+                (f', at {memo_style.fmt(rate,memo_style.P2)}' if _finite_number(rate) else ''))
     if name in ('rate_history_lowest','rate_history_highest'):
         when=str(row.get('observed_at') or '')[:7]
         rate,premium=row.get('risk_free_rate'),row.get('equity_risk_premium')
         text=f'Month giving the {"lowest" if name.endswith("lowest") else "highest"} value'+(f', {when}' if when else '')
         if _finite_number(rate) and _finite_number(premium):
-            text+=f': Treasury {rate:.2%}, premium {premium:.2%}'
+            text+=f': Treasury {memo_style.fmt(rate,memo_style.P2)}, premium {memo_style.fmt(premium,memo_style.P2)}'
         return text
     if name=='country_risk_premium_revenue_weighted':
         premium=row.get('weighted_country_risk_premium')
-        return ('Country risk premium'+(f' of {premium*100:.2f} points' if _finite_number(premium) else '')+
+        return ('Country risk premium'+(f' of {memo_style.fmt(premium*100,memo_style.F2)} points' if _finite_number(premium) else '')+
                 ' on the cost of equity')
     label=str(row.get('label') or name.replace('_',' '))
     return label.split(' (')[0].split(':')[0]
@@ -3670,19 +3670,19 @@ def _discount_rate_requirement(result, style):
     if not isinstance(row,dict):
         return None
     required,solved=row.get('required_return_flat_equivalent'),row.get('implied_return')
-    house=f'{required:.1%} house-equivalent' if _finite_number(required) else 'n/a'
+    house=f'{memo_style.fmt(required,memo_style.P1)} house-equivalent' if _finite_number(required) else 'n/a'
     if _finite_number(solved):
-        needed=f'{solved:.1%}'
+        needed=f'{memo_style.fmt(solved,memo_style.P1)}'
     elif len(row.get('implied_return_solutions') or [])>1:
-        needed='several rates: '+', '.join(f'{rate:.1%}' for rate in row['implied_return_solutions'])
+        needed='several rates: '+', '.join(f'{memo_style.fmt(rate,memo_style.P1)}' for rate in row['implied_return_solutions'])
     else:
         bound=row.get('price_bound') if isinstance(row.get('price_bound'),dict) else {}
         low,high=(bound.get('search_range') or (None,None))[:2] if bound.get('search_range') else (None,None)
-        span=f'{low:.1%} to {high:.0%}' if _finite_number(low) and _finite_number(high) else ''
+        span=f'{memo_style.fmt(low,memo_style.P1)} to {memo_style.fmt(high,memo_style.P0)}' if _finite_number(low) and _finite_number(high) else ''
         if bound.get('price_position')=='above_highest_value':
-            edge=f'highest value {style.per_share(bound["highest_value"])} at {bound["rate_at_highest_value"]:.1%}'
+            edge=f'highest value {style.per_share(bound["highest_value"])} at {memo_style.fmt(bound["rate_at_highest_value"],memo_style.P1)}'
         elif bound.get('price_position')=='below_lowest_value':
-            edge=f'lowest value {style.per_share(bound["lowest_value"])} at {bound["rate_at_lowest_value"]:.1%}'
+            edge=f'lowest value {style.per_share(bound["lowest_value"])} at {memo_style.fmt(bound["rate_at_lowest_value"],memo_style.P1)}'
         else:
             edge=''
         inside='; '.join(part for part in (span,edge) if part)
@@ -3740,14 +3740,14 @@ def _beside_price(value, price, style, bare=False):
     if _finite_number(value) and _finite_number(price) and value!=price:
         shown=float(memo_style.bare_per_share(abs(value)).replace(',',''))*(1 if value>=0 else -1)
         if (value<price)!=(shown<price) or shown==price:
-            text=f'{value:,.2f}' if bare else style.price(value)
+            text=f'{memo_style.fmt(value,memo_style.C2)}' if bare else style.price(value)
     return text
 
 
 def _ratio_text(ratio):
     """Value / price to two decimals; three where two would read as exactly 1.00."""
-    text=f'{ratio:.2f}'
-    return f'{ratio:.3f}' if text=='1.00' and ratio!=1 else text
+    text=f'{memo_style.fmt(ratio,memo_style.F2)}'
+    return f'{memo_style.fmt(ratio,memo_style.F3)}' if text=='1.00' and ratio!=1 else text
 
 
 def _fiscal_span(first, last):
@@ -3802,7 +3802,7 @@ def _ratio_text3(value):
     """A sales-to-capital ratio at two decimals, or three when the input itself has three (0.475)."""
     if not _finite_number(value):
         return 'n/a'
-    return f'{value:.3f}' if abs(value*100-round(value*100))>1e-6 and abs(value*1000-round(value*1000))<1e-6 else f'{value:.2f}'
+    return f'{memo_style.fmt(value,memo_style.F3)}' if abs(value*100-round(value*100))>1e-6 and abs(value*1000-round(value*1000))<1e-6 else f'{memo_style.fmt(value,memo_style.F2)}'
 
 
 def _rank_words(position):
@@ -3837,16 +3837,16 @@ def _growth_reference(row, result, sources, shown):
     house=house_rows.get(key) or {}
     if house.get('description'):
         ranked.append(f'base case {memo_style.pct(house["compared_growth"])} ({_rank_words(house)})')
-    if shown=='constant':
+    if shown in ('constant','both'):
         found=_reverse_growth(result)
         place=(base_rates.constant_positions(comparison,found[0][0],years).get(key) if found and len(found[0])==1
                else None)
         if place:
             ranked.append(f'needed constant rate {memo_style.pct(place["compared_growth"])} ({_rank_words(place)})')
-    elif row.get('status')=='solved':
+    if shown in ('path','both') and row.get('status')=='solved':
         needed=((comparison.get('price_requirement') or {}).get('horizons') or {}).get(key) or {}
         if needed.get('description'):
-            ranked.append(f'needed path {memo_style.pct(needed["compared_growth"])} ({_rank_words(needed)})')
+            ranked.append(f'needed raised path {memo_style.pct(needed["compared_growth"])} ({_rank_words(needed)})')
     if ranked:
         parts.append(f'base rates for {NUMBER_WORDS.get(int(key),key)}-year {kind}growth: '+'; '.join(ranked))
     return '; '.join(parts)
@@ -3892,7 +3892,7 @@ def _reported_figure(row, result, plan, sources, shown=None):
         ratio,years=reinvestment.get('incremental_sales_to_capital'),reinvestment.get('years')
         end=str(reinvestment.get('fiscal_year_end') or '')
         if _finite_number(ratio) and isinstance(years,int) and end[:4].isdigit():
-            parts.append(f'{ratio:.2f}, {_fiscal_span(str(int(end[:4])-years+1),end)}')
+            parts.append(f'{memo_style.fmt(ratio,memo_style.F2)}, {_fiscal_span(str(int(end[:4])-years+1),end)}')
     return '; '.join(parts)
 
 
@@ -3928,8 +3928,19 @@ def _price_needs(plan, result, style, sources):
                   'one of '+', '.join(memo_style.pct(rate) for rate in rates)+' a year')
             path=row.get('house_path') if isinstance(row.get('house_path'),dict) else {}
             base=(f'{memo_style.pct(path.get("over_forecast"))} compound' if path else house)
-            body.append(['Revenue growth, one constant rate in every forecast year',base,
-                         text+(f', with {caveat}' if caveat else ''),_reported_figure(row,result,plan,sources,'constant')])
+            needed_path=row.get('needed_path') if isinstance(row.get('needed_path'),dict) else {}
+            both=(row.get('status')=='solved' and _finite_number(needed_path.get('over_forecast')) and
+                  _finite_number(row.get('needed')) and len(rates)==1 and
+                  memo_style.pct(needed_path['over_forecast'])!=memo_style.pct(rates[0]))
+            if both:
+                # Both figures, each labelled: the prose may cite either (memo audits, 2026-11-28).
+                text=(f'{text} as one constant rate'+(f', with {caveat}' if caveat else '')+
+                      f'; {memo_style.pct(needed_path["over_forecast"])} compound with the base path raised '
+                      f'{memo_style.points(row["needed"]).replace("+","").replace(" points","")} points every year')
+                body.append(['Revenue growth',base,text,_reported_figure(row,result,plan,sources,'both')])
+            else:
+                body.append(['Revenue growth, one constant rate in every forecast year',base,
+                             text+(f', with {caveat}' if caveat else ''),_reported_figure(row,result,plan,sources,'constant')])
         elif row.get('status')=='solved' and not _growth_effect(result,row,style):
             if row.get('input')=='revenue_growth' and row.get('kind')=='shift' and _finite_number(row.get('needed')):
                 label=label.replace('Revenue growth,',f'Revenue growth, base path {memo_style.points(row["needed"])} '
@@ -3950,9 +3961,12 @@ def _price_needs(plan, result, style, sources):
         header=['Input','Base case','Needed for value = price']
         with_reported=any(row[3] for row in body)
         if with_reported:
-            header.append('Reported reference')
+            header.append('Reference')
+        ranks=any('base rates for' in row[3] for row in body)
         lines+=['','**What the price needs.** Each input changed alone, the rest held at the base case.'+
-                (' The reported reference is computed from reported figures.' if with_reported else ''),'']
+                (' The reference column is computed from reported results'+
+                 ('; for revenue growth it also shows where the base-case and needed rates fall among historical '
+                  'base rates of large companies.' if ranks else '.') if with_reported else ''),'']
         lines+=_table(header,[row if with_reported else row[:3] for row in body],
                       ['---','---:','---']+(['---'] if with_reported else []))
     sentence=None
@@ -3973,8 +3987,8 @@ def _exit_multiple_line(result):
     if not (_finite_number(entry.get('value')) and _finite_number(multiple.get('value')) and isinstance(year,int)
             and entry.get('status','calculated')=='calculated' and multiple.get('status','calculated')=='calculated'):
         return None
-    text=(f'**Exit multiple.** The market\'s enterprise value is {entry["value"]:.1f} times base-case year-1 EBIT; the '
-          f'base case exits at {multiple["value"]:.1f} times year-{year} EBIT')
+    text=(f'**Exit multiple.** The market\'s enterprise value is {memo_style.fmt(entry["value"],memo_style.F1)} times base-case year-1 EBIT; the '
+          f'base case exits at {memo_style.fmt(multiple["value"],memo_style.F1)} times year-{year} EBIT')
     base=((result.get('scenarios') or {}).get('base') or {})
     if _terminal_follows(result):
         return text+f', because after year {year} the method lets new capital earn only its cost.'
@@ -4032,7 +4046,8 @@ def _component_label(name, sources=None):
                 label=str(entry.get('label') or '')
                 if ' in ' not in label and re.sub(r'[^a-z0-9]','',label.lower())==key:
                     return filing_spelling(label,text)
-    return plain
+    # A key the breakdowns do not hold is spelled as the filing text writes it ("Membership and other income").
+    return filing_spelling(plain,text) if text else plain
 
 
 def _override_words(overrides, sources=None):
@@ -4144,31 +4159,39 @@ def computed_summary(plan, result, brief=None, sources=()):
         # A stylized index against a constructed price; no observed index price is used (Walmart review, 2026-11-27).
         benchmark=(result.get('index_benchmark') or {})
         terms=[]
-        if _finite_number(benchmark.get('discount_rate')):
-            terms.append(f'discounted at a flat {memo_style.pct(benchmark["discount_rate"],2)}')
-        if _finite_number(benchmark.get('market_return_on_new_capital')) and benchmark.get('excess_return_years'):
-            terms.append(f'new capital earning {benchmark["market_return_on_new_capital"]:.0%} for '
+        growth=benchmark.get('terminal_growth')
+        if _finite_number(growth):
+            terms.append(f'earnings growing at the {memo_style.pct(growth,2)} Treasury rate')
+        roc=benchmark.get('market_return_on_new_capital')
+        if _finite_number(roc) and benchmark.get('excess_return_years'):
+            terms.append(f'new capital earning {memo_style.fmt(roc,memo_style.P0)} for '
                          f'{benchmark["excess_return_years"]} years and then its cost')
-        sentence+=(' A stylized S&P 500 benchmark'+(', '+' with '.join(terms)+',' if terms else '')+
-                   f' is worth {index:.2f} of its constructed price, which puts the '
-                   f'{"base case" if headline else "weighted value"} at {ratio/index:.2f} times the benchmark.')
+        if _finite_number(benchmark.get('discount_rate')):
+            terms.append(f'a flat {memo_style.pct(benchmark["discount_rate"],2)} discount rate')
+        listed=terms[0] if len(terms)==1 else ', '.join(terms[:-1])+' and '+terms[-1] if terms else ''
+        # The ratio and the comparison are defined on the page (memo audits, 2026-11-28).
+        price_words=(f', its value if new capital earned {memo_style.fmt(roc,memo_style.P0)} forever' if _finite_number(roc) else '')
+        sentence+=(' A stylized S&P 500 benchmark'+(f', with {listed},' if listed else '')+
+                   f' is worth {memo_style.fmt(index,memo_style.F2)} of its benchmark price{price_words}. The '
+                   f'{"base case" if headline else "weighted value"}\'s value / price of {_ratio_text(ratio)} is '
+                   f'{memo_style.fmt(ratio/index,memo_style.F2)} times the benchmark\'s {memo_style.fmt(index,memo_style.F2)}.')
 
     lead+=['',sentence]
     if brief:
         lead+=['',brief.strip()]
     lead+=['']
-    relative=f'Relative to the stylized S&P 500 benchmark at {index:.2f}' if index else None
+    relative=f'Relative to the stylized S&P 500 benchmark at {memo_style.fmt(index,memo_style.F2)}' if index else None
     header=(['Scenario']+([] if headline else ['Probability'])+[f'Value per share ({style.unit("")})','Value / price']+
             ([relative] if relative else []))
     rows=[]
     def ratios(value_to_price):
         cells=[_ratio_text(value_to_price) if _finite_number(value_to_price) else 'n/a']
         if relative:
-            cells.append(f'{value_to_price/index:.2f}' if _finite_number(value_to_price) else 'n/a')
+            cells.append(f'{memo_style.fmt(value_to_price/index,memo_style.F2)}' if _finite_number(value_to_price) else 'n/a')
         return cells
     for name in ('bear','base','bull'):
         row=scenarios[name]
-        rows.append([name.title()]+([] if headline else [f'{row.get("probability",0):.0%}'])+
+        rows.append([name.title()]+([] if headline else [f'{memo_style.fmt(row.get("probability",0),memo_style.P0)}'])+
                     [bare(row['per_share_value'])]+ratios(row.get('value_to_price')))
     if not headline:
         rows.append(['Weighted','100%',bare(result.get('weighted_per_share_value'))]+
@@ -4184,9 +4207,14 @@ def computed_summary(plan, result, brief=None, sources=()):
     tests=_dated_tests(result)
     if tests:
         u=style.unit('')
-        lines+=['','**Dated tests.** Each value applies the forecast change tested to the base case. Crossing an '
-                'observation does not change the base value by itself.','']
-        lines+=_table(['Review by','Observation','Forecast change tested',f'Value per share ({u})',f'Change ({u})'],
+        every=[row for row in result.get('monitoring') or [] if isinstance(row,dict) and
+               _finite_number(row.get('conditional_per_share_value')) and row.get('threshold')]
+        shown=('' if len(every)<=len(tests) else
+               f' These are the {NUMBER_WORDS.get(len(tests),len(tests))} with the soonest review dates; all '
+               f'{NUMBER_WORDS.get(len(every),len(every))} are in Appendix A.')
+        lines+=['','**Dated tests.** Each value applies the forecast change tested to the base case. Crossing a '
+                'threshold does not change the base value by itself.'+shown,'']
+        lines+=_table(['Review by','Threshold watched','Forecast change tested',f'Value per share ({u})',f'Change ({u})'],
                       [[row.get('review_by') or 'n/a',_threshold_text(row,style),
                         _case_words(result,row.get('counterfactual') or row.get('calibration_comparison'),sources),
                         memo_style.bare_per_share(row['conditional_per_share_value']),
@@ -4231,15 +4259,15 @@ def _transition_step(result, money):
     reinvestment,nopat=year.get('net_reinvestment'),year.get('nopat')
     if _finite_number(reinvestment) and _finite_number(nopat) and nopat>0 and _finite_number(base.get('terminal_reinvestment')):
         text=(f'Base-case free cash flow is {money(last)} in year {year.get("year")} and {money(terminal)} in the continuing '
-              f'value, a change of {percent:+.1f}%. Reinvestment rises from {money(reinvestment)}, {reinvestment/nopat:.0%} '
-              f'of year-{year.get("year")} NOPAT, to {money(base["terminal_reinvestment"])}, {share:.0%} of continuing-value '
-              f'NOPAT, which is terminal growth divided by the {roic:.1%} return on new capital.')
+              f'value, a change of {memo_style.fmt(percent,memo_style.S1)}%. Reinvestment rises from {money(reinvestment)}, {memo_style.fmt(reinvestment/nopat,memo_style.P0)} '
+              f'of year-{year.get("year")} NOPAT, to {money(base["terminal_reinvestment"])}, {memo_style.fmt(share,memo_style.P0)} of continuing-value '
+              f'NOPAT, which is terminal growth divided by the {memo_style.fmt(roic,memo_style.P1)} return on new capital.')
         if _rnd_addback(result):
             text+=f' Continuing-value NOPAT includes the {money(_rnd_addback(result))} net R&D add-back.'
         return text
     return (f'Base-case free cash flow is {money(last)} in the last forecast year and {money(terminal)} in the continuing '
-            f'value, a change of {percent:+.1f}%. Reinvestment rises to {share:.0%} of NOPAT, which is '
-            f'terminal growth divided by the {roic:.1%} return on new capital.')
+            f'value, a change of {memo_style.fmt(percent,memo_style.S1)}%. Reinvestment rises to {memo_style.fmt(share,memo_style.P0)} of NOPAT, which is '
+            f'terminal growth divided by the {memo_style.fmt(roic,memo_style.P1)} return on new capital.')
 
 
 def _implied_return_sentence(row, which, money):
@@ -4249,25 +4277,25 @@ def _implied_return_sentence(row, which, money):
     restatement, Druckenmiller critique F5, 2026-11-26).
     """
     implied,required=row.get('implied_return'),row.get('required_return_flat_equivalent')
-    house=(f' The house value is reproduced by one flat rate of {required:.1%}.'
+    house=(f' The house value is reproduced by one flat rate of {memo_style.fmt(required,memo_style.P1)}.'
            if _finite_number(required) else '')
     if _finite_number(implied) and _finite_number(required):
         gap=row['gap_percentage_points']
-        return (f'One flat discount rate of {implied:.1%} sets the {which} value equal to the price. The house value is '
-                f'reproduced by one flat rate of {required:.1%}, {abs(gap):.1f} points {"higher" if gap>=0 else "lower"}.')
+        return (f'One flat discount rate of {memo_style.fmt(implied,memo_style.P1)} sets the {which} value equal to the price. The house value is '
+                f'reproduced by one flat rate of {memo_style.fmt(required,memo_style.P1)}, {memo_style.fmt(abs(gap),memo_style.F1)} points {"higher" if gap>=0 else "lower"}.')
     solutions=row.get('implied_return_solutions') or []
     if len(solutions)>1:
         return ('More than one flat discount rate sets the '+which+' value equal to the price: '+
-                ', '.join(f'{rate:.2%}' for rate in solutions)+'. No single implied rate is reported.'+house)
+                ', '.join(f'{memo_style.fmt(rate,memo_style.P2)}' for rate in solutions)+'. No single implied rate is reported.'+house)
     bound=row.get('price_bound')
     if isinstance(bound,dict):
         low,high=bound['search_range']
         if bound['price_position']=='above_highest_value':
-            return (f'No flat discount rate between {low:.2%} and {high:.0%} reaches the price. The highest {which} value in '
-                    f'that range is {money(bound["highest_value"])}, at {bound["rate_at_highest_value"]:.2%}.'+house)
+            return (f'No flat discount rate between {memo_style.fmt(low,memo_style.P2)} and {memo_style.fmt(high,memo_style.P0)} reaches the price. The highest {which} value in '
+                    f'that range is {money(bound["highest_value"])}, at {memo_style.fmt(bound["rate_at_highest_value"],memo_style.P2)}.'+house)
         if bound['price_position']=='below_lowest_value':
-            return (f'No flat discount rate between {low:.2%} and {high:.0%} reaches the price. The lowest {which} value in '
-                    f'that range is {money(bound["lowest_value"])}, at {bound["rate_at_lowest_value"]:.2%}.'+house)
+            return (f'No flat discount rate between {memo_style.fmt(low,memo_style.P2)} and {memo_style.fmt(high,memo_style.P0)} reaches the price. The lowest {which} value in '
+                    f'that range is {money(bound["lowest_value"])}, at {memo_style.fmt(bound["rate_at_lowest_value"],memo_style.P2)}.'+house)
     return None
 
 
@@ -4440,7 +4468,7 @@ def _amount1(style, value):
     if not _finite_number(value) or abs(value)<1e6:
         return style.amount(value)
     scale,letter=(1e9,'B') if abs(value)>=1e9 else (1e6,'M')
-    return ('-' if value<0 else '')+style.symbol+f'{abs(value)/scale:,.1f}{letter}'
+    return ('-' if value<0 else '')+style.symbol+f'{memo_style.fmt(abs(value)/scale,memo_style.C1)}{letter}'
 
 
 def _zero_line_notes(empty, claims):
@@ -4564,7 +4592,7 @@ def _bridge_groups(plan):
     return groups
 
 
-def _later_balances(plan, sources, anchor, until, shares=None):
+def _later_balances(plan, sources, anchor, until, shares=None, share_day=None):
     """Balances the run holds for dates after the bridge, on the bridge's own concepts.
 
     Returns [(label, later value, later date, bridge value, source id)] for amounts, and the later share
@@ -4617,9 +4645,12 @@ def _later_balances(plan, sources, anchor, until, shares=None):
             if later:
                 out.append((_component_words(name) if len(names)>1 else label,values[(concept,later[0])],later[0],
                             amount,source_id))
+            elif len(names)>1 and amount and dates:
+                # A line of the group with no later figure is named, so the group is not read as complete.
+                out.append((_component_words(name),None,None,amount,source_id))
     # The balance-sheet count first, the cover-page count where the balance sheet has none.
     for concept in ('us-gaap:CommonStockSharesOutstanding','dei:EntityCommonStockSharesOutstanding'):
-        dates=sorted((instant for (name,instant) in values if name==concept),reverse=True)
+        dates=sorted((instant for (name,instant) in values if name==concept and instant>str(share_day or anchor)),reverse=True)
         if dates and _finite_number(shares):
             out.append(('shares',values[(concept,dates[0])],dates[0],shares,source_id))
             break
@@ -4641,21 +4672,25 @@ def _stale_bridge_rows(plan, result, style, sources, scale, decimals):
         earned=first['fcff']*stub
         per=abs(earned/shares) if _finite_number(shares) and shares else None
         each=(f', {"-" if earned<0 else ""}{style.price(per)} a share' if per is not None else '')
-        # Which way leaving the flow out moves the value (memo audit, 2026-11-27).
-        effect=(f'. Leaving {"this outflow" if earned<0 else "it"} out {"raises" if earned<0 else "lowers"} the value'
-                +(f' by about {style.price(per)} a share' if per is not None else '') if earned else '')
+        # What is left out; its effect depends on what the company did with the cash, which the run does not
+        # reconcile, so no size or direction is claimed (memo audits, 2026-11-28).
         rows.append(['Forecast year-1 free cash flow for the elapsed period, left out',memo_style.scaled(earned,scale,decimals),
-                     f'{stub:.0%} of forecast year-1 free cash flow{each}; in neither the cash flows nor the bridge{effect}. '
-                     'Cash actually generated since the balance-sheet date is not reconciled'])
-    for label,later,date,bridge,source_id in _later_balances(plan,sources,anchor,when,base.get('shares_outstanding')):
+                     f'{memo_style.fmt(stub,memo_style.P0)} of forecast year-1 free cash flow{each}; in neither the cash flows '
+                     'nor the bridge. Its effect on value depends on what the company did with that cash since the '
+                     'balance-sheet date (kept it, paid it out or spent it), which is not reconciled'])
+    share_day=((((plan or {}).get('input_dates') or {}).get('shares_outstanding') or {}).get('instant')) or anchor
+    for label,later,date,bridge,source_id in _later_balances(plan,sources,anchor,when,base.get('shares_outstanding'),share_day):
         cite=_cite(source_id) if source_id else ''
         if label=='shares':
-            rows.append([f'Later balance: shares outstanding on {date} (M)',f'{later/1e6:,.1f}',
-                         f'reported{cite}; the bridge uses {bridge/1e6:,.1f}M on {anchor}'])
+            # Each bridge line is quoted with its own date (memo audits, 2026-11-28).
+            rows.append([f'Later balance: shares outstanding on {date} (M)',f'{memo_style.fmt(later/1e6,memo_style.C1)}',
+                         f'reported{cite}; the bridge uses {memo_style.fmt(bridge/1e6,memo_style.C1)}M on {share_day}'])
+        elif later is None:
+            rows.append([f'Later balance: {label}','n/a',
+                         f'no later figure in the run\'s reported facts; the bridge uses {_amount1(style,bridge)} on {anchor}'])
         else:
             rows.append([f'Later balance: {label} on {date}',memo_style.scaled(later,scale,decimals),
-                         f'reported{cite}; the bridge uses {style.symbol}{memo_style.scaled(bridge,scale,decimals)}{letter} '
-                         f'on {anchor}'])
+                         f'reported{cite}; the bridge uses {_amount1(style,bridge)} on {anchor}'])
     return rows
 
 
@@ -4687,7 +4722,7 @@ def _equity_bridge_parts(plan, result, style, sources=None):
     rows=[['Enterprise value',money(base['enterprise_value']),
            'present value of base-case free cash flow to the firm, years 1-'+
            str(len([flow for flow in base.get('cashflows') or [] if flow.get('phase','explicit')=='explicit']) or 10)+
-           ' and the continuing value'+(f' ({share:.0%} of it)' if _finite_number(share) else '')]]
+           ' and the continuing value'+(f' ({memo_style.fmt(share,memo_style.P0)} of it)' if _finite_number(share) else '')]]
     cash_words=_cash_words(plan)
     if _finite_number(base.get('net_debt')) and base['net_debt']<0:
         rows.append(['Plus net cash',money(-base['net_debt']),f'{cash_words} less debt on {day}'+_cite(refs.get('net_debt'))])
@@ -4731,7 +4766,7 @@ def _equity_bridge_parts(plan, result, style, sources=None):
                      names+_cite(refs.get('nonoperating_assets'))])
     rows.append(['Equity value',money(base['equity_value']),''])
     def count(value):
-        return f'{(value or 0)/1e6:,.1f}'
+        return f'{memo_style.fmt((value or 0)/1e6,memo_style.C1)}'
     rows.append(['Shares outstanding (M)',count(base['shares_outstanding']),
                  f'on {(dates.get("shares_outstanding") or {}).get("instant","the reported date")}'+
                  _cite(refs.get('shares_outstanding'))])
@@ -4848,10 +4883,16 @@ def _tax_basis_sentence(flows, sources):
     latest=history[-1]
     if abs(forecast-latest['nopat_tax_rate'])<.005:
         return ''
-    return (f' Forecast NOPAT is EBIT after the plan\'s {memo_style.pct(forecast)} tax in year 1; the Appendix B ROIC is '
-            f'EBITA after the current tax rate, {memo_style.pct(latest["nopat_tax_rate"])} in '
-            f'{_fiscal_span(latest.get("fiscal_year_end"),latest.get("fiscal_year_end"))}, so the two returns are taxed on '
-            'different bases.')
+    rates=[flow['cash_operating_tax']/flow['ebit'] for flow in flows or [] if flow.get('phase','explicit')=='explicit'
+           and _finite_number(flow.get('ebit')) and flow['ebit'] and _finite_number(flow.get('cash_operating_tax'))]
+    constant=bool(rates) and max(rates)-min(rates)<1e-9
+    shown=memo_style.stated(forecast,1)
+    paid=latest.get('cash_tax_rate')
+    return (f' Forecast NOPAT is EBIT after the plan\'s {shown} tax'+(' in every year' if constant else ' in year 1')+
+            f'; the Appendix B ROIC is EBITA after the current tax rate, {memo_style.pct(latest["nopat_tax_rate"])} in '
+            f'{_fiscal_span(latest.get("fiscal_year_end"),latest.get("fiscal_year_end"))} (the provision less deferred tax, '
+            'over pretax income'+(f'; tax paid in cash was {memo_style.pct(paid)} of pretax income' if _finite_number(paid) else '')+
+            '), so the two returns are taxed on different bases.')
 
 
 def _forecast_roic_parts(result, style):
@@ -4905,12 +4946,12 @@ def _terminal_growth_sentence(result, risk_free):
     default=[name for name,row in scenarios.items() if row.get('terminal_growth_source')=='risk_free_rate']
     stated=[(name,row) for name,row in scenarios.items() if row.get('terminal_growth_source')!='risk_free_rate']
     if not stated:
-        return f'Terminal growth equals the {risk_free:.2%} risk-free rate in every scenario.'
-    parts=[f'{name} uses {row["terminal_growth"]:.2%}'+
+        return f'Terminal growth equals the {memo_style.fmt(risk_free,memo_style.P2)} risk-free rate in every scenario.'
+    parts=[f'{name} uses {memo_style.fmt(row["terminal_growth"],memo_style.P2)}'+
            (f' because {str(row["terminal_growth_basis"]).strip().rstrip(".")}' if row.get('terminal_growth_basis') else '')
            for name,row in stated if _finite_number(row.get('terminal_growth'))]
-    lead=(f'Terminal growth equals the {risk_free:.2%} risk-free rate in '+', '.join(default)+'. ' if default else
-          f'The {risk_free:.2%} risk-free rate is the terminal-growth default. ')
+    lead=(f'Terminal growth equals the {memo_style.fmt(risk_free,memo_style.P2)} risk-free rate in '+', '.join(default)+'. ' if default else
+          f'The {memo_style.fmt(risk_free,memo_style.P2)} risk-free rate is the terminal-growth default. ')
     text='; '.join(parts)
     return lead+text[:1].upper()+text[1:]+'.' if parts else lead.strip()
 
@@ -4924,10 +4965,10 @@ def _discount_parts(result, style):
         lines+=['','### Discount rate','']+_table(['Base case']+[str(year) for year in range(1,len(path)+1)]+['Terminal'],
                                                  [['Discount rate']+[memo_style.pct(rate) for rate in path]+
                                                   [memo_style.pct(discounting['terminal_rate'])]])
-        lines+=['',f'The terminal rate uses the market operating-asset beta of {discounting["terminal_unlevered_beta"]:.2f}, '
-                   f'relevered at this firm\'s leverage to {discounting["terminal_relevered_beta"]:.2f}. Damodaran\'s '
+        lines+=['',f'The terminal rate uses the market operating-asset beta of {memo_style.fmt(discounting["terminal_unlevered_beta"],memo_style.F2)}, '
+                   f'relevered at this firm\'s leverage to {memo_style.fmt(discounting["terminal_relevered_beta"],memo_style.F2)}. Damodaran\'s '
                    f'spreadsheet default, the risk-free rate plus the equity risk premium, would be '
-                   f'{discounting["damodaran_default_terminal_rate"]:.2%}. '+
+                   f'{memo_style.fmt(discounting["damodaran_default_terminal_rate"],memo_style.P2)}. '+
                    _terminal_growth_sentence(result,discounting['risk_free_rate'])]
     calibration=result.get('discount_rate_calculation')
     if calibration:
@@ -4993,7 +5034,7 @@ def _implied_parts(result, style):
         for name,row in implied['scenarios'].items():
             gap=row.get('gap_percentage_points')
             rows.append([name.title(),cell(row.get('implied_return')),cell(row.get('required_return_flat_equivalent')),
-                         f'{gap:.1f}' if _finite_number(gap) else 'not solved',
+                         f'{memo_style.fmt(gap,memo_style.F1)}' if _finite_number(gap) else 'not solved',
                          cell(row.get('terminal_spread_at_implied_return'))+(' (fragile)' if row.get('fragile') else '')])
         lines+=['','### What the price implies','']+_table(
             ['Scenario','Implied return','Required return','Difference (points)','Terminal spread at the implied return'],rows)
@@ -5162,7 +5203,7 @@ def _panel_parts(result, style, plan=None, sources=None):
             years=next((row.get('horizon_years') for row in horizons if row.get('name')=='competitive_advantage_period_industry_fade'),None)
             notes.append('The industry fade row uses the fade rates in Exhibit 25 of Mauboussin and Callahan, "Competitive '
                          'Advantage Period" (April 2026): '+', '.join(
-                f'{group} {rate:.2f}'+(f' at {weight:.0%}' if len(groups)>1 and weight else '')
+                f'{group} {memo_style.fmt(rate,memo_style.F2)}'+(f' at {memo_style.fmt(weight,memo_style.P0)}' if len(groups)>1 and weight else '')
                 for (group,rate),weight in groups.items())+(', at the house beta weights' if len(groups)>1 else '')+
                 ('. The row extends the year-10 margin and capital efficiency by the weighted average of one over each '
                  'industry\'s fade rate, rounded to whole years' if len(groups)>1 else
@@ -5327,7 +5368,7 @@ def _multiples_parts(result, style):
                 'EBIT or NOPAT, received at the final model year.',
                 'The return columns hold operating cash flows, opening claims and shares fixed and change only the exit '
                 'value. Each year\'s FCFF is treated as distributed'+(' at its discount time from the valuation date, and '
-                f'year 1 counts only its unexpired {1-stub:.0%}' if stub else ' at whole model years')+'. This is a '
+                f'year 1 counts only its unexpired {memo_style.fmt(1-stub,memo_style.P0)}' if stub else ' at whole model years')+'. This is a '
                 'diagnostic. It forecasts neither payouts nor the share price.']
         opening=((result.get('scenarios') or {}).get('base') or {}).get('fixed_exit_return_at_market_price',{}).get(
             'opening_bridge_distribution_per_share')
@@ -5353,7 +5394,7 @@ def _multiples_parts(result, style):
             before=row.get('original_weighted_per_share_value') or (
                 ((result.get('scenarios') or {}).get('base') or {}).get('per_share_value'))
             rows.append([label+_cite(refs),scope,
-                         memo_style.scaled(row['amount'],scale,decimals),f'{row["price"]:,.2f}',f'{row["shares_repurchased"]/1e6:,.1f}',
+                         memo_style.scaled(row['amount'],scale,decimals),f'{memo_style.fmt(row["price"],memo_style.C2)}',f'{memo_style.fmt(row["shares_repurchased"]/1e6,memo_style.C1)}',
                          memo_style.bare_per_share(row['post_repurchase_weighted_per_share_value']),
                          _change(row['post_repurchase_weighted_per_share_value'],before) if _finite_number(before) else
                          memo_style.bare_change(row['weighted_value_change']['dollar_delta'],
@@ -5398,9 +5439,9 @@ def _ceiling_note(cost):
         if _finite_number(run):
             parts.append(f'{who} is the higher of the {years}-year peak and the {kind} to '
                          f'{(latest.get("period") or {}).get("end_date")}, here {memo_style.pct(floor)}, plus '
-                         f'{band:.1f} points.'.replace('plus 5.0 points','plus 5 points'))
+                         f'{memo_style.fmt(band,memo_style.F1)} points.'.replace('plus 5.0 points','plus 5 points'))
         else:
-            parts.append(f'{who} is the {years}-year peak, {memo_style.pct(peak)}, plus {band:.1f} points.'
+            parts.append(f'{who} is the {years}-year peak, {memo_style.pct(peak)}, plus {memo_style.fmt(band,memo_style.F1)} points.'
                          .replace('plus 5.0 points','plus 5 points'))
     return ' '.join(parts) or 'Final-year margin ceilings come from the reported operating margins.'
 
@@ -5460,19 +5501,19 @@ def _continuity_parts(result, style, history_rows=None):
         if on_net:
             history=(f'{memo_style.scaled(over,scale,decimals)} over {span}'+
                      (f' ({memo_style.scaled(latest,scale,decimals)} in {last})' if _finite_number(latest) else '')+', computed')
-            ratio=(f'{capex_ratio:.2f} on net reinvestment'+
-                   (f'; {capital_ratio:.2f} on the change in invested capital' if _finite_number(capital_ratio) else '')+
+            ratio=(f'{memo_style.fmt(capex_ratio,memo_style.F2)} on net reinvestment'+
+                   (f'; {memo_style.fmt(capital_ratio,memo_style.F2)} on the change in invested capital' if _finite_number(capital_ratio) else '')+
                    f'; over {span}, computed')
         elif _finite_number(capital_change):
             history=f'{memo_style.scaled(capital_change,scale,decimals)} over {span}, change in invested capital, computed'
-            ratio=(f'{capital_ratio:.2f} over {span}, on the change in invested capital, computed' if _finite_number(capital_ratio)
+            ratio=(f'{memo_style.fmt(capital_ratio,memo_style.F2)} over {span}, on the change in invested capital, computed' if _finite_number(capital_ratio)
                    else 'n/a')
         else:
             # Older results carry only the last year: name it so it is not read as a three-year total.
             history=(f'{memo_style.scaled(latest,scale,decimals)} in {last} only, computed' if _finite_number(latest) and latest>0
                      else 'not computed')
             reference=reinvestment.get('incremental_sales_to_capital')
-            ratio=f'{reference:.2f} over {span}, computed' if _finite_number(reference) else 'n/a'
+            ratio=f'{memo_style.fmt(reference,memo_style.F2)} over {span}, computed' if _finite_number(reference) else 'n/a'
         rows.append([f'Net reinvestment, forecast years 1-{years} ({style.unit(unit)})',history]+
                     [memo_style.scaled((reinvestment['scenarios'].get(name) or {}).get('net_reinvestment'),scale,decimals)
                      for name in names])
@@ -5487,8 +5528,8 @@ def _continuity_parts(result, style, history_rows=None):
             reference=capital_ratio if chosen=='invested_capital' else capex_ratio
             lower=' the lower,' if abs(reference-min(capex_ratio,capital_ratio))<1e-12 else ''
             notes.append(f'The historical incremental sales-to-capital, computed from reported values, is '
-                         f'{capex_ratio:.2f} on net reinvestment and {capital_ratio:.2f} on the change in invested capital. '
-                         f'The continuity check uses{lower} {reference:.2f}.')
+                         f'{memo_style.fmt(capex_ratio,memo_style.F2)} on net reinvestment and {memo_style.fmt(capital_ratio,memo_style.F2)} on the change in invested capital. '
+                         f'The continuity check uses{lower} {memo_style.fmt(reference,memo_style.F2)}.')
         if on_net:
             # History and forecast reinvestment are on different bases (memo audit, 2026-11-27).
             extra.append(f'History net reinvestment is capital expenditure less {"depreciation" if history_rows and all(row.get("depreciation_only") for row in _span_rows(history_rows,reinvestment)) else "depreciation and amortization"}, plus '
@@ -5547,7 +5588,7 @@ def _scale_parts(plan, result, style):
     # The anchor is the last fiscal year; a later twelve-month figure may exist (memo audit, 2026-11-27).
     anchor=f'fiscal {end[:4]} revenue of {style.amount(revenue)}' if end[:4].isdigit() else f'the anchor revenue of {style.amount(revenue)}'
     text=(f'In year {last.get("year")} of the base case, revenue is {style.amount(last["revenue"])}, '
-          f'{last["revenue"]/revenue:,.1f} times {anchor}. EBIT is '
+          f'{memo_style.fmt(last["revenue"]/revenue,memo_style.C1)} times {anchor}. EBIT is '
           f'{style.amount(last["ebit"])} at a {memo_style.pct(last["ebit_margin"])} margin, and free cash flow to the firm '
           f'is {style.amount(last["fcff"])}.')
     terminal=base.get('terminal_enterprise_value')
@@ -5555,7 +5596,7 @@ def _scale_parts(plan, result, style):
         text+=f' The terminal enterprise value at that year is {style.amount(terminal)}'
         enterprise=market.get('enterprise_value')
         if _finite_number(enterprise) and enterprise>0:
-            text+=f', {terminal/enterprise:,.1f} times today\'s market enterprise value of {style.amount(enterprise)}'
+            text+=f', {memo_style.fmt(terminal/enterprise,memo_style.C1)} times today\'s market enterprise value of {style.amount(enterprise)}'
         text+='.'
     return ['','### Scale check','',text],[]
 
@@ -5602,11 +5643,11 @@ def _rate_line(result, style):
         # Which beta: the industry (or stated) unlevered beta and its relevered value (memo audit, 2026-11-27).
         if beta.get('calculation')=='bottom_up_sector_weighted' and _finite_number(beta.get('value')):
             kind='an industry' if len(beta.get('sectors') or [])==1 else 'a weighted industry'
-            inputs.append(f'{kind} beta of {beta["value"]:.2f} unlevered ({calculation["relevered_beta"]:.2f} relevered)')
+            inputs.append(f'{kind} beta of {memo_style.fmt(beta["value"],memo_style.F2)} unlevered ({memo_style.fmt(calculation["relevered_beta"],memo_style.F2)} relevered)')
         elif _finite_number(beta.get('value')):
-            inputs.append(f'an unlevered beta of {beta["value"]:.2f} ({calculation["relevered_beta"]:.2f} relevered)')
+            inputs.append(f'an unlevered beta of {memo_style.fmt(beta["value"],memo_style.F2)} ({memo_style.fmt(calculation["relevered_beta"],memo_style.F2)} relevered)')
         else:
-            inputs.append(f'a relevered beta of {calculation["relevered_beta"]:.2f}')
+            inputs.append(f'a relevered beta of {memo_style.fmt(calculation["relevered_beta"],memo_style.F2)}')
     if _finite_number(calculation.get('debt_weight')):
         leases=calculation.get('finance_lease_debt')
         what='debt including finance leases' if _finite_number(leases) and leases>0 else 'debt'
@@ -5966,7 +6007,7 @@ def _appendix_parts(plan, result, sources=None):
     stale=isinstance(timing.get('elapsed_days'),(int,float)) and timing['elapsed_days']>=STALE_BRIDGE_DAYS
     if timing.get('convention')=='stub_v1':
         notes.append(f'Present value is discounted to the valuation date, {timing["valuation_date"]}. The first forecast '
-                     f'year counts only its unexpired {1-timing["stub_years"]:.0%}, and net debt stays at the '
+                     f'year counts only its unexpired {memo_style.fmt(1-timing["stub_years"],memo_style.P0)}, and net debt stays at the '
                      f'{timing["anchor_date"]} annual balance sheet.')
         first=next(iter(((result.get('scenarios') or {}).get('base') or {}).get('cashflows') or []),{})
         shares=((result.get('scenarios') or {}).get('base') or {}).get('diluted_shares')
@@ -5974,7 +6015,7 @@ def _appendix_parts(plan, result, sources=None):
         if _finite_number(first.get('fcff')) and _finite_number(elapsed) and elapsed>0 and not stale:
             # A stale bridge shows this figure as a bridge row instead.
             earned=first['fcff']*elapsed
-            notes.append(_Specific(f'The free cash flow of the elapsed {elapsed:.0%} of year 1, about {style.amount(earned)}'+
+            notes.append(_Specific(f'The free cash flow of the elapsed {memo_style.fmt(elapsed,memo_style.P0)} of year 1, about {style.amount(earned)}'+
                          (f' or {"-" if earned<0 else ""}{style.price(abs(earned/shares))} a share' if _finite_number(shares) and shares else '')+
                          ', is in neither the cash flows nor the bridge.'))
     else:
@@ -5984,12 +6025,14 @@ def _appendix_parts(plan, result, sources=None):
                                                               ('risk_free_rate','equity_risk_premium','market_return_on_new_capital')):
         rate=benchmark.get('discount_rate')
         notes.append(f'The S&P 500 ratio values a stylized index discounted at the {benchmark.get("observed_at")} Treasury rate of '
-                     f'{benchmark["risk_free_rate"]:.2%} plus the implied premium of {benchmark["equity_risk_premium"]:.2%}'+
-                     (f', a flat {rate:.2%} in every year' if _finite_number(rate) else '')+'. New capital earns '
-                     f'{benchmark["market_return_on_new_capital"]:.0%}, the house\'s stylized long-run market return, for '
+                     f'{memo_style.fmt(benchmark["risk_free_rate"],memo_style.P2)} plus the implied premium of {memo_style.fmt(benchmark["equity_risk_premium"],memo_style.P2)}'+
+                     (f', a flat {memo_style.fmt(rate,memo_style.P2)} in every year' if _finite_number(rate) else '')+'.'+
+                     (f' Earnings grow at the {memo_style.pct(benchmark["terminal_growth"],2)} Treasury rate.'
+                      if _finite_number(benchmark.get('terminal_growth')) else '')+' New capital earns '
+                     f'{memo_style.fmt(benchmark["market_return_on_new_capital"],memo_style.P0)}, the house\'s stylized long-run market return, for '
                      f'{benchmark.get("excess_return_years")} years and then its cost. The benchmark price is the value if '
-                     f'new capital earned {benchmark["market_return_on_new_capital"]:.0%} forever, the assumption behind the '
-                     'implied premium. It is a steady state. Damodaran\'s own calculation adds five years of consensus growth, '
+                     f'new capital earned {memo_style.fmt(benchmark["market_return_on_new_capital"],memo_style.P0)} forever, the assumption behind the '
+                     'implied premium; both the value and the price are steady-state values. Damodaran\'s own calculation adds five years of consensus growth, '
                      'which needs index earnings and return on equity his monthly workbook does not carry.')
     groups=[('Valuation basis',notes)]
     forecast,forecast_notes=_forecast_parts(result,style,sources)
@@ -6010,10 +6053,10 @@ def _appendix_parts(plan, result, sources=None):
     _,rate_notes=_discount_parts(result,style)
     if (result.get('discounting') or {}).get('convention')=='glide_to_market_v1':
         discounting=result['discounting']
-        rate_notes.insert(0,f'The terminal rate uses the market operating-asset beta of {discounting["terminal_unlevered_beta"]:.2f}, '
-                            f'relevered at this firm\'s leverage to {discounting["terminal_relevered_beta"]:.2f}. Damodaran\'s '
+        rate_notes.insert(0,f'The terminal rate uses the market operating-asset beta of {memo_style.fmt(discounting["terminal_unlevered_beta"],memo_style.F2)}, '
+                            f'relevered at this firm\'s leverage to {memo_style.fmt(discounting["terminal_relevered_beta"],memo_style.F2)}. Damodaran\'s '
                             f'spreadsheet default, the risk-free rate plus the equity risk premium, would be '
-                            f'{discounting["damodaran_default_terminal_rate"]:.2%}.')
+                            f'{memo_style.fmt(discounting["damodaran_default_terminal_rate"],memo_style.P2)}.')
     rate_notes=[note for note in rate_notes if not note.startswith(('In the rate-method table','Historical-fit rate endpoints'))]
     _,panel_notes=_panel_parts(result,style,plan,sources)
     panel_notes=[note.replace('The country risk row is an exhibit. It is not ranked','The country risk row is not ranked')
@@ -6064,7 +6107,7 @@ class _Table(str):
 
 # Reported-history notes that are facts about this company, kept in the memo.
 SPECIFIC_HISTORY = re.compile(r'^(?:Trailing twelve months|Leases signed but not yet commenced|Average buyback price is the '
-                              r'program value|The latest NOPAT tax rate|ROIC is n/m|The trailing twelve months|'
+                              r'program value|The latest (?:NOPAT|current) tax rate|ROIC is n/m|The trailing twelve months|'
                               r"The reportable segments' revenue)")
 
 
@@ -6163,10 +6206,15 @@ def _stage_samples(state):
     differ=sum(1 for path in set(combined)|set(valued)
                if path not in combined or path not in valued or
                abs(combined[path]-valued[path])>max(1e-9,abs(combined[path])*1e-3))
-    return {'written':len(proposals),'requested':_requested_samples(state),'report':report,'inputs_differ':differ}
+    def bases(plan):
+        model=plan.get('operating_model') if isinstance(plan.get('operating_model'),dict) else {}
+        return {item.get('name'):item.get('base_revenue') for item in model.get('components') or [] if isinstance(item,dict)}
+    start=next((number for number,proposal in zip(numbers,proposals) if bases(proposal) and bases(proposal)==bases(candidate)),None)
+    return {'written':len(proposals),'requested':_requested_samples(state),'report':report,'inputs_differ':differ,
+            'starting_revenue_from':start}
 
 
-def _stage_sample_note(rebuilt):
+def _stage_sample_note(rebuilt, sources=None):
     """The forecast-sample note for a record rebuilt from saved sample responses."""
     count=NUMBER_WORDS.get(rebuilt['written'],str(rebuilt['written']))
     text=f'This run wrote {count} forecast samples.'
@@ -6180,17 +6228,19 @@ def _stage_sample_note(rebuilt):
     def samples(numbers):
         return ('sample ' if len(numbers)==1 else 'samples ')+_words_list(str(number) for number in numbers)
     if report.get('method') in ('mean','median') and len(group)>1:
-        lines=consensus._names((decision.get('structure') or {}).get('components'))
+        lines=_words_list(_component_label(name,sources) for name in (decision.get('structure') or {}).get('components') or [])
         how='averages' if report.get('method')=='mean' or len(group)==2 else 'takes the median of'
-        text+=(f' The base case {how} the inputs of {samples(group)}, which forecast the same revenue lines'+
-               (f' ({lines})' if lines else '')+', year by year')
+        start=rebuilt.get('starting_revenue_from')
+        text+=(f' The base case {how} the forecast inputs of {samples(group)}, which forecast the same revenue lines'+
+               (f' ({lines})' if lines else '')+', year by year'+
+               (f', and starts from sample {start}\'s starting revenue for each line' if start else ''))
         differ=rebuilt.get('inputs_differ') or 0
         text+=('.' if not differ else f'; the plan valued differs from that combination in {differ} input'
                f'{"s" if differ!=1 else ""} by more than 0.1%, so it was edited after the combination.')
         for number in excluded:
             own=(rows.get(number) or {}).get('structure') or {}
-            lines=consensus._names(own.get('components'))
-            text+=(f' Sample {number} forecast other lines'+(f' ({lines})' if lines else '')+
+            lines=_words_list(_component_label(name,sources) for name in own.get('components') or [])
+            text+=(f' Sample {number} forecast other lines'+(f' ({lines}, as separate lines)' if lines and ' and ' in lines else f' ({lines})' if lines else '')+
                    ' and was set aside, since its inputs cannot be averaged line by line.')
     else:
         text+=(f' No two could be combined input by input, so the forecast valued is sample '
@@ -6204,7 +6254,7 @@ def _sample_notes(result, style, state):
                                  style,requested=_requested_samples(state or {}))
     rebuilt=_stage_samples(state)
     if rebuilt and (not notes or 'not available' in notes[0]):
-        return [_stage_sample_note(rebuilt)]
+        return [_stage_sample_note(rebuilt,(state or {}).get('sources'))]
     return notes
 
 
@@ -6365,7 +6415,7 @@ def _source_title(source, plan=None, result=None):
              _finite_number(row.get('weight'))]
     if 'sector_betas' in dataset and sectors and sid in (beta.get('source_refs') or []):
         return title+'; this run weights '+_words_list(
-            f'{row["sector"]} at {row["weight"]:.0%}' for row in sectors)
+            f'{row["sector"]} at {memo_style.fmt(row["weight"],memo_style.P0)}' for row in sectors)
     country=(plan or {}).get('country_risk_reference') if isinstance((plan or {}).get('country_risk_reference'),dict) else {}
     if 'country_risk' in dataset and country.get('exposures') and sid in (country.get('source_refs') or []):
         axis=str(country.get('axis') or 'geography').replace('_',' ')
@@ -6626,7 +6676,8 @@ HISTORY_LABELS = {
     'NOPAT': 'NOPAT ({B})', 'NOPAT margin': 'NOPAT margin', 'invested capital (year end)': 'Invested capital, year end ({B})',
     'average invested capital': 'Average invested capital ({B})', 'capital turnover': 'Capital turnover',
     'ROIC excluding goodwill and acquired intangibles': 'ROIC without goodwill and acquired intangibles',
-    '3-year incremental ROIC': '3-year incremental ROIC', 'NOPAT tax rate': 'NOPAT tax rate',
+    '3-year incremental ROIC': '3-year incremental ROIC', 'NOPAT tax rate': 'Current tax rate (used for NOPAT)',
+    'current tax rate': 'Current tax rate (used for NOPAT)',
     'ROIC with intangibles capitalized': 'ROIC with intangibles capitalized',
     'Revenue': 'Revenue ({B})', 'Growth on the year-earlier quarter': 'Growth on the year-earlier quarter',
     'Operating margin': 'Operating margin', 'Inventory at quarter end': 'Inventory, quarter end ({B})',
@@ -6730,7 +6781,8 @@ def _reported_parts(sources):
                     'reported values; n/a means not reported on a comparable basis.'+
                     (f' "{OUTSIDE_SCANNED.capitalize()}" marks a figure that older filings report and the scanned filings do '
                      'not cover.' if OUTSIDE_SCANNED in cells else '')+
-                    (' "(Depreciation only)" marks a year whose filing gives depreciation without amortization.'
+                    (' "(Depreciation only)" marks a year for which the run has only a depreciation figure, so that '
+                     'cell is on a narrower basis than the years with a depreciation-and-amortization figure.'
                      if '(depreciation only)' in cells else ''),'']
             price_label,_=repurchase_price_basis(baseline['rows'])
             lines+=_history_table(header[1:],([row[0] for row in rows],rows),style,notes,letter,price_label,
@@ -7499,8 +7551,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             reviewer=reviewer,forecast_plan=forecast_plan,draft=draft,max_revisions=max_revisions,plan_samples=plan_samples)
         state['budget_preflight']=preflight
         core.save(folder/'budget-preflight.json',preflight)
-        progress(f'Initial budget preflight: ${preflight["known_context_reservation_floor_usd"]:.2f} '
-                 f'known-context reservation floor; ${budget:.2f} total allowance. '
+        progress(f'Initial budget preflight: ${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
+                 f'known-context reservation floor; ${memo_style.fmt(budget,memo_style.F2)} total allowance. '
                  'Future generated context, repairs and revisions can require more.')
         if not preflight['passed']:
             state['quality_status']='budget_paused'
@@ -7511,7 +7563,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 if suggested is not None else
                 'This floor exceeds the CLI $100 allowance limit; choose --profile economy or --quick, or supply focused evidence. ')
             error=core.BudgetExceeded('Initial budget preflight stopped before paid research: '
-                f'${budget:.2f} allowance is below the ${preflight["known_context_reservation_floor_usd"]:.2f} '
+                f'${memo_style.fmt(budget,memo_style.F2)} allowance is below the ${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
                 'known-context reservation floor for the first draft and review. '
                 +action+'No paid requests were started')
             error.folder=folder

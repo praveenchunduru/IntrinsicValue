@@ -678,7 +678,7 @@ class AuditTextTests(unittest.TestCase):
         self.assertIn('basis_donors', consensus.summary(dict(record, **report)))
         saved = {key: value for key, value in record.items() if key != 'basis_donors'}
         note = consensus.method_notes(consensus.enrich(saved, report), self.style)[0]
-        self.assertIn('The capital-efficiency basis comes from sample 3.', note)
+        self.assertIn('The written reasoning for the sales-to-capital path comes from sample 3.', note)
 
     def test_the_structure_choice_does_not_depend_on_sample_order(self):
         plans = [consolidated(growth=.04), proposal(), consolidated(growth=.06)]

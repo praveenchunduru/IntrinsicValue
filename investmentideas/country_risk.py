@@ -43,6 +43,8 @@ East and Africa, so India is priced there and left out of Rest of Asia Pacific.
 """
 from __future__ import annotations
 
+from . import memo_style as _ms
+
 from itertools import combinations
 import math
 import re
@@ -516,7 +518,7 @@ def country_risk_reference(sources, reported):
                   if not any(other[2] == item[2] and other[1] == item[1] and item[6] < other[6] for other in candidates)]
     if not candidates:
         return _not_applicable(f'No set of non-overlapping geographic members adds up to reported revenue for the '
-                               f'fiscal year ending {end} (within {RECONCILE_TOLERANCE:.1%}).', refs)
+                               f'fiscal year ending {end} (within {_ms.fmt(RECONCILE_TOLERANCE,_ms.P1)}).', refs)
     _, axis, source_id, geographic, entries, unmapped, _ = min(candidates, key=lambda item: item[0])
     chosen = {entry['member'] for entry in entries} | {item['member'] for item in unmapped}
     pool = []
@@ -532,7 +534,7 @@ def country_risk_reference(sources, reported):
     mapped = sum(item['revenue'] for item in exposures)
     if not exposures or mapped < MIN_MAPPED_SHARE * geographic:
         return _not_applicable(' '.join([f'Less than half of reported revenue maps to a country or region '
-                                         f'({mapped / geographic:.0%}).', *notes]), refs)
+                                         f'({_ms.fmt(mapped / geographic,_ms.P0)}).', *notes]), refs)
     for item in exposures:
         item['share_of_revenue'] = item['revenue'] / geographic
     for item in unmapped:
@@ -616,20 +618,20 @@ def render_parts(panel, ref_label=lambda ref: f'[{ref}]', reported_labels=None):
              '| Region | Share of revenue | Premium over US (points) | Damodaran basis |', '|---|---:|---:|---|']
     for item in reference.get('exposures') or []:
         where = _residual_words(item.get('mapped_to'), reference.get('exposures') or [])
-        lines.append(f'| {item["label"]} | {item["share_of_revenue"]:.1%} | {item["premium_over_us"] * 100:+.2f} | '
+        lines.append(f'| {item["label"]} | {_ms.fmt(item["share_of_revenue"],_ms.P1)} | {_ms.fixed(item["premium_over_us"], 2, signed=True, scale=100) if item["premium_over_us"] else "+0.00"} | '
                      + (where if where and where != item['label'] else '') + ' |')
     for item in reference.get('unmapped') or []:
-        lines.append(f'| {item["label"]} | {item["share_of_revenue"]:.1%} | unmapped | excluded from the weights |')
+        lines.append(f'| {item["label"]} | {_ms.fmt(item["share_of_revenue"],_ms.P1)} | unmapped | excluded from the weights |')
     if row.get('status') in ('calculated', 'fragile_spread'):
-        lines += ['', f'The weighted premium of {row["weighted_country_risk_premium"] * 100:.2f} points is added to the cost '
-                      f'of equity in every year and in the terminal value. With equity at {row["equity_weight"]:.1%} of '
-                      f'capital, every discount rate rises by {row["discount_rate_change"] * 100:.2f} points.']
+        lines += ['', f'The weighted premium of {_ms.fmt(row["weighted_country_risk_premium"] * 100,_ms.F2)} points is added to the cost '
+                      f'of equity in every year and in the terminal value. With equity at {_ms.fmt(row["equity_weight"],_ms.P1)} of '
+                      f'capital, every discount rate rises by {_ms.fmt(row["discount_rate_change"] * 100,_ms.F2)} points.']
     notes = ['The country risk row is an exhibit. It is not ranked with the rows that change a house rule and carries no '
              'probability.',
              'The S&P 500 implied premium already reflects US companies\' foreign revenue, so the country risk row '
              'overstates the adjustment against the market benchmark.']
     if isinstance(us, (int, float)):
-        notes.append(f'Country premiums are stated over the US premium of {us * 100:.2f} points.')
+        notes.append(f'Country premiums are stated over the US premium of {_ms.fmt(us * 100,_ms.F2)} points.')
     notes += [_gdp_choice(reported_labels)
               if _CHOICE_TEXT.get(text, text) == _GDP_CHOICE else _CHOICE_TEXT.get(text, text)
               for text in [*(reference.get('choices') or []), *(reference.get('notes') or [])]]

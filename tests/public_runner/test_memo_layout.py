@@ -99,7 +99,7 @@ class FirstPageTests(unittest.TestCase):
         self.assertLess(page.index('2027-02-28'), page.index('2027-09-30'))
         # Changed 2026-11-27 (memo audits): the forecast change each test applies sits beside the observation.
         self.assertIn('| 2027-02-28 | Growth below 5% | not recorded | 9.00 | -1.00 |', page)
-        self.assertIn('| Review by | Observation | Forecast change tested |', page)
+        self.assertIn('| Review by | Threshold watched | Forecast change tested |', page)
         result['monitoring'] = []
         self.assertNotIn('Dated tests', pipeline.computed_summary(value, result))
 

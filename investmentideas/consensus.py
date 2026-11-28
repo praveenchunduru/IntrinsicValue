@@ -22,6 +22,8 @@ compares against the market price.
 """
 from __future__ import annotations
 
+from . import memo_style as _ms
+
 import copy
 import hashlib
 import json
@@ -795,8 +797,8 @@ def method_note(report, currency=''):
     rows = [row for row in report['samples'] if (whole or row.get('in_consensus')) and
             _number((row.get('values') or {}).get('base'))]
     unit = f' {currency}' if currency else ''
-    spread = (f'; their base values ranged from {min(row["values"]["base"] for row in rows):,.2f} to '
-              f'{max(row["values"]["base"] for row in rows):,.2f}{unit} a share' if len(rows) > 1 else '')
+    spread = (f'; their base values ranged from {_ms.fmt(min(row["values"]["base"] for row in rows),_ms.C2)} to '
+              f'{_ms.fmt(max(row["values"]["base"] for row in rows),_ms.C2)}{unit} a share' if len(rows) > 1 else '')
     dropped = report.get('dropped') or []
     tail = (f' {WORDS.get(len(dropped), len(dropped)).capitalize()} further sample'
             f'{"s" if len(dropped) > 1 else ""} failed validation after {"their" if len(dropped) > 1 else "its"} '
@@ -999,6 +1001,10 @@ def _inputs_text(record, count):
     return text + '.'
 
 
+BASIS_WORDS = {'capital_efficiency_basis': 'written reasoning for the sales-to-capital path',
+               'margin_continuity_basis': 'written reasoning for the year-1 margin'}
+
+
 def _representative_text(record, style):
     """Which sample supplied the rationales and named cases, its own base value, and any tie."""
     number = record.get('representative_sample')
@@ -1014,15 +1020,21 @@ def _representative_text(record, style):
     if _number(own) and _number(combined_value):
         # Values that round alike are shown to the cent, so the comparison reads.
         alike = style.per_share(own) == style.per_share(combined_value)
-        shown = (style.price if alike else style.per_share)
-        value = (f' Its own base value was {shown(own)}, against {shown(combined_value)} for the combined plan' +
-                 (' before the correction' if record.get('edited_after_consensus') else '') + '.')
+        later = ' before the correction' if record.get('edited_after_consensus') else ''
+        if alike:
+            # The difference is stated, not two cent-precise figures (memo audits, 2026-11-28).
+            gap = own - combined_value
+            value = (f' Its own base value was {style.price(abs(gap))} {"above" if gap > 0 else "below"} the combined '
+                     f'plan\'s {style.per_share(combined_value)}{later}.' if abs(gap) >= .005 else
+                     f' Its own base value equals the combined plan\'s {style.per_share(combined_value)}{later}.')
+        else:
+            value = f' Its own base value was {style.per_share(own)}, against {style.per_share(combined_value)} for the combined plan{later}.'
     donors = []
     for field, scenarios in (record.get('basis_donors') or {}).items():
         samples = sorted({sample for numbers in (scenarios or {}).values() for sample in numbers or []})
         if samples and samples != [number]:
-            donors.append(f'the {field.replace("_", "-").replace("-basis", " basis")} comes from sample '
-                          + ' and '.join(map(str, samples)))
+            words = BASIS_WORDS.get(field, field.replace('_', ' '))
+            donors.append(f'the {words} comes from sample ' + ' and '.join(map(str, samples)))
     donor = (' ' + '; '.join(donors)[:1].upper() + '; '.join(donors)[1:] + '.') if donors else ''
     if len(group) == 2:
         return (f'With two samples both are equally close to the median; sample {number} supplied the rationales and '
@@ -1083,7 +1095,10 @@ def _structure_differences(record):
     if len({frozenset(item) for item in names}) > 1:
         shared = set.intersection(*names)
         odd = sorted(set.union(*names) - shared)
-        parts.append('named or split their revenue lines differently' +
+        renamed = len({len(item) for item in names}) == 1 and all(len(item - shared) == 1 for item in names)
+        # Same lines under different names is said as such; "split" only when the line counts differ.
+        parts.append(('gave one revenue line different names' if renamed else
+                      'named or split their revenue lines differently') +
                      (f' ({_names(odd)})' if odd and len(odd) <= 6 else ''))
     if len({str(row.get('horizon')) for row in rows}) > 1:
         parts.append('used different horizons')
@@ -1106,7 +1121,7 @@ def method_notes(record, style, requested=None):
     count = _count(record)
     dropped = record.get('dropped') or []
     span = _range(record)
-    values = (f' Their base values ranged from {style.per_share(span[0])} to {style.per_share(span[1])} a share.'
+    values = (f' The samples\' own base values ranged from {style.per_share(span[0])} to {style.per_share(span[1])} a share.'
               if span else '')
     left = (f' {WORDS.get(len(dropped), len(dropped)).capitalize()} of the {WORDS.get(requested, requested)} '
             f'samples requested failed validation after {"their" if len(dropped) > 1 else "its"} repairs and '

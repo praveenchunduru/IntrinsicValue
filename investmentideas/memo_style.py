@@ -9,6 +9,7 @@ decimal; dated rate inputs show two.
 """
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP
 import math
 import re
 
@@ -26,6 +27,47 @@ NAMES = {'USD': 'US dollars', 'EUR': 'euros', 'GBP': 'pounds sterling', 'JPY': '
 
 def _finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def fixed(value, decimals=0, commas=False, signed=False, scale=1):
+    """``value`` (times ``scale``) to ``decimals`` places, rounded half up from its decimal value.
+
+    The one rounding rule for every displayed figure: 0.0725 shows as 7.3% and 0.2515 as 25.2%, where
+    binary floats and Python's half-even formatting gave 7.2% and 25.1% (memo audits, 2026-11-28).
+    """
+    number = Decimal(repr(float(value))) * Decimal(repr(scale)) if scale != 1 else Decimal(repr(float(value)))
+    quantum = Decimal(1).scaleb(-decimals)
+    rounded = number.quantize(quantum, rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        rounded = abs(rounded)
+    text = f'{rounded:,.{decimals}f}' if commas else f'{rounded:.{decimals}f}'
+    return ('+' + text) if signed and rounded > 0 else text
+
+
+def fmt(value, spec):
+    """A format spec of the forms '.1%', '.2f', ',.1f', '+.1f', ',.0f' applied with half-up rounding."""
+    if not _finite(value):
+        return format(value, spec) if isinstance(value, (int, float)) else str(value)
+    commas, signed = ',' in spec, '+' in spec
+    decimals = int(spec.rstrip('f%').split('.')[-1])
+    if spec.endswith('%'):
+        return fixed(value, decimals, commas, signed, scale=100) + '%'
+    return fixed(value, decimals, commas, signed)
+
+
+def stated(value, decimals=1, percent=True, extra=2):
+    """An input shown as the plan states it: 19.25% and 0.815 keep their places; others at ``decimals``."""
+    if not _finite(value):
+        return 'n/a'
+    scale = 100 if percent else 1
+    for places in range(decimals, decimals + extra + 1):
+        if abs(float(Decimal(repr(float(value))) * scale) - float(fixed(value, places, scale=scale))) < 1e-9:
+            return fixed(value, places, scale=scale) + ('%' if percent else '')
+    return fixed(value, decimals, scale=scale) + ('%' if percent else '')
+
+
+# Format specs used through fmt, so f-strings need no quotes for them.
+P0, P1, P2, F0, F1, F2, F3, C0, C1, C2, S1 = '.0%', '.1%', '.2%', '.0f', '.1f', '.2f', '.3f', ',.0f', ',.1f', ',.2f', '+.1f'
 
 
 class Style:
@@ -61,7 +103,7 @@ class Style:
 
     def price(self, value):
         """A quoted price as quoted, to the cent."""
-        return 'n/a' if not _finite(value) else f'{self.symbol}{value:,.2f}'
+        return 'n/a' if not _finite(value) else f'{self.symbol}{fixed(value, 2, True)}'
 
     def amount(self, value, signed=False):
         """An aggregate: $1,971B, $56.8B, $850M, $0."""
@@ -73,7 +115,7 @@ class Style:
         # The unit and decimals follow the rounded value, so 999.6M prints $1.0B and never $1,000M.
         for scale, letter, decimals, limit in ((1, '', 0, 1e6), (1e6, 'M', 1, 1e8), (1e6, 'M', 0, 1e9),
                                                (1e9, 'B', 1, 1e11), (1e9, 'B', 0, math.inf)):
-            text = f'{size / scale:,.{decimals}f}'
+            text = fixed(size / scale, decimals, True)
             if float(text.replace(',', '')) * scale < limit:
                 text += letter
                 break
@@ -84,10 +126,10 @@ def three_figures(size):
     """A non-negative number to three significant figures, chosen from the rounded value: 9.996 is 10.0, 99.96 is 100."""
     for decimals, limit in ((2, 10), (1, 100)):
         if size < limit:
-            text = f'{size:.{decimals}f}'
+            text = fixed(size, decimals)
             if float(text) < limit:
                 return text
-    return f'{size:,.0f}'
+    return fixed(size, 0, True)
 
 
 def bare_per_share(value, signed=False):
@@ -105,7 +147,7 @@ def bare_change(value, reference):
         return 'n/a'
     size = abs(reference) if _finite(reference) else abs(value)
     decimals = 0 if size >= 100 else 1 if size >= 10 else 2
-    text = f'{abs(value):,.{decimals}f}'
+    text = fixed(abs(value), decimals, True)
     if not text.strip('0.,'):
         return '0'
     return ('-' if value < 0 else '+') + text
@@ -125,14 +167,14 @@ def scaled(value, scale, decimals=1):
     """A bare cell in the table's scale; zero is 0."""
     if not _finite(value):
         return 'n/a'
-    text = f'{value / scale:,.{decimals}f}'
+    text = fixed(value / scale, decimals, True) if scale != 1 else fixed(value, decimals, True)
     return '0' if not text.strip('-0.,') else text
 
 
 def pct(value, decimals=1, signed=False):
     if not _finite(value):
         return 'n/a'
-    text = f'{value * 100:{"+" if signed else ""}.{decimals}f}%'
+    text = fixed(value, decimals, signed=signed, scale=100) + '%'
     # A value that rounds to zero prints without a sign.
     return text.lstrip('+-') if not text.strip('+-0.%') else text
 
@@ -141,15 +183,16 @@ def points(value, decimals=1):
     """A difference of two rates, in percentage points."""
     if not _finite(value):
         return 'n/a'
-    return f'{value * 100:+.{decimals}f} points'
+    text = fixed(value, decimals, signed=True, scale=100)
+    return (text if text.startswith(('+', '-')) else '+' + text) + ' points'
 
 
 def ratio(value, decimals=2):
-    return 'n/a' if not _finite(value) else f'{value:.{decimals}f}'
+    return 'n/a' if not _finite(value) else fixed(value, decimals)
 
 
 def multiple(value):
-    return 'n/a' if not _finite(value) else f'{value:.1f}×'
+    return 'n/a' if not _finite(value) else fixed(value, 1) + '×'
 
 
 # A number of seven or more digits, with or without thousands separators, optionally after "$".

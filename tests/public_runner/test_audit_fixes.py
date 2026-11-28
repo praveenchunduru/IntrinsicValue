@@ -165,7 +165,7 @@ class RuleTests(unittest.TestCase):
         record = {'samples': [{'structure': {'earnings_mode': 'm', 'components': ['a', 'x1'], 'horizon': [10]}},
                               {'structure': {'earnings_mode': 'm', 'components': ['a', 'x2'], 'horizon': [10]}}]}
         words = consensus._structure_differences(record)
-        self.assertEqual(words, 'the samples named or split their revenue lines differently (x1 and x2)')
+        self.assertEqual(words, 'the samples gave one revenue line different names (x1 and x2)')
 
     def test_a_copy_rendered_after_its_review_says_so(self):
         state = {'quality_status': 'reviewed_draft', 'review_history': [{

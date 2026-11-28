@@ -2091,7 +2091,7 @@ def forecast_return_on_capital(reference, scenarios):
                      'Three-year incremental ROIC is the NOPAT change over three years over the capital that paid for that '
                      'growth: the same three years\' capital change, because forecast reinvestment pays for the same year\'s '
                      'growth (the history table lags capital a year), so it starts in year 4. Forecast NOPAT is EBIT after the plan\'s tax '
-                     'rate; the history table uses EBITA after the cash tax rate, so the two differ slightly. After the '
+                     'rate; the history table uses EBITA after the current tax rate (provision less deferred tax), so the two differ slightly. After the '
                      'forecast, new capital earns the terminal return on new capital. Display only; no check uses it.'}
 
 
