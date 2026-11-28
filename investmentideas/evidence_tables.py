@@ -1267,6 +1267,8 @@ def _basis_notes(rows, source_id, filing_id):
         scope = '; '.join(re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', name).lower() for name in names)
         notes.append('Acquisitions column: ' + text + f'. The issuer line covers {scope}, as its name says, so it can '
                      'include more than business acquisitions')
+        notes[-1] = notes[-1].replace(f'The issuer line covers {scope}, as its name says,',
+                                      f'The issuer\'s line is named "{scope}",')
     text = by_concept('average_repurchase_price_concept', lambda row, concept: 'stated' in concept or 'annual filing' in concept)
     if text:
         notes.append('Average buyback price: ' + text)
@@ -1275,23 +1277,32 @@ def _basis_notes(rows, source_id, filing_id):
         style = memo_style.Style((rows[-1] or {}).get('currency') or 'USD')
         tolerance = {row['fiscal_year_end']: row.get('average_repurchase_price_tolerance') or 0 for row in rows}
         notes.append(f'Average buyback price is the {label}. Where cash buybacks divided by the same shares differ from it '
-                     'by more than 0.5%, both prices are: ' + '; '.join(
+                     'by more than 0.5%, both prices are shown: ' + '; '.join(
                          f'{end} {"about " if tolerance.get(end, 0) > .005 else ""}{style.price(price)} against '
                          f'{style.price(cash)} from cash buybacks' for end, price, cash in differing))
     outside = {}
     for row in rows:
         for field in row.get('outside_filings_scanned') or []:
             outside.setdefault(field, []).append(row['fiscal_year_end'])
-    for field, _, name in SUPPLEMENT_FIELDS:
+    for field, concept_field, name in SUPPLEMENT_FIELDS:
         if field in outside:
             ends = outside[field]
             many = len(ends) > 1
             cell = name if name.isupper() or '&' in name else name[:1].lower() + name[1:]
+            # Where the other years came from, by their own concepts (memo audits, 2026-11-28).
+            others = [row for row in rows if row.get(field) is not None and row['fiscal_year_end'] not in ends]
+            from_filing = [row['fiscal_year_end'] for row in others if 'annual filing' in (row.get(concept_field) or '')]
+            from_facts = [row['fiscal_year_end'] for row in others if 'annual filing' not in (row.get(concept_field) or '')]
+            where = []
+            if from_facts:
+                where.append(f'the company facts{f" [{source_id}]" if source_id else ""} for {", ".join(from_facts)}')
+            if from_filing:
+                where.append(f'the annual filing{f" [{filing_id}]" if filing_id else ""} for {", ".join(from_filing)}')
             notes.append(f'The {cell} cell{"s" if many else ""} for the fiscal year{"s" if many else ""} ending {", ".join(ends)} '
-                         f'{"are" if many else "is"} shown as outside '
-                         f'filings scanned: the other years come from the annual filing{f" [{filing_id}]" if filing_id else ""}, '
-                         f'whose periods do not include {"those years" if many else "that year"}; older filings report '
-                         f'{"them" if many else "it"}')
+                         f'{"are" if many else "is"} shown as outside filings scanned: the other years come from '
+                         + (' and '.join(where) if where else 'the filings scanned') +
+                         f'; {"neither reports" if len(where) == 2 else "it does not report"} '
+                         f'{"those years" if many else "that year"}, and older filings do')
     rounded = [f'±{memo_style.fmt(row["average_repurchase_price_tolerance"] * 100,memo_style.F1)}% for FY{row["fiscal_year_end"][:4]}' for row in rows
                if row.get('average_repurchase_price') is not None and (row.get('average_repurchase_price_tolerance') or 0) > .005]
     if rounded:
@@ -1557,8 +1568,8 @@ def render_quarterly(baseline, source_id=None, markdown=False, notes_out=None, s
                  ('; n/a where no filing reports both years' if any(row.get('revenue_growth_basis') == 'no_comparative'
                                                                      for row in rows) else ''))
     if concepts:
-        notes.append('Balance-sheet concepts: ' + ', '.join(f'{name.replace("_", " ")} us-gaap:{concept}'
-                                                             for name, concept in concepts.items()))
+        notes.append('Quarter-end balances: ' + '; '.join(f'{name.replace("_", " ")} is the reported us-gaap:{concept}'
+                                                           for name, concept in concepts.items()))
     ttm = quarterly.get('trailing_twelve_months')
     if ttm:
         days = ttm.get('days')
@@ -1874,11 +1885,19 @@ def filing_spelling(label, text):
     return ' in '.join(parts)
 
 
+def _named_gap(gap, other_lines, money):
+    """', which equals the plan's X line ($6.8B)' when one non-segment revenue line accounts for the gap."""
+    for label, amount in (other_lines or {}).items():
+        if isinstance(amount, (int, float)) and amount > 0 and abs(amount - gap) <= max(abs(gap) * .01, 1.0):
+            return f'; that is the size of {label} ({money(amount)}), which no segment line holds'
+    return ''
+
+
 AXIS_HEADERS = {'product_or_service': 'Product or service', 'segment': 'Segment', 'geography': 'Region'}
 
 
 def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_operating_income=None, filing_text='',
-                       consolidated_revenue=None):
+                       consolidated_revenue=None, other_lines=None):
     """The memo's breakdown tables, one revenue table per axis and a margin table where margins exist: (lines, notes).
 
     ``consolidated_operating_income`` (fiscal year end -> amount) lets the segment note
@@ -1946,6 +1965,10 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
                 lines.append('')
                 lines.append(f'The reportable segments\' revenue sums to {money(sum(parts))} against consolidated '
                              f'revenue of {money(total)} for the fiscal year ending {ends[0]}; ' +
-                             (f'{money(gap)} of revenue is in no segment shown.' if gap > 0 else
-                              f'the segments\' total exceeds it by {money(-gap)}.'))
+                             (f'{money(gap)} of revenue is in no segment shown' + _named_gap(gap, other_lines, money) + '.'
+                              if gap > 0 else f'the segments\' total exceeds it by {money(-gap)}.'))
+        if axis == 'geography' and any(' within ' in str(entry.get('member') or '') for entry in members):
+            # Lines inside a segment sit beside the broader lines that hold them (memo audits, 2026-11-28).
+            lines += ['', 'Rows overlap and are not summed: a line named "in" a segment is part of that segment\'s sales, '
+                          'which also sit inside the broader lines of this table.']
     return lines, notes

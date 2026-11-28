@@ -97,7 +97,7 @@ def check_conditions(case, memo, result, plan):
     cash = ((plan.get('net_debt_bridge') or {}).get('cash_coverage') or {}).get('excluded_reported_categories')
     if cash and 'An omitted investment category counts as zero by assumption.' in computed:
         failures.append(f'{case}: omitted-category note beside the listed excluded categories')
-    if cash and 'left out of the bridge:' not in computed:
+    if cash and 'left out of the bridge' not in computed:
         failures.append(f'{case}: excluded cash categories not listed')
     annual = computed.split('### Annual results')[1].split('###')[0] if '### Annual results' in computed else ''
     if '| outside filings scanned' in annual.lower() and 'older filings report' not in annual:
@@ -201,9 +201,11 @@ class DataHookTests(unittest.TestCase):
         self.assertIn('preferred stock', text)
         self.assertNotIn('nothing to add or deduct: less unfunded pension', text)
         self.assertNotIn('not a reported fact', text)
-        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge: the '
-                      'available-for-sale total is used only when no other investment category is reported. Leaving them '
-                      'out avoids counting a holding twice and can understate value by up to $1.8B.', text)
+        # Changed 2026-11-28 (memo audits): no overlap is asserted; the cap is the lines' own carrying value.
+        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge under the '
+                      'house rule for which cash and investment lines it uses. Leaving them out understates equity value '
+                      'by at most their carrying value, $1.8B.', text)
+        self.assertNotIn('overlap', text)
         omitted = pipeline._assumption_notes('An omitted investment category counts as zero by assumption.', result, value)
         self.assertEqual(omitted, [])
 

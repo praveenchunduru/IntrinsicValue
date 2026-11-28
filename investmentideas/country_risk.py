@@ -584,14 +584,18 @@ def _residual_words(where, exposures):
     return where
 
 
-def _gdp_choice(unused):
+def _gdp_choice(unused, exposures=()):
     """Why countries are weighted by GDP, true for this run; ``unused`` are reported lines the weighting leaves out."""
     if unused:
         named = unused[0] if len(unused) == 1 else ', '.join(unused[:-1]) + ' and ' + unused[-1]
-        return ('Within a region, countries are weighted by GDP. The company also reports revenue for ' + named +
+        return ('Within a revenue line that covers several countries, countries are weighted by GDP. '
+                'The company also reports revenue for ' + named +
                 '; the weighting uses only the lines in the table above, so those sales carry the premium of the line '
                 'that contains them.')
-    return 'Within a region, countries are weighted by GDP; the revenue lines used are regions, with no sales by country.'
+    labels = [str(item.get('label')) for item in exposures if item.get('label')]
+    named = (labels[0] if len(labels) == 1 else ', '.join(labels[:-1]) + ' and ' + labels[-1]) if labels else ''
+    return ('Within a revenue line that covers several countries, countries are weighted by GDP' +
+            (f'; the lines used are {named}.' if named else '.'))
 
 
 def render_parts(panel, ref_label=lambda ref: f'[{ref}]', reported_labels=None):
@@ -623,16 +627,19 @@ def render_parts(panel, ref_label=lambda ref: f'[{ref}]', reported_labels=None):
     for item in reference.get('unmapped') or []:
         lines.append(f'| {item["label"]} | {_ms.fmt(item["share_of_revenue"],_ms.P1)} | unmapped | excluded from the weights |')
     if row.get('status') in ('calculated', 'fragile_spread'):
-        lines += ['', f'The weighted premium of {_ms.fmt(row["weighted_country_risk_premium"] * 100,_ms.F2)} points is added to the cost '
-                      f'of equity in every year and in the terminal value. With equity at {_ms.fmt(row["equity_weight"],_ms.P1)} of '
-                      f'capital, every discount rate rises by {_ms.fmt(row["discount_rate_change"] * 100,_ms.F2)} points.']
+        # Only the country-risk row carries the premium (memo audits, 2026-11-28).
+        lines += ['', f'In the country-risk row only, the weighted premium of '
+                      f'{_ms.fixed(row["weighted_country_risk_premium"], 2, scale=100)} points is added to the cost of equity in '
+                      f'every year and in the terminal value; with equity at {_ms.fmt(row["equity_weight"],_ms.P1)} of capital, '
+                      f'every discount rate in that row rises by {_ms.fixed(row["discount_rate_change"], 2, scale=100)} points. '
+                      'The base case adds no country premium.']
     notes = ['The country risk row is an exhibit. It is not ranked with the rows that change a house rule and carries no '
              'probability.',
              'The S&P 500 implied premium already reflects US companies\' foreign revenue, so the country risk row '
              'overstates the adjustment against the market benchmark.']
     if isinstance(us, (int, float)):
         notes.append(f'Country premiums are stated over the US premium of {_ms.fmt(us * 100,_ms.F2)} points.')
-    notes += [_gdp_choice(reported_labels)
+    notes += [_gdp_choice(reported_labels, reference.get('exposures') or [])
               if _CHOICE_TEXT.get(text, text) == _GDP_CHOICE else _CHOICE_TEXT.get(text, text)
               for text in [*(reference.get('choices') or []), *(reference.get('notes') or [])]]
     return lines, notes

@@ -40,7 +40,7 @@ QUANTILES = (10, 25, 50, 75, 90)
 # The 2016 tables are after inflation; plans forecast nominal revenue. The pipeline
 # collects no inflation expectation, so growth is converted at this stated rate.
 INFLATION = 0.02
-INFLATION_BASIS = ("a stated 2.0% a year, the Federal Reserve's longer-run inflation goal (FOMC, Statement on "
+INFLATION_BASIS = ("a stated 2.0% a year, the Federal Reserve's longer-run inflation goal (Federal Open Market Committee, Statement on "
                    "Longer-Run Goals and Monetary Policy Strategy), a policy goal")
 
 # US CPI-U, all items, US city average, not seasonally adjusted (BLS series CUUR0000SA0):
@@ -59,7 +59,7 @@ SOURCES = {
                      'to Better Anticipate the Future", Credit Suisse Global Financial Strategies, September 26, 2016'),
         'short': 'The Base Rate Book (2016)', 'published': '2016-09-26', 'growth_basis': 'real', 'price_year': 2015,
         'universe': ('the top 1,000 global companies by market capitalization each year, 1950-2015, including '
-                     'companies that later ceased to exist (Credit Suisse HOLT)')},
+                     'companies that later ceased to exist (the Credit Suisse HOLT database)')},
     'bbr2026': {
         'citation': ('Michael J. Mauboussin and Dan Callahan, "Bayes and Base Rates: How History Can Guide Our '
                      'Assessment of the Future", Consilient Observer, Counterpoint Global Insights, Morgan Stanley, '
@@ -569,7 +569,7 @@ def memo_exhibit(comparison, style=None, constant=None):
     if real:
         inflation = comparison.get('inflation_assumption', INFLATION)
         notes.append(f'Plan growth is restated after inflation at {_ms.fmt(inflation,_ms.P1)} a year, the Federal Reserve\'s longer-run '
-                     'inflation goal (FOMC, Statement on Longer-Run Goals and Monetary Policy Strategy). One more point of '
+                     'inflation goal (Federal Open Market Committee, Statement on Longer-Run Goals and Monetary Policy Strategy). One more point of '
                      'inflation lowers real growth by about one point. Starting sales are restated with the US CPI-U. The '
                      'mean and standard deviation row is real growth.')
     notes.append(MEMO_MARGIN_NOTE)
