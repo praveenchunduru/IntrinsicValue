@@ -1071,7 +1071,7 @@ def prereview_checks(memo, sources, computed=()):
     if brief:
         add('in-brief', 'minor', ' '.join(brief) + f' The In brief opens the prose in {IN_BRIEF_SENTENCES} sentences of '
             f'at most {IN_BRIEF_WORDS} words in total.', 'Write three sentences: what the company does and earns, why '
-            'our value differs from the price, and the observation that would change the value most.',
+            'our value differs from the price, and the observation to watch first with the value our test of it gives.',
             [('', text) for text in brief])
     repeated = repeated_figures(body)
     if repeated:

@@ -54,15 +54,17 @@ DEFAULT_BUDGET = 20.0
 # computed text remains. Live reviews raise about ten findings a pass (KO, 2026-11-27).
 DEFAULT_MAX_REVISIONS = 3
 SECTIONS = '''Write the sections below in this order, with each heading exactly as given. Python writes the title and
-the first page (the values, the scenario table, "What the price needs" and "Conventions that move the value most"),
+the first page (the values beside a market benchmark, the scenario table, the exit multiple, "What the price needs"
+and the dated tests),
 shows your In brief on it, and adds the valuation detail, reported history and method notes after your text.
 Each fact has one home, given below: state it there and refer to it elsewhere by name ("the growth the price
 needs"). The first page is the home of the values and of what the price needs; repeat one of its figures only
 where an argument turns on it. A paragraph that lists figures a table already shows is cut.
 "## In brief": three sentences, at most 80 words in all. The first says what the company does and what it earns.
 The second says why our value differs from the price: what our forecast assumes for the input on which it and the
-price differ most, against what the price needs. The third names the observation that would change the value most, with
-its review date when the monitoring cases give one. No computed return.
+price differ most, against what the price needs. The third names the observation to watch first, its review date
+when the monitoring cases give one, and the value our test of it gives. An observation prompts a review of the
+forecast; the value moves only when the forecast changes, so say what the test gives. No computed return.
 "## 1. Conclusion and the gap to price" (about 450 words). Open with the thesis: the economic reason our value
 differs from the price, argued from primary evidence. The table "What the price needs" is the full account of which
 inputs alone reach the price within the ranges tested, the flat discount rate among them, so count inputs from it
