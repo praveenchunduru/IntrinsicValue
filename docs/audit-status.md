@@ -1,18 +1,37 @@
 # Audit and repair status
 
-## Current state (2026-11-27)
+## Current state (2026-11-28)
 
-- **Pipeline.** Fresh balanced runs on 2026-11-27 cost $3.94 to $7.34 each. Five memos
-  have passed independent review: Apple's first full run after one revision, Alphabet's
-  fresh run after two rounds, and review-only replays of Microsoft, Coca-Cola and Walmart.
-  No first draft has yet passed without a revision round. Details are under
-  [Stabilization](#stabilization-2026-11-27) and the open items under
+- **Review status.** Five memos passed independent review on 2026-11-27 under the
+  eight-section outline: Apple's first full run after one revision, Alphabet's fresh run
+  after two rounds, and review-only replays of Microsoft, Coca-Cola and Walmart. On
+  2026-11-28 the memo was rebuilt (see below) and the review made stricter. **No memo has
+  yet passed review under the new outline.** A Walmart redraft went through eight review
+  rounds across two replays ($5.99): major findings fell from eight to one blocker and one
+  major, and in the last two rounds every finding was in the model's prose. Each round
+  fixed the findings before it and drew two or three new ones. No first draft has passed
+  without a revision round under either outline.
+- **Memo.** A readability review graded the 10,500-word memo D for simplicity and
+  structure. It is now about 7,000 words with a 2,200-word reading path: a first page with
+  a three-sentence brief, the value beside a stylized market benchmark, the exit multiple,
+  what the price needs and dated tests; six prose sections; the model and the reported
+  history as appendices; and house-wide method notes in `method-notes.md` beside the memo.
+- **Code-written text.** Two rounds of line-by-line audits of four memos against their
+  computed data found 102 and then 67 defects in text the code writes. 162 are fixed in
+  the generating code; the rest are listed under
   [Still open](#still-open-after-2026-11-14).
-- **Usability.** A new-user review on 2026-11-27 graded first use and ongoing use C and D+.
-  Version 0.3.0 answers it: one-time `--setup`, checks before any work (ticker, SEC email,
-  key), plain progress and a closing summary, `memo.html`, `--list`, `--dry-run`, clean
-  stops and a shorter browser form. See the [changelog](../CHANGELOG.md).
-- **Tests.** 1,137 offline tests pass on Python 3.9, 3.12 and 3.13; CI runs 3.9, 3.10,
+- **Usability.** A new-user review on 2026-11-27 graded first use C and ongoing use D+.
+  Adversarial tests broke the command line in 88 of 307 cases (34 defects) and the browser
+  form in 18 of 136; no key or email leaked and every request check held. Version 0.3.0
+  answers both: one-time `--setup`, checks before any work (ticker, SEC email, key), plain
+  progress and a closing summary, `memo.html`, `--list`, `--dry-run`, clean stops, a
+  shorter browser form, and saved-state and input hardening with a regression test for
+  each defect. See the [changelog](../CHANGELOG.md). The fixes have not been re-graded by
+  an independent reviewer.
+- **Cost.** Fresh balanced runs on 2026-11-27 cost $3.94 to $7.34 each under the old
+  outline. No fresh run has been made under the new one; a redraft and four review rounds
+  on saved evidence cost $3.12.
+- **Tests.** 1,237 offline tests pass on Python 3.9, 3.12 and 3.13; CI runs 3.9, 3.10,
   3.12 and 3.13 with mocked transports only.
 
 The rest of this page is the record, oldest first: the November 6 external audit, the
@@ -900,8 +919,67 @@ Coca-Cola, $4.77 for Alphabet, $2.23 and $0.41 for the Coca-Cola replays, $4.26 
 $4.03 for the two Walmart runs and $0.42 for the Walmart replay. The suite has 1,047
 offline tests, passing on Python 3.9, 3.12 and 3.13.
 
+### Usability, robustness and the memo rebuild (2026-11-27 to 2026-11-28)
+
+Four independent reviews were run on the launched code, each told to be adversarial:
+
+- **New user.** Followed the README on a fresh clone. Overall C: first run C, ongoing use
+  D+, error messages C-, documentation C, finding the output D+. The worst item was a
+  run with no SEC email that ended after 30 seconds blaming share classes.
+- **Command line.** 307 cases, 88 broke, from 34 defects (1 blocker, 15 major, 18 minor),
+  mostly in saved state, input checking and the two helper tools. The valuation
+  arithmetic held: about 110 of 135 bad edits to the model were refused with clear
+  messages and no NaN or infinity reached a saved file.
+- **Browser form.** 136 cases, 18 broke, none a blocker. No secret leaked and the Host,
+  token, cross-origin and path checks all held. The worst was a run that could stay
+  "running" until restart.
+- **Memo.** Simplicity D, readability C, sharpness C, depth B, structure D.
+
+The fixes are version 0.3.0 (see the changelog). Two parts need recording here.
+
+**Memo text written by code.** The rebuilt layout was checked with a paid review of a
+Walmart redraft: four rounds, eight major findings falling to five, four of the last five
+in sentences the new layout's code writes, a different set each round. Paid review finds
+these one or two at a time. Four independent readers then checked every code-written line
+of four memos (about 1,500 lines) against the computed data, twice. The first pass found
+20 major and 82 minor defects, the second 18 and 49. Among them: source web addresses
+rewritten by a number formatter; a note saying the forecast-sample record was unavailable
+when the saved run held all three samples; pensions the run never measured listed as
+"nothing to deduct"; a forecast percentile beside a historical figure; banker's rounding
+that showed 7.2% where the prose said 7.3%; and a benchmark described as the S&P 500 at
+0.80 of "its price" when it is a stylized index against a constructed price. All but
+seven are fixed in the generating code. A second Walmart review then ran four rounds
+($2.87): five major findings, then three, then one blocker and one major twice. The last
+two rounds found nothing in code-written text.
+
+**The figure check.** The check that traces a prose figure to a source accepted "$351"
+if any number in any filing matched it at any scale, so it matched counts and amounts
+such as $351.1B, and a reviewer's valid finding on Microsoft was set aside on that basis.
+A dollar figure with no unit now traces as dollars only, and a whole-dollar amount must
+match a computed value or a source value that carries cents. On six saved memos this
+flags the three unsupported Microsoft figures and nothing else.
+
+Paid spend on 2026-11-28: $5.99 (two Walmart replays). No fresh run was made.
+
 ### Still open after 2026-11-14
 
+- Under the six-section outline and the stricter review (2026-11-28), no memo has passed.
+  The Walmart redraft ended three rounds with one blocker, one major and one minor
+  finding, all in prose: a source citation attached to a computed value, and
+  noncontrolling interests attributed to named businesses the evidence does not tie to
+  the figure. Prose findings of this kind have not converged in three rounds.
+- The usability and robustness fixes of 0.3.0 are covered by tests and by a repeat of the
+  new-user steps; they have not been through a second independent review, and none has
+  been tried on Windows.
+- Code-written text still open after the audits: preferred stock or borrowings issued
+  after the balance-sheet date are shown only when the run's reported facts hold them;
+  the segment table is titled "Revenue" where the filing's lines are net sales; return
+  on capital history adds back amortization of acquired intangibles only in the years the
+  run collected it (Coca-Cola: fiscal 2021 to 2023), so later years are on a narrower
+  basis, and depreciation history can change basis the same way (Microsoft).
+- Three of the four memos audited carry prose written under the eight-section outline;
+  only Walmart has been redrafted under the new one.
+- Run folders are still named by a hash inside the clone; `--list` finds them.
 - Five memos have passed review: Apple's first full run after one revision, and on the
   rebuilt pipeline Alphabet's fresh run after two rounds and the review-only replays of
   Microsoft, Coca-Cola and Walmart. No first draft has passed without a round.
