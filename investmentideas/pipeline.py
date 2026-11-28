@@ -180,7 +180,7 @@ marginal_tax_rate, and outside US-dollar plans a risk_free_rate and equity_risk_
 cash-flow currency; Python supplies the other records, as described below. marginal_tax_rate is the statutory
 national plus subnational rate (United States: about 25%, the 21% federal rate plus state), never
 the reported effective rate; the effective rate the evidence supports as durable belongs in
-scenario tax_rate (cite the cash tax rate and any legislated minimum such as Pillar Two).
+scenario tax_rate (cite the current tax rate shown in the reported history, which is the provision less deferred tax over pretax income and is not the tax paid in cash, and any legislated minimum such as Pillar Two).
 Build unlevered_beta bottom-up: {"calculation":"bottom_up_sector_weighted","sectors":[{"sector":
 "<exact industry name from the supplied industry beta table>","weight":<share of the business>}],
 "source_refs":["S#"],"label":"why each business maps to that industry and how weights were set"}.
