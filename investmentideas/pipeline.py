@@ -6292,7 +6292,18 @@ def _memo_parts(memo, sources, plan, result, ticker='', state=None):
         specific.insert(0,sample)
     computed=memo_style.compact('\n'.join(detail)+'\n'+'\n'.join(history),style)
     seen=set()
-    summary_text=_spell_out(title+'\n\n'+(summary+'\n' if summary else ''),seen)
+    # The writer's In brief sits inside the first page. It is delivered word for word: a reviewer quotes it and an
+    # edit must find that quote in the saved prose, so nothing is inserted into it.
+    first_page=title+'\n\n'+(summary+'\n' if summary else '')
+    held=(brief or '').strip()
+    marker='\x00in-brief\x00'
+    if held and first_page.count(held)==1:
+        first_page=first_page.replace(held,marker)
+    else:
+        held=''
+    summary_text=_spell_out(first_page,seen)
+    if held:
+        summary_text=summary_text.replace(marker,held)
     computed=_spell_out(computed,seen)
     specific=[_spell_out(note,seen) for note in specific]
     front=summary_text+prose+'\n'

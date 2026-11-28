@@ -296,6 +296,8 @@ class SixSectionRunTests(unittest.TestCase):
         self.assertNotIn('## In brief', memo)
         self.assertIn(brief.split('.')[0], memo.split('| Scenario |', 1)[0])
         self.assertEqual(memo.count(brief.split('.')[0]), 1)
+        # Word for word: a reviewer's quote of the brief must be findable in the saved prose.
+        self.assertIn(brief, memo)
         self.assertIn('That rate is ours.', state['current_memo'])
         self.assertEqual(prose_outline(state['current_memo']), 'six')
 
