@@ -254,7 +254,7 @@ class Rendering(unittest.TestCase):
         summary = pipeline.computed_summary(value, result)
         # Changed 2026-11-27 (readability review): the percentiles sit in the revenue row's reported cell.
         # Changed 2026-11-27 (memo audits): the column is computed from reported figures and says so.
-        self.assertIn('| Reported reference |', summary)
+        self.assertIn('| Reference |', summary)
         # Each percentile sits beside the real rate it ranks and is named for the forecast or the needed rate.
         growth = next(line for line in summary.split('\n') if line.startswith('| Revenue growth, one constant rate'))
         self.assertRegex(growth, r'base rates for ten-year real growth: base case [\d.]+% \(\d+(st|nd|rd|th) percentile\); '

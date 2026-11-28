@@ -231,7 +231,7 @@ class FilingSupplementTests(unittest.TestCase):
         self.assertAlmostEqual(row['average_repurchase_price_tolerance'], 0.0125)
         text = self.latest(drop=drop, supplement_=supplement(value, forty), render=True)
         self.assertIn('| ~15.85 |', text)
-        self.assertIn('±1.2%', text)
+        self.assertIn('±1.3%', text)  # 1.25% rounds half up (memo audits, 2026-11-28)
 
     def test_a_stated_average_price_is_the_one_price_for_the_year(self):
         # Walmart fiscal 2026 states 95.13; its value and share pair gives 95.15.

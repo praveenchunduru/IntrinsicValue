@@ -194,7 +194,7 @@ class HistoryBasisTests(unittest.TestCase):
         self.assertEqual(text.count('(depreciation only)'), 2)
         self.assertIn('depreciation only for the fiscal years ending 2022-06-30, 2023-06-30', et.depreciation_phrase(rows))
         only = [dict(row, depreciation_only=True) for row in rows]
-        self.assertTrue(et.depreciation_phrase(only).startswith('depreciation (the filings report no'))
+        self.assertTrue(et.depreciation_phrase(only).startswith('depreciation (the run has no'))
 
     def test_years_outside_the_scanned_filing_are_marked_not_unreported(self):
         rows = history_rows()

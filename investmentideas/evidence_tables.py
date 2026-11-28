@@ -1482,7 +1482,7 @@ def render_baseline(baseline, source_id=None, include_roic=True, scale=1e9):
         # A depreciation-only year beside depreciation-and-amortization years says so in its cell.
         return text + (' (depreciation only)' if mixed and row.get('depreciation_only') and text != 'n/a' else '')
     lines = [f'Reported operating history{ref}, {currency} billions; ratios computed by Python from reported values; '
-             'n/a means not reported on a comparable basis; "outside filings scanned" marks a figure older filings report.',
+             'n/a means the run has no figure on a comparable basis; "outside filings scanned" marks a figure older filings report.',
              'FY end | revenue | growth | gross margin | operating margin | operating income growth | R&D/rev | SG&A/rev | '
              f'effective tax | capex/rev | {depreciation} | SBC/rev | buybacks (cash) | avg buyback price | dividends | '
              'diluted EPS | EPS growth | shares outstanding at FY end (millions) | change in shares outstanding (millions) | '
@@ -1546,7 +1546,7 @@ def render_quarterly(baseline, source_id=None, markdown=False, notes_out=None, s
     def label(row):
         return f'Q{row["fiscal_quarter"]}'
     caption = (f'Reported fiscal quarters{ref}, {quarterly.get("currency", "")} billions; ratios computed by Python from '
-               'reported values; n/a means not reported.')
+               'reported values; n/a means the run has no figure.')
     notes = []
     # A 53-week year only when a fiscal year itself runs past 366 days; otherwise the quarter-end dates moved.
     ends = [_day(row['fiscal_year_end']) for row in (baseline or {}).get('rows') or [] if row.get('fiscal_year_end')]
@@ -1586,7 +1586,8 @@ def render_quarterly(baseline, source_id=None, markdown=False, notes_out=None, s
                  'deferred revenue at quarter end': f'Deferred revenue, quarter end ({unit})'}
         notes_out.extend(note + '.' for note in notes)
         lines = [f'Fiscal quarters ending on the dates shown{ref}. Ratios are computed from reported values; n/a means '
-                 'not reported.', '', '| Measure | ' + ' | '.join(f'{row["period_end"]} {label(row)}' for row in rows) + ' |',
+                 'the run has no figure' + ('; n/m means not meaningful' if any('n/m' in str(cell(row)) for name, cell in measures
+                                                                              for row in rows) else '') + '.', '', '| Measure | ' + ' | '.join(f'{row["period_end"]} {label(row)}' for row in rows) + ' |',
                  '|---|' + '---:|' * len(rows)]
         for name, cell in measures:
             text = names.get(name, name[0].upper() + name[1:])
@@ -1726,7 +1727,7 @@ def _roic_lines(rows, ref, scale=1e9):
     absent = {'no_split': 'the method applies separate shares to selling and marketing and to G&A, which the filings '
                           'do not report apart',
               'no_sga': 'no SG&A line is reported',
-              'no_rnd': 'the company reports no R&D line, and the method needs one; it does not take a missing line as zero',
+              'no_rnd': 'the run has no R&D line, and the method needs one; it does not take a missing line as zero',
               'short_history': 'the reported history is shorter than the six-year R&D life'}
     bases = {row.get('intangibles_basis') for row in rows
              if row.get('adjusted_return') is not None or row.get('adjusted_return_unbounded')}
@@ -1870,7 +1871,8 @@ def filing_spelling(label, text):
         # Between words the filing may have a comma or an "and" the member name dropped ("Service and other").
         gap = r'(?:\s*,)?\s+(?:(?:and|&)\s+)?'
         pattern = r'(?<![\w])' + gap.join(_token_pattern(token) for token in tokens) + r'(?![\w])(\s*\(formerly [^)]{1,40}\))?'
-        found = next((match for match in re.finditer(pattern, text, re.I) if match.group(0)[:1].isupper()), None)
+        found = next((match for match in re.finditer(pattern, text, re.I) if match.group(0)[:1].isupper() and
+                      (part.isupper() or not match.group(0).replace('.', '').isupper())), None)
         if found:
             part = ' '.join(found.group(0).split())
         else:

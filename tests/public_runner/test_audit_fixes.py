@@ -155,8 +155,9 @@ class RuleTests(unittest.TestCase):
         seen = set()
         text = '| Year | FCFF ($B) |\n|---|---:|\n| 1 | 2 |\n\nFCFF and ROIC rise; FCFF again.'
         out = pipeline._spell_out(text, seen)
-        self.assertIn('| Year | FCFF ($B) |', out)
-        self.assertIn('FCFF (free cash flow to the firm) and ROIC (return on invested capital) rise; FCFF again.', out)
+        # Changed 2026-11-28 (memo audits): a table header is spelled out like any line.
+        self.assertIn('| Year | FCFF (free cash flow to the firm) ($B) |', out)
+        self.assertIn('FCFF and ROIC (return on invested capital) rise; FCFF again.', out)
         self.assertEqual(pipeline._spell_out('ROIC again', seen), 'ROIC again')
         self.assertEqual(pipeline._spell_out('a (reverse DCF) row', set()), 'a (reverse DCF) row')
 
@@ -174,9 +175,9 @@ class RuleTests(unittest.TestCase):
                          {'id': 'F2', 'severity': 'minor', 'issue': 'Kept.', 'current_excerpt': 'kept words'}]}]}
         footer = pipeline._review_footer(state, 'the kept words stay', '')
         self.assertIn('as of the last review', footer)
-        self.assertIn('the text one of them quotes no longer appears in it', footer)
+        self.assertIn('the text one of them quotes has changed in this copy, which no review has read', footer)
         record = pipeline._review_record(state, 'the kept words stay', '')
-        self.assertIn('Gone. (the text it quotes no longer appears in this copy', record)
+        self.assertIn('Gone. (the text it quotes has changed in this copy, which no review has read)', record)
         self.assertIn('Kept. (its quoted text is still in this copy)', record)
         import hashlib
         same = hashlib.sha256('same'.encode()).hexdigest()

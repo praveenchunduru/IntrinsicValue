@@ -170,7 +170,7 @@ class ContinuityShapeTests(unittest.TestCase):
         self.assertIn('| 1.37 on net reinvestment; 0.83 on the change in invested capital; over FY2023-25, computed |', text)
         self.assertIn('is 1.37 on net reinvestment and 0.83 on the change in invested capital. The continuity check uses '
                       'the lower, 0.83.', notes)
-        self.assertIn('it leaves out working capital, which the forecast\'s net reinvestment includes', text)
+        self.assertIn('It leaves out working capital, which the forecast\'s net reinvestment includes', text)
         self.assertNotIn('Goodwill and acquired intangibles count only up to', notes)
         self.assertIn('unless the cell names another period', text)
 

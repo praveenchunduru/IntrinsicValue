@@ -5875,16 +5875,16 @@ def _sensitivity_parts(result, style, plan=None):
         return bool(items) and all(_finite_number(row.get('terminal_rate')) and _finite_number(house) and
                                    abs(row['terminal_rate']-house)<1e-9 for row in items)
     # Singular or plural as the table has them (memo audits, 2026-11-28).
-    built='row that builds the discount rate another way' if len(methods)==1 else 'rows that build the discount rate another way'
-    beta='beta row' if len(checks)==1 else 'beta rows'
+    built='the row that builds the discount rate another way' if len(methods)==1 else 'the rows that build the discount rate another way'
+    beta='the beta row' if len(checks)==1 else 'the beta rows'
     still=([beta] if held(checks) else [])+([built] if held(methods) else [])
     moved=([beta] if checks and not held(checks) else [])+([built] if methods and not held(methods) else [])
     def words(items):
         return items[0] if len(items)==1 else ', '.join(items[:-1])+' and '+items[-1]
     foot=[]
     if moving or moved:
-        shown=([words(moving)+' rows'] if moving else [])+moved
-        foot.append(f'In the {words(shown)}, the terminal return on new capital moves with the terminal rate the '
+        shown=(['the '+words(moving)+' rows'] if moving else [])+moved
+        foot.append(f'In {words(shown)}, the terminal return on new capital moves with the terminal rate the '
                     'row sets.')
         house_growth=((result.get('scenarios') or {}).get('base') or {}).get('terminal_growth')
         growth=[name for prefix,name in (('treasury_rate_','Treasury'),('rate_history_','monthly'))
@@ -5893,8 +5893,8 @@ def _sensitivity_parts(result, style, plan=None):
         if growth:
             foot.append(f'In the {words(growth)} rows, terminal growth also moves to the row\'s risk-free rate.')
     if still:
-        one=len(still)==1 and not still[0].startswith(('beta rows','rows'))
-        foot.append(f'The {words(still)} {"changes" if one else "change"} the rates before the terminal rate is reached and '
+        one=len(still)==1 and not still[0].startswith(('the beta rows','the rows'))
+        foot.append(f'{words(still)[:1].upper()+words(still)[1:]} {"changes" if one else "change"} the rates before the terminal rate is reached and '
                     f'{"leaves" if one else "leave"} the terminal rate unchanged.')
     if foot:
         lines+=['',' '.join(foot)]
@@ -6120,6 +6120,7 @@ def _appendix_parts(plan, result, sources=None):
     reverse=_reverse_growth(result)
     rates_table,rates_notes=base_rates.memo_exhibit(result.get('base_rates'),style,
                                                     reverse[0][0] if reverse and len(reverse[0])==1 else None)
+    rates_notes=[note.replace('(Credit Suisse HOLT)','(the Credit Suisse HOLT database)') for note in rates_notes]
     cases,_=_cases_parts(result,style,_dated_tests(result),sources)
     _,monitoring_notes=_monitoring_parts(result,style)
     buybacks,buyback_notes=_buyback_parts(result,style)
@@ -6770,7 +6771,7 @@ def _history_labels(rows):
     """Row labels that name a broader issuer line by what it holds (memo audits, 2026-11-27)."""
     labels={}
     if any('AndOther' in str(row.get('depreciation_amortization_concept') or '') for row in rows):
-        labels['D&A/rev']='D&A and other / revenue'
+        labels['D&A/rev']='Depreciation, amortization and other / revenue'
     concepts=[str(row.get('acquisitions_concept') or '') for row in rows if row.get('acquisitions') is not None]
     if any('Investment' in concept.split('(')[0] for concept in concepts):
         labels['acquisitions (cash)']='Acquisitions and investments, cash ({B})'
@@ -6803,7 +6804,7 @@ def _history_table(names, columns, style, notes, letter='B', price_label=None, l
             continue
         lines.append(f'| {label} | '+' | '.join(cells)+' |')
     if empty:
-        notes.append('Not reported in any year shown: '+', '.join(empty)+'.')
+        notes.append('The run has no figure in any year shown for '+_words_list(empty)+'.')
     return lines
 
 
@@ -6930,7 +6931,10 @@ def _reported_parts(sources, plan=None):
         if found and ',' in found.group(0):
             return note.replace(match.group(1),' '.join(found.group(0).split()).lower())
         return note
-    return ((['',HISTORY_HEADING]+lines) if lines else []),[scope(_plain_concepts(note)) for note in notes]
+    # Notes that stay in the memo lose their concept names; the method notes get them as plain words.
+    return ((['',HISTORY_HEADING]+lines) if lines else []),[
+        scope(_plain_concepts(_without_concepts(note) if SPECIFIC_HISTORY.match(' '.join(str(note).split())) else note))
+        for note in notes]
 
 
 def reported_tables_section(sources):

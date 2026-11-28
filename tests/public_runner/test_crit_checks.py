@@ -454,7 +454,7 @@ class ReturnOnCapitalTests(unittest.TestCase):
         rows = [{'fiscal_year_end': f'202{i}-06-30', 'nopat': 70e9, 'invested_capital': 200e9, 'nopat_tax_rate': rate,
                  'return_on_invested_capital': .331} for i, rate in enumerate((.199, .258, .226, .233, .107), 2)]
         text = render_roic({'rows': rows}, 'S2')
-        self.assertIn('The latest NOPAT tax rate, 10.7% for the year ending 2026-06-30, differs from its three-year median '
+        self.assertIn('The latest current tax rate, 10.7% for the year ending 2026-06-30, differs from its three-year median '
                       'of 22.6% by more than 5 points', text)
         self.assertIn(f'ROIC would be {100 * .331 * (1 - .226) / (1 - .107):.1f}%', text)
         rows[-1]['nopat_tax_rate'] = .21
@@ -563,7 +563,7 @@ class PipelineReviewFixTests(unittest.TestCase):
         # horizon and rate-regime rows print under their own headings in the valuation detail.
         summary = pipeline.computed_summary(value, result)
         self.assertNotIn('Competitive advantage period', summary)
-        self.assertNotIn('Treasury rate', summary)
+        self.assertNotIn('Treasury rate, points', summary)
         detail = pipeline.valuation_section(value, result)
         # Changed again 2026-11-27 (readability review): one sensitivity table holds them.
         table = detail[detail.index('### Sensitivity'):]

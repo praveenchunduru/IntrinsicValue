@@ -60,10 +60,11 @@ class FirstPageTests(unittest.TestCase):
         index = result['index_benchmark']['value_to_price']
         base = result['scenarios']['base']['value_to_price']
         # Changed 2026-11-27 (memo audits): the sentence says how the benchmark is valued.
-        self.assertIn(f'is worth {index:.2f} of its constructed price', memo)
+        self.assertIn(f'is worth {index:.2f} of its benchmark price', memo)
         self.assertNotIn('The same method values', memo)
         self.assertIn(f'| Relative to the stylized S&P 500 benchmark at {index:.2f} |', memo)
-        self.assertIn(f'at {base / index:.2f} times the benchmark.', memo)
+        # Changed 2026-11-28 (memo audits): the comparison names both ratios.
+        self.assertIn(f'is {base / index:.2f} times the benchmark\'s {index:.2f}.', memo)
         # The benchmark is stylized and its price constructed; the memo never calls it the index's own price.
         self.assertIn('A stylized S&P 500 benchmark', memo)
         self.assertNotIn('values the S&P 500 at', memo)

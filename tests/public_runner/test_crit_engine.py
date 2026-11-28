@@ -404,7 +404,7 @@ class SalesToCapitalPathTests(unittest.TestCase):
             self.assertIn('| Sales-to-capital | 2.00 to 4.00 |', summary)
         else:
             self.assertIn('sales-to-capital (', summary)
-        self.assertIn('| Sales-to-capital | 2.00 to 4.00 |', pipeline.valuation_section(value, result))
+        self.assertIn('| Sales-to-capital, one ratio in every forecast year | 2.00 to 4.00 |', pipeline.valuation_section(value, result))
 
     def test_the_three_year_window_still_catches_a_jump_after_year_one(self):
         def checked(spec):

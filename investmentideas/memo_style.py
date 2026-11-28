@@ -55,7 +55,7 @@ def fmt(value, spec):
     return fixed(value, decimals, commas, signed)
 
 
-def stated(value, decimals=1, percent=True, extra=2):
+def stated(value, decimals=1, percent=True, extra=1):
     """An input shown as the plan states it: 19.25% and 0.815 keep their places; others at ``decimals``."""
     if not _finite(value):
         return 'n/a'
