@@ -1965,10 +1965,10 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
                     return f'{style.symbol}{memo_style.fmt(value / 1e9,memo_style.C1)}B' if abs(value) >= 1e9 else style.amount(value)
                 # Printed under the segment table it describes (memo audit, 2026-11-27).
                 lines.append('')
-                lines.append(f'The reportable segments\' revenue sums to {money(sum(parts))} against consolidated '
-                             f'revenue of {money(total)} for the fiscal year ending {ends[0]}; ' +
-                             (f'{money(gap)} of revenue is in no segment shown' + _named_gap(gap, other_lines, money) + '.'
-                              if gap > 0 else f'the segments\' total exceeds it by {money(-gap)}.'))
+                lines.append(f'The segment lines shown sum to {money(sum(parts))} against consolidated revenue of '
+                             f'{money(total)} for the fiscal year ending {ends[0]}, ' +
+                             (f'a difference of {money(gap)} that these rows do not break down.'
+                              if gap > 0 else f'{money(-gap)} more than the consolidated figure.'))
         if axis == 'geography' and any(' within ' in str(entry.get('member') or '') for entry in members):
             # Lines inside a segment sit beside the broader lines that hold them (memo audits, 2026-11-28).
             lines += ['', 'Rows overlap and are not summed: a line named "in" a segment is part of that segment\'s sales, '

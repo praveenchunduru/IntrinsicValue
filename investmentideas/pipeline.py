@@ -4698,13 +4698,14 @@ def _stale_bridge_rows(plan, result, style, sources, scale, decimals):
         if label=='shares':
             # Each bridge line is quoted with its own date (memo audits, 2026-11-28).
             rows.append([f'Later balance: shares outstanding on {date} (M)',f'{memo_style.fmt(later/1e6,memo_style.C1)}',
-                         f'reported{cite}; the bridge uses {memo_style.fmt(bridge/1e6,memo_style.C1)}M on {share_day}'])
+                         f'from reported balances{cite}; the bridge uses {memo_style.fmt(bridge/1e6,memo_style.C1)}M on {share_day}'])
         elif later is None:
             rows.append([f'Later balance: {label}','n/a',
                          f'no later figure in the run\'s reported facts; the bridge uses {_amount1(style,bridge)} on {anchor}'])
         else:
             rows.append([f'Later balance: {label} on {date}',memo_style.scaled(later,scale,decimals),
-                         f'reported{cite}; the bridge uses {_amount1(style,bridge)} on {anchor}'])
+                         f'computed from reported balances{cite}, summing parts where no total is reported; the bridge '
+                         f'uses {_amount1(style,bridge)} on {anchor}'])
     return rows
 
 
@@ -4894,10 +4895,11 @@ def _tax_basis_sentence(flows, sources):
     shown=memo_style.stated(forecast,1)
     paid=latest.get('cash_tax_rate')
     return (f' Forecast NOPAT is EBIT after the plan\'s {shown} tax'+(' in every year' if constant else ' in year 1')+
-            f'; the Appendix B ROIC is EBITA after the current tax rate, {memo_style.pct(latest["nopat_tax_rate"])} in '
+            '; the Appendix B ROIC is EBITA, which adds the interest part of operating lease cost and any amortization '
+            f'of acquired intangibles the run has to operating income, after the current tax rate, {memo_style.pct(latest["nopat_tax_rate"])} in '
             f'{_fiscal_span(latest.get("fiscal_year_end"),latest.get("fiscal_year_end"))} (the provision less deferred tax, '
             'over pretax income'+(f'; tax paid in cash was {memo_style.pct(paid)} of pretax income' if _finite_number(paid) else '')+
-            '), so the two returns are taxed on different bases.')
+            '), so the two returns differ in the profit measure and in the tax rate.')
 
 
 def _forecast_roic_parts(result, style):
@@ -6154,8 +6156,7 @@ class _Table(str):
 
 
 # Reported-history notes that are facts about this company, kept in the memo.
-SPECIFIC_HISTORY = re.compile(r'^(?:Trailing twelve months|Leases signed but not yet commenced|Average buyback price is the '
-                              r'program value|The latest (?:NOPAT|current) tax rate|ROIC is n/m|The trailing twelve months|'
+SPECIFIC_HISTORY = re.compile(r'^(?:Trailing twelve months|Leases signed but not yet commenced|The latest (?:NOPAT|current) tax rate|ROIC is n/m|The trailing twelve months|'
                               r"The reportable segments' revenue)")
 
 
@@ -6881,9 +6882,13 @@ def _reported_parts(sources, plan=None):
                     (' "(Depreciation only)" marks a year for which the run has only a depreciation figure, so that '
                      'cell is on a narrower basis than the years with a depreciation-and-amortization figure.'
                      if '(depreciation only)' in cells else ''),'']
-            price_label,_=repurchase_price_basis(baseline['rows'])
+            price_label,differing=repurchase_price_basis(baseline['rows'])
             lines+=_history_table(header[1:],([row[0] for row in rows],rows),style,notes,letter,price_label,
                                   _history_labels(baseline['rows']))
+            if differing:
+                # The other price is data, so it is printed with the table (Walmart review, 2026-11-28).
+                lines+=['','Cash buybacks divided by the same shares give a buyback price more than 0.5% from the row above in '+
+                        '; '.join(f'FY{end[:4]} ({style.price(cash)})' for end,_,cash in differing)+'.']
             notes+=[_billions_in_text(note[2:].rstrip('.'),style).replace(
                 ', not cash buybacks divided by shares:','. Cash buybacks over the same shares give a different price:')+'.'
                     for note in basis[1:] if note.startswith('- ')]
