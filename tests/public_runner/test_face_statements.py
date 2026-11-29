@@ -463,6 +463,11 @@ class AnnualBasisTests(unittest.TestCase):
         self.assertNotIn('2015', annual['lines']['operating_income']['values'])
         reason = next(gap['reason'] for gap in annual['gaps'] if gap['line'] == 'operating_income')
         self.assertIn('does not present us-gaap:OperatingIncomeLoss', reason)
+        kept = annual['lines']['operating_income']['not_carried']['2015']
+        self.assertEqual((kept['value'], kept['status'], kept['source']['form']), (5e9, 'not_on_face', '10-K'))
+        period = {'start': Y[2015][0], 'end': Y[2015][1]}
+        fact = peers._line_source(annual['lines']['operating_income'], '2015', period, 2, 'u', 'USD')
+        self.assertEqual((fact['value'], fact['accession']), (5e9, K16[0]))
 
     def test_equity_tagged_only_with_noncontrolling_interests_is_derived(self):
         # Visa tags only the total including noncontrolling interests and has none (minor 2).

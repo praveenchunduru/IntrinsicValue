@@ -1757,6 +1757,7 @@ def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of, report_e
             if not presented or (rule == 'net_income' and not set(presented) & {'NetIncomeLoss', 'ProfitLoss'}):
                 if rejected is not None:
                     rejected.append({'accession': accession, 'filed': next(iter(found.values()))[1]['filed'],
+                                     'form': next(iter(found.values()))[1]['form'],
                                      'tagged': {('us-gaap:' + name): _plain(value) for name, (value, _) in found.items()}})
                 continue
             found = presented
@@ -2022,6 +2023,34 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
                 if not readings:
                     line['gap_reasons'][year] = note + ' No filing\'s income statement presents the line for this year.'
                     line.setdefault('face_rejected', {})[year] = newest
+                    # The tagged figure stays visible beside the gap, as a not-carried value with its filings.
+                    ordered = sorted(rejected, key=lambda item: (item['filed'], item['accession']))
+                    tagged = [(item, next((item['tagged'][key] for key in ('us-gaap:' + name for name in concepts)
+                                           if key in item['tagged']), None)) for item in ordered]
+                    tagged = [(item, value) for item, value in tagged if value is not None]
+                    if tagged:
+                        last, value = tagged[-1]
+                        source = {'concept': next(key for key in ('us-gaap:' + name for name in concepts) if key in last['tagged']),
+                                  'accession': last['accession'], 'form': last.get('form'), 'filed': last['filed'],
+                                  'filing_url': filing_index_url(cik, last['accession'])}
+                        line.setdefault('not_carried', {})[year] = {
+                            'value': value, 'source': source,
+                            'status': 'not_meaningful' if issuer.get('financial') and name == 'operating_income' else 'not_on_face',
+                            'reason': (financial_reason(issuer) + ' ' if issuer.get('financial') and name == 'operating_income'
+                                       else '') + note}
+                        gaps.append({'line': name, 'fiscal_year': entry['fiscal_year'],
+                                     'reason': line['not_carried'][year]['reason']})
+                        if len({value for _, value in tagged}) > 1:
+                            first_item, first_value = tagged[0]
+                            restatements.append({
+                                'line': name, 'fiscal_year': entry['fiscal_year'], 'kind': 'restatement', 'not_carried': True,
+                                'first_reported': {'value': first_value, 'accession': first_item['accession'],
+                                                   'filed': first_item['filed']},
+                                'latest': {'value': value, 'accession': last['accession'], 'filed': last['filed']},
+                                'value_used': None, 'difference': _plain(Decimal(str(value)) - Decimal(str(first_value))),
+                                'concept_changed': False,
+                                'versions': [{'value': item_value, 'accession': item['accession'], 'filed': item['filed']}
+                                             for item, item_value in tagged]})
                     continue
                 line.setdefault('face_rejected', {})[year] = dict(newest, note=note)
             if not readings:

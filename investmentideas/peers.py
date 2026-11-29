@@ -470,7 +470,7 @@ def _line_source(line, year, period, cik, url, currency):
                   'filing_index': _filing_index(cik, source['accession'])} for part in source['derived_from']]
         return _computed('us-gaap:NetIncomeLoss not tagged: ProfitLoss - net income attributable to noncontrolling interests'
                          + ('' if len(source['derived_from']) > 1 else ' (no noncontrolling interest is reported)'), facts)
-    row = {'accn': source['accession'], 'form': source['form'], 'filed': source['filed'], 'val': value}
+    row = {'accn': source.get('accession'), 'form': source.get('form'), 'filed': source.get('filed'), 'val': value}
     if line['kind'] == 'duration':
         row.update(start=period['start'], end=period['end'])
     else:
@@ -1751,7 +1751,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         if (figures.get('market_value') or {}).get('status') == 'n.a.' and numerator in ('market_value', 'enterprise_value',
                                                                                          'enterprise_value_excluding_operating_leases'):
             record['multiples'][name]['reason'] = figures['market_value'].get('reason')
-    record['history_agreement'] = history_agreement(record, payload, annual, valuation_date, cik)
+    record['history_agreement'] = history_agreement(record, payload, annual, valuation_date, cik, faces)
     if stale and role == 'peer':
         record.update(status='excluded', reason=(
             f'Latest fiscal year with a 10-K filed by the valuation date ends {end}, '
@@ -2106,7 +2106,7 @@ def _diluted_reference(gaap, as_of):
     return {'count': best['val'], 'filed': best['filed'], 'end': best['end']} if best else None
 
 
-def history_agreement(record, payload, annual, as_of, cik):
+def history_agreement(record, payload, annual, as_of, cik, faces=None):
     """The record's revenue, operating income, net income and share count against history.py's on the same payload.
 
     history.collect_history labels each fiscal year with its own calendar; each
@@ -2116,7 +2116,8 @@ def history_agreement(record, payload, annual, as_of, cik):
     """
     gaap = ((payload or {}).get('facts') or {}).get('us-gaap') or {}
     calendar, _ = _history.fiscal_calendar(gaap, as_of)
-    own = _history.annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, issuer=record.get('issuer_kind'))
+    own = _history.annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, issuer=record.get('issuer_kind'),
+                                 faces=faces)
     by_end = {entry['end']: entry for entry in calendar}
     compared, differences = 0, []
     for row in record['history']['rows']:
