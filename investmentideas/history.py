@@ -1171,9 +1171,10 @@ def face_statements(cik, filing, retriever, facts=None):
     try:
         documents = _index_documents(retriever.get(result['index_url']).decode('utf-8', errors='replace'))
         schema = next((name for kind, _, name in documents if kind == 'EX-101.SCH'), None)
-        presentation = next((name for kind, _, name in documents if kind == 'EX-101.PRE'), None)
-        if not schema or not presentation:
-            return dict(result, status='unavailable', reason='The filing index lists no XBRL schema or presentation linkbase.')
+        # Some filing agents embed the linkbases in the schema (PACCAR's 'schema with embedded linkbases').
+        presentation = next((name for kind, _, name in documents if kind == 'EX-101.PRE'), schema)
+        if not schema:
+            return dict(result, status='unavailable', reason='The filing index lists no XBRL schema.')
         roles = statement_roles(retriever.get(folder + schema), max_bytes)
         result['presentation_url'] = folder + presentation
         trees = presentation_lines(retriever.get(folder + presentation), roles, max_bytes)
