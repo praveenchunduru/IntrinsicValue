@@ -1200,7 +1200,7 @@ def base_case_added_profit(inp, ctx):
     need(gross0, 'base-year gross profit missing')
     rev_n = inp.cf('base', n, 'revenue')
     cfp = lambda t, *path: inp.v.num('operating_forecasts', 'scenarios', 'base', 'cashflows', t - 1, *path)
-    items, facts, data, gross_gain = [], [], [], None
+    items, facts, data, gross_gain, small = [], [], [], None, None
     mix = -(rev_n * (gross0 / rev0))
     for comp in of['components']:
         name, label = comp['name'], component_label(inp, ctx, comp['name'])
@@ -1210,9 +1210,14 @@ def base_case_added_profit(inp, ctx):
         mix = mix + r_n * g1
         if abs(float(effect)) >= 0.0005 * float(rev_n):
             items.append({'label': f'{label}: gross margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}', 'value': b(effect)})
+        else:
+            # Too small to draw alone, but still part of the total: pooled below so the bars add up.
+            small = effect if small is None else small + effect
         data.append([label, F(g1, 'pct1'), F(gn, 'pct1'), F(effect, 'B1_neg')])
         facts.append(level(f'{label} gross margin effect', effect, 'usd', f'{inp.forecast_fy(n)} revenue times the gross margin change from {inp.forecast_fy(1)}', label, inp.forecast_fy(n)))
         gross_gain = effect if gross_gain is None else gross_gain + effect
+    if small is not None and float(small) != 0:
+        items.append({'label': f'Other segments: gross margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}', 'value': b(small)})
     gross_gain = gross_gain + mix
     gm1 = cfp(1, 'gross_profit') / cfp(1, 'revenue')
     step = rev_n * (gm1 - gross0 / rev0)
