@@ -330,8 +330,8 @@ def cost_per_100(inp, ctx):
                                                 'label': f'Where each $100 of {inp.possessive()} {fy} revenue went'}},
                    data={'columns': columns, 'rows': data_rows},
                    subtitle=f'Each $100 of {fy} revenue' + (", and of each segment's sales; at right, each segment's share of sales and of segment operating profit" if len(rows) > 1 else ''),
-                   source=source_line(inp, ['filings'] + (['segment_note'] if len(rows) > 1 else []), ['History'], note, span=[y]),
-                   sheets=['History'], units='$ per $100 of revenue', facts=facts)
+                   source=source_line(inp, ['filings'] + (['segment_note'] if len(rows) > 1 else []), ['Historicals'], note, span=[y]),
+                   sheets=['Historicals'], units='$ per $100 of revenue', facts=facts)
 
 
 def per_seg(x, r):
@@ -368,7 +368,7 @@ def segment_shares(inp, ctx):
                    data={'columns': ['Segment', 'Share of sales', 'Share of segment operating profit'],
                          'rows': [[n, F(a, 'pct1'), F(c, 'pct1')] for n, a, c in zip(names, sr, si)]},
                    subtitle=f"Share of the segments' total revenue and operating profit, {inp.fy(y)}",
-                   source=source_line(inp, ['segment_note'], ['History'], span=[y]), sheets=['History'], units='% of segment totals', facts=facts)
+                   source=source_line(inp, ['segment_note'], ['Historicals'], span=[y]), sheets=['Historicals'], units='% of segment totals', facts=facts)
 
 
 @builder('segment_margins', 'Segment operating margins over time, with the changes of basis marked', 'history')
@@ -459,7 +459,7 @@ def segment_margins(inp, ctx):
                                   'label': f"{inp.possessive()} operating margin by segment, {inp.history_span()}"}},
                    data={'columns': ['Segment'] + [inp.fy(y) for y in years], 'rows': table},
                    subtitle='Operating margin by segment, on segment revenue and before corporate costs' + ('; gaps mark changes of basis' if breaks else ''),
-                   source=source_line(inp, ['segment_note'], ['History'], note), sheets=['History'], units='% of segment revenue', facts=facts)
+                   source=source_line(inp, ['segment_note'], ['Historicals'], note), sheets=['Historicals'], units='% of segment revenue', facts=facts)
 
 
 @builder('segment_history', 'Revenue and operating profit by segment, every year of the record', 'history')
@@ -508,8 +508,8 @@ def segment_history(inp, ctx):
                                   'label': f"{inp.possessive()} revenue by segment, {labels[0]} to {labels[-1]}, in billions of dollars"}},
                    data={'columns': columns, 'rows': table},
                    subtitle=f'Revenue and operating profit by segment, {labels[0]} to {labels[-1]}, $B',
-                   source=source_line(inp, ['segment_note'], ['History'], note, span=[years[0], years[-1]]),
-                   sheets=['History'], units='$B', facts=facts)
+                   source=source_line(inp, ['segment_note'], ['Historicals'], note, span=[years[0], years[-1]]),
+                   sheets=['Historicals'], units='$B', facts=facts)
 
 
 @builder('revenue_profit_indexed', 'Revenue and operating profit, indexed', 'history')
@@ -545,8 +545,8 @@ def revenue_profit_indexed(inp, ctx):
                    data={'columns': ['', 'Revenue', 'Operating profit', 'Revenue index', 'Operating profit index'],
                          'rows': [[inp.fy(y), cell(r if o is not None else None, 'B1'), cell(o if r is not None else None, 'B1'), cell(a, 'num0'), cell(c, 'num0')]
                                   for y, r, o, a, c in zip(years, rev, oi, ri, oii)]},
-                   subtitle=f'Revenue and operating profit, {f0} = 100' + missing_phrase(inp, missing), source=source_line(inp, ['filings'], ['History']),
-                   sheets=['History'], units=f'index, {f0} = 100', facts=facts)
+                   subtitle=f'Revenue and operating profit, {f0} = 100' + missing_phrase(inp, missing), source=source_line(inp, ['filings'], ['Historicals']),
+                   sheets=['Historicals'], units=f'index, {f0} = 100', facts=facts)
 
 
 def _gross_and_opex(inp, years):
@@ -586,8 +586,8 @@ def margin_structure(inp, ctx):
                    data={'columns': ['', 'Gross margin', 'Operating expenses / revenue', 'Operating margin'],
                          'rows': [[inp.fy(y)] + [F(x, 'pct1') if x is not None else NA for x in (a, c, d)] for y, a, c, d in zip(years, gm, ox, om)]},
                    subtitle=f'Share of revenue, {f0} to {f1}; the shaded gap is the operating margin' + missing_phrase(inp, missing),
-                   source=source_line(inp, ['filings'], ['History'], 'Operating expenses are gross profit less operating profit'),
-                   sheets=['History'], units='% of revenue', facts=facts)
+                   source=source_line(inp, ['filings'], ['Historicals'], 'Operating expenses are gross profit less operating profit'),
+                   sheets=['Historicals'], units='% of revenue', facts=facts)
 
 
 @builder('expense_ratio_change', 'The year-by-year change in the operating expense ratio', 'history')
@@ -643,8 +643,8 @@ def expense_ratio_change(inp, ctx):
                                   'label': f"Change in {inp.possessive()} operating expenses as a share of revenue, by fiscal year, in basis points"}},
                    data={'columns': columns, 'rows': table},
                    subtitle='Change in operating expenses as a share of revenue, by year, in basis points' + missing_phrase(inp, missing),
-                   source=source_line(inp, ['filings'], ['History'], 'Operating expenses are gross profit less operating profit'),
-                   sheets=['History'], units='basis points of revenue', facts=facts)
+                   source=source_line(inp, ['filings'], ['Historicals'], 'Operating expenses are gross profit less operating profit'),
+                   sheets=['Historicals'], units='basis points of revenue', facts=facts)
 
 
 @builder('capex_depreciation', 'Capital expenditure and depreciation as a share of revenue', 'history')
@@ -690,8 +690,8 @@ def capex_depreciation(inp, ctx):
                    data={'columns': ['', 'Capital expenditure / revenue', 'Depreciation and amortization / revenue'],
                          'rows': [[inp.fy(y), F(c, 'pct2') if c is not None else NA, F(d, 'pct2') if d is not None else NA] for y, c, d in zip(years, cap, da)]},
                    subtitle='Capital expenditure and depreciation and amortization as a share of revenue' + ('; the last point is our arithmetic from the base case' if annotations else '') + missing_phrase(inp, missing),
-                   source=source_line(inp, ['filings'] + (['model'] if annotations else []), ['History'] + (['DCF'] if annotations else []), note),
-                   sheets=['History'] + (['DCF'] if annotations else []), units='% of revenue', facts=facts)
+                   source=source_line(inp, ['filings'] + (['model'] if annotations else []), ['Historicals'] + (['DCF'] if annotations else []), note),
+                   sheets=['Historicals'] + (['DCF'] if annotations else []), units='% of revenue', facts=facts)
 
 
 @builder('margin_bridge', 'The change in operating margin, split into gross margin and expenses', 'history')
@@ -750,7 +750,7 @@ def margin_bridge(inp, ctx, window=2):
                                   ['Operating expenses / revenue', F(a['opex'], 'pct2'), F(c['opex'], 'pct2'), F(c['opex'] - a['opex'], 'bp')],
                                   ['Operating margin', F(a['om'], 'pct2'), F(c['om'], 'pct2'), F(c['om'] - a['om'], 'bp')]]},
                    subtitle=f'Change in operating margin, {inp.fy(y0)} to {inp.fy(y1)}, in basis points of revenue; a rise in costs counts against the margin',
-                   source=source_line(inp, ['filings'], ['History'], span=[y0, y1]), sheets=['History'], units='basis points of revenue', facts=facts)
+                   source=source_line(inp, ['filings'], ['Historicals'], span=[y0, y1]), sheets=['Historicals'], units='basis points of revenue', facts=facts)
 
 
 @builder('roic_turnover', 'Return on invested capital and capital turnover', 'history')
@@ -791,9 +791,9 @@ def roic_turnover(inp, ctx):
                    args={'panels': panels, 'spec': {'columns': 2, 'label': f"{inp.possessive()} return on invested capital and capital turnover"}},
                    data={'columns': ['', 'ROIC', 'Capital turnover'], 'rows': [[l, F(r, 'pct1') if r is not None else NA, F(t, 'x2') if t is not None else NA] for l, r, t in zip(labels, roic, turn)]},
                    subtitle=f'NOPAT over average invested capital, and revenue over average invested capital, {labels[0]} to {labels[-1]}' + ('; no figure for ' + ', '.join(gaps) if gaps else ''),
-                   source=source_line(inp, ['filings'], ['History', 'Peers'], 'Invested capital and NOPAT on the operating approach of Mauboussin and Callahan (2022), at each year\'s cash tax',
+                   source=source_line(inp, ['filings'], ['Historicals', 'Peers'], 'Invested capital and NOPAT on the operating approach of Mauboussin and Callahan (2022), at each year\'s cash tax',
                                       span=(labels[0], labels[-1])),
-                   sheets=['History', 'Peers'], units='% and x', facts=facts)
+                   sheets=['Historicals', 'Peers'], units='% and x', facts=facts)
 
 
 @builder('cash_uses', 'Sources and uses of cash', 'history')
@@ -837,8 +837,8 @@ def cash_uses(inp, ctx):
                    args={'rows': rows, 'spec': {'fmt': 'pct0', 'label': f"{inp.possessive()} uses of operating cash flow, {inp.history_span(years)}"}},
                    data={'columns': ['', 'Total', 'Share of operating cash flow'], 'rows': [['Operating cash flow', F(ocf, 'usdB1'), F(lift(1.0), 'pct0')]] + data},
                    subtitle=f'Uses of cash from operations, {inp.history_span(years)}, as a share of the total',
-                   source=source_line(inp, ['filings'], ['History'], (note[:1].upper() + note[1:]) if note else None, span=[years[0], years[-1]]),
-                   sheets=['History'], units='% of cumulative operating cash flow', facts=facts)
+                   source=source_line(inp, ['filings'], ['Historicals'], (note[:1].upper() + note[1:]) if note else None, span=[years[0], years[-1]]),
+                   sheets=['Historicals'], units='% of cumulative operating cash flow', facts=facts)
 
 
 @builder('debt_leases', 'Debt, leases and working capital', 'history')
@@ -905,16 +905,27 @@ def debt_leases(inp, ctx):
         if len(values) == 2 and None not in values and not is_ratio:
             facts.append(change(label[0].lower() + label[1:], values[0], values[1], 'usd', f'{inp.fy(years[0])} to {inp.fy(y)}', inp.name, inp.fy(years[0]), inp.fy(y),
                                 when=f'from {long_date(inp.ends[years[0]])} to {long_date(inp.ends[y])}'))
+    # The bridge to equity's own net debt, so this table and the bridge cannot disagree (Apple's bridge also nets its
+    # long-term marketable securities, which this table's cash line leaves out).
+    nd = inp.v.num('scenarios', 'base', 'net_debt')
+    bridge_note = ''
+    if nd is not None:
+        net_cash = float(nd) < 0
+        label = 'Net cash in our bridge to equity' if net_cash else 'Net debt in our bridge to equity'
+        rows.append([label] + [''] * (len(years) - 1) + [F(-nd if net_cash else nd, 'B1_neg')])
+        facts.append(level('net debt in the bridge to equity', -nd if net_cash else nd, 'usd', _net_debt_note(inp), inp.name, inp.fy(y),
+                           noun='net cash in our bridge to equity' if net_cash else 'net debt in our bridge to equity', when=f'at {long_date(inp.ends[y])}'))
+        bridge_note = '; the last row is the net debt of our bridge to equity: ' + _net_debt_note(inp)[0].lower() + _net_debt_note(inp)[1:]
     return Exhibit('debt_leases', 'Debt, leases and working capital', form='table', primitive='table',
                    args={'head': ['$B unless stated'] + [f'{long_date(inp.ends[x])}' for x in years], 'rows': rows},
                    table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
                    data={'columns': ['$B'] + [inp.fy(x) for x in years], 'rows': rows},
                    subtitle=f'Balance sheet at the end of {inp.fy(years[0])} and {inp.fy(y)}, $B',
-                   source=source_line(inp, ['filings'], ['History'], 'Operating leases stay in operating costs in our valuation; finance leases are deducted in the bridge to equity'
+                   source=source_line(inp, ['filings'], ['Historicals'], 'Operating leases stay in operating costs in our valuation; finance leases are deducted in the bridge to equity'
                                       + ('' if cols[-1]['Finance lease liabilities'] is not None else
-                                         '; no finance lease figure was found in the tagged data of the filings, so debt including finance leases is n.a.'),
-                                      span=years),
-                   sheets=['History'], units='$B', facts=facts)
+                                         '; no finance lease figure was found in the tagged data of the filings, so debt including finance leases is n.a.')
+                                      + bridge_note, span=years),
+                   sheets=['Historicals'], units='$B', facts=facts)
 
 
 @builder('summary', 'Reported years and the base case forward', 'valuation')
@@ -964,9 +975,9 @@ def summary(inp, ctx):
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [3]},
                    data={'columns': head, 'rows': rows},
                    subtitle=f'Three reported years and the base case forward, $B unless stated',
-                   source=source_line(inp, ['filings', 'model'], ['History', 'DCF'], 'Reported free cash flow is cash from operations less capex; the forecast is NOPAT less net new investment',
+                   source=source_line(inp, ['filings', 'model'], ['Historicals', 'DCF'], 'Reported free cash flow is cash from operations less capex; the forecast is NOPAT less net new investment',
                                       span=[years[0] - 1, years[-1]]),
-                   sheets=['History', 'DCF'], units='$B', facts=facts)
+                   sheets=['Historicals', 'DCF'], units='$B', facts=facts)
 
 
 @builder('pe_history', 'The price-earnings multiple at each fiscal year end', 'history')
@@ -1025,9 +1036,9 @@ def pe_history(inp, ctx):
                                  + [[labels[-1], F(inp.price, 'usd2'), F(eps_last, 'usd2'), F(now, 'x1')]]},
                    subtitle=(f"Share price over the fiscal year's diluted EPS at each fiscal year end, and the {long_date(inp.price_date)} close over {fy_last} diluted EPS; "
                              'dashed lines show the multiple at our values' + missing_phrase(inp, missing)),
-                   source=source_line(inp, ['filings', 'prices', 'model'], ['History'], 'Earnings per share are split-adjusted to the current share count; n.m.: earnings not positive',
+                   source=source_line(inp, ['filings', 'prices', 'model'], ['Historicals'], 'Earnings per share are split-adjusted to the current share count; n.m.: earnings not positive',
                                       span=[years[0], years[-1]]),
-                   sheets=['History'], units='x', facts=facts)
+                   sheets=['Historicals'], units='x', facts=facts)
 
 
 YTD_LINES = (('Revenue', ('us-gaap:Revenues', 'us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax', 'us-gaap:SalesRevenueNet'), 'usd'),
@@ -1116,9 +1127,9 @@ def year_to_date(inp, ctx):
                    args={'head': columns, 'rows': rows}, data={'columns': columns, 'rows': rows},
                    subtitle=f'The {period} against the same months a year earlier, $B unless stated',
                    source=source_line(inp, [f"{inp.possessive()} quarterly report on Form 10-Q for the period to {long_date(report)}" + (f', filed {long_date(filed)}' if filed else '')
-                                            + ', as tagged in the filing'], ['History'],
+                                            + ', as tagged in the filing'], ['Historicals'],
                                       'Revenue is the total the filing reports; the margins are the period\'s profit over that revenue'),
-                   sheets=['History'], units='$B', facts=facts)
+                   sheets=['Historicals'], units='$B', facts=facts)
 
 
 @builder('price_against_index', 'The share price against the index, at each fiscal year end', 'history')
@@ -1160,8 +1171,8 @@ def price_against_index(inp, ctx):
                    data={'columns': ['', 'Share price', 'Index level', 'Share price, indexed', 'Index, indexed'],
                          'rows': [[l, cell(m, 'usd2'), cell(t, 'num0'), cell(x, 'num0'), cell(z, 'num0')] for l, m, t, x, z in zip(labels, mine, theirs, mi, ti)]},
                    subtitle=f'Share price and {index_name} at each fiscal year end, {win[0]} = 100; prices only, before dividends' + missing_phrase(inp, missing),
-                   source=source_line(inp, ['prices'], ['History'], f'Closes on the fiscal year end or the session before it; {index_name} is {symbol} on Yahoo Finance'),
-                   sheets=['History'], units=f'index, {win[0]} = 100', facts=facts)
+                   source=source_line(inp, ['prices'], ['Historicals'], f'Closes on the fiscal year end or the session before it; {index_name} is {symbol} on Yahoo Finance'),
+                   sheets=['Historicals'], units=f'index, {win[0]} = 100', facts=facts)
 
 
 # ---------------------------------------------------------------- peers
@@ -1495,7 +1506,7 @@ def margin_turnover(inp, ctx):
                                                     'label': f'After-tax operating margin against capital turnover, {inp.name} and peers, with lines of equal return on invested capital'}},
                    data={'columns': ['', 'Capital turnover', 'After-tax operating margin', 'ROIC'], 'rows': data},
                    subtitle=f"After-tax operating margin against capital turnover in the latest fiscal year; dashed lines join points of equal ROIC, and the light line is {inp.possessive()} move over the record",
-                   source=source_line(inp, ['peers_both'], ['Peers', 'History'], note), sheets=['Peers', 'History'], units='% and x', facts=facts)
+                   source=source_line(inp, ['peers_both'], ['Peers', 'Historicals'], note), sheets=['Peers', 'Historicals'], units='% and x', facts=facts)
 
 
 MULTIPLE_WORDS = {'price_to_earnings': ('market value', "its latest fiscal year's net income"),
@@ -1708,10 +1719,10 @@ def scenarios(inp, ctx):
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
                    data={'columns': head, 'rows': rows},
                    subtitle=f'Three scenarios in {inp.forecast_fy(n)}, and where each margin comes from' if of else f'Three scenarios in {inp.forecast_fy(n)}',
-                   source=source_line(inp, ['model', 'filings'], ['Inputs', 'Cases', 'History'],
+                   source=source_line(inp, ['model', 'filings'], ['Inputs', 'Cases', 'Historicals'],
                                       ('Gross margins by segment are on segment revenue and the company\'s on total revenue; n.m.: operating expenses fall as a share of revenue, '
                                        'so the added operating profit is more than the gross profit gain (or there is no gain); we put no odds on the scenarios') if of else 'We put no odds on the scenarios'),
-                   sheets=['Inputs', 'Cases', 'History'], units='mixed', facts=facts)
+                   sheets=['Inputs', 'Cases', 'Historicals'], units='mixed', facts=facts)
 
 
 @builder('base_case_added_profit', "What the base case adds to operating profit, by source", 'valuation')
@@ -1782,9 +1793,9 @@ def base_case_added_profit(inp, ctx):
                    args={'items': items, 'spec': {'fmt': 'usdB1_signed', 'label': f"{inp.possessive()} base-case operating profit in {inp.forecast_fy(n)} above what {inp.fy(inp.base_fy)} margins would give, by source, in billions of dollars"}},
                    data={'columns': ['', f'Gross margin, {inp.forecast_fy(1)}', f'Gross margin, {inp.forecast_fy(n)}', 'Effect ($B)'], 'rows': data},
                    subtitle=f'Operating profit in {inp.forecast_fy(n)} above what {inp.fy(inp.base_fy)} margins would give on the same revenue, $B',
-                   source=source_line(inp, ['model', 'filings'], ['Inputs', 'History'],
+                   source=source_line(inp, ['model', 'filings'], ['Inputs', 'Historicals'],
                                       "The first bar is the company gross margin change into the first forecast year; each segment's bar is its last-year revenue times its gross margin change after that; mix is the rest of the gross profit gain"),
-                   sheets=['Inputs', 'History'], units='$B', facts=facts)
+                   sheets=['Inputs', 'Historicals'], units='$B', facts=facts)
 
 
 def _added_profit_company(inp, ctx):
@@ -1818,10 +1829,10 @@ def _added_profit_company(inp, ctx):
                    args={'items': items, 'spec': {'fmt': 'usdB1_signed', 'label': f"{inp.possessive()} base-case operating profit from {f0} to {f1}, by source, in billions of dollars"}},
                    data={'columns': ['', 'Effect ($B)'], 'rows': data},
                    subtitle=f'Operating profit from {f0} to {f1} in the base case: revenue growth at the {f0} margin, then the margin change, $B',
-                   source=source_line(inp, ['model', 'filings'], ['Inputs', 'History'],
+                   source=source_line(inp, ['model', 'filings'], ['Inputs', 'Historicals'],
                                       'Our forecast is of the operating margin of the whole company, not segment gross margins and expenses, so the split is at company level',
                                       span=[inp.base_fy]),
-                   sheets=['Inputs', 'History'], units='$B', facts=facts)
+                   sheets=['Inputs', 'Historicals'], units='$B', facts=facts)
 
 
 @builder('growth_contribution', "Each segment's contribution to the base case's revenue growth", 'valuation')
@@ -1929,8 +1940,8 @@ def fcff_forecast(inp, ctx):
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [5, 7], 'cls': 'wide'},
                    data={'columns': head, 'rows': rows},
                    subtitle='Base case, $B unless stated; the first forecast year is the part still to come',
-                   source=source_line(inp, ['model', 'filings'], ['DCF', 'History'], 'The first year is discounted for the part of it still ahead of the valuation date'),
-                   sheets=['DCF', 'History'], units='$B', facts=facts)
+                   source=source_line(inp, ['model', 'filings'], ['DCF', 'Historicals'], 'The first year is discounted for the part of it still ahead of the valuation date'),
+                   sheets=['DCF', 'Historicals'], units='$B', facts=facts)
 
 
 def _ev_price(inp, scenario='base'):
@@ -2103,10 +2114,10 @@ def ev_ebitda(inp, ctx):
     return Exhibit('ev_ebitda', 'Enterprise value over EBITDA', form='table', primitive='table',
                    args={'head': columns, 'rows': rows}, data={'columns': columns, 'rows': rows},
                    subtitle=f'Enterprise value at the share price and at our values, over {fy} EBITDA and operating profit',
-                   source=source_line(inp, ['filings', 'model'], ['DCF', 'History'],
+                   source=source_line(inp, ['filings', 'model'], ['DCF', 'Historicals'],
                                       'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt and '
                                       'other claims to the market value of the diluted shares, as in the bridge to equity', span=[y]),
-                   sheets=['DCF', 'History'], units='x', facts=facts)
+                   sheets=['DCF', 'Historicals'], units='x', facts=facts)
 
 
 @builder('cost_of_capital', 'The cost of capital, built up', 'valuation')
@@ -2126,7 +2137,7 @@ def cost_of_capital(inp, ctx):
         sectors = ub_spec.get('sectors') or []
         need(sectors or None, 'no unlevered beta in the inputs')
         ub = sum(a('unlevered_beta', 'sectors', i, 'weight') * a('unlevered_beta', 'sectors', i, 'cash_corrected_unlevered_beta') for i in range(len(sectors)))
-        ub_words = 'weighted industry averages: ' + '; '.join(f'{s["sector"]} {s["cash_corrected_unlevered_beta"]:.2f} at {s["weight"]:.0%}' for s in sectors)
+        ub_words = 'the weighted average of the industry unlevered betas of ' + '; '.join(str(s['sector']) for s in sectors)
     equity, debt = d('market_equity'), d('included_debt')
     de = debt / equity
     beta = ub * (1 + (1 - tax) * de)
@@ -2180,7 +2191,7 @@ def cost_of_capital(inp, ctx):
                    args={'head': columns, 'rows': rows}, table_spec={'bold_rows': [i for i, r in enumerate(rows) if str(r[0]).startswith('**')]},
                    data={'columns': columns, 'rows': rows},
                    subtitle=f'The cost of capital, built up, {lc(ctx.rates["plan"]["label"])}',
-                   source=source_line(inp, ['model', 'rates'], ['Inputs', 'DCF'], note), sheets=['Inputs', 'DCF'], units='%', facts=facts)
+                   source=source_line(inp, ['model', 'rates'], ['WACC', 'Inputs'], note), sheets=['WACC', 'Inputs'], units='%', facts=facts)
 
 
 # ---------------------------------------------------------------- the value tested
@@ -2193,24 +2204,24 @@ def value_steps(inp, ctx):
     steps.append({'label': f'Standard method, {ctx.rates["plan"]["label"]}', 'value': v1, 'kind': 'total', 'text': F(v1, 'usd0'),
                   'noun': None})
     v4 = ctx.value(0.15)
-    steps.append({'label': 'New capital earns 15% after the forecast', 'value': v4 - v1, 'noun': 'new capital earning 15% after the forecast, in place of the cost of capital'})
+    steps.append({'label': 'New capital earns 15% after the forecast', 'value': v4 - v1, 'noun': 'letting new capital earn 15% after the forecast, in place of the cost of capital,'})
     last, last_rates = v4, 'plan'
     if 'median' in ctx.rates:
         v8 = ctx.value(0.15, 'median')
-        steps.append({'label': ctx.rates['median']['label'], 'value': v8 - last, 'noun': f'{rates_phrase(ctx, "median")[3:]}, in place of {ctx.rates["plan"]["label"]}'})
+        steps.append({'label': ctx.rates['median']['label'], 'value': v8 - last, 'noun': f'moving to {rates_phrase(ctx, "median")[3:]} from {ctx.rates["plan"]["label"]}'})
         last, last_rates = v8, 'median'
     if 'month' in ctx.rates:
         v10 = ctx.value(0.15, 'month')
         steps.append({'label': f'{ctx.rates["month"]["label"]}' + (' in place of the median' if last_rates == 'median' else ''), 'value': v10 - last,
-                      'noun': f'{ctx.rates["month"]["label"]}, in place of ' + ('the median rates' if last_rates == 'median' else ctx.rates['plan']['label'])})
+                      'noun': f'moving to {ctx.rates["month"]["label"]} from ' + ('the median rates' if last_rates == 'median' else ctx.rates['plan']['label'])})
         last, last_rates = v10, 'month'
     # The optimistic forecast in two steps (rule 9: the margin's share of the gap): its revenue path and the rest of the
     # forecast at base-case margins, then its margins.
     v12 = ctx.value(0.15, last_rates, scenario='bull', margins_from='base')
     v14 = ctx.value(0.15, last_rates, scenario='bull')
     steps.append({'label': 'Our optimistic forecast, at base-case margins', 'value': v12 - last,
-                  'noun': 'our optimistic forecast of revenue and investment, at base-case margins'})
-    steps.append({'label': 'Our optimistic margins', 'value': v14 - v12, 'noun': 'our optimistic operating margins, in place of the base case\'s'})
+                  'noun': 'our optimistic forecast of revenue and investment, at base-case margins,'})
+    steps.append({'label': 'Our optimistic margins', 'value': v14 - v12, 'noun': "replacing the base case's operating margins with our optimistic ones"})
     gap = inp.price - v14
     steps.append({'label': 'Not reached on this path' if float(gap) > 0 else 'Above the price on this path', 'value': gap, 'kind': 'gap' if float(gap) > 0 else 'delta',
                   'text': F(gap, 'usd0') if float(gap) > 0 else None, 'noun': None})
@@ -2235,7 +2246,7 @@ def value_steps(inp, ctx):
               level('method and rate steps', last - v1, 'usd_per_share', 'from the standard value to the last rate step, base forecast', inp.name, measure='effect',
                     subject=None, noun='moving from the standard method to the last rate step', on=on, when='', tense='present', conditions=[SCENARIO_PHRASE['base']]),
               level('optimistic margin step', v14 - v12, 'usd_per_share', 'the optimistic margins against base-case margins on the optimistic revenue path', inp.name,
-                    measure='effect', subject=None, noun="our optimistic operating margins, in place of the base case's", on=on, when='', tense='present',
+                    measure='effect', subject=None, noun="replacing the base case's operating margins with our optimistic ones", on=on, when='', tense='present',
                     fid='optimistic_margin_step')]
     return Exhibit('value_steps', 'From our standard value to the share price', primitive='waterfall',
                    args={'items': steps, 'spec': {'fmt': {'fmt': '${:,.0f}', 'sign': 'parens'}, 'tip_fmt': '${:,.2f}',
@@ -2397,7 +2408,9 @@ def wacc_growth_grid(inp, ctx):
     by = {(round(float(r[key]), 10), round(float(r['terminal_growth']), 10)): (i, r) for i, r in usable}
     num = lambda i, field: inp.v.num('sensitivity', i, field)
     row_labels, values, table, facts = [], [], [], []
+    first_at = {g: next(i for (sh, gg), (i, _) in by.items() if gg == g) for g in growths}
     col_labels = [f'Terminal growth {g:.2%}' for g in growths]
+    col_heads = [Txt('Terminal growth {}', F(num(first_at[g], 'terminal_growth'), 'pct2')) for g in growths]
     for sh in shifts:
         some = next(by[(sh, g)] for g in growths if (sh, g) in by)
         i0, r0 = some
@@ -2422,14 +2435,14 @@ def wacc_growth_grid(inp, ctx):
         values.append(line)
         table.append(cells)
     flat = all(len({round(float(v), 6) for v in line if v is not None}) <= 1 for line in values)
-    note = ('Each cell is the valuation recalculated by the engine with the discount-rate path shifted and terminal growth set; '
+    note = ('Each cell is a full recalculation of the valuation with the discount-rate path shifted and terminal growth set; '
             + ('on the standard method new capital earns the cost of capital after the forecast, so terminal growth does not move the value'
                if flat and ctx.standard_rule == 'terminal_rate' else 'n.m.: terminal growth too close to the terminal rate'))
     return Exhibit('wacc_growth_grid', 'Value per share by discount rate and terminal growth', form='grid', primitive='heat_grid',
-                   args={'row_labels': row_labels, 'col_labels': col_labels, 'values': values,
+                   args={'row_labels': row_labels, 'col_labels': col_heads, 'values': values,
                          'spec': {'fmt': 'usd0', 'corner': 'Discount rate', 'threshold': inp.price,
                                   'caption': f'{inp.possessive()} value per share by the discount rate and terminal growth, standard method'}},
-                   data={'columns': ['Discount rate'] + col_labels, 'rows': table},
+                   data={'columns': ['Discount rate'] + [Txt(h.template, *h.parts) for h in col_heads], 'rows': table},
                    subtitle='Value per share, base case on the standard method, by the discount rate (the whole path moved) and terminal growth; cells at or above the price in bold',
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity'], note), sheets=['Sensitivity'], units='$ a share', facts=facts)
 
@@ -2473,7 +2486,7 @@ def rates_history(inp, ctx):
                    data={'columns': ['Month', 'Treasury rate', 'Equity risk premium', 'Sum'],
                          'rows': [[labels[i], F(inp.a.num('rate_history', 'months', i, 1), 'pct2'), F(inp.a.num('rate_history', 'months', i, 2), 'pct2'), F(sums[i], 'pct2')] for i in range(len(months))]},
                    subtitle='Treasury rate plus the implied equity risk premium, by month; the dashed line is the median-rates case, the median Treasury rate plus the median premium',
-                   source=source_line(inp, ['rates'], ['History', 'Inputs']), sheets=['History', 'Inputs'], units='%', facts=facts)
+                   source=source_line(inp, ['rates'], ['Historicals', 'Inputs']), sheets=['Historicals', 'Inputs'], units='%', facts=facts)
 
 
 @builder('growth_grid', 'Value with the margin held at the base-year level, by extra growth and method', 'valuation')
@@ -2795,7 +2808,7 @@ def margin_paths(inp, ctx):
                    data={'columns': ['', 'Reported'] + [s['name'] for s in series[1:]],
                          'rows': [[labels[i]] + [F(s['values'][i] / 100, 'pct1') if s['values'][i] is not None else '' for s in series] for i in range(len(labels))]},
                    subtitle='Operating margin: reported, our three scenarios, and the paths the share price requires; the price\'s paths rise in equal steps and are then held',
-                   source=source_line(inp, ['filings', 'model'], ['History', 'Inputs', 'Cases']), sheets=['History', 'Inputs', 'Cases'], units='% of revenue', facts=facts)
+                   source=source_line(inp, ['filings', 'model'], ['Historicals', 'Inputs', 'Cases']), sheets=['Historicals', 'Inputs', 'Cases'], units='% of revenue', facts=facts)
 
 
 def _margin_levels(inp, ctx, count=6, reach=None):
@@ -2983,7 +2996,7 @@ def buybacks(inp, ctx):
                          'rows': [[l, F(p, 'usd2'), F(sd.num({'id': src['id']}, 'data', 'historical_baseline', 'rows', i, 'shares_repurchased') / 1e6, 'num1') if r.get('shares_repurchased') else NA,
                                    F(sd.num({'id': src['id']}, 'data', 'historical_baseline', 'rows', i, 'repurchases'), 'B1') if r.get('repurchases') else NA] for (i, r), l, p in zip(pts, labels, prices)]},
                    subtitle='Average price paid on share repurchases by fiscal year, against our values and the share price',
-                   source=source_line(inp, ['buybacks', 'model'], ['History', 'Cases'],
+                   source=source_line(inp, ['buybacks', 'model'], ['Historicals', 'Cases'],
                                       f"Average prices from {src.get('title') or 'SEC company facts'}: for each year, the figure of the latest 10-K that reports it, "
                                       'so a year before a stock split is on the split-adjusted basis when a later 10-K restated it'),
-                   sheets=['History', 'Cases'], units='$ a share', facts=facts)
+                   sheets=['Historicals', 'Cases'], units='$ a share', facts=facts)

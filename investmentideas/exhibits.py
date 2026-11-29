@@ -14,7 +14,7 @@ Each available record carries
     name       what the exhibit is, for the gallery (the writer writes the takeaway title)
     subtitle   a plain subtitle (units, period, basis)
     source     the source line: who published the figures, and the model sheet
-    sheets     the model sheets it draws on (Summary, Inputs, DCF, Cases, Sensitivity, History, Peers)
+    sheets     the model sheets it draws on (Summary, Inputs, WACC, DCF, Cases, Sensitivity, Historicals, Peers)
     form       'chart', 'table' or 'grid'
     spec       {'primitive': a ``report_charts`` function or 'table', 'args': its arguments}
     data       the exhibit's numbers as a table: {'columns': [...], 'rows': [[...]]}
@@ -80,7 +80,8 @@ from . import report_charts as rc
 SCHEMA = 'intrinsicvalue.exhibits/1'
 PRICES_SCHEMA = 'intrinsicvalue.exhibits.prices/1'
 EVIDENCE_SCHEMA = 'intrinsicvalue.evidence-table/1'
-SHEETS = ('Summary', 'Inputs', 'DCF', 'Cases', 'Sensitivity', 'History', 'Peers')
+# The model workbook's sheets (workbook.SHEETS): the reported history is "Historicals", since Excel reserves "History".
+SHEETS = ('Summary', 'Inputs', 'WACC', 'DCF', 'Cases', 'Sensitivity', 'Historicals', 'Peers')
 RECORDS = ('valuation', 'assumptions', 'sources', 'history', 'peers', 'prices', 'index_prices')
 REL_TOL = 1e-9
 
@@ -342,7 +343,7 @@ UNITS = ('pct', 'usd', 'usd_per_share', 'x', 'bp', 'count', 'index', 'ratio', 'y
 # What a figure is, for the title composer: a level of a line at a time, a compound growth rate over a window,
 # a share of a total, a ratio of two lines, an average or a total over a window, a signed effect of one thing on
 # another, or the level the share price requires.
-MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'effect', 'requirement')
+MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'effect', 'requirement', 'count')
 # The claim frame: what the composer reads to write a sentence about a fact. Every phrase in it is written by the
 # builder, from the records, never by the writer.
 #   noun        the line in prose ("operating margin")
@@ -357,7 +358,8 @@ MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'ef
 #   tense       'past' for what was reported, 'present' for the model and the price
 #   delta       the figures are changes of the line (a percent figure is then a number of points)
 #   link        'be' when a share reads "is 27% of" rather than "accounts for 27% of"
-FRAME = ('noun', 'measure', 'subject', 'when', 'at', 'span', 'conditions', 'part', 'of', 'on', 'caveat', 'tense', 'suffix', 'delta', 'link')
+FRAME = ('noun', 'measure', 'subject', 'when', 'at', 'span', 'conditions', 'part', 'of', 'on', 'caveat', 'tense', 'suffix', 'delta', 'link',
+         'items', 'singular')
 _PERIOD_LABEL = re.compile(r'^(?:FY)?\d{4}$|^(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$|'
                            r'^Q[1-4] (?:FY)?\d{4}$')
 
@@ -390,7 +392,7 @@ def _frame(fact, frame, entity, period, window=None):
     fact['at'], fact['span'] = at, (list(span) if span else None)
     fact['when'] = frame['when'] if 'when' in frame else when_phrase(at, span)
     fact['conditions'] = list(frame.get('conditions') or ())
-    for key in ('part', 'of', 'on', 'caveat', 'suffix', 'delta', 'link'):
+    for key in ('part', 'of', 'on', 'caveat', 'suffix', 'delta', 'link', 'items', 'singular'):
         if frame.get(key):
             fact[key] = frame[key]
     fact['tense'] = frame.get('tense')
@@ -698,9 +700,18 @@ Claim types (n = number of facts):
   only         1   the one company of the group for which a stated thing holds
   requirement  1-2 what the share price requires, optionally against a record or a forecast of the same line
   crossing     1   the year a path reaches a level, or that it does not within the forecast
+  count        1   how many rows a table of text holds   Walmart reported 3 acquisitions from FY2024 to FY2026: ...
 
 ``candidate_claims(exhibit)`` lists every claim the exhibit supports, each with its sentence, for the writer
-to choose from. ``bind_title`` is retired: it accepts only bare placeholders and refuses any word.
+to choose from. The writer stage's own call, ``exhibit_title(exhibit, claim_type, fact_ids, noun_phrase=None)``,
+is the same thing: ``noun_phrase`` may only repeat the facts' own noun. ``bind_title`` is retired: it accepts only
+bare placeholders and refuses any word.
+
+A table of text (an evidence table with no number column: a deal ledger, a list of segments) is titled from its
+count: the table states ``rows_are`` (the plural noun for its rows, a word its own quotes use) and, optionally,
+``span`` ([first, last] period labels); the catalog makes a count fact of the rows, and a "count" claim writes
+"Walmart reported 3 acquisitions from FY2024 to FY2026: Flipkart, Vizio and Jet.com" (the names are the rows'
+labels, each found in its row's quotes; listed when there are four or fewer).
 """
 
 CLAIM_KEYS = ('type', 'facts', 'variant', 'precision')
@@ -708,11 +719,11 @@ _TIME_AMONG = ('years', 'fiscal year ends', 'months', 'two-year windows')
 _AMONG_WORDS = {'years': 'fiscal years', 'fiscal year ends': 'fiscal year ends', 'months': 'months', 'two-year windows': 'two-year windows',
                 'companies': 'companies', 'segments': 'segments', 'conventions': 'conventions changed one at a time',
                 'rows': 'lines', 'cells': 'versions of the method and rates'}
-_MEASURE_TYPE = {'level': 'level', 'rate': 'growth_rate', 'share': 'share', 'ratio': 'ratio', 'average': 'average', 'median': 'median', 'total': 'total',
+_MEASURE_TYPE = {'count': 'count', 'level': 'level', 'rate': 'growth_rate', 'share': 'share', 'ratio': 'ratio', 'average': 'average', 'median': 'median', 'total': 'total',
                  'effect': 'effect', 'requirement': 'requirement', 'change': 'change', 'since': 'since', 'all': 'streak', 'only': 'only',
                  'rank': 'rank', 'crossing': 'crossing'}
 _MEASURE_NAME = {'level': 'a level', 'rate': 'a compound growth rate over a window', 'share': 'a share of a total', 'ratio': 'a ratio of two lines',
-                 'average': 'an average over a window', 'median': 'a median over a window', 'total': 'a total over a window', 'effect': 'an effect of one thing on another',
+                 'count': 'a count of rows', 'average': 'an average over a window', 'median': 'a median over a window', 'total': 'a total over a window', 'effect': 'an effect of one thing on another',
                  'requirement': 'what the share price requires', 'change': 'a change over a period', 'since': 'a "since" fact',
                  'all': 'an every-year fact', 'only': 'an "only" fact', 'rank': "a company's place in its group", 'crossing': 'a crossing',
                  'extreme': 'a highest or lowest'}
@@ -1318,7 +1329,7 @@ def _t_values(fs, p):
     if a.get('measure') == 'requirement' and varying != {'conditions'}:
         raise ClaimError('a values claim on what the share price requires varies the version of the method only')
     key = varying.pop()
-    fig = lambda f: _fv(f, f['value'], p) + (f' {f["of"]}' if f.get('measure') == 'ratio' and (f is a or key == 'subject') else '')
+    fig = lambda f: _fv(f, f['value'], p) + (f' {f["of"]}' if f.get('measure') == 'ratio' and f is a else '')
     common = [c for c in a.get('conditions') or () if all(c in (f.get('conditions') or ()) for f in fs)]
     tail = lambda f: f['when'] if key == 'when' else (_join_conditions([c for c in f.get('conditions') or () if c not in common]) if key == 'conditions' else '')
     verb = _be(a)
@@ -1335,7 +1346,7 @@ def _t_values(fs, p):
         if shared_when and ' its ' in f' {shared_when} ':
             shared_when = ', each ' + shared_when
         rest = _list([f'{_poss(f["subject"])} {fig(f)}' for f in fs[1:]])
-        head = a['part'] if a.get('measure') == 'share' else _ratio_np(a)
+        head = a['part'] if a.get('measure') == 'share' else _np(a)
         if a.get('measure') == 'share':
             rest = _list([f'{f["part"]} {fig(f)}' for f in fs[1:]])
             return [_s(head, _verb(a, 'accounted for', 'accounts for'), fig(a), 'of', a['of'] + ',', rest, shared_when, shared_cond)]
@@ -1511,7 +1522,19 @@ def _t_crossing(fs, p):
     return [_s(lead, _np(f), _verb(f, 'stayed below', 'stays below'), mark + ',', f['mark'] + ',', 'through', f['last'])]
 
 
-CLAIM_TYPES = {'level': _t_level, 'change': _t_change, 'growth_rate': _t_growth_rate, 'share': _t_share, 'ratio': _t_ratio,
+def _t_count(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('count',), 'count')
+    n = int(round(float(f['value'])))
+    noun = f['noun'] if n != 1 else f.get('singular', f['noun'])
+    who = f.get('subject') or 'the source'
+    verb = _verb(f, 'reported', 'reports')
+    items = f.get('items') or []
+    listed = (': ' + _list(items)) if items and len(items) == n and n <= 4 else ''
+    return [_s(who, verb, n, noun, f['when'], _cond(f)) + listed, _s(_lead(f['when']), who, verb, n, noun, _cond(f)) + listed if f['when'] else None]
+
+
+CLAIM_TYPES = {'level': _t_level, 'count': _t_count, 'change': _t_change, 'growth_rate': _t_growth_rate, 'share': _t_share, 'ratio': _t_ratio,
                'average': _t_average, 'median': _t_median, 'total': _t_total, 'effect': _t_effect, 'compare': _t_compare, 'gap': _t_gap,
                'values': _t_values, 'rank': _t_rank, 'extreme': _t_extreme, 'range': _t_range, 'since': _t_since,
                'streak': _t_streak, 'only': _t_only, 'requirement': _t_requirement, 'crossing': _t_crossing}
@@ -1570,6 +1593,9 @@ def compose_title(exhibit, claim):
     except ClaimError as error:
         bad(str(error))
         return title
+    # A caveat a fact carries (a change across changes of segment basis) is said in every sentence that cites it.
+    caveats = list(dict.fromkeys(f['caveat'] for f in cited if f.get('caveat')))
+    phrasings = [t + ''.join(f', {c}' for c in caveats if c not in t) for t in phrasings]
     phrasings = list(dict.fromkeys(phrasings))
     title.variants = len(phrasings)
     if variant is None:
@@ -1578,6 +1604,28 @@ def compose_title(exhibit, claim):
         bad(f'this claim has {len(phrasings)} phrasings; variant runs from 0 to {len(phrasings) - 1}')
         return title
     title.variant, title._text, title.facts = variant, phrasings[variant], list(ids)
+    return title
+
+
+def exhibit_title(exhibit, claim_type, fact_ids, noun_phrase=None, variant=None, precision=None):
+    """The writer stage's call, kept callable: ``exhibit_title(exhibit, claim_type, fact_ids, noun_phrase)``.
+
+    It is ``compose_title(exhibit, {"type": claim_type, "facts": fact_ids, ...})``. ``noun_phrase`` is accepted only
+    when it is the cited facts' own noun (or None): the noun comes from the facts, so a writer's words cannot name
+    another line ("net margin" for an operating margin). Any other noun phrase is refused with the facts' noun named.
+    """
+    claim = {'type': claim_type, 'facts': list(fact_ids) if isinstance(fact_ids, (list, tuple)) else [fact_ids]}
+    if variant is not None:
+        claim['variant'] = variant
+    if precision is not None:
+        claim['precision'] = precision
+    title = compose_title(exhibit, claim)
+    if noun_phrase is not None and title.ok:
+        facts, _, _ = _record_facts(exhibit)
+        nouns = {f.get('noun') for f in facts or () if f['id'] in claim['facts']}
+        if str(noun_phrase).strip().lower() not in {str(n).lower() for n in nouns if n}:
+            title.problems.append(f'the noun comes from the facts ({", ".join(sorted(str(n) for n in nouns if n))}), '
+                                  f'not from the writer ("{noun_phrase}"); drop noun_phrase')
     return title
 
 
@@ -2303,7 +2351,7 @@ EVIDENCE_KINDS = ('label', 'text', 'number', 'percent', 'usd', 'usd_per_share', 
 _SCALE_WORDS = {'': 1.0, 'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}
 # A number in a quote: a sign only when it stands apart ("EX-99" is a name, not minus 99; "business2" is a footnote mark).
 _QUOTE_NUMBER = re.compile(r'(?<![\w.])(?<![\w.][-−])(?P<neg>\((?=\$?\s?\d)|[−-](?=\$?\d))?(?P<dollar>\$)?\s?(?P<n>\d[\d,]*(?:\.\d+)?)\s?(?P<unit>%|percent|bps?|basis points?|x|times|'
-                           r'trillion|billion|million|thousand|bn|T|B|M|K)?(?![\w.])', re.I)
+                           r'trillion|billion|million|thousand|bn|T|B|M|K)?(?!\w|\.\d)', re.I)
 _UNIT_SCALE = {'trillion': 1e12, 't': 1e12, 'billion': 1e9, 'bn': 1e9, 'b': 1e9, 'million': 1e6, 'm': 1e6, 'thousand': 1e3, 'k': 1e3}
 EVIDENCE_DOC = """An evidence table the writer supplies (``EVIDENCE_SCHEMA``):
 
@@ -2318,7 +2366,7 @@ EVIDENCE_DOC = """An evidence table the writer supplies (``EVIDENCE_SCHEMA``):
                          {"derived": "r0c2 / r0c1 - 1"}],
                "bold": false}],
      "source_line": "Walmart's FY2026 10-K (note 1) and quarterly earnings releases",
-     "sheet": "History" | null,
+     "sheet": "Historicals" | null,
      "chart": null | {"primitive": "column_chart" | "hbar_chart" | "line_chart", "label_column": 0, "value_columns": [1, 2, 3]}}
 
 A row's label names its line as the source does: every number cell's quote must hold the label's words, and the
@@ -2405,6 +2453,7 @@ def quote_numbers(quote, unit=None):
     return [(f['value'], f['tol']) for f in quote_figures(quote, unit)]
 
 
+_TEXT_MARKERS = {'not disclosed', 'n.a.', 'n.m.', 'none', '-', '—'}
 _CELL_CLASSES = {'percent': ('percent',), 'bp': ('bp',), 'usd': ('usd',), 'usd_per_share': ('usd',), 'multiple': ('multiple', 'number'),
                  'number': ('number', 'usd')}
 _LABEL_STOP = {'and', 'the', 'for', 'with', 'from', 'other', 'total', 'net', 'its', 'our', 'per', 'inc', 'ltd'}
@@ -2549,7 +2598,7 @@ def evidence_exhibit(spec, inputs):
         if (r, c) not in values:
             raise ExhibitError(f'r{r}c{c} is not a number cell')
         return values[(r, c)]
-    pending = []
+    pending, row_quotes = [], {}
     label_col = next((i for i, c in enumerate(columns) if c.get('kind') == 'label'), None)
     for r, row in enumerate(rows):
         cells = row.get('cells') or []
@@ -2578,8 +2627,14 @@ def evidence_exhibit(spec, inputs):
                 problems.append(f'r{r}c{c}: the quote is not in {source}' + (f' ({cell["section"]})' if cell.get('section') else ''))
                 continue
             value = _evidence_value(cell, kind)
+            row_quotes.setdefault(r, []).append(quote)
             if kind in ('label', 'text', 'date') or (value is None and 'text' in cell):
-                texts[(r, c)] = str(cell.get('text', cell.get('value', '')))
+                shown = str(cell.get('text', cell.get('value', '')))
+                # A text cell says what its quote says: its words are in the quote ("not disclosed" and the like excepted).
+                if _norm(shown) not in _TEXT_MARKERS and _norm(shown) not in _norm(quote):
+                    problems.append(f'r{r}c{c}: the text "{shown}" is not in its quote')
+                    continue
+                texts[(r, c)] = shown
                 continue
             if value is None:
                 problems.append(f'r{r}c{c}: a {kind} cell needs a numeric value (or a text such as "not disclosed")')
@@ -2600,6 +2655,23 @@ def evidence_exhibit(spec, inputs):
             values[(r, c)] = _derive(cell['derived'], getter)
         except (ExhibitError, ZeroDivisionError, SyntaxError) as error:
             problems.append(f'r{r}c{c}: {error}')
+    # A table of text: each row's label is named in one of its row's quotes, and the noun its rows are counted by is
+    # a word of its own quotes, so the count title says nothing the sources do not.
+    numeric = any(c.get('kind') in EVIDENCE_FORMATS for c in columns)
+    if not numeric and label_col is not None:
+        for r in range(len(rows)):
+            label = texts.get((r, label_col), '')
+            words = _label_words(label)
+            if words and not any(all(re.search(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', _norm(q)) for w in words) for q in row_quotes.get(r, [])):
+                problems.append(f'row {r}: no quote of the row names its label ("{label}")')
+    rows_are = str((spec or {}).get('rows_are') or '').strip()
+    if rows_are:
+        if not re.fullmatch(r'[a-z][a-z -]*', rows_are) or not any(re.search(r'(?<![a-z])' + re.escape(rows_are) + r'(?![a-z])', _norm(q))
+                                                                 for qs in row_quotes.values() for q in qs):
+            problems.append(f'rows_are "{rows_are}" is not a lower-case word of the table\'s quotes')
+    span_in = (spec or {}).get('span')
+    if span_in is not None and not (isinstance(span_in, list) and len(span_in) == 2 and all(is_period(x) for x in span_in)):
+        problems.append('span is [first, last], two fiscal years or months')
     if problems:
         record = skipped(key, name, '; '.join(problems[:12]), kind='evidence')
         record.status = 'rejected'
@@ -2649,6 +2721,13 @@ def evidence_exhibit(spec, inputs):
                 facts.append(change(entity or 'value', values[(r, first)], values[(r, last)], unit, spec.get('source_line'), entity,
                                     columns[first]['name'], columns[last]['name'], subject=subject, noun=lower(entity or 'value'), tense='past',
                                     span=[columns[first]['name'], columns[last]['name']]))
+    if rows_are:
+        counted = [r for r in range(len(rows)) if not rows[r].get('total')]
+        labels_of = [texts.get((r, label_col)) for r in counted] if label_col is not None else []
+        facts.append(level(f'number of {rows_are}', lift(float(len(counted))), 'count', spec.get('source_line'), subject, None,
+                           fid=re.sub(r'[^a-z0-9]+', '_', f'number of {rows_are}').strip('_'), measure='count', noun=rows_are, subject=subject,
+                           span=list(span_in) if span_in else None, tense='past', items=[l for l in labels_of if l] if len(counted) <= 4 else None,
+                           singular=(spec.get('row_is') or None)))
     chart = spec.get('chart') or None
     source = 'Source: ' + spec['source_line'].strip().rstrip('.') + '.' + ((' ' + sheets_phrase([spec['sheet']])) if spec.get('sheet') else '')
     common = dict(subtitle=spec.get('subtitle', ''), source=source, sheets=[spec['sheet']] if spec.get('sheet') else [], units='as stated',

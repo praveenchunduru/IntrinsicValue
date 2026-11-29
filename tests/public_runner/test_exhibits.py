@@ -581,6 +581,11 @@ class ReviewTwoFixes(unittest.TestCase):
         self.assertIn('long-term marketable securities', apple.source)
         self.assertEqual(apple.data['rows'][1][0], 'Plus net cash')
         self.assertEqual(walmart()['equity_bridge'].data['rows'][1][0], 'Less net debt')
+        # The debt table carries the bridge's own net debt, so the two exhibits cannot disagree.
+        last = build('AAPL')['debt_leases'].data['rows'][-1]
+        self.assertEqual(last[0], 'Net cash in our bridge to equity')
+        self.assertEqual(last[-1], '56.8')
+        self.assertIn('long-term marketable securities', build('AAPL')['debt_leases'].source)
 
     def test_signposts_tell_every_path_apart(self):   # M5
         for ticker in TICKERS:
@@ -600,6 +605,10 @@ class ReviewTwoFixes(unittest.TestCase):
         cross = [f for f in record.facts if f['kind'] == 'change' and f.get('caveat', '').startswith('across')]
         self.assertTrue(cross)
         self.assertIn('changes of segment basis', compose(record, 'change', cross[0]['id']).text)
+        # The caveat travels into every claim that cites the fact, a comparison too.
+        history = build('MSFT')['segment_history']
+        rates = [f for f in history.facts if f.get('measure') == 'rate' and f.get('caveat')]
+        self.assertIn(rates[0]['caveat'], compose(history, 'compare', rates[0]['id'], rates[1]['id']).text)
         one = [f for f in record.facts if f['id'].endswith('margin_change_one_basis')]
         self.assertTrue(one and all(re.fullmatch(r'[a-z0-9_]+', f['id']) for f in one))
 
@@ -677,7 +686,7 @@ class ReviewTwoFixes(unittest.TestCase):
 
     def test_reading_copy(self):   # m3, m4, m5, m6, m9, m10, m16
         text = json.dumps([{k: r.to_dict(traces=False).get(k) for k in ('subtitle', 'source', 'data', 'notes', 'name')} for r in walmart().available()])
-        for words in ('the engine accepts', "The plan's", 'The plan forecasts', 'house conventions', 'earlier house rule', 'today', 'this year'):
+        for words in ('engine', "The plan's", "plan's", 'The plan forecasts', 'house conventions', 'earlier house rule', 'today', 'this year'):
             self.assertNotIn(words, text)
         for record in walmart().available():
             for field in (record.subtitle, record.source, json.dumps(record.data)):
@@ -707,7 +716,7 @@ class ReviewTwoFixes(unittest.TestCase):
         self.assertIn('Our optimistic forecast, at base-case margins', labels)
         self.assertIn('Our optimistic margins', labels)
         step = fact(record, id='optimistic_margin_step')
-        self.assertIn('optimistic operating margins', compose(record, 'effect', step['id']).text)
+        self.assertIn('with our optimistic ones', compose(record, 'effect', step['id']).text)
 
     def test_expense_ratio_extremes_are_changes(self):   # m13
         record = walmart()['expense_ratio_change']
@@ -727,6 +736,51 @@ class ReviewTwoFixes(unittest.TestCase):
     def test_requirement_that_does_not_move(self):   # m15
         rows = {r[0]: r[2] for r in build('KO', cases=True)['price_requirements'].data['rows']}
         self.assertTrue(rows['Terminal growth'].startswith('n.m.'), rows['Terminal growth'])
+
+
+class WriterStageItems(unittest.TestCase):
+    """The four exhibit items the writer stage (report/writer) raised."""
+
+    def test_a_unit_before_a_full_stop_is_read(self):
+        self.assertEqual([round(v) for v, _ in exhibits.quote_numbers('revenue was $2,440 million.')], [2_440_000_000])
+        self.assertEqual([round(v, 6) for v, _ in exhibits.quote_numbers('up 5.2%.')], [0.052])
+
+    def test_source_lines_name_the_workbook_sheets(self):
+        for record in walmart().available():
+            self.assertNotIn('History.', record.source, record.key)
+            self.assertNotIn('History and', record.source, record.key)
+            self.assertNotIn('History', record.sheets, record.key)
+            self.assertTrue(set(record.sheets) <= set(exhibits.SHEETS), record.key)
+        self.assertIn('Model sheet: Historicals.', walmart()['revenue_profit_indexed'].source)
+        self.assertEqual(walmart()['cost_of_capital'].sheets, ['WACC', 'Inputs'])
+
+    def test_the_writer_adapter(self):
+        record = walmart()['revenue_profit_indexed']
+        rev = fact(record, kind='change', metric='revenue')['id']
+        self.assertEqual(exhibits.exhibit_title(record, 'change', [rev], 'revenue').text, compose(record, 'change', rev).text)
+        self.assertTrue(exhibits.exhibit_title(record, 'change', [rev]).ok)
+        refused = exhibits.exhibit_title(record, 'change', [rev], 'net sales growth')
+        self.assertFalse(refused.ok)
+        self.assertIn('the noun comes from the facts', refused.problems[0])
+
+    def test_a_table_of_text_is_titled_from_its_count(self):
+        quote = 'Our acquisitions included Vizio in fiscal 2025 and Vibe in fiscal 2026.'
+        dossier = {'documents': [{'doc_id': 'D1', 'sections': [{'text': quote}]}]}
+        inputs = exhibits.Inputs(**records('WMT'), dossier=dossier)
+        spec = {'schema': exhibits.EVIDENCE_SCHEMA, 'key': 'deals', 'name': 'Acquisitions', 'source_line': "Walmart's FY2026 10-K",
+                'columns': [{'name': 'Company', 'kind': 'label'}, {'name': 'When', 'kind': 'text'}],
+                'rows': [{'cells': [{'value': 'Vizio'}, {'text': 'Vizio in fiscal 2025', 'source': 'D1', 'quote': quote}]},
+                         {'cells': [{'value': 'Vibe'}, {'text': 'Vibe in fiscal 2026', 'source': 'D1', 'quote': quote}]}],
+                'rows_are': 'acquisitions', 'row_is': 'acquisition', 'span': ['FY2025', 'FY2026']}
+        record, problems = exhibits.evidence_exhibit(spec, inputs)
+        self.assertEqual(problems, [])
+        count = next(f for f in record.facts if f['measure'] == 'count')
+        self.assertEqual(compose(record, 'count', count['id'], variant=0).text, 'Walmart reported 2 acquisitions from FY2025 to FY2026: Vizio and Vibe')
+        for change, words in ((dict(rows_are='mergers'), 'rows_are'), (dict(span=['last year', 'FY2026']), 'span is'),
+                              (dict(rows=[{'cells': [{'value': 'Vizio'}, {'text': 'bought in 2019', 'source': 'D1', 'quote': quote}]}]), 'is not in its quote'),
+                              (dict(rows=[{'cells': [{'value': 'Flipkart'}, {'text': 'Vizio in fiscal 2025', 'source': 'D1', 'quote': quote}]}]), 'names its label')):
+            _, problems = exhibits.evidence_exhibit(dict(spec, **change), inputs)
+            self.assertTrue(any(words in p for p in problems), (change, problems))
 
 
 def fee_table(**changes):
