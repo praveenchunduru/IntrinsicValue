@@ -336,7 +336,8 @@ class WalmartExtrasTest(unittest.TestCase):
         for rid, share in (('rep', 0.034), ('pp', 0.211), ('sbc', 0.569), ('us2', 0.248), ('usq', 0.355), ('tar', 0.524)):
             self.assertAlmostEqual(self.inp('kr_%s_k' % rid), share, delta=0.0006, msg=rid)
         self.assertAlmostEqual(self.inp('kr_lo'), self.inp('kr_rep_k'), places=12)
-        self.assertAlmostEqual(self.inp('kr_hi'), self.inp('kr_tar_k'), places=12)
+        # Round 12: the attributed tariff reading left the range; the first half of FY2027 on the defined measure tops it.
+        self.assertAlmostEqual(self.inp('kr_hi'), self.inp('kr_h1_k'), places=12)
         self.assertLess(self.inp('kr_l12_g'), 0)          # no gain to keep over fifteen years
         # The fee cases read their shares from the readings, so the two figures cannot drift apart.
         self.assertEqual(self.inp('fp_k_us'), self.inp('kr_us2_k'))
@@ -370,6 +371,56 @@ class WalmartExtrasTest(unittest.TestCase):
         self.assertAlmostEqual(self.sens('sg_m2029', 'I'), 0.00293, delta=0.00002)
         self.assertAlmostEqual(self.sens('sg_m2032', 'J'), 0.00432, delta=0.00002)
         self.assertAlmostEqual(self.sens('sg_mem2030', 'H'), 18038, delta=2)
+
+    def test_round12_first_half_on_the_defined_measure(self):
+        # Report v4.1, Exhibit 19: the first half of FY2027 on the page-2 measure (66% as reported, no gain before the refunds),
+        # and the range before one-time items (21% to 36%).
+        self.assertAlmostEqual(self.inp('kr_h1_g'), 0.00639, delta=0.00001)
+        self.assertAlmostEqual(self.inp('kr_h1_r'), 0.00420, delta=0.00001)
+        self.assertAlmostEqual(self.inp('kr_h1_k'), 0.657, delta=0.001)
+        self.assertLess(self.inp('kr_h1x_g'), 0)
+        self.assertLess(self.inp('kr_h1x_r'), 0)
+        self.assertEqual(self.inp('kr_lo_x'), self.inp('kr_pp_k'))
+        self.assertEqual(self.inp('kr_hi_x'), self.inp('kr_usq_k'))
+        self.assertAlmostEqual(self.vps('fee_kept_h1'), 36.78, delta=0.006)
+
+    def test_round12_cases_report_v41_cites(self):
+        expect = {'fee_fade_half_aug15': 88.22, 'fee_ceil_2_k75': 39.30, 'fee_ceil_4_k75': 49.60, 'fee_ceil_6_k75': 57.90,
+                  'fee_ceil_2_k75_aug15': 96.91, 'fee_ceil_4_k75_aug15': 121.81, 'fee_ceil_6_k75_aug15': 144.21}
+        for key, value in expect.items():
+            self.assertAlmostEqual(self.vps(key), value, delta=0.006, msg=key)
+        # Every proof returns the price: the same points and the equal steps, on the base and the optimistic forecasts.
+        price = self.values[('Cases', self.b.blocks['scenario_base']['px'], 5)]
+        for src in ('scenario_base', 'aug21_15', 'rate_history_highest', 'aug21_25', 'opt_aug21_15', 'opt_aug21_25'):
+            for kind in ('same', 'ramp'):
+                self.assertAlmostEqual(self.vps('proof_%s_%s' % (kind, src)), price, delta=0.006)
+        self.assertEqual([c['group'] for c in self.b.cases['cases'][-12:]], ['proof'] * 12)
+        numbers = {c['key']: c['number'] for c in self.b.cases['cases']}
+        self.assertEqual(numbers['gg_f15a_10'], 142)          # appended cases leave cases 1 to 142 where report v4.0 had them
+
+    def test_round12_fee_share_that_meets_the_price(self):
+        # Value is a straight line in the share kept, so two grid cells give the share exactly; the third tests the line.
+        for c, share in (('H', 0.654), ('I', 0.397)):
+            self.assertAlmostEqual(self.sens('ft_need', c), share, delta=0.001)
+        for c in 'EFG':
+            self.assertGreater(self.sens('ft_need', c), 1)
+        for c in 'EFGHI':
+            self.assertAlmostEqual(self.sens('ft_lin', c), 0, places=6)
+
+    def test_round12_signposts_fee_route_and_fee_revenue(self):
+        S = self.b.s['Sensitivity']
+        I = self.b.s['Inputs']
+        for t, c in enumerate('GHIJKLMNOP'):
+            fy = 2027 + t
+            self.assertEqual(S.ws['E%d' % S.k['sg_f%d' % fy]].value, '=Inputs!$%s$%d' % (c, I.k['fp_mgh']))
+        self.assertAlmostEqual(self.sens('sg_f2031', 'G'), 0.0056, delta=0.0001)       # fee route clears base in FY2031
+        self.assertAlmostEqual(self.sens('sg_f2033', 'F'), 0.0054, delta=0.0001)       # and optimistic in FY2033
+        self.assertAlmostEqual(self.sens('sg_fee2028', 'F'), 13415, delta=2)
+        self.assertAlmostEqual(self.sens('sg_fee2028', 'H'), 16023, delta=2)
+        self.assertAlmostEqual(self.inp('fs_g0'), 0.0384, delta=0.0001)
+        self.assertAlmostEqual(self.inp('fs_g2'), 0.1417, delta=0.0001)
+        self.assertAlmostEqual(self.sens('sg_g27_m', 'E'), 0.0438, delta=0.0001)
+        self.assertAlmostEqual(self.sens('sg_g27_m', 'F'), 0.0399, delta=0.0001)
 
     def test_case_reference_in_an_extras_formula(self):
         from investmentideas.workbook_data import template
