@@ -71,6 +71,7 @@ import shutil
 import subprocess
 import tempfile
 from urllib.parse import urlsplit
+import zlib
 
 from . import report_charts
 
@@ -105,6 +106,7 @@ _BOLD = re.compile(r'\*\*(?=\S)(.+?)(?<=\S)\*\*')
 _LINK = re.compile(r'\[((?:[^\[\]\n]|\[[^\[\]\n]*\]){1,500})\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\)){1,4000})>?'
                    r'(?:\s+(?:"[^"\n]*"|\'[^\'\n]*\'|\([^()\n]*\)))?\s*\)')
 _HOLD_OPEN, _HOLD_CLOSE = '', ''
+_IMAGE = re.compile(r'!' + _LINK.pattern)
 _UNSAFE_HTML = re.compile(r'<\s*(script|iframe|object|embed|link|meta|base|form|style)\b|\son[a-z]+\s*=|javascript:|vbscript:', re.I)
 _CLASS_TOKEN = re.compile(r'^[a-z][a-z0-9-]{0,40}$')
 
@@ -124,7 +126,8 @@ class Report(str):
 
 # ---------------------------------------------------------------- inline text
 def _esc(text):
-    return _html.escape(str(text), quote=True)
+    """Escaped text on one line (a newline would break the page's one-block-per-line layout; in HTML it reads as a space)."""
+    return _html.escape(re.sub(r'\r\n?|\n', ' ', str(text)), quote=True)
 
 
 def _safe_href(url):
@@ -187,6 +190,7 @@ class _Inline:
             if not href:
                 return self.hold(_esc(m.group(0)))
             return self.hold('<a href="%s">%s</a>' % (_esc(href), self.plain(label)))
+        text = _IMAGE.sub(lambda m: self.hold(self.plain(m.group(1))), text)   # the report carries no images: the alt text stands
         text = _LINK.sub(link, text)
         return self.restore(self.plain(text))
 
@@ -507,6 +511,83 @@ def _print_fit(chart):
     return style, h * min(s_min, s_w) * 96 / 72, m * s_w
 
 
+_HTML_TAGS = frozenset('div span p br strong em b i u small sup sub a table thead tbody tfoot tr th td caption colgroup col ul ol li '
+                       'svg g path rect line polyline polygon circle ellipse text tspan title desc defs clippath lineargradient '
+                       'radialgradient stop marker'.split())
+_HTML_VOID = frozenset(('br', 'col'))
+_HTML_ATTRS = frozenset('class id title role lang dir colspan rowspan scope headers align valign width height style xmlns viewbox '
+                        'preserveaspectratio x y x1 y1 x2 y2 cx cy r rx ry d points dx dy transform fill stroke stroke-width '
+                        'stroke-dasharray stroke-linecap stroke-linejoin stroke-opacity fill-opacity opacity fill-rule clip-rule '
+                        'clip-path text-anchor dominant-baseline font-size font-weight font-family font-style letter-spacing offset '
+                        'stop-color stop-opacity gradientunits gradienttransform markerwidth markerheight refx refy orient '
+                        'markerunits vector-effect shape-rendering focusable href xlink:href'.split())
+_STYLE_BAD = re.compile(r'url\s*\((?!\s*["\']?#)|expression|@import|behavior|binding|javascript|vbscript|\\', re.I)
+
+
+def _clean_html(markup, label='an exhibit'):
+    """An HTML exhibit rebuilt from what the standard parser reads in it, so the page carries only markup this module
+    checked: tags and attributes from an allowlist (tables, text, plain SVG), http(s) links, url() only to a #fragment,
+    no comments or declarations. Raises ReportError on anything else."""
+    from html.parser import HTMLParser
+    out = []
+
+    def bad(what):
+        raise ReportError('%s: an HTML exhibit may not carry %s' % (label, what))
+
+    def attrs(tag, items):
+        kept = []
+        for name, value in items:
+            name, value = name.lower(), '' if value is None else value
+            if not (name in _HTML_ATTRS or re.match(r'^(aria|data)-[a-z0-9-]{1,40}$', name)):
+                bad('the attribute %r' % name)
+            if name in ('href', 'xlink:href'):
+                if tag == 'a' and name == 'href':
+                    if not _safe_href(value):
+                        bad('a link to %r (only http and https)' % value[:60])
+                elif not re.match(r'^#[A-Za-z][\w.-]*$', value):
+                    bad('a reference to %r (only #fragments)' % value[:60])
+            if (name in ('style', 'fill', 'stroke', 'clip-path') and _STYLE_BAD.search(value)) or re.search(r'(?:java|vb)script\s*:', value, re.I):
+                bad('%r in the attribute %s' % (value[:60], name))
+            kept.append(' %s="%s"' % (name, _html.escape(value, quote=True)))
+        return ''.join(kept)
+
+    class Clean(HTMLParser):
+        def handle_starttag(self, tag, items):
+            if tag not in _HTML_TAGS:
+                bad('the tag <%s>' % tag)
+            out.append('<%s%s>' % (tag, attrs(tag, items)))
+
+        def handle_startendtag(self, tag, items):
+            if tag not in _HTML_TAGS:
+                bad('the tag <%s>' % tag)
+            out.append('<%s%s%s>' % (tag, attrs(tag, items), '' if tag in _HTML_VOID else '/'))
+
+        def handle_endtag(self, tag):
+            if tag not in _HTML_TAGS:
+                bad('the tag </%s>' % tag)
+            if tag not in _HTML_VOID:
+                out.append('</%s>' % tag)
+
+        def handle_data(self, data):
+            out.append(_esc(data))
+
+        def handle_comment(self, data):
+            pass
+
+        def handle_decl(self, decl):
+            bad('a declaration')
+
+        def unknown_decl(self, data):
+            bad('a declaration')
+
+        def handle_pi(self, data):
+            bad('a processing instruction')
+    parser = Clean(convert_charrefs=True)
+    parser.feed(markup)
+    parser.close()
+    return ''.join(out)
+
+
 def _exhibit_inner(value, inline, ctx=None):
     """HTML for an exhibit's body, its class ('chart' or 'tbl'), whether it is tall, the row count and figure attributes."""
     ctx = ctx if ctx is not None else {'ids': {}, 'warnings': [], 'problems': [], 'label': 'an exhibit'}
@@ -544,7 +625,8 @@ def _exhibit_inner(value, inline, ctx=None):
             if style:
                 attrs['style'] = style
             attrs['minh'] = '%.1f' % minh
-            return body + value.data_table(table_id=uid + '-data'), 'chart', tall, 0, attrs
+            body = re.sub(r'\r\n?|\n', ' ', body + value.data_table(table_id=uid + '-data'))   # one block per line, for the layout pass
+            return body, 'chart', tall, 0, attrs
         if value.__dict__.get('chart') == 'small-multiples':
             markup = str(value)
             cols, pw, m = value.__dict__.get('columns_n', 3), float(value.__dict__.get('panel_width') or 240), float(value.__dict__.get('min_font') or 12)
@@ -553,8 +635,8 @@ def _exhibit_inner(value, inline, ctx=None):
                 pc -= 1
             if pc != cols:
                 markup = markup.replace('style="--mini-cols:%d"' % cols, 'style="--mini-cols:%d;--mini-cols-print:%d"' % (cols, pc), 1)
-            return markup + value.data_table(), 'chart', True, 0, attrs
-        return str(value), 'tbl', False, len(value.rows), attrs
+            return re.sub(r'\r\n?|\n', ' ', markup + value.data_table()), 'chart', True, 0, attrs
+        return re.sub(r'\r\n?|\n', ' ', str(value)), 'tbl', False, len(value.rows), attrs
     if isinstance(value, dict) and 'rows' in value:
         spec = dict(value)
         return table_html(value.get('head', []), value['rows'], spec, inline), 'tbl', False, len(value['rows']), attrs
@@ -563,9 +645,19 @@ def _exhibit_inner(value, inline, ctx=None):
     s = str(value).replace('\n', ' ')
     if _UNSAFE_HTML.search(s):
         raise ReportError('%s: an HTML exhibit may not carry scripts, event handlers, frames, styles or javascript: links' % ctx['label'])
+    s = _clean_html(s, ctx['label'])
     if s.lstrip().startswith('<svg'):
         return s, 'chart', False, 0, attrs
     return s, 'tbl', False, s.count('<tr') - 1, attrs
+
+
+def _bold_marker_off(cell):
+    """An appendix row's first cell without the ** that marks the row bold ("**Revenue**" or "**Revenue"); any other
+    asterisk ("Adjusted EBITDA*") is part of the text."""
+    if not isinstance(cell, str) or not cell.startswith('**'):
+        return cell
+    inner = cell[2:]
+    return inner[:-2] if inner.endswith('**') and len(inner) > 2 else inner
 
 
 def appendix_html(appendix, inline=None):
@@ -590,7 +682,7 @@ def appendix_html(appendix, inline=None):
         if len(rows) > LONG_TABLE_ROWS and 'long' not in cls:
             cls.append('long')
         bold = set(t.get('bold_rows') or [i for i, r in enumerate(rows) if r and isinstance(r[0], str) and r[0].startswith('**')])
-        body = table_html(t.get('head', []), [[c.strip('*') if isinstance(c, str) and i == 0 else c for i, c in enumerate(r)] for r in rows],
+        body = table_html(t.get('head', []), [[_bold_marker_off(c) if i == 0 else c for i, c in enumerate(r)] for r in rows],
                           {'bold_rows': bold, 'align': t.get('align')}, inline)
         out.append('<figure class="%s"><p class="ex-title">%s</p>%s%s</figure>' % (
             ' '.join(cls), _esc(t.get('title', '')), body, ('<p class="ex-src">%s</p>' % inline(t['source'])) if t.get('source') else ''))
@@ -1083,12 +1175,291 @@ def find_chrome(candidates=CHROME_CANDIDATES):
 
 
 class PrintResult(dict):
-    """{'ok': bool, 'pdf': path or None, 'note': what happened, 'layout': the layout plan or None}; keys read as attributes too."""
+    """{'ok': bool, 'pdf': path or None, 'note': what happened, 'layout': the layout plan or None, 'printed': what the PDF
+    shows (see print_pdf) or None}; keys read as attributes too."""
 
     def __getattr__(self, name):
-        if name in ('ok', 'pdf', 'note', 'layout'):
+        if name in ('ok', 'pdf', 'note', 'layout', 'printed'):
             return self.get(name, False if name == 'ok' else None)
         raise AttributeError(name)
+
+
+# ---------------------------------------------------------------- reading the printed PDF back
+_PDF_OBJ = re.compile(rb'(\d+)\s+(\d+)\s+obj\b')
+_PDF_TOKEN = re.compile(rb'\s*(?:(<<)|(>>)|(\[)|(\])|<([0-9A-Fa-f\s]*)>|\(((?:\\.|[^\\()])*)\)|(/[^\s/\[\]()<>{}%]*)'
+                        rb'|([-+]?(?:\d+\.\d*|\.\d+|\d+))|([A-Za-z\'"*][A-Za-z0-9\'"*]*)|(%[^\n]*))', re.S)
+_PDF_ESC = {b'n': b'\n', b'r': b'\r', b't': b'\t', b'b': b'\b', b'f': b'\f', b'(': b'(', b')': b')', b'\\': b'\\'}
+
+
+def _pdf_mul(m1, m2):
+    a, b, c, d, e, f = m1
+    A, B, C, D, E, F = m2
+    return (a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F)
+
+
+def _pdf_unescape(s):
+    out, i = bytearray(), 0
+    while i < len(s):
+        ch = s[i:i + 1]
+        if ch == b'\\' and i + 1 < len(s):
+            n = s[i + 1:i + 2]
+            if n in _PDF_ESC:
+                out += _PDF_ESC[n]
+                i += 2
+                continue
+            m = re.match(rb'[0-7]{1,3}', s[i + 1:i + 4])
+            if m:
+                out.append(int(m.group(0), 8) & 255)
+                i += 1 + len(m.group(0))
+                continue
+            i += 1
+            continue
+        out += ch
+        i += 1
+    return bytes(out)
+
+
+class _PrintedPDF:
+    """Just enough of a PDF reader, standard library only, for the PDFs Chrome prints: the pages in order, the named
+    destinations (where each linked heading printed), and each page's lines of text with their size and height."""
+
+    def __init__(self, path):
+        with open(path, 'rb') as fh:
+            self.data = fh.read()
+        self.objs = {}
+        for m in _PDF_OBJ.finditer(self.data):
+            self.objs.setdefault(int(m.group(1)), m.end())
+        self._cmaps = {}
+
+    def raw(self, num):
+        start = self.objs[num]
+        body = self.data[start:self.data.find(b'endobj', start)]
+        k = body.find(b'stream')
+        return body if k < 0 else body[:k]
+
+    def stream(self, num):
+        start, head = self.objs[num], self.raw(num)
+        p = self.data.find(b'stream', start + len(head) - 1) + len(b'stream')
+        if self.data[p:p + 2] == b'\r\n':
+            p += 2
+        elif self.data[p:p + 1] in (b'\n', b'\r'):
+            p += 1
+        m = re.search(rb'/Length\s+(\d+)(\s+0\s+R)?', head)
+        if m and m.group(2):
+            length = int(re.search(rb'(\d+)', self.raw(int(m.group(1)))).group(1))
+        elif m:
+            length = int(m.group(1))
+        else:
+            length = self.data.find(b'endstream', p) - p
+        data = self.data[p:p + length]
+        return zlib.decompress(data) if b'/FlateDecode' in head else data
+
+    def _ref(self, text, key):
+        m = re.search(rb'/' + key + rb'\s+(\d+)\s+0\s+R', text)
+        return int(m.group(1)) if m else None
+
+    def _root(self):
+        tail = self.data[self.data.rfind(b'trailer'):] if b'trailer' in self.data else b''
+        return self._ref(tail, b'Root') or int(re.search(rb'/Root\s+(\d+)\s+0\s+R', self.data).group(1))
+
+    def pages(self):
+        out = []
+
+        def walk(num, depth=0):
+            body = self.raw(num)
+            if re.search(rb'/Type\s*/Pages\b', body) and depth < 32:
+                for k in re.findall(rb'(\d+)\s+0\s+R', re.search(rb'/Kids\s*\[([^\]]*)\]', body).group(1)):
+                    walk(int(k), depth + 1)
+            else:
+                out.append(num)
+        walk(self._ref(self.raw(self._root()), b'Pages'))
+        return out
+
+    def dests(self):
+        """{name: (page number from 1, y of the destination in pt from the foot of the page)}."""
+        root = self.raw(self._root())
+        ref = self._ref(root, b'Dests')
+        body = self.raw(ref) if ref is not None else root
+        index = {num: k for k, num in enumerate(self.pages(), 1)}
+        out = {}
+        for name, page, y in re.findall(rb'/([^\s/\[\]()<>{}%]+)\s*\[\s*(\d+)\s+0\s+R\s*/XYZ\s+[-\d.]+\s+([-\d.]+)', body):
+            nm = re.sub(rb'#([0-9A-Fa-f]{2})', lambda m: bytes([int(m.group(1), 16)]), name).decode('utf-8', 'replace')
+            if int(page) in index:
+                out[nm] = (index[int(page)], float(y))
+        return out
+
+    def _fonts(self, page):
+        body = self.raw(page)
+        res = re.search(rb'/Resources\s+(\d+)\s+0\s+R', body)
+        if res:
+            body = self.raw(int(res.group(1)))
+        m = re.search(rb'/Font\s*<<(.*?)>>', body, re.S)
+        if not m:
+            ref = self._ref(body, b'Font')
+            m = re.search(rb'<<(.*?)>>', self.raw(ref), re.S) if ref else None
+        return {k.decode('latin-1'): int(v) for k, v in re.findall(rb'/([^\s/]+)\s+(\d+)\s+0\s+R', m.group(1))} if m else {}
+
+    def _cmap(self, font):
+        if font in self._cmaps:
+            return self._cmaps[font]
+        ref = self._ref(self.raw(font), b'ToUnicode')
+        width, table = 1, {}
+        if ref is not None:
+            cm = self.stream(ref)
+            sp = re.search(rb'begincodespacerange\s*<([0-9A-Fa-f]+)>', cm)
+            if sp:
+                width = len(sp.group(1)) // 2
+            for block in re.findall(rb'beginbfchar(.*?)endbfchar', cm, re.S):
+                for a, b in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>', block):
+                    table[int(a, 16)] = bytes.fromhex(b.decode()).decode('utf-16-be', 'replace')
+            for block in re.findall(rb'beginbfrange(.*?)endbfrange', cm, re.S):
+                for a, b, rest in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]*>|\[[^\]]*\])', block):
+                    lo, hi = int(a, 16), int(b, 16)
+                    if rest.startswith(b'['):
+                        for k, h in enumerate(re.findall(rb'<([0-9A-Fa-f]*)>', rest)):
+                            table[lo + k] = bytes.fromhex(h.decode()).decode('utf-16-be', 'replace')
+                    else:
+                        base = bytes.fromhex(rest[1:-1].decode())
+                        for k in range(min(hi - lo, 65535) + 1):
+                            table[lo + k] = (int.from_bytes(base, 'big') + k).to_bytes(len(base), 'big').decode('utf-16-be', 'replace')
+        self._cmaps[font] = (width, table)
+        return self._cmaps[font]
+
+    def _decode(self, font, raw):
+        width, table = self._cmap(font) if font is not None else (1, {})
+        return ''.join(table.get(int.from_bytes(raw[i:i + width], 'big'), '?') for i in range(0, len(raw) - width + 1, width))
+
+    def runs(self, page):
+        """[(text, y of the baseline in pt from the foot of the page, size in pt as printed, x)]."""
+        fonts, body = self._fonts(page), self.raw(page)
+        cont = re.search(rb'/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)', body)
+        if not cont:
+            return []
+        data = b'\n'.join(self.stream(int(n)) for n in re.findall(rb'(\d+)\s+0\s+R', cont.group(1)))
+        ident = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        ctm, stack, tm, tlm = ident, [], ident, ident
+        font, size, leading, ops, out, depth, arr = None, 0.0, 0.0, [], [], 0, None
+
+        def show(raw_bytes):
+            m = _pdf_mul(tm, ctm)
+            out.append((self._decode(fonts.get(font), raw_bytes), m[5], size * abs(m[0] * m[3] - m[1] * m[2]) ** 0.5, m[4]))
+        for t in _PDF_TOKEN.finditer(data):
+            dopen, dclose, aopen, aclose, hexs, lit, name, num, op, comment = t.groups()
+            if comment is not None:
+                continue
+            if dopen or dclose:
+                depth += 1 if dopen else -1
+                continue
+            if depth:
+                continue
+            if aopen:
+                arr = []
+                continue
+            if aclose:
+                ops.append(arr if arr is not None else [])
+                arr = None
+                continue
+            if op is None:
+                if hexs is not None:
+                    h = re.sub(rb'\s', b'', hexs)
+                    val = bytes.fromhex((h + (b'0' if len(h) % 2 else b'')).decode())
+                elif lit is not None:
+                    val = _pdf_unescape(lit)
+                elif name is not None:
+                    val = name[1:].decode('latin-1')
+                else:
+                    val = float(num)
+                (arr if arr is not None else ops).append(val)
+                continue
+            o = op.decode('latin-1')
+            nums = [v for v in ops if isinstance(v, float)]
+            if o == 'q':
+                stack.append(ctm)
+            elif o == 'Q':
+                ctm = stack.pop() if stack else ident
+            elif o == 'cm' and len(nums) >= 6:
+                ctm = _pdf_mul(tuple(nums[-6:]), ctm)
+            elif o == 'BT':
+                tm = tlm = ident
+            elif o == 'Tf' and len(ops) >= 2:
+                font, size = ops[-2], ops[-1] if isinstance(ops[-1], float) else size
+            elif o == 'TL' and nums:
+                leading = nums[-1]
+            elif o == 'Tm' and len(nums) >= 6:
+                tm = tlm = tuple(nums[-6:])
+            elif o in ('Td', 'TD') and len(nums) >= 2:
+                if o == 'TD':
+                    leading = -nums[-1]
+                tm = tlm = _pdf_mul((1.0, 0.0, 0.0, 1.0, nums[-2], nums[-1]), tlm)
+            elif o == 'T*':
+                tm = tlm = _pdf_mul((1.0, 0.0, 0.0, 1.0, 0.0, -leading), tlm)
+            elif o == 'Tj' and ops and isinstance(ops[-1], bytes):
+                show(ops[-1])
+            elif o == 'TJ' and ops and isinstance(ops[-1], list):
+                show(b''.join(x for x in ops[-1] if isinstance(x, bytes)))
+            elif o in ("'", '"') and ops and isinstance(ops[-1], bytes):
+                tm = tlm = _pdf_mul((1.0, 0.0, 0.0, 1.0, 0.0, -leading), tlm)
+                show(ops[-1])
+            ops = []
+        return out
+
+    def lines(self, page):
+        """[{'text', 'y', 'size' (largest)}], top to bottom: the runs that share a baseline, joined."""
+        out = []
+        for text, y, size, x in sorted(self.runs(page), key=lambda r: (-round(r[1] * 2) / 2.0, r[3])):
+            if out and abs(out[-1]['y'] - y) <= 1.0:
+                ln = out[-1]
+                if x > ln['end'] + 0.6 * size and not ln['text'].endswith(' ') and not text.startswith(' '):
+                    ln['text'] += ' '
+                ln['text'] += text
+                ln['size'] = max(ln['size'], size)
+                ln['end'] = x + len(text) * size * 0.45
+            else:
+                out.append({'text': text, 'y': y, 'size': size, 'end': x + len(text) * size * 0.45})
+        for ln in out:
+            ln['text'] = re.sub(r'\s+', ' ', ln['text']).strip()
+        return [ln for ln in out if ln['text']]
+
+
+SECTION_PT = 12.5         # printed type at least this large opens a section (h2 prints at 13 pt, the title at 20 pt)
+
+
+def read_print(pdf_path, page=None):
+    """What the printed PDF shows: {'pages', 'sections' ({heading id: page} for each heading the contents list links to),
+    'exhibits' ({number: page its label prints on}), 'gaps' (share of each page's text area left empty below its last line
+    of type), 'opens_section' (per page: its first line is a section heading), 'empty' ([(page, share)] for pages more
+    than MAX_EMPTY empty other than the last and a section's last), 'emptiest' ((page, share) or None, the same pages)}.
+    `page`, the printed HTML, names the contents list's headings. None when the PDF cannot be read."""
+    try:
+        pdf = _PrintedPDF(pdf_path)
+        pages = pdf.pages()
+        dests = pdf.dests()
+        lines = [pdf.lines(p) for p in pages]
+    except Exception:                      # a PDF this reader does not follow: the caller leaves the page numbers out
+        return None
+    bottom, top = PAGE['bottom_mm'] / 25.4 * 72, PAGE['top_mm'] / 25.4 * 72
+    content = PAGE['height_mm'] / 25.4 * 72 - top - bottom
+    gaps, opens, exhibits = [], [], {}
+    for k, lns in enumerate(lines, 1):
+        body = [ln for ln in lns if ln['y'] > bottom - 2]          # the page number prints in the bottom margin
+        low = min((ln['y'] - 0.25 * ln['size'] for ln in body), default=bottom + content)
+        gaps.append(round(min(max((low - bottom) / content, 0.0), 1.0), 3))
+        opens.append(bool(body) and body[0]['size'] >= SECTION_PT)
+        for ln in body:
+            m = re.match(r'^exhibit (\d+)$', ln['text'], re.I)
+            if m and ln['size'] < 8.5:
+                exhibits.setdefault(int(m.group(1)), k)
+    ids = re.findall(r'<a href="#([^"]+)"', re.search(r'<nav\b[^>]*class="toc".*?</nav>', page, re.S).group(0)) \
+        if page and re.search(r'<nav\b[^>]*class="toc"', page) else list(dests)
+    sections = {}
+    for sid in ids:
+        if sid in dests:
+            pg, y = dests[sid]
+            sections[sid] = pg + 1 if y < bottom + 4 and pg < len(pages) else pg    # a heading whose box begins in the foot margin prints overleaf
+    empty = [(k, g) for k, g in enumerate(gaps[:-1], 1) if g > MAX_EMPTY and not opens[k]]
+    mid = [(k, g) for k, g in enumerate(gaps[:-1], 1) if not opens[k]]
+    return {'pages': len(pages), 'sections': sections, 'contents': ids, 'exhibits': exhibits, 'gaps': gaps, 'opens_section': opens,
+            'empty': empty, 'emptiest': max(mid, key=lambda t: t[1]) if mid else None}
 
 
 # ---------------------------------------------------------------- print layout: measure, paginate, fill gaps
@@ -1180,7 +1551,7 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     shrink = shrink or {}
     flow = set(flow)
     st = {'pages': 1, 'y': 0.0, 'mb': 0.0, 'top': True}
-    gaps, pushed, page_of, flow_breaks, flow_pages = [], [], {}, [], {}
+    gaps, pushed, page_of, flow_breaks, flow_pages, y_of = [], [], {}, [], {}, {}
     pending = []
 
     def rows_of(i):
@@ -1197,10 +1568,11 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     def new_page():
         gaps.append(max(page_h - st['y'], 0.0))
         st.update(pages=st['pages'] + 1, y=0.0, mb=0.0, top=True)
-        if pending:                       # the waiting exhibit opens the new page
+        if pending:                       # the waiting exhibit opens the new page; a float keeps its top margin there
             f = pending.pop()
             page_of[f] = st['pages']
-            st.update(y=height(f) + blocks[f]['mb'], mb=0.0, top=False)
+            st.update(y=blocks[f]['mt'] + height(f) + blocks[f]['mb'], mb=0.0, top=False)
+            y_of[f] = st['y']
 
     def put(i, h):
         b = blocks[i]
@@ -1211,6 +1583,7 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
             gaps.append(0.0)
             st['pages'] += 1
         st.update(mb=b['mb'], top=False)
+        y_of[i] = st['y']
 
     def put_flow(i):
         b, rows, h = blocks[i], rows_of(i), height(i)
@@ -1242,6 +1615,7 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
             st['pages'] += 1
         st.update(y=y, mb=b['mb'], top=False)
         flow_pages[i] = (start, st['pages'])
+        y_of[i] = y
 
     order = list(range(len(blocks))) if order is None else order
     for pos, i in enumerate(order):
@@ -1301,7 +1675,8 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     if pending:
         new_page()
     gaps.append(max(page_h - st['y'], 0.0))
-    return {'pages': st['pages'], 'gaps': gaps, 'pushed': pushed, 'page_of': page_of, 'flow_breaks': flow_breaks, 'flow_pages': flow_pages}
+    return {'pages': st['pages'], 'gaps': gaps, 'pushed': pushed, 'page_of': page_of, 'flow_breaks': flow_breaks, 'flow_pages': flow_pages,
+            'y_of': y_of}
 
 
 def empty_pages(sim, blocks, page_h, order=None, limit=MAX_EMPTY):
@@ -1484,7 +1859,7 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
         state = new
     return {'order': state['order'], 'floats': sorted(state['floats']), 'clears': sorted(state['clears']), 'shrink': state['shrink'],
             'compact': sorted(state['compact']), 'flow': sorted(state['flow']), 'flow_breaks': sorted(sim['flow_breaks']),
-            'page_of': {int(k): v for k, v in sim['page_of'].items()}, 'moves': moves, 'shrunk': shrunk, 'swaps': swaps, 'flowed': flowed,
+            'page_of': {int(k): v for k, v in sim['page_of'].items()}, 'y_of': {int(k): round(v, 1) for k, v in sim['y_of'].items()}, 'moves': moves, 'shrunk': shrunk, 'swaps': swaps, 'flowed': flowed,
             'before': {'pages': before['pages'], 'gaps': [round(x, 1) for x in before['gaps']]},
             'after': {'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]},
             'empty': empty_pages(sim, blocks, page_h, state['order'])}
@@ -1500,18 +1875,32 @@ def _chrome_cmd(exe, profile, offline, budget_ms):
     return cmd
 
 
-def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
-    """Each top-level block's height at the printed width, measured by Chrome with the print styles applied.
-
-    The page is rendered from report_html's own output; its content security policy is lifted
-    for the measuring script only, in a temporary copy, and Chrome runs offline by default."""
+def _measure_page(page):
+    """(the measuring copy of the page, its blocks): print styles applied at the column's width, the page's content
+    security policy kept and widened only for the measuring script, which carries a one-time nonce."""
     width, _ = _page_size()
     head, lines, tail = _split_main(page)
     css_fix = '<style>main{width:%.2fpx!important;max-width:none!important;margin:0!important;padding:0!important}body{margin:0!important}</style>' % width
+    nonce = os.urandom(12).hex()
+    script_src = "; script-src 'nonce-%s'" % nonce
     probe = (head + '\n'.join(lines) + tail)
-    probe = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>', '', probe, count=1)
+    csp = re.compile(r'(<meta http-equiv="Content-Security-Policy" content=")([^"]*)(")')
+    if csp.search(probe):
+        probe = csp.sub(lambda m: m.group(1) + re.sub(r'(?:;\s*)?script-src[^;]*', '', m.group(2)) + _esc(script_src) + m.group(3), probe, count=1)
+    else:
+        probe = probe.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="%s">' % _esc(CSP + script_src), 1)
     probe = probe.replace('@media print{', '@media all{').replace('</head>', css_fix + '</head>', 1)
-    probe = probe.replace('</body>', '<script>%s</script></body>' % MEASURE_JS, 1)
+    probe = probe.replace('</body>', '<script nonce="%s">%s</script></body>' % (nonce, MEASURE_JS), 1)
+    return probe, lines
+
+
+def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
+    """Each top-level block's height at the printed width, measured by Chrome with the print styles applied.
+
+    The page is rendered from report_html's own output, in a temporary copy that keeps its content
+    security policy: the policy is widened only to run the measuring script, named by a one-time
+    nonce, so no script in the page itself can run. Chrome runs offline by default."""
+    probe, lines = _measure_page(page)
     with tempfile.TemporaryDirectory(prefix='report-measure-') as tmp:
         path = Path(tmp) / 'measure.html'
         path.write_text(probe, encoding='utf-8')
@@ -1527,26 +1916,42 @@ def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
     return blocks if len(blocks) == len(lines) else None
 
 
-def print_copy(page, plan):
+def _number_contents(page, pages):
+    """The page with each contents entry's page number written in (pages: {heading id: page}); entries not in `pages`
+    get none. The numbers sit in an absolutely placed span, so writing them cannot move anything on the page."""
+    m = re.search(r'<nav\b[^>]*class="toc"[^>]*>.*?</nav>', page, re.S)
+    if not m or not pages:
+        return page
+    nav = re.sub(r'<a href="#([^"]+)">(.*?)</a>', lambda a: '<a href="#%s">%s%s</a>' % (
+        a.group(1), a.group(2), ('<span class="pg">%d</span>' % pages[a.group(1)]) if a.group(1) in pages else ''), m.group(0))
+    return page[:m.start()] + nav + page[m.end():]
+
+
+def planned_pages(page, plan):
+    """{heading id: page} as the layout plan predicts them, for the headings the contents list links to. A prediction
+    only: print_pdf writes the pages it reads back from the printed PDF."""
+    _, lines, _ = _split_main(page)
+    page_of = plan.get('page_of') or {}
+    out = {}
+    for n, ln in enumerate(lines):
+        m = re.match(r'^<h2 id="([^"]+)"', ln)
+        if m and n in page_of:
+            out[m.group(1)] = page_of[n]
+    return out
+
+
+def print_copy(page, plan, pages=None):
     """The page with the planned print rules: floated exhibits, the blocks that clear them, smaller charts, tables that flow
-    (or that are kept whole), and the page of each section in the contents list.
+    (or that are kept whole), and, when `pages` ({heading id: page}) is given, the page of each section in the contents list.
 
     Each block gets a data-pb index so the rules can name it; the rules apply in print only. The
     blocks keep their order except where the plan prints an exhibit ahead of the paragraph before it.
+    Without `pages` the contents list has no page numbers: print_pdf reads them from the printed PDF.
     """
     head, lines, tail = _split_main(page)
     tagged = [re.sub(r'^<([a-z0-9]+)', lambda m: '<%s data-pb="%d"' % (m.group(1), n), ln, count=1) for n, ln in enumerate(lines)]
-    page_of = plan.get('page_of') or {}
-    if page_of:
-        by_id = {}
-        for n, ln in enumerate(lines):
-            m = re.match(r'^<h2 id="([^"]+)"', ln)
-            if m and n in page_of:
-                by_id[m.group(1)] = page_of[n]
-        for n, ln in enumerate(tagged):
-            if ln.startswith('<nav data-pb') and 'class="toc"' in ln:
-                tagged[n] = re.sub(r'<a href="#([^"]+)">(.*?)</a>', lambda m: '<a href="#%s">%s%s</a>' % (
-                    m.group(1), m.group(2), ('<span class="pg">%d</span>' % by_id[m.group(1)]) if m.group(1) in by_id else ''), ln)
+    if pages:
+        tagged = [_number_contents(ln, pages) if ln.startswith('<nav data-pb') and 'class="toc"' in ln else ln for ln in tagged]
     out = [tagged[i] for i in plan.get('order', range(len(lines)))]
     rules = ['[data-pb="%d"]{float:left;width:100%%}' % i for i in plan['floats']]
     rules += ['[data-pb="%d"]{clear:both}' % i for i in plan['clears']]
@@ -1554,9 +1959,10 @@ def print_copy(page, plan):
     rules += ['[data-pb="%d"] td,[data-pb="%d"] tbody th{padding-top:%s!important;padding-bottom:%s!important}' % (
         i, i, *(('1.5pt', '1.5pt') if re.match(r'^<figure class="[^"]*\bappx\b', lines[i]) else ('3pt', '3pt'))) for i in plan.get('compact', [])]
     flow = set(plan.get('flow', []))
-    rules += ['[data-pb="%d"]{break-inside:auto}[data-pb="%d"] tr{break-inside:avoid}' % (i, i) for i in sorted(flow)]
+    # !important: the print style's .exhibit.long{break-inside:auto} is more specific than an attribute selector
+    rules += ['[data-pb="%d"]{break-inside:auto!important}[data-pb="%d"] tr{break-inside:avoid}' % (i, i) for i in sorted(flow)]
     rules += ['[data-pb="%d"]{break-before:page}' % i for i in plan.get('flow_breaks', [])]
-    rules += ['[data-pb="%d"]{break-inside:avoid}' % n for n, ln in enumerate(lines)
+    rules += ['[data-pb="%d"]{break-inside:avoid!important}' % n for n, ln in enumerate(lines)
               if n not in flow and re.match(r'^<figure class="[^"]*\blong\b', ln)]
     if rules:
         head = head.replace('</head>', '<style>@media print{%s}</style></head>' % ''.join(rules), 1)
@@ -1596,6 +2002,47 @@ def _relative_pdf_links(pdf_path, base_dir):
     return count[0]
 
 
+MAX_PRINTS = 3            # Chrome prints a report at most this many times to settle its contents page numbers
+
+
+def _print_score(read):
+    """A printed copy's measured result, better when smaller: pages, pages over MAX_EMPTY empty mid-section, then the sum
+    of squared gaps on every page but the last."""
+    return (read['pages'], len(read['empty']), round(sum(g * g for g in read['gaps'][:-1]), 4))
+
+
+def _correction(blocks, plan, page, read):
+    """Where the printed PDF departs from the plan: {block: px} for the first exhibit or heading (in print order) that
+    printed a page later than planned, the room the plan left after it on its planned page plus one pixel, so that the
+    plan, told it does not fit there, finds a remedy for the gap it leaves. None when no exhibit or heading moved."""
+    _, lines, _ = _split_main(page)
+    actual = {}
+    for n, ln in enumerate(lines):
+        m = re.match(r'^<h2 id="([^"]+)"', ln)
+        if m and m.group(1) in read['sections']:
+            actual[n] = read['sections'][m.group(1)]
+        m = re.match(r'^<figure class="[^"]*" id="exhibit-(\d+)"', ln)
+        if m and int(m.group(1)) in read['exhibits']:
+            actual[n] = read['exhibits'][int(m.group(1))]
+    page_h = _page_size()[1]
+    for i in plan['order']:
+        if i in actual and i in plan['page_of'] and actual[i] != plan['page_of'][i]:
+            if actual[i] > plan['page_of'][i] and i in plan.get('y_of', {}):
+                return {i: max(page_h - plan['y_of'][i], 0.0) + 1.0}
+            return None
+    return None
+
+
+def _padded(blocks, pads, order):
+    """The blocks with extra space above those in `pads`, beyond any margin collapsing with the block before."""
+    out = [dict(b) for b in blocks]
+    for i, px in pads.items():
+        pos = order.index(i)
+        prev_mb = blocks[order[pos - 1]]['mb'] if pos else 0.0
+        out[i]['mt'] = max(blocks[i]['mt'], prev_mb) + px
+    return out
+
+
 def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=True, timeout=180, budget_ms=9000):
     """Print the page to PDF with headless Chrome. Returns a PrintResult; never raises when Chrome is absent.
 
@@ -1605,6 +2052,15 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
     offline=True blocks every network request (the page then uses its system fonts in place of
     the linked Google Fonts); offline=False lets Chrome fetch them. Links to local files (the
     Excel model) are written into the PDF relative to its folder.
+
+    The printed PDF is read back. The contents list's page numbers are the pages its headings
+    printed on: Chrome prints, the pages are read, the numbers are written and the report is
+    printed again until the numbers it carries are the pages it prints (at most MAX_PRINTS
+    prints; the numbers sit where they cannot move anything). If the PDF shows a page more than
+    a fifth empty mid-section and an exhibit or heading printed later than planned, the layout
+    pass plans again from that break and the better print, measured, is kept. Where the pages
+    cannot be read or do not settle, the contents list has no page numbers; it never carries
+    predicted ones. result.printed holds what the kept PDF shows (see read_print) and 'prints'.
     """
     html_path = Path(html_path).resolve()
     pdf_path = Path(pdf_path) if pdf_path else html_path.with_suffix('.pdf')
@@ -1612,42 +2068,112 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
     if not exe:
         return PrintResult(ok=False, pdf=None, note='PDF skipped: no Chrome or Chromium found (looked for %s). The HTML is complete; print it from a browser.' % ', '.join(CHROME_CANDIDATES))
     page = html_path.read_text(encoding='utf-8')
-    plan = None
+    plan, blocks, first_plan = None, None, None
     with tempfile.TemporaryDirectory(prefix='report-print-') as tmp:
         source = Path(tmp) / html_path.name
-        printed = page
-        if layout and '<main>\n' in page:
+        structured = '<main>\n' in page and '\n</main>' in page
+        if layout and structured:
             blocks = measure_blocks(page, exe, offline=offline, timeout=timeout, budget_ms=budget_ms)
             if blocks:
-                plan = plan_layout(blocks)
-                printed = print_copy(page, plan)
-        source.write_text(printed, encoding='utf-8')
-        cmd = _chrome_cmd(exe, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % pdf_path.resolve(), source.as_uri()]
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome did not finish within %d seconds' % timeout)
-        except OSError as exc:
-            return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome could not start (%s)' % exc.__class__.__name__)
-        if proc.returncode != 0 or not pdf_path.exists() or pdf_path.stat().st_size < 100:
-            tail = ' '.join((proc.stderr or '').strip().splitlines()[-2:])[:300]
-            return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome exited with %s. %s' % (proc.returncode, tail))
-        with open(pdf_path, 'rb') as fh:
-            if fh.read(5) != b'%PDF-':
-                return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome wrote something that is not a PDF')
+                plan = first_plan = plan_layout(blocks)
+
+        def render(pl, pages):
+            if pl is not None:
+                return print_copy(page, pl, pages)
+            return _number_contents(page, pages) if pages else page
+
+        def chrome_print(html, k):
+            source.write_text(html, encoding='utf-8')
+            out = Path(tmp) / ('print-%d.pdf' % k)
+            cmd = _chrome_cmd(exe, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % out, source.as_uri()]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return None, 'PDF skipped: Chrome did not finish within %d seconds' % timeout
+            except OSError as exc:
+                return None, 'PDF skipped: Chrome could not start (%s)' % exc.__class__.__name__
+            if proc.returncode != 0 or not out.exists() or out.stat().st_size < 100:
+                tail = ' '.join((proc.stderr or '').strip().splitlines()[-2:])[:300]
+                return None, 'PDF skipped: Chrome exited with %s. %s' % (proc.returncode, tail)
+            with open(out, 'rb') as fh:
+                if fh.read(5) != b'%PDF-':
+                    return None, 'PDF skipped: Chrome wrote something that is not a PDF'
+            return out, None
+
+        has_toc = bool(re.search(r'<nav\b[^>]*class="toc"', page))
+        attempts, replanned = [], None
+        cur_plan, cur_pages = plan, (planned_pages(page, plan) if plan is not None else None) or None
+        final = None
+        for k in range(MAX_PRINTS + 1):
+            html = render(cur_plan, cur_pages)
+            out, err = chrome_print(html, k)
+            if err:
+                return PrintResult(ok=False, pdf=None, note=err)
+            read = read_print(out, html)
+            want = None
+            if read is not None and has_toc and read['contents'] and all(sid in read['sections'] for sid in read['contents']):
+                want = {sid: read['sections'][sid] for sid in read['contents']}
+            settled = (cur_pages or None) == want if has_toc else True
+            if read is None:
+                settled = not cur_pages                   # unreadable: only a copy without numbers can stand
+            att = {'k': k, 'pdf': out, 'plan': cur_plan, 'pages': cur_pages, 'read': read, 'settled': settled, 'want': want}
+            attempts.append(att)
+            if k == MAX_PRINTS:                           # the copy without page numbers, when they did not settle
+                final = att
+                break
+            left = MAX_PRINTS - (k + 1)
+            if k == 0 and cur_plan is not None and read is not None and read['empty'] and left >= 2:
+                pads = _correction(blocks, cur_plan, page, read)
+                if pads:
+                    new = plan_layout(_padded(blocks, pads, cur_plan['order']))
+                    if any(new[x] != cur_plan[x] for x in ('order', 'floats', 'clears', 'shrink', 'compact', 'flow', 'flow_breaks')):
+                        replanned = {'page': read['empty'][0][0], 'share': read['empty'][0][1], 'block': next(iter(pads)),
+                                     'px': round(next(iter(pads.values())), 1)}
+                        cur_plan, cur_pages = new, planned_pages(page, new) or None
+                        continue
+            scored = [a for a in attempts if a['read'] is not None] or attempts
+            best = min(scored, key=lambda a: (_print_score(a['read']) if a['read'] else (0,), not a['settled'], a['k']))
+            if best['settled']:
+                final = best
+                break
+            cur_plan = best['plan']
+            cur_pages = best['want'] if left >= 1 else None   # the last resort prints no numbers
+        if final is None:
+            final = attempts[-1]
+        shutil.copyfile(str(final['pdf']), str(pdf_path))
         _relative_pdf_links(pdf_path, tmp)
+    plan, read = final['plan'], final['read']
     note = 'Printed with %s' % os.path.basename(exe)
+    if read is not None:
+        note += ', %d pages' % read['pages']
     if plan:
         note += ('; layout pass: %d table(s) flow from where they fall, %d exhibit(s) floated so text fills the gap, charts or tables set '
                  'smaller for %d, %d exhibit(s) printed ahead of the paragraph before them (planned %d pages, %d without the pass)') % (
             len(plan['flow']), len(plan['moves']), len(plan['shrunk']), len(plan['swaps']), plan['after']['pages'], plan['before']['pages'])
-        if plan['empty']:
-            note += '; pages more than a fifth empty: %s' % ', '.join('%d (%.0f%%)' % (p, 100 * s) for p, s in plan['empty'])
-    elif layout:
+        if replanned:
+            note += ('; the first print left page %d %.0f%% empty mid-section, so the pass planned again from where Chrome broke the page (%s)'
+                     % (replanned['page'], 100 * replanned['share'], 'kept' if plan is not first_plan else 'not kept: the first print measured better'))
+    elif layout and structured:
         note += '; layout pass skipped (the page could not be measured), printed in reading order'
-    return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan)
+    elif layout:
+        note += '; layout pass skipped (the page was not written by render_report), printed in reading order'
+    if read is not None:
+        if read['emptiest']:
+            note += '; measured on the PDF, the emptiest page mid-section is page %d (%.0f%% empty)' % (read['emptiest'][0], 100 * read['emptiest'][1])
+        if read['empty']:
+            note += '; pages more than a fifth empty mid-section: %s' % ', '.join('%d (%.0f%%)' % (p, 100 * g) for p, g in read['empty'])
+    if has_toc:
+        if final['pages']:
+            note += '; contents page numbers read from the PDF (%d print%s)' % (len(attempts), '' if len(attempts) == 1 else 's')
+        else:
+            note += '; contents page numbers left out: %s' % ('the PDF could not be read back' if read is None else 'the printed pages did not settle')
+    printed = dict(read or {}, prints=len(attempts), numbered=bool(final['pages'])) if read is not None else {'prints': len(attempts), 'numbered': False}
+    if plan:
+        plan = dict(plan, planned_empty=plan['empty'], empty=list(read['empty']) if read is not None else plan['empty'], replanned=replanned)
+    return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan, printed=printed)
 
 
 __all__ = ['render_report', 'render_body', 'write_report', 'parse', 'number_exhibits', 'group_exhibits', 'table_html',
            'tiles_html', 'appendix_html', 'bold_share', 'bold_problems', 'find_chrome', 'print_pdf', 'PrintResult',
-           'Report', 'ReportError', 'CSS', 'page_css', 'plan_layout', 'simulate', 'measure_blocks', 'print_copy', 'empty_pages']
+           'Report', 'ReportError', 'CSS', 'page_css', 'plan_layout', 'simulate', 'measure_blocks', 'print_copy', 'empty_pages',
+           'read_print', 'planned_pages']

@@ -168,33 +168,41 @@ class Printed:
         top = self.body_lines(k)
         return bool(top) and top[0]['size'] >= 12.5
 
-    def test_pages_and_exhibits_land_where_planned(self):
-        plan = self.result.layout
-        self.assertIsNotNone(plan)
-        self.assertEqual(len(self.pages), plan['after']['pages'])
+    def label_pages(self):
         label_page = {}
         for k, lines in enumerate(self.lines, 1):
             for ln in lines:
                 m = re.match(r'^EXHIBIT (\d+)$', ln['text'])
                 if m:
-                    label_page.setdefault(m.group(1), k)
-        planned = {}
-        for i, ln in enumerate(self.blocks):
-            m = re.match(r'^<figure class="[^"]*" id="exhibit-(\d+)"', ln)
-            if m:
-                planned[m.group(1)] = plan['page_of'][i]
-        self.assertEqual(len(planned), len(self.report.exhibits))
-        self.assertEqual({n: label_page.get(n) for n in planned}, planned)
+                    label_page.setdefault(int(m.group(1)), k)
+        return label_page
+
+    def test_the_pdf_is_read_back_as_printed(self):
+        """What print_pdf reports it printed is what this independent reader finds in the PDF."""
+        self.assertIsNotNone(self.result.layout)
+        printed = self.result.printed
+        self.assertEqual(printed['pages'], len(self.pages))
+        self.assertEqual(printed['exhibits'], self.label_pages())
+        self.assertEqual(len(printed['exhibits']), len(self.report.exhibits))
+        self.assertLessEqual(printed['prints'], rh.MAX_PRINTS)
+
+    allow_gaps = False
 
     def test_no_page_but_a_sections_last_is_a_fifth_empty(self):
+        """Measured on the PDF: every page more than a fifth empty mid-section is reported, with its measured share, and
+        (for these bodies) there is none."""
         content = 792.0 - MARGIN_TOP_PT - MARGIN_BOTTOM_PT
+        reported = dict(self.result.layout['empty'])
         for k in range(len(self.pages) - 1):
             body = self.body_lines(k)
             lowest = min(ln['y'] - 0.25 * ln['size'] for ln in body)
             gap = (lowest - MARGIN_BOTTOM_PT) / content
             if gap > rh.MAX_EMPTY + 0.01 and not self.opens_section(k + 1):
-                self.assertIn(k + 1, [p for p, _ in self.result.layout['empty']], 'page %d is %.0f%% empty and the layout pass did not say so' % (k + 1, 100 * gap))
-        self.assertEqual(self.result.layout['empty'], [])
+                self.assertIn(k + 1, reported, 'page %d is %.0f%% empty and the layout pass did not say so' % (k + 1, 100 * gap))
+                self.assertAlmostEqual(reported[k + 1], gap, delta=0.02)
+                self.assertIn('%d (%.0f%%)' % (k + 1, 100 * reported[k + 1]), self.result.note)
+        if not self.allow_gaps:
+            self.assertEqual(self.result.layout['empty'], [])
 
     def test_exhibits_never_split_and_flowing_tables_repeat_their_header(self):
         flowing = set()
@@ -278,6 +286,123 @@ class ShortPrintTests(Printed, unittest.TestCase):
 
     def test_the_long_tables_flow(self):
         self.assertGreaterEqual(len(self.result.layout['flow']), 2)
+
+
+def _short_charts(real):
+    """measure_blocks, with every chart measured 8% shorter than it prints: the plan's pages then drift from Chrome's."""
+    def measure(*a, **kw):
+        blocks = real(*a, **kw)
+        for b in blocks or []:
+            if b.get('svg'):
+                cut = 0.08 * b['svg']
+                b['svg'] -= cut
+                b['h'] -= cut
+        return blocks
+    return measure
+
+
+class DriftPrintTests(Printed, unittest.TestCase):
+    """The long body, its plan made to drift from what Chrome prints: the contents list still gives the page each heading
+    prints on, because the numbers are read back from the PDF, never taken from the plan."""
+    workbook = 'Walmart-model.xlsx'
+    allow_gaps = True
+
+    @classmethod
+    def setUpClass(cls):
+        real = rh.measure_blocks
+        rh.measure_blocks = _short_charts(real)
+        try:
+            super().setUpClass()
+        finally:
+            rh.measure_blocks = real
+
+    @classmethod
+    def render(cls):
+        return LongPrintTests.render()
+
+    def test_the_plan_drifted_and_the_pages_were_read_back(self):
+        self.assertGreaterEqual(self.result.printed['prints'], 2, self.result.note)
+        self.assertTrue(self.result.printed['numbered'])
+        self.assertIn('contents page numbers read from the PDF', self.result.note)
+
+
+class UnreadablePrintTests(unittest.TestCase):
+    """When the printed PDF cannot be read back, the contents list carries no page numbers rather than predicted ones."""
+
+    def test_no_numbers_without_a_read_back(self):
+        exe = rh.find_chrome()
+        if not exe:
+            self.skipTest('no Chrome or Chromium on this machine')
+        ex, appendix = short_exhibits()
+        report = rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', 'November 25, 2026')], appendix=appendix, excel='Northwind-model.xlsx')
+        real = rh.read_print
+        rh.read_print = lambda *a, **kw: None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                html = Path(tmp) / 'report.html'
+                html.write_text(str(report), encoding='utf-8')
+                res = rh.print_pdf(html, Path(tmp) / 'report.pdf', chrome=exe, timeout=240)
+                self.assertTrue(res.ok, res.note)
+                pdf = pdf_probe.PDF(res.pdf)
+                toc = next(pdf.lines(p) for p in pdf.pages() if any(ln['text'] == 'CONTENTS' for ln in pdf.lines(p)))
+        finally:
+            rh.read_print = real
+        texts = [ln['text'] for ln in toc]
+        entries = texts[texts.index('CONTENTS') + 1:texts.index('CONTENTS') + 7]
+        self.assertEqual(entries[0], '1 Returns have ranged from 4% to 12%', texts)
+        self.assertEqual(entries[-1], 'Sources', texts)
+        self.assertFalse([t for t in entries if re.search(r'\d$', t)], entries)
+        self.assertIn('contents page numbers left out', res.note)
+        self.assertFalse(res.printed['numbered'])
+
+
+class PageNumberSourceTests(unittest.TestCase):
+    """Without Chrome nothing is printed, and the print copy never writes the plan's predicted page numbers."""
+
+    def test_print_copy_writes_only_the_pages_it_is_given(self):
+        ex, appendix = short_exhibits()
+        page = str(rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', '')], appendix=appendix))
+        _, lines, _ = rh._split_main(page)
+        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'page_of': {i: 1 for i in range(len(lines))}}
+        self.assertNotIn('class="pg"', rh.print_copy(page, plan))
+        self.assertEqual(set(rh.planned_pages(page, plan).values()), {1})
+        ids = re.findall(r'<a href="#([^"]+)">', re.search(r'<nav\b.*?</nav>', page, re.S).group(0))
+        numbered = rh.print_copy(page, plan, {ids[0]: 7, ids[1]: 12})
+        self.assertIn('<span class="pg">7</span>', numbered)
+        self.assertIn('<span class="pg">12</span>', numbered)
+        self.assertEqual(numbered.count('class="pg"'), 2)
+
+    def test_no_chrome_no_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / 'r.html'
+            html.write_text(str(rh.render_report(SHORT, short_exhibits()[0], tiles=[('$88', 'Share price', '')], appendix=short_exhibits()[1])), encoding='utf-8')
+            real = rh.find_chrome
+            rh.find_chrome = lambda *a, **kw: None
+            try:
+                res = rh.print_pdf(html)
+            finally:
+                rh.find_chrome = real
+            self.assertFalse(res.ok)
+            self.assertIsNone(res.pdf)
+            self.assertFalse(list(Path(tmp).glob('*.pdf')))
+
+    def test_a_block_that_printed_a_page_late_is_planned_again(self):
+        """The first exhibit or heading Chrome printed later than planned is padded by the room the plan left after it, so
+        the plan, planned again, moves it to the next page and fills the gap it leaves."""
+        page_h = rh._page_size()[1]
+        P = lambda h: {'tag': 'p', 'cls': '', 'h': h, 'mt': 0.0, 'mb': 10.0, 'lh': 20.0}
+        F = lambda h: {'tag': 'figure', 'cls': 'exhibit chart', 'id': 'exhibit-1', 'h': h, 'mt': 14.0, 'mb': 16.0, 'svg': h - 60, 'rows': []}
+        blocks = [P(page_h - 330), F(300), P(200), P(200)]
+        plan = rh.plan_layout(blocks)
+        self.assertEqual(plan['page_of'][1], 1)
+        page = '<html><head></head><body><main>\n<p>a</p>\n<figure class="exhibit chart" id="exhibit-1"><p>x</p></figure>\n<p>b</p>\n<p>c</p>\n</main></body></html>'
+        read = {'sections': {}, 'exhibits': {1: 2}}
+        pads = rh._correction(blocks, plan, page, read)
+        self.assertEqual(list(pads), [1])
+        self.assertAlmostEqual(pads[1], page_h - plan['y_of'][1] + 1, places=3)
+        again = rh.plan_layout(rh._padded(blocks, pads, plan['order']))
+        self.assertTrue(again['floats'] or again['shrink'] or again['page_of'][1] == 2, again)
+        self.assertIsNone(rh._correction(blocks, plan, page, {'sections': {}, 'exhibits': {1: 1}}))
 
 
 if __name__ == '__main__':
