@@ -1,0 +1,30 @@
+{
+"cik": "0000021344",
+"name": "COCA COLA CO",
+"filings": {
+"recent": {
+"accessionNumber": [
+"0001628280-26-010047"
+],
+"filingDate": [
+"2026-02-20"
+],
+"reportDate": [
+"2025-12-31"
+],
+"form": [
+"10-K"
+],
+"primaryDocument": [
+"ko-20251231.htm"
+],
+"isXBRL": [
+1
+],
+"isInlineXBRL": [
+1
+]
+},
+"files": []
+}
+}
