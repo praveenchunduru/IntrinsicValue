@@ -25,6 +25,7 @@ from .workbook_cases import GROWTH_RULES, NAME, RATE_METHODS, RETURN_RULES, RND_
 from .xlsx import Border, DataValidation
 
 SCN_ROW = {'bear': 0, 'base': 1, 'bull': 2}
+ILLUSTRATION = 'Workbook illustration: the engine publishes no figure for this case, so no engine test'
 # The range the engine searches for a margin added in every year (valuation._price_requirements), when the run
 # does not report it.
 MARGIN_SHIFT_RANGE = (-0.30, 0.45)
@@ -978,7 +979,7 @@ def case_tables(b, s):
     s.units_row([None, '%', None, '%', '%', None, None, '%', '%', 'years', 'years', None, '$'])
     for c in cases:
         r = s.row('ca_' + c['key'], '%d. %s' % (c['number'], c['label']), None, c.get('source', 'HA'),
-                  c.get('engine_path') or c.get('note'))
+                  c.get('engine_path') or c.get('note') or (ILLUSTRATION if c.get('engine') is None and c.get('target') is None else None))
         b.case_rows[c['key']] = r
         tset = k['set%d' % SCN_ROW[c['scenario']]]
         s.v('E', r, names['growth'][c['growth']], F_TXT, kind='in')
@@ -1136,6 +1137,7 @@ def settings_block(b, s):
     s.one('b_g_hi', 'Bound: highest growth a year', '%', 'MC', hi, F_PCT,
           note='Ten points above the highest: a what-if of a few points passes, a slipped decimal does not')
     s2c = [v for sk in SCN for v in (run.definitions[sk].get('sales_to_capital_path') or [run.definitions[sk]['sales_to_capital']] * 10)]
+    s2c += [p['value'] for p in b.cases['s2c_paths'] if p.get('kind') == 'flat' and isinstance(p.get('value'), (int, float))]
     s.one('b_s_lo', 'Bound: lowest sales per $1 of new capital', 'x', 'MC', round(min(s2c) / 2, 2), F_S2C,
           note='Half the lowest ratio in the run')
     s.one('b_s_hi', 'Bound: highest sales per $1 of new capital', 'x', 'MC', round(max(s2c) * 2, 2), F_S2C,
@@ -1272,10 +1274,13 @@ def param_bounds(b, s):
         for over in (plan.get('counterfactuals') or {}).values():
             for comp in ((over.get('operating_overrides') or {}).get('components') or {}).values():
                 gross += comp.get('gross_margins') or []
-    for key, label, vals in (('mg', 'EBIT margin', ebit), ('gm', 'gross margin', gross)):
+    # Lowest: an EBIT margin a third of the run's lowest, a gross margin half of it, or ten points below nil where the
+    # run's own margins are near nil; a whole path typed a tenth of itself lands below (review 2, M1).
+    for key, label, vals, part in (('mg', 'EBIT margin', ebit, 3.0), ('gm', 'gross margin', gross, 2.0)):
         if vals:
-            s.one('b_%s_lo' % key, 'Bound: lowest %s a year' % label, '%', 'MC', down(min(2 * min(vals) - 0.10, -0.10)), F_PCT,
-                  note='Ten points below nil, or below twice the lowest in the run')
+            s.one('b_%s_lo' % key, 'Bound: lowest %s a year' % label, '%', 'MC', down(min(min(vals) / part, 2 * min(vals) - 0.10)), F_PCT,
+                  note='%s the lowest in the run, or ten points below twice it where that is lower' % (
+                      'A third of' if part == 3 else 'Half'))
             s.one('b_%s_hi' % key, 'Bound: highest %s a year' % label, '%', 'MC', min(1.0, up(2 * max(vals) + 0.10)), F_PCT,
                   note='Twice the highest in the run plus ten points, at most 100%: a slipped decimal trips it')
     row = next((x for x in (val.get('price_requirements') or {}).get('rows') or [] if x.get('input') == 'ebit_margin'), {})
@@ -1284,6 +1289,8 @@ def param_bounds(b, s):
           note='The range of the engine\'s search for the margin the price requires')
     s.one('b_need_hi', 'Bound: highest margin added in every year the engine accepts', '%', 'EC', hi, F_PCT,
           note='A same-points margin solved past it is shown as n.a.: the engine searches no further')
+    s.one('b_fac_case', 'Bound: largest move of a figure that defines one of the engine\'s cases, as a factor', 'x', 'MC', 4, F_S2C,
+          note='A what-if moves such a figure less than fourfold; a slipped decimal moves it tenfold')
     s.one('b_fac', 'Bound: largest move of a dollar amount or share count from the saved run, as a factor', 'x', 'MC', 3, F_S2C,
           note='A what-if moves a balance or a dollar path by less than threefold; a slipped decimal moves it tenfold')
 
@@ -1310,7 +1317,9 @@ def path_rows(b, s):
             out.append((x, 'margin'))
         elif x.startswith('sxr'):
             out.append((x, 'ratio'))
-        elif x in ('s0', 's1', 's2') or x.startswith('s2cp_'):
+        elif (x in ('s0', 's1', 's2') or x.startswith('s2cp_')) and typed(x):
+            # A ratio held or ramped by formula from typed end points moves only as they do: a move test of it would
+            # compare a figure with itself (review 2, M2); the end points carry the level bounds.
             out.append((x, 's2c'))
     return out
 
@@ -1342,7 +1351,8 @@ def size_path_bounds(b, values):
         moves = [abs(z - a) for a, z in zip(xs, xs[1:]) if a is not None and z is not None]
         own = max(moves) if moves else 0.0
         q = 100.0 if kind == 's2c' else 10000.0
-        bound = math.ceil((own + PATH_SLACK[kind]) * q - 1e-9) / q
+        # Rounded up past the grid, so a move of exactly the slack passes in every program's comparison.
+        bound = math.ceil((own + PATH_SLACK[kind]) * q + 1e-6) / q
         s.v('E', r, bound, s.ws['E%d' % r].number_format)
         s.v('G', r, bound, s.ws['E%d' % r].number_format)
 
@@ -1535,6 +1545,43 @@ def params_out(b, s):
         terms.append('IF(OR(%s<%s,%s>%s),1,0)' % (ref(x), ref('b_ret_lo'), ref(x), ref('b_ret_hi')))
     _count_rows(s, 'par_out', 'Other typed figures outside their bounds', terms,
                 note='Scenario growth and returns, rate columns, R&D shares, margin paths, ramp years, return constants')
+    case_figures(b, s)
+
+
+def case_figures(b, s):
+    """The figures that define the engine's own cases (a case's rate move, return, tax or ratio, a rate column's move,
+    premium or beta), each against its value when built: a what-if moves one by less than the bound factor, a slipped
+    decimal moves it tenfold, also where the figure lands inside its level bound (review 2, M1)."""
+    k, ws = s.k, s.ws
+    cells = []
+    for c in [c for c in b.cases['cases'] if c['kind'] != 'alias']:
+        r = b.case_rows[c['key']]
+        cells += [(r, x, c['label'], x) for x in _typed_numbers(ws, r, 'FHILM')]
+        rb = b.case_rows['b:' + c['key']]
+        cells += [(rb, x, c['label'], x) for x in _typed_numbers(ws, rb, 'GHJLM')]
+    for v in b.cases['variants']:
+        r = b.variant_rows[v['key']]
+        cells += [(r, x, 'Rates ' + v['label'][0].lower() + v['label'][1:], x) for x in _typed_numbers(ws, r, 'EFGIJKL')]
+    for x in sorted(k):
+        if x.startswith('flat_') or (x.startswith('ramp_') and x[5:] not in SCN):
+            cells += [(k[x], c_, ws['B%d' % k[x]].value, c_) for c_ in _typed_numbers(ws, k[x], 'EF')]
+    cells = [x for x in cells if ws['%s%d' % (x[1], x[0])].value]
+    if not cells:
+        s.one('case_fac', 'Figures of the engine\'s cases moved by the bound factor or more', 'count', None, '=0', F_CNT)
+        return
+    s.gap()
+    s.sec('Figures of the engine\'s own cases against their values when built')
+    hr = s.header_row('Figure', ['Value as built', 'Value now', 'Moved by the bound factor'], height=26)
+    rows = []
+    for r, c_, label, _ in cells:
+        rr = s.row(None, '%s, column %s' % (label, c_), None, 'MC')
+        cell = ws['%s%d' % (c_, r)]
+        s.v('E', rr, cell.value, cell.number_format)
+        s.v('F', rr, '=%s%d' % (c_, r), cell.number_format)
+        s.v('G', rr, '=IF(OR(ABS(F%d)>ABS(E%d)*%s,ABS(F%d)*%s<ABS(E%d)),1,0)' % (rr, rr, s.ref('b_fac_case'), rr, s.ref('b_fac_case'), rr), F_CNT)
+        rows.append(rr)
+    s.one('case_fac', 'Figures of the engine\'s cases moved by the bound factor or more', 'count', None,
+          '=SUM(G%d:G%d)' % (rows[0], rows[-1]), F_CNT)
 
 
 def bounds_block(b, s):
@@ -1573,7 +1620,7 @@ def bounds_block(b, s):
     if ratio_rows:
         s.one('ratio_out', 'Margins and expense ratios outside 0 to 1', 'count', None, '=' + '+'.join(
             'SUMPRODUCT(--(G%d:P%d<0))+SUMPRODUCT(--(G%d:P%d>1))' % (k[x], k[x], k[x], k[x]) for x in ratio_rows), F_CNT)
-    srows = ['s0', 's1', 's2'] + [x for x in k if x.startswith('s2cp_')]
+    srows = ['s0', 's1', 's2'] + [x for x in k if x.startswith('s2cp_') or (x.startswith('flat_') and _typed_numbers(s.ws, k[x], 'E'))]
     s.one('s_out', 'Sales-to-capital outside the bounds or moving beyond each path\'s bound', 'count', None, '=' + '+'.join(
         'SUMPRODUCT(--(G%d:P%d<%s))+SUMPRODUCT(--(G%d:P%d>%s))' % (k[x], k[x], s.ref('b_s_lo'), k[x], k[x], s.ref('b_s_hi'))
         for x in srows) + ''.join('+' + m for m in moves(('s2c',))), F_CNT)
@@ -1952,7 +1999,8 @@ def write_full(s, spec, b, ext=False):
                 s.sec(item[1:])
             continue
         label, unit, fmt, d = rows[item]
-        r = s.row(None, label, unit, None, d.get('note') if notes else None, bold=d.get('bold', False), italic=d.get('italic', False))
+        note = d.get('note') if notes else ('Year 1 starts the chain from column E' if item == 'df' else None)
+        r = s.row(None, label, unit, None, note, bold=d.get('bold', False), italic=d.get('italic', False))
         assert r == k[item], (item, r, k[item])
         kw = dict(bold=d.get('bold', False), italic=d.get('italic', False))
         if 'e' in d:
@@ -2012,7 +2060,8 @@ def write_band2(s, blk, spec):
             M(c), X(c), Q('trate'), c, k['rev2'], yr(c), E('mflag'), E('gT'), E('roic'), c, k['df2'])),
     ]
     for key, label, unit, fmt, f in rows:
-        r = s.row(None, label + ', years 11 to 20', unit)
+        r = s.row(None, label + ', years 11 to 20', unit, None,
+                  'Year 11 continues from year 10 above' if key in ('rev2', 'rx2', 'df2') else None)
         assert r == k[key], (key, r, k[key])
         for c in YC:
             s.v(c, r, f(c), fmt)
@@ -2249,7 +2298,7 @@ def case_rate(b, s, c):
             r, r, r, end, hold, c_, hold, end, hold, c_, hold), F_RATE)
     r = row('rT', 'Terminal discount rate', '%', italic=True)
     s.v('E', r, '=Q%d' % k['rate'], F_RATE, italic=True)
-    r = row('df', 'Discount factor', 'x')
+    r = row('df', 'Discount factor', 'x', note='Year 1 starts the chain from column E')
     s.v('E', r, '=(1+$G$%d)^(1-G$7)' % k['rate'], F_DF)
     for i, c_ in enumerate(YC):
         prev = '$E$%d' % r if i == 0 else '%s%d' % (YC[i - 1], r)

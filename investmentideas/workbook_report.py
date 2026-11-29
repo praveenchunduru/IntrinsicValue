@@ -106,9 +106,11 @@ def build_summary(b):
     s.units_row(['$', '%', '%'])
     first = s.r
     cells = []
+    from .workbook_model import ILLUSTRATION
     for c in b.cases['cases']:
         blk = b.blocks[c['key']]
-        r = s.row('a%d' % c['number'], '%d. %s' % (c['number'], c['label']))
+        r = s.row('a%d' % c['number'], '%d. %s' % (c['number'], c['label']), None, None,
+                  ILLUSTRATION.split(':')[0] if c.get('engine') is None and c.get('target') is None and c['kind'] != 'alias' else None)
         s.v('E', r, '=Cases!$E$%d' % blk['vps'], F_PS)
         s.v('F', r, '=Cases!$E$%d' % blk['ratio'], F_PCT)
         s.v('G', r, '=Cases!$E$%d' % blk['rate'], F_RATE)
@@ -126,7 +128,8 @@ STATUS_LINES = (
                                                  'formula on Checks edited'),
     ('settings', 'Check settings and engine figures as built', 'Any change to a tolerance, a bound or a frozen figure reads ERROR'),
     ('engine', 'Match with the engine\'s figures', 'DIFFERS while an input is changed; ERROR on Checks if it differs with none'),
-    ('changed', 'Inputs changed from the saved run', 'Listed on Inputs, row by row'))
+    ('changed', 'Inputs changed from the saved run', 'Listed on Inputs, row by row: every input the engine match reads; a rival\'s '
+                                                    'figure on Peers or a grid level is not among them'))
 
 
 def summary_check(b, s, title, rng, cells):
@@ -413,8 +416,15 @@ def build_checks(b):
     b.text_tests = []
     eng = []
 
-    def test(label, unit, a, bb, tol, fmt, note=None, word='ERROR', key=None):
+    # What each test is evidence of (review 2, M2): 'input' compares typed figures or tests one against a bound,
+    # 'engine' a figure against the engine's, 'build' two builds of a derived figure, 'proof' a solved input, 'link'
+    # guards links and formulas, 'meta' tests the checks themselves. The graph test in test_workbook reads it.
+    b.test_kind = {}
+    kind_now = ['input']
+
+    def test(label, unit, a, bb, tol, fmt, note=None, word='ERROR', key=None, kind=None):
         r = s.row(key, label, unit, None, note)
+        b.test_kind[r] = kind or ('engine' if word == 'DIFFERS' and kind_now[0] != 'proof' else kind_now[0])
         s.v('E', r, a, fmt)
         s.v('F', r, bb, fmt)
         s.v('G', r, '=E%d-F%d' % (r, r), fmt)
@@ -433,6 +443,7 @@ def build_checks(b):
     def text_test(label, a, bb, note=None):
         # Two joined strings that must agree exactly: the difference is 1 where they do not.
         r = s.row(None, label, None, None, note)
+        b.test_kind[r] = 'link'
         s.put('E%d' % r, a, h='right')
         s.put('F%d' % r, bb, h='right')
         s.put('G%d' % r, '=IF(E%d=F%d,0,1)' % (r, r), fmt=F_CNT)
@@ -445,7 +456,7 @@ def build_checks(b):
     dk = b.dcf.k
     s.sec('Model integrity: these feed the master check')
     test('DCF equals the same scenario recalculated on Cases', '$', '=DCF!$E$%d' % dk['vps'], Cs.link('vps_use'), 'tol_ps', F_PS,
-         'Two separate builds of the same valuation')
+         'Two separate builds of the same valuation', kind='build')
     test('Cash is not negative and no claim is positive', 'count', I.link('sign_ok'), I.link('pass'), 'tol_c', F_CNT, 'Catches a debt typed with the wrong sign')
     if 'o_sign_ok' in I.k:
         test('The same for the latest quarter\'s balances', 'count', I.link('o_sign_ok'), I.link('pass'), 'tol_c', F_CNT)
@@ -470,6 +481,8 @@ def build_checks(b):
          'Catches a fixed return typed as a whole number, or a case figure with a slipped decimal')
     test('Other typed figures inside their bounds', 'count', I.link('par_out'), I.link('none'), 'tol_c', F_CNT,
          'Scenario growth and returns, rate columns, R&D shares, margin paths, ramp years')
+    test('Figures of the engine\'s own cases within their bound of the values when built', 'count', I.link('case_fac'),
+         I.link('none'), 'tol_c', F_CNT, 'A case\'s rate move, return, tax or ratio typed with a slipped decimal')
     test('Margins the price requires show a number only where the solve is exact', 'count', Cs.link('req_open'), I.link('none'),
          'tol_c', F_CNT, 'Every margin on Summary and Sensitivity; each scenario\'s is also proved by a full recalculation')
     test('Weights of debt and equity each lie between 0 and 1', 'count', W.link('w_ok'), I.link('pass'), 'tol_c', F_CNT)
@@ -508,12 +521,13 @@ def build_checks(b):
             r = b.proof_rows[c['key']]
             test('Proof, case %d: the solved margin gives the figure it was solved for, where the solve is exact' % c['number'],
                  '$', '=Cases!$I$%d' % r, I.link('none'), 'tol_ps', F_PS,
-                 'A margin that leaves less than the R&D share is outside the linear solve (Cases, column H)')
+                 'Counted where the source block flags its solve exact (Cases, column H)', kind='proof')
 
     def solved_proofs():
         # Inputs the engine solved by search, typed on Inputs: they reproduce their figures only at the inputs as
         # saved, so after a deliberate change they read DIFFERS with the engine match, not ERROR.
         word = 'DIFFERS'
+        kind_now[0] = 'proof'
         for c in b.cases['cases']:
             if c.get('target') is not None and c['kind'] != 'alias' and not c.get('proof_of'):
                 r = b.proof_rows[c['key']]
@@ -552,8 +566,8 @@ def build_checks(b):
     if getattr(b, 'segment_oi_ties', False):
         test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
     if 'eps_gap_max' in H.k:
-        test('Earnings per share equal net income over diluted shares', '$', H.link('eps_gap_max', 'S'), I.link('tol_ps'), 'tol_ps', F_PS,
-             'Largest gap of fifteen years, against a cent of rounding')
+        test('Earnings per share equal net income over diluted shares', '$', H.link('eps_gap_max', 'S'), I.link('none'), 'tol_ps', F_PS,
+             'Largest gap of fifteen years, within a cent of rounding')
     test('Each year end falls a year after the one before', 'count', H.link('fy_seq_n', 'S'), H.link('fy_seq_of', 'S'), 'tol_c', F_CNT,
          'Years passing against years tested')
     test('Signs on %s follow the convention' % HIST, 'count', H.link('sign_n', 'S'), H.link('sign_of', 'S'), 'tol_c', F_CNT,
@@ -581,6 +595,7 @@ def build_checks(b):
              H.link(t['b'], t.get('b_col', 'S')) if t.get('b') else I.link(t.get('b_input', 'none')), t.get('tol', 'tol_c'),
              {'count': F_CNT, '$m': F_M, '%': F_RATE}.get(t.get('unit', 'count'), F_CNT), t.get('note'))
     s.gap()
+    kind_now[0] = 'link'
     s.sec('Links and formulas: these feed the master check')
     test('Equity value less enterprise value equals the bridge items on Inputs', '$m', Dc.link('bridge_calc'), I.link('bridge_net'), 'tol_m', F_M,
          'The same items by two sets of links; trips when a link is typed over')
@@ -660,6 +675,7 @@ def build_checks(b):
         b.checks_link_tests[name][1] = r
         b.checks_link_skip.add((r, 6))
     s.gap()
+    kind_now[0] = 'meta'
     s.sec('Error values: these feed the master check')
     for name in SHEETS:
         if name == 'Checks':
@@ -668,6 +684,7 @@ def build_checks(b):
         test('No error values on %s' % name, 'count', '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['errors']), I.link('none'), 'tol_c', F_CNT)
     self_row = s.row(None, 'No error values on Checks', 'count')
     b.check_rows.append(self_row)
+    b.test_kind[self_row] = 'meta'
     s.gap()
     s.sec('Check settings and the checks themselves')
     after = len(b.check_rows)
@@ -680,6 +697,7 @@ def build_checks(b):
     s.put('I%d' % tol_sum, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (tol_sum, tol_sum), h='center')
     s.note(tol_sum, 'Against the total stated when the file was built; catches a tolerance typed over')
     b.check_rows.append(tol_sum)
+    b.test_kind[tol_sum] = 'meta'
     settings_row = test('Check settings, engine figures and saved sums as built', 'count', I.link('settings_changed'), I.link('none'),
                         'zero', F_CNT, 'Each setting beside its value when built; frozen figures against their sums')
     hist_settings = None
@@ -690,6 +708,7 @@ def build_checks(b):
     m5 = s.row(None, 'Engine tests that differ while no input has changed', 'count', None,
                'Every engine test passes whenever the register of inputs reads nil; trips on a fault no integrity test names')
     b.check_rows.append(m5)
+    b.test_kind[m5] = 'meta'
     s.gap()
     mr = s.row('master', 'Master check', None, None, 'OK only when every status above reads OK', bold=True)
     first, last = b.check_rows[0], b.check_rows[-1]
@@ -738,6 +757,7 @@ def build_checks(b):
     s.page_break_before(s.r)
     eng_sec = s.r
     s.sec('Match with the engine: for the inputs as saved')
+    kind_now[0] = 'engine'
     engine_tests(b, s, test)
     s.gap()
     s.sec('Match with the engine: inputs it solved reproduce their figures, at the inputs as saved')

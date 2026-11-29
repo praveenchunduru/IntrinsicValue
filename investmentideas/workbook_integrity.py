@@ -477,7 +477,7 @@ def register(b, values, graph):
     targets = [(CHECKS, r, 5) for r in range(eng0, eng1 + 1) if b.s[CHECKS].ws._cells.get((r, 9)) is not None]
     frozen = frozen_cells(b)
     reg, seen, todo = set(), set(), list(targets)
-    stray = set()
+    stray, behind = set(), set()
     while todo:
         key = todo.pop()
         if key in seen:
@@ -496,6 +496,10 @@ def register(b, values, graph):
             continue
         if sheet == 'Inputs' and is_link(cell):
             reg.add(key)          # a link from Historicals: its value is the typed figure it reads
+            target = link_target(cell.value)
+            tcell = b.wb[target[0]]._cells.get((target[1], target[2]))
+            if tcell is not None and tcell.data_type == 'f':
+                behind.add(target)    # a sum of reported figures: each is tested on its own below
             continue
         todo.extend(graph.precedents(key))
     if stray:
@@ -566,8 +570,40 @@ def register(b, values, graph):
                         ['E%d:E%d' % (a, z), 'F%d:F%d' % (a, z)], ['$B$%d:$B$%d' % (a, z)] * 2)
     first, last = b.register[0][1], b.register[-1][1]
     I.put('E%d' % I.k['changed'], '=SUM(K%d:K%d)' % (first, last), fmt=F_CNT)
-    I.put('E%d' % I.k['units_out'], '=SUM(L%d:L%d)' % (first, last), fmt=F_CNT)
     b.register_range = (first, last)
+    # A line linked from Historicals that sums reported figures (long-term debt with the part due in a year, say)
+    # dilutes a slip in one of them: each such figure is linked here and tested against its saved value on its own
+    # (review 2, M1). Their changes are already counted by the line above them.
+    leaves = set()
+    for sheet, r0, c0 in sorted(behind):
+        stack, done = [(sheet, r0, c0)], set()
+        while stack:
+            x = stack.pop()
+            if x in done:
+                continue
+            done.add(x)
+            cell = b.wb[x[0]]._cells.get((x[1], x[2]))
+            if cell is None:
+                continue
+            if cell.data_type == 'f':
+                stack.extend(p for p in graph.precedents(x) if p[0] == x[0])
+            elif isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool) and cell.number_format in MONEY_FORMATS:
+                leaves.add(x)
+    b.leaf_rows = []
+    if leaves:
+        I.gap()
+        I.sec('Reported figures behind the linked sums above, against their saved values')
+        hr = I.header_row('Figure', ['Saved value', 'Value now', None, None, None, None, None, 'Moved by the bound factor'], height=26)
+        b.integrity_rows['Inputs'].update({hr, hr - 1})
+        H = b.s[b.hist_sheet_name]
+        for sheet, r0, c0 in sorted(leaves):
+            label = b.wb[sheet]['B%d' % r0].value or ('%s row %d' % (sheet, r0))
+            r = I.row(None, label)
+            b.integrity_rows['Inputs'].add(r)
+            I.put('F%d' % r, '=%s!$%s$%d' % (sheet, L(c0), r0), fmt=F_TOT)
+            I.put('L%d' % r, '=IF(E%d=0,0,IF(OR(ABS(F%d)>ABS(E%d)*%s,ABS(F%d)*%s<ABS(E%d)),1,0))' % (r, r, r, fac, r, fac, r), fmt=F_CNT)
+            b.leaf_rows.append(r)
+    I.put('E%d' % I.k['units_out'], '=SUM(L%d:L%d)' % (first, b.leaf_rows[-1] if b.leaf_rows else last), fmt=F_CNT)
     frozen_register(b, values)
 
 
@@ -642,6 +678,9 @@ def fill_frozen(b, values):
                 I.put('%s%d' % (dst, r), values[('Inputs', r, col(src))], fmt=F_TOT)
         else:
             I.put('E%d' % r, values[('Inputs', r, col('F'))], kind='in', wrap=True, h='left')
+        I.put('D%d' % r, 'HA', h='center')
+    for r in getattr(b, 'leaf_rows', []):
+        I.put('E%d' % r, values[('Inputs', r, col('F'))], fmt=F_TOT)
         I.put('D%d' % r, 'HA', h='center')
     b.cite('HA')
 
