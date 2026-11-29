@@ -50,6 +50,7 @@ NOT_FOUND = {'https://data.sec.gov/submissions/CIK0001045810.json', 'https://dat
              'https://data.sec.gov/submissions/CIK0000775158.json', 'https://data.sec.gov/submissions/CIK0001285785.json',
              'https://data.sec.gov/submissions/CIK0000016875.json', 'https://data.sec.gov/submissions/CIK0000000001.json'}
 MILLION = 1_000_000
+FACE_DOCUMENTS = ('-index.htm', '.xsd', '_pre.xml')
 
 
 class FakeSEC:
@@ -64,6 +65,9 @@ class FakeSEC:
         if url in self.failing:
             raise history.HistoryUnavailable('SEC HTTP 503')
         if url in NOT_FOUND:
+            raise history.HistoryUnavailable('SEC HTTP 404')
+        if url not in ROUTES and url.endswith(FACE_DOCUMENTS):
+            # Filings recorded without their linkbases: the face statements are unavailable.
             raise history.HistoryUnavailable('SEC HTTP 404')
         if url not in ROUTES:
             raise AssertionError(f'unexpected request {url}')
@@ -157,7 +161,8 @@ class WalmartInlineTests(unittest.TestCase):
         json.dumps(self.result, allow_nan=False)
 
     def test_second_run_makes_no_network_calls(self):
-        self.assertEqual(self.result['retrieval']['network_requests'], len(self.fetch.requests))
+        self.assertEqual(self.result['retrieval']['network_requests'] + self.result['retrieval']['not_found'],
+                         len(self.fetch.requests))
 
         def no_network(url):
             raise AssertionError(f'network request on a cached run: {url}')
@@ -431,7 +436,7 @@ class DisneyTests(unittest.TestCase):
 
     def test_predecessor_registrant_extends_the_annual_record(self):
         with tempfile.TemporaryDirectory() as cache:
-            result = run(1744489, 'dis', cache, predecessor_ciks=[1001039], segments=False)
+            result = run(1744489, 'dis', cache, predecessor_ciks=[1001039], segments=False, statements=False)
         revenue = result['annual']['lines']['revenue']
         self.assertEqual(revenue['values']['2017'], 55137 * MILLION)
         self.assertEqual(revenue['sources']['2016']['registrant_cik'], 1001039)
