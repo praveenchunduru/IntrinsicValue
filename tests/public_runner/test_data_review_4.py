@@ -417,6 +417,21 @@ class SegmentTies(unittest.TestCase):
         kept, aside = history._set_aside_members('revenue', concept, members, totals)
         self.assertIn('intc:ClientComputingGroupMember', aside)
 
+    def test_a_segment_broken_down_on_another_axis_is_not_relabelled_by_a_group_axis(self):
+        # Intel's FY2020 10-K, 2018: IOTG by product (3,455 and 698) and by market category (4,153, the IoT total with
+        # Mobileye). The market category is not a label of IOTG, so its 4,153 is not read as IOTG's revenue.
+        seg, iotg = 'us-gaap:StatementBusinessSegmentsAxis', 'intc:InternetOfThingsGroupMember'
+        base = {'concept': 'us-gaap:Revenues', 'start': '2018-01-01', 'end': '2018-12-29', 'unit': 'USD', 'decimals': -6,
+                'instant': False}
+        facts = [dict(base, value=Decimal(3455e6), dims={seg: iotg, 'srt:ProductOrServiceAxis': 'us-gaap:PlatformMember'}),
+                 dict(base, value=Decimal(698e6), dims={seg: iotg, 'srt:ProductOrServiceAxis': 'us-gaap:OtherProductOrServiceMember'}),
+                 dict(base, value=Decimal(4153e6), dims={seg: iotg, 'srt:MarketCategoryAxis': 'intc:InternetofThingsMember'})]
+        out = history._without_group_axis(facts)
+        self.assertFalse(any(fact['dims'] == {seg: iotg} for fact in out))
+        # Emerson from fiscal 2023: each segment carries its business group on one axis and nothing else: read as the segment's.
+        facts = [dict(base, value=Decimal(4056e6), dims={seg: 'emr:SensorsMember', 'srt:ProductOrServiceAxis': 'emr:IntelligentDevicesMember'})]
+        self.assertEqual(history._without_group_axis(facts)[0]['dims'], {seg: 'emr:SensorsMember'})
+
     def test_health_care_revenue_elements_are_segment_revenue(self):
         # HCA's FY2015 10-K tags its groups' revenue under HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts.
         self.assertTrue(history._line_concept('us-gaap:HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts',

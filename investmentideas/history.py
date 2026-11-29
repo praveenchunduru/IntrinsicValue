@@ -5184,7 +5184,7 @@ def _without_group_axis(facts):
     revenue with its business group, Intelligent Devices or Software and Control, on srt:ProductOrServiceAxis): where every
     segment of a concept and period has exactly one member of that axis and no fact without it, the group is a label of
     the segment, not a breakdown, and the fact is read as the segment's."""
-    plain, grouped = set(), defaultdict(set)
+    plain, grouped, axes_used = set(), defaultdict(set), defaultdict(set)
     for fact in facts:
         dims = fact['dims']
         segment = next(((axis, member) for axis, member in dims.items() if _local(axis) in SEGMENT_AXES), None)
@@ -5196,7 +5196,11 @@ def _without_group_axis(facts):
             plain.add(key)
         elif len(extra) == 1:
             grouped[key + (extra[0],)].add(dims[extra[0]])
-    collapsible = {key for key, members in grouped.items() if len(members) == 1 and key[:4] not in plain}
+            axes_used[key].add(extra[0])
+    # A segment broken down on a second axis as well is not labelled by the first: Intel's FY2020 10-K tags IOTG's 2018
+    # revenue by product (3,455 and 698) and by market category (4,153, the Internet of Things total with Mobileye).
+    collapsible = {key for key, members in grouped.items() if len(members) == 1 and key[:4] not in plain and
+                   len(axes_used[key[:4]]) == 1}
     by_axis = defaultdict(set)
     for key in grouped:
         by_axis[(key[0], key[1], key[2], key[4])].add(key in collapsible)
