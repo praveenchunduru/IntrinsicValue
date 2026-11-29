@@ -422,6 +422,37 @@ class WalmartExtrasTest(unittest.TestCase):
         self.assertAlmostEqual(self.sens('sg_g27_m', 'E'), 0.0438, delta=0.0001)
         self.assertAlmostEqual(self.sens('sg_g27_m', 'F'), 0.0399, delta=0.0001)
 
+    def test_round13_cases_report_v42_cites(self):
+        # Report v4.2: the base case without its FY2027 step in Walmart U.S. gross margin ($32, FY2027 margin 4.0%, 45% kept),
+        # the fee growth that meets the price at half kept (22% short, 23% over), and the same points added from FY2028.
+        self.assertAlmostEqual(self.inp('ns_step'), 0.005, places=12)
+        self.assertAlmostEqual(self.vps('base_nostep'), 32.26, delta=0.006)
+        nostep = self.b.blocks['base_nostep']['mg']
+        self.assertAlmostEqual(self.values[('Cases', nostep, W.col('G'))], 0.0400, delta=0.00005)
+        self.assertAlmostEqual(self.inp('ns_k'), 0.450, delta=0.001)
+        self.assertAlmostEqual(self.inp('ns_gb'), 0.102, delta=0.001)
+        price = self.values[('Cases', self.b.blocks['scenario_base']['px'], 5)]
+        self.assertLess(self.vps('fee_thr_0_aug15'), price)
+        self.assertGreater(self.vps('fee_thr_1_aug15'), price)
+        self.assertAlmostEqual(self.vps('fee_thr_0_aug15'), 128.58, delta=0.006)
+        self.assertAlmostEqual(self.vps('fee_thr_1_aug15'), 134.27, delta=0.006)
+        I = self.b.s['Inputs']
+        for src in ('rate_history_highest', 'aug21_15', 'aug21_25', 'opt_aug21_15', 'opt_aug21_25'):
+            key = 'late_' + src
+            self.assertAlmostEqual(self.vps(key), price, delta=0.005, msg=key)
+            mg = [self.values[('Cases', self.b.blocks[key]['mg'], W.col(c))] for c in 'GHIJKLMNOP']
+            path = [self.inp('m2' if 'opt' in src else 'm1', c) for c in 'GHIJKLMNOP']
+            self.assertAlmostEqual(mg[0], path[0], places=12)                     # FY2027 left on the forecast path
+            self.assertAlmostEqual(mg[1] - path[1], I.ws['E%d' % I.k['lp_x_' + src]].value, places=12)   # a typed input
+        self.assertAlmostEqual(self.values[('Cases', self.b.blocks['late_aug21_15']['mg'], W.col('H'))], 0.0636, delta=0.0001)
+        numbers = {c['key']: c['number'] for c in self.b.cases['cases']}
+        self.assertEqual(numbers['fee_ceil_6_k75_aug15'], 150)                 # round 12's cases keep their numbers
+        self.assertEqual([numbers['base_nostep'], numbers['late_opt_aug21_25']], [151, 158])
+        # FY2027 so far before one-time items: adjusted operating income less the tariff refunds, nine months.
+        self.assertAlmostEqual(self.sens('sg_n_m', 'E'), 0.03954, delta=0.00001)
+        self.assertAlmostEqual(self.sens('sg_n_m', 'F'), 0.04263, delta=0.00001)
+        self.assertAlmostEqual(self.sens('sg_n_oi', 'G'), -0.0156, delta=0.0001)
+
     def test_case_reference_in_an_extras_formula(self):
         from investmentideas.workbook_data import template
         S = self.b.s['Sensitivity']

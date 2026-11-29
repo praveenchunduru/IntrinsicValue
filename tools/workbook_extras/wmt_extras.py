@@ -662,5 +662,93 @@ adv = [
 extras['advantage'] = {'rows': adv, 'source': 'R1',
                        'footnote': 'The first seven rows are the tests in Hamilton Helmer\'s 7 Powers; fee income is split into two '
                                    'questions, as report v3.8 asks them. An advantage is credited only with both a benefit and a barrier.'}
+# ---- round 13 (report v4.2). Cases are appended after round 12's, so cases 1 to 150 keep their numbers (the builder's margin
+# proofs follow the extras cases, so they move up by the eight cases added here).
+R13 = []
+# 1. The base case without its FY2027 step in Walmart U.S. gross margin: the step above the path's later yearly rise is taken out of
+# every year, so the margin rises 0.1 point in FY2027 as in each later year. Segment sales and the expense ratio are unchanged.
+R13 += [
+    {'key': 'ns_step', 'label': 'Walmart U.S. gross margin: the FY2027 rise less the yearly rise after it, base case', 'unit': '%',
+     'format': PCT2, 'cells': {'E': '=(G[sm1_0]-F[sm1_0])-(H[sm1_0]-G[sm1_0])'},
+     'note': 'The step of FY2027, about the size of the tariff refunds (0.6 points of its net sales)'},
+    {'key': 'ns_us', 'label': 'Walmart U.S. gross margin, base case without the FY2027 step', 'unit': '%',
+     'formula': '={sm1_0}-$E$[ns_step]', 'columns': YC},
+    {'key': 'ns_m', 'label': 'EBIT margin: base case without the FY2027 step', 'unit': '%',
+     'formula': '={m1}-$E$[ns_step]*{sr1_0}/{st1}', 'columns': YC, 'note': 'The step times Walmart U.S. net sales over revenue, every year'},
+    {'key': 'ns_gm', 'label': 'Company gross margin, base case without the FY2027 step', 'unit': '%',
+     'formula': '={bg1}-$E$[ns_step]*{sr1_0}/{st1}', 'columns': YC},
+    {'key': 'ns_gross', 'label': 'Gross profit above the base-year gross margin, without the step, last forecast year',
+     'cells': {'E': '=E[br_gross]-E[ns_step]*P[sr1_0]'}},
+    {'key': 'ns_net', 'label': 'Operating profit above the base-year margin, without the step, last forecast year',
+     'cells': {'E': '=E[br_net]-E[ns_step]*P[sr1_0]'}},
+    {'key': 'ns_k', 'label': 'Share of the added gross profit kept, without the step', 'unit': '%', 'cells': {'E': '=E[ns_net]/E[ns_gross]'}},
+    {'key': 'ns_gb', 'label': 'Fee growth a year that would supply that gross gain', 'unit': '%',
+     'cells': {'E': '=((F[fp_fee0]*P[st1]/F[st1]+E[ns_gross])/F[fp_fee0])^(1/E[fp_n])-1'}, 'note': 'As the base case\'s rate above'}]
+# 2. The fee growth that meets the price with half kept, both fee lines at one rate, on the most generous terms: two cases a point
+# apart that bracket the price (report v4.2, finding 4), and what the fee lines would be in FY2036.
+for j, g in enumerate((0.22, 0.23)):
+    R13 += [
+        {'key': 'th_g%d' % j, 'label': 'Fee growth a year, both fee lines: the bracket of the price at half kept, level %d' % (j + 1),
+         'unit': '%', 'source': R1, 'values': {'E': g}},
+        {'key': 'th_x%d' % j,
+         'formula': '=$F$[fp_fee0]*(1+$E$[th_g%d])^{fp_t}-$F$[fp_fee0]*{st1}/$F$[st1]' % j, 'label': 'Fee revenue above the amount that grows with revenue, both fee lines at %d%%' % round(100 * g)},
+        {'key': 'th_m%d' % j, 'label': 'EBIT margin: both fee lines at %d%% a year, half kept' % round(100 * g), 'unit': '%',
+         'formula': '={m1}+($E$[fp_k_half]*{th_x%d}-$E$[fp_kb]*{fp_xb})/{st1}' % j},
+        {'key': 'th_s%d' % j, 'label': 'Advertising and membership fees in the last forecast year at %d%% a year, share of base revenue' % round(100 * g), 'unit': '%',
+         'cells': {'E': '=F[fp_fee0]*(1+E[th_g%d])^E[fp_n]/P[st1]' % j}}]
+# 3. The same points added in every year from FY2028, FY2027 left on the case's own path (it is three quarters reported). The added
+# margin is solved from the source case's own rows on Cases (round13/solve_late.py: the price less the value, times the shares, over the
+# value of a point of margin in FY2028 to FY2036 and after the forecast); each case's proof on Cases tests that it returns the price.
+LATE = {'rate_history_highest': ('m1', 0.02926860117109751, 'the standard method at August 2021 rates', {'variant': 'rate_history_highest'}),
+        'aug21_15': ('m1', 0.01930779757969677, '15% in perpetuity, August 2021 rates', AUG15),
+        'aug21_25': ('m1', 0.017570352679724205, '25% in perpetuity, August 2021 rates', dict(variant='rate_history_highest', roic=0.25, **FIX)),
+        'opt_aug21_15': ('m2', 0.009649475230464607, 'optimistic, 15% in perpetuity, August 2021 rates', dict(scenario='bull', **AUG15)),
+        'opt_aug21_25': ('m2', 0.007967802790618834, 'optimistic, 25% in perpetuity, August 2021 rates',
+                         dict(scenario='bull', variant='rate_history_highest', roic=0.25, **FIX))}
+R13.append({'key': 'lp_on', 'label': 'Margin added from FY2028 (1 = yes)', 'unit': 'count', 'source': 'MC',
+            'values': {c: (0 if i == 0 else 1) for i, c in enumerate(YC)}, 'note': 'FY2027 is three quarters reported'})
+for src, (mrow, need, words, f) in LATE.items():
+    R13 += [
+        {'key': 'lp_x_%s' % src, 'label': 'Margin added in every year from FY2028 for the market price: %s' % words, 'unit': '%',
+         'format': '0.0000%_);(0.0000%);"-"_)', 'source': R1, 'values': {'E': need},
+         'note': 'Solved from that case\'s value of a point of margin by year; the proof on Cases returns the price'},
+        {'key': 'lp_m_%s' % src, 'label': 'EBIT margin: the same points from FY2028, %s' % words, 'unit': '%',
+         'formula': '={%s}+{lp_on}*$E$[lp_x_%s]' % (mrow, src), 'columns': YC}]
+extras['input_blocks'].append({'title': 'Report v4.2: the base case without its FY2027 step, the fee growth that meets the price at half '
+                                        'kept, and the same points added from FY2028', 'rows': R13})
+extras['paths'] += [{'family': 'margin', 'key': 'base_nostep', 'label': 'Base case without the FY2027 step in Walmart U.S. gross margin',
+                     'row': 'ns_m'}]
+extras['paths'] += [{'family': 'margin', 'key': 'fee_thr_%d' % j, 'label': 'Both fee lines at %s, half kept' % g, 'row': 'th_m%d' % j}
+                    for j, g in enumerate(('22%', '23%'))]
+extras['paths'] += [{'family': 'margin', 'key': 'late_%s' % src, 'label': 'The same points from FY2028: %s' % LATE[src][2],
+                     'row': 'lp_m_%s' % src} for src in LATE]
+case('base_nostep', 'Base case without the FY2027 step in Walmart U.S. gross margin', None, margin='base_nostep',
+     note='Report v4.2, section 5: the step is the size of the tariff refunds; the margin rises 0.1 point in FY2027 as in later years')
+for j, g in enumerate(('22%', '23%')):
+    case('fee_thr_%d_aug15' % j, 'Fee grid: %s a year, half kept, 15%% in perpetuity, August 2021 rates' % g, None, margin='fee_thr_%d' % j,
+         note='Report v4.2, finding 4: the fee growth that meets the price with half kept, bracketed', **AUG15)
+for src in LATE:
+    case('late_%s' % src, 'Same points added from FY2028 for the market price: %s' % LATE[src][2], None, margin='late_%s' % src,
+         target='price', note='Report v4.2, section 11: FY2027 left on the forecast path; the solved margin must return the price',
+         **LATE[src][3])
+# 4. FY2027 so far on the signposts' measure, before one-time items: adjusted operating income less the tariff refunds.
+extras['sensitivity_blocks'].append({'title': 'FY2027 so far on the signposts\' measure: operating profit before one-time items and the tariff refunds', 'rows': [
+    {'key': 'sg_n_adj', 'label': 'Adjusted operating income, nine months to October: FY2027; FY2026', 'source': 'S6',
+     'values': {'E': 24827, 'F': 22274}, 'note': 'Walmart\'s measure, before its one-time items; actual currency'},
+    {'key': 'sg_n_rev', 'label': 'Total revenues, nine months to October: FY2027; FY2026', 'source': 'S6', 'values': {'E': 554523, 'F': 522507}},
+    {'key': 'sg_n_ref', 'label': 'Tariff refunds received, quarter to July 2026', 'cells': {'E': '=Inputs!$E$[I:kr_tar_amt]'}},
+    {'key': 'sg_n_oi', 'label': 'Operating profit before one-time items and the refunds: FY2027; FY2026; growth', 'bold': True,
+     'cells': {'E': '=E[sg_n_adj]-E[sg_n_ref]', 'F': '=F[sg_n_adj]', 'G': '=E[sg_n_oi]/F[sg_n_oi]-1'}},
+    {'key': 'sg_n_m', 'label': 'Operating margin before one-time items and the refunds: FY2027; FY2026; change', 'unit': '%', 'format': PCT2,
+     'bold': True, 'cells': {'E': '=E[sg_n_oi]/E[sg_n_rev]', 'F': '=F[sg_n_oi]/F[sg_n_rev]', 'G': '=E[sg_n_m]-F[sg_n_m]'}}]})
+# F10 (round 13 facts): the illustration's shares are an approximation from year-ten profit; the exact shares are in the fee grid block.
+extras['fee_illustration']['title'] = ('Fee income, an approximation from year-ten profit: the share of added fee revenue to be kept '
+                                       '(the exact shares that meet the price are in the fee grid block below)')
+for src_ in extras['sources']:
+    if src_['id'] == 'R1':
+        src_.update(title='Walmart research report, version 4.2',
+                    url='IntrinsicValue-runs/2026-11-28-initiating-coverage-prototype/WMT/report-v4.2.md',
+                    used_for='The Advantage sheet, the illustrative fee inputs, the fee grid, the advertising ceilings, the fee growth '
+                             'bracketing the price at half kept, and the margins solved for the same points from FY2028')
 json.dump(extras, open(out_path, 'w'), indent=1)
 print('rows', sum(len(b['rows']) for b in blocks))
