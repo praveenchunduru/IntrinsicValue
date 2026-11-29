@@ -7,6 +7,7 @@ fixtures/exhibits/<TICKER>.json (see test_exhibits.py).
 """
 import copy
 import decimal
+import functools
 import itertools
 import json
 import re
@@ -92,7 +93,8 @@ def half_up(v, places, scale=1):
     return d.quantize(decimal.Decimal(1).scaleb(-places), rounding=decimal.ROUND_HALF_UP)
 
 
-def prints(unit, v):
+@functools.lru_cache(maxsize=None)     # the sweeps print the same figures again and again; the result is read only
+def _prints(unit, v):
     v = abs(float(v))
     out = set()
     for q in range(5):
@@ -110,7 +112,11 @@ def prints(unit, v):
             out.add(f'{half_up(v, q):.{q}f} bp')
         else:
             out.add(f'{half_up(v, q):,.{q}f}')
-    return out
+    return frozenset(out)
+
+
+def prints(unit, v):
+    return _prints(unit, float(v))
 
 
 _TOKEN = re.compile(r'\$?\d[\d,]*(?:\.\d+)?(?:%| points?| bp|x|B|M|T)?')
@@ -159,15 +165,25 @@ SINGLE = ('level', 'change', 'growth_rate', 'share', 'ratio', 'average', 'median
 PAIR = ('compare', 'gap', 'range', 'requirement', 'share', 'values')
 
 
+_SENTENCES = {}   # (record, claim) -> (title, texts); the sweeps below share their claims, so each is composed once
+
+
 def sentences(record, claim):
     """Every phrasing of a claim, or [] when it is refused."""
+    key = (id(record), json.dumps(claim, sort_keys=True))
+    hit = _SENTENCES.get(key)
+    if hit is not None and hit[0] is record:      # the record is held, so its id cannot be reused by another
+        return hit[1], list(hit[2])
     title = exhibits.compose_title(record, claim)
     if not title.ok:
-        return title, []
-    texts = [title.text]
-    for v in range(title.variants):
-        texts.append(exhibits.compose_title(record, dict(claim, variant=v)).text)
-    return title, list(dict.fromkeys(texts))
+        texts = []
+    else:
+        texts = [title.text]
+        for v in range(title.variants):
+            texts.append(exhibits.compose_title(record, dict(claim, variant=v)).text)
+        texts = list(dict.fromkeys(texts))
+    _SENTENCES[key] = (record, title, texts)
+    return title, list(texts)
 
 
 def sweep(record, precisions=(None, 0, 1, 2)):
