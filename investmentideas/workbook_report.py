@@ -531,7 +531,6 @@ def build_checks(b):
         sheet = b.s[t['sheet']]
         test('%s table "%s" matches the blocks it reads' % (t['sheet'], t['title']), None, '=%s!$E$%d' % (t['sheet'], t['row']),
              '=Cases!$E$%d' % r, 'tol_r', '0.000000_)', 'Check totals built on each side; trips on a wrong link or a typed-over figure')
-    test('Every case on the Cases list equals its block', '$', Cs.link('check_cases'), '=Cases!$E$%d' % Cs.k['check_cases'], 'tol_ps', F_PS) if False else None
     s.gap()
     s.sec('Error values: these feed the master check')
     for name in SHEETS:
@@ -612,12 +611,10 @@ def build_checks(b):
     # The stated number of status cells and the expected tolerance sum are typed on Inputs-free cells of Checks.
     count = sum(1 for r in range(first, last + 1) if s.ws['I%d' % r].value is not None)
     s.v('E', stated, count, F_CNT)
-    s.put('F%d' % r_count, '=E%d-%d' % (stated, 2) if False else '=E%d-E%d' % (stated, stated + 1), fmt=F_CNT)
+    s.put('F%d' % r_count, '=E%d-E%d' % (stated, stated + 1), fmt=F_CNT)
     s.v('E', stated + 1, 2, F_CNT)
     b.expected_tolerance_sum = sum(1 for r in b.check_rows if s.ws['H%d' % r].value is not None)
-    tol_expr = '+'.join('%s*%d' % (I.ref(t), n) for t, n in sorted(b.tol_use.items())) if False else None
-    s.put('F%d' % tol_sum, '=' + '+'.join(['H%d' % r for r in b.check_rows if r not in (tol_sum,) and s.ws['H%d' % r].value is not None][:1]) if False else
-          '=%s' % tol_sum_expected(b, s, I, first, r_count), fmt='0.000000_)')
+    s.put('F%d' % tol_sum, '=%s' % tol_sum_expected(b, s, I, first, r_count), fmt='0.000000_)')
     status_format(s.ws, 'I%d:I%d' % (first, er))
     for key, sheet_, col_, r_ in (('master', SU, 'E', SU.k['master']), ('engine', SU, 'E', SU.k['engine']), ('master2', SU, 'E', SU.k['master2'])):
         src = {'master': mr, 'engine': er, 'master2': m2}[key]
@@ -684,8 +681,8 @@ def engine_tests(b, s, test):
     t('Relevered market beta equals the engine\'s', 'x', W.link('blT'), 'e_blT', 'tol_r', F_BETA)
     t('Cost of equity equals the engine\'s', '%', W.link('coe'), 'e_coe', 'tol_r', F_RATE)
     t('Weight of equity equals the engine\'s', '%', W.link('we'), 'e_we', 'tol_r', F_RATE)
-    t('Debt in the capital weights equals the engine\'s', '$m', '=WACC!$E$%d' % W.k['debt'] if False else I.link('debt_neg'), 'e_debt', 'tol_m', F_M) \
-        if 'debt_neg' in I.k else None
+    if 'debt_neg' in I.k:
+        t('Debt in the capital weights equals the engine\'s', '$m', I.link('debt_neg'), 'e_debt', 'tol_m', F_M)
     t('Market value of equity equals the engine\'s', '$m', I.link('mve'), 'e_mve', 'tol_m', F_M)
     t('Part of year 1 before the valuation date equals the engine\'s', 'years', I.link('stub'), 'e_stub', 'tol_r', '0.000000_)') if 'stub' in I.k else None
     t('Base-year revenue equals the engine\'s', '$m', I.link('base_rev', 'F'), 'e_rev', 'tol_m', F_M, 'Catches a mistyped revenue on History')

@@ -91,8 +91,8 @@ def build_inputs(b):
     s.sec('From the reported history')
     s.one('base_rev', 'Revenue, base year', '$m', None, H.link('rev', 'S'), F_M, column='F')
     s.one('base_oi', 'Operating income, base year', '$m', None, H.link('opinc', 'S'), F_M, column='F')
-    s.one('base_opm', 'Operating margin, base year', '%', None, '=F%d/F%d' % (k['base_rev'], k['base_oi']) if False else
-          '=F%d/F%d' % (k['base_oi'], k['base_rev']), F_PCT, column='F', italic=True)
+    s.one('base_opm', 'Operating margin, base year', '%', None, '=F%d/F%d' % (k['base_oi'], k['base_rev']), F_PCT, column='F',
+          italic=True)
     s.one('best', 'Highest operating margin, fifteen fiscal years', '%', None, H.link('best_margin'), F_PCT, column='F')
     s.one('base_gm', 'Gross margin, base year', '%', None, H.link('gm', 'S'), F_PCT, column='F')
     s.one('base_ox', 'Operating expenses over revenue, base year', '%', None, H.link('opexr', 'S'), F_PCT, column='F')
@@ -352,8 +352,7 @@ def build_operating(b, s):
             rnd_typed(s, run, sk, j)
         s.gap()
     s.series('rev10_use', 'Year-ten revenue, component build, in use', '$m', None, ['P'],
-             lambda c, i: '=INDEX(P%d:P%d,%s)' % (k['st0'], k['st0'], s.ref('scn_no')) if False else
-             '=CHOOSE(%s,P%d,P%d,P%d)' % (s.ref('scn_no'), k['st0'], k['st1'], k['st2']), F_M,
+             lambda c, i: '=CHOOSE(%s,P%d,P%d,P%d)' % (s.ref('scn_no'), k['st0'], k['st1'], k['st2']), F_M,
              note='Checks compares it with the DCF sheet')
     margin_bridge(b, s)
 
@@ -1270,10 +1269,9 @@ def bounds_block(b, s):
         betas.append('E%d:E%d' % (k['sec_first'], k['sec_last']))
     betas.append('E%d' % k['bT'])
     betas.append('I%d:I%d' % (b.variant_first, b.variant_last))
+    # COUNTIF skips blanks and text, so a column with no beta in it counts nothing.
     s.one('beta_out', 'Betas outside the bounds', 'count', None, '=' + '+'.join(
-        'COUNTIF(%s,"<"&%s)+COUNTIF(%s,">"&%s)' % (x, s.ref('b_beta_lo'), x, s.ref('b_beta_hi')) for x in betas) if False else
-        '=' + '+'.join('SUMPRODUCT(--(%s<%s))*0+SUMPRODUCT((%s<>"")*(%s<%s))+SUMPRODUCT((%s<>"")*(%s>%s))' % (
-            x, s.ref('b_beta_lo'), x, x, s.ref('b_beta_lo'), x, x, s.ref('b_beta_hi')) for x in betas), F_CNT)
+        'COUNTIF(%s,"<"&%s)+COUNTIF(%s,">"&%s)' % (x, s.ref('b_beta_lo'), x, s.ref('b_beta_hi')) for x in betas), F_CNT)
     if 'sec_first' in k:
         s.one('w_out', 'Industry weights outside 0 to 1, or not summing to 1', 'count', None,
               '=SUMPRODUCT(--(F%d:F%d<0))+SUMPRODUCT(--(F%d:F%d>1))+IF(ABS(F%d-1)>%s,1,0)' % (
@@ -1983,14 +1981,11 @@ def sections_after_blocks(b, s):
     b.case_value_rows = {}
     s.gap()
     s.sec('Every case: number and value per share')
-    s.header_row('Case', ['Number', 'Value per share', 'Engine value', 'Difference'])
-    s.units_row(['count', '$', '$', '$'])
+    s.header_row('Case', ['Number', 'Value per share'])
+    s.units_row(['count', '$'])
     first = s.r
     for c in b.cases['cases']:
-        if not c.get('published', True) and c.get('engine') is None and c.get('target') is None:
-            pass
         r = s.row(None, '%d. %s' % (c['number'], c['label']))
-        s.v('E', r, '=%d' % 1 if False else c['number'], F_CNT, kind='f') if False else None
         s.v('F', r, '=E%d' % blocks[c['key']]['vps'], F_PS)
         b.case_value_rows[c['key']] = r
     last = s.r - 1
@@ -2068,11 +2063,10 @@ def month_scan(b, s):
     grule = 'MATCH(Inputs!$G$%d,%s,0)' % (I.k['set1'], b.case_rule_ranges['growth_rules'])
     r = s.one('scan_grule', 'Growth rule of the base scenario', 'count', None, '=Inputs!$G$%d' % I.k['set1'], F_TXT, h='right')
     r2 = s.one('scan_grule_no', 'Number of that rule', 'count', None, '=MATCH(E%d,%s,0)' % (r, b.case_rule_ranges['growth_rules']), F_CNT)
+    # The rule's number reads the rule's name on the row below it.
     rr = s.one('scan_rrule_no', 'Return rule of the base scenario, by number', 'count', None,
-               '=MATCH(Inputs!$I$%d,%s,0)' % (I.k['set1'], b.case_rule_ranges['return_rules']) if False else
-               '=MATCH(E%d,%s,0)' % (s.r, b.case_rule_ranges['return_rules']), F_CNT)
+               '=MATCH(E%d,%s,0)' % (s.r + 1, b.case_rule_ranges['return_rules']), F_CNT)
     rrt = s.one('scan_rrule', 'Return rule of the base scenario', None, None, '=Inputs!$I$%d' % I.k['set1'], F_TXT, h='right')
-    s.put('E%d' % rr, '=MATCH(E%d,%s,0)' % (rrt, b.case_rule_ranges['return_rules']), fmt=F_CNT)
     fixr = s.one('scan_fixed', 'Fixed return of the base scenario', '%', None, '=Inputs!$J$%d' % I.k['set1'], F_RATE)
     stated = s.one('scan_stated', 'Stated growth of the base scenario', '%', None, '=Inputs!$H$%d' % I.k['set1'], F_RATE)
     b.scan_value_cells = []
@@ -2105,11 +2099,9 @@ def month_scan(b, s):
     s.one('scan_high', 'Highest value across the months', '$', None, '=MAX(%s)' % cells, F_PS)
     s.one('scan_med', 'Median value across the months', '$', None, '=MEDIAN(%s)' % cells, F_PS)
     s.one('scan_n', 'Months valued', 'count', None, '=COUNTA(%s)' % cells, F_CNT)
-    s.one('scan_spread', 'Months whose terminal rate is at least the least gap above growth', 'count', None, '=' + '+'.join(
-        'IF($F$%d-$Q$%d>=Inputs!$E$1,1,0)' % (r2_, r2_) for _, r2_ in b.scan_rows) if False else
-        '=SUMPRODUCT(--(F%d:F%d-Q%d:Q%d>=%s))*0+%s' % (b.scan_rows[0][1], b.scan_rows[-1][1], b.scan_rows[0][1], b.scan_rows[-1][1], '0',
-                                                     '+'.join('IF(F%d-Q%d>=%s,1,0)' % (r2_, r2_, _abs(k['min_spread_c'])) for _, r2_ in b.scan_rows))
-        if 'min_spread_c' in k else '=0', F_CNT)
+    s.one('scan_spread', 'Months whose terminal rate is at least the least gap above growth', 'count', None,
+          ('=' + '+'.join('IF(F%d-Q%d>=%s,1,0)' % (r2_, r2_, _abs(k['min_spread_c'])) for _, r2_ in b.scan_rows))
+          if 'min_spread_c' in k else '=0', F_CNT)
 
 
 def index_benchmark(b, s):
