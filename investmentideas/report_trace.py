@@ -548,9 +548,10 @@ class Context:
         self.content = content_words(sentence) - content_words(pool.company)
 
     def _names(self, entry):
-        """The sentence (or the one before) names the entry's own line in words: "a noise band of 0.5%"."""
+        """The sentence (or the one before) names the entry's own line in words ("a noise band of 0.5%"): two of its
+        distinct words, or its one."""
         noun = distinct_words(entry.noun or '')
-        return bool(noun) and noun <= self.words
+        return bool(noun) and len(noun & self.words) >= min(2, len(noun))
 
     def for_figure(self, figure):
         clause = clause_at(self.sentence, figure.start, figure.end)
@@ -609,7 +610,8 @@ class Context:
         theirs = margin_kinds(entry.noun)
         if kinds and theirs and not (kinds & theirs):
             return 'for another margin (' + str(entry.noun)[:60] + ')'
-        if is_change(entry) and not (_CHANGE_WORDS.search(clause) or _CHANGE_WORDS.search(self.sentence)):
+        if is_change(entry) and figure.units[0] not in ('bp', 'pts') and \
+                not (_CHANGE_WORDS.search(clause) or _CHANGE_WORDS.search(self.sentence)):
             return 'a change or a difference (' + str(entry.noun)[:60] + '), where the sentence states a level'
         return None
 
