@@ -321,9 +321,19 @@ class DriftPrintTests(Printed, unittest.TestCase):
         return LongPrintTests.render()
 
     def test_the_plan_drifted_and_the_pages_were_read_back(self):
-        self.assertGreaterEqual(self.result.printed['prints'], 2, self.result.note)
-        self.assertTrue(self.result.printed['numbered'])
+        printed = self.result.printed
+        self.assertGreaterEqual(printed['prints'], 2, self.result.note)
+        self.assertTrue(printed['numbered'])
         self.assertIn('contents page numbers read from the PDF', self.result.note)
+
+    def test_a_gappy_print_is_planned_again_and_the_better_print_kept(self):
+        printed, layout = self.result.printed, self.result.layout
+        self.assertIsNotNone(layout['replanned'], self.result.note)
+        self.assertTrue(any(a['replanned'] for a in printed['attempts']))
+        best = min(a['score'] for a in printed['attempts'] if a['score'])
+        self.assertEqual(printed['attempts'][printed['kept']]['score'], best)
+        self.assertTrue(printed['attempts'][printed['kept']]['settled'])
+        self.assertIn('planned again from where Chrome broke the page', self.result.note)
 
 
 class UnreadablePrintTests(unittest.TestCase):
@@ -385,6 +395,16 @@ class PageNumberSourceTests(unittest.TestCase):
             self.assertFalse(res.ok)
             self.assertIsNone(res.pdf)
             self.assertFalse(list(Path(tmp).glob('*.pdf')))
+
+    def test_a_floated_exhibit_keeps_its_top_margin_at_the_head_of_a_page(self):
+        """Chrome keeps a float's top margin at the top of a page (the cause of the drift the second review found)."""
+        page_h = 1000.0
+        P = lambda h: {'tag': 'p', 'cls': '', 'h': h, 'mt': 0.0, 'mb': 10.0, 'lh': 20.0}
+        F = {'tag': 'figure', 'cls': 'exhibit chart', 'h': 300.0, 'mt': 14.0, 'mb': 16.0, 'svg': 240.0, 'rows': []}
+        sim = rh.simulate([P(800), F, P(60), P(60)], page_h, floats={1})
+        self.assertEqual(sim['page_of'][1], 2)
+        self.assertAlmostEqual(sim['y_of'][1], 14.0 + 300.0 + 16.0)
+        self.assertAlmostEqual(sim['y_of'][2], 800 + 10 + 60)      # the paragraph after the float fills page 1
 
     def test_a_block_that_printed_a_page_late_is_planned_again(self):
         """The first exhibit or heading Chrome printed later than planned is padded by the room the plan left after it, so

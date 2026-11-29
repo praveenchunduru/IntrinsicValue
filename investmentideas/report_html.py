@@ -2167,7 +2167,10 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
             note += '; contents page numbers read from the PDF (%d print%s)' % (len(attempts), '' if len(attempts) == 1 else 's')
         else:
             note += '; contents page numbers left out: %s' % ('the PDF could not be read back' if read is None else 'the printed pages did not settle')
-    printed = dict(read or {}, prints=len(attempts), numbered=bool(final['pages'])) if read is not None else {'prints': len(attempts), 'numbered': False}
+    runs = [{'score': _print_score(a['read']) if a['read'] else None, 'replanned': a['plan'] is not first_plan, 'settled': a['settled']} for a in attempts]
+    printed = dict(read or {}, prints=len(attempts), numbered=bool(final['pages']), attempts=runs, kept=attempts.index(final))
+    if read is None:
+        printed = {'prints': len(attempts), 'numbered': False, 'attempts': runs, 'kept': attempts.index(final)}
     if plan:
         plan = dict(plan, planned_empty=plan['empty'], empty=list(read['empty']) if read is not None else plan['empty'], replanned=replanned)
     return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan, printed=printed)
