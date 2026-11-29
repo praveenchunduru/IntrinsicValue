@@ -12,8 +12,9 @@ The dialect is the Markdown the report is written in:
       [[chart:key]]   or [[table:key]], [[exhibit]] (the {key} itself), or a pipe table
       Source: who published the figures, and the model sheet.
 
-  Exhibits are numbered in one series in the order they appear; "Exhibit {key}" anywhere
-  else in the text becomes the same number. Bodies already numbered ("Exhibit 7.") are kept;
+  Keys are lower-case letters, digits and underscores. Exhibits are numbered in one series in
+  the order they appear; a reference to a key ("Exhibit {key}", "Exhibits {a} and {b}",
+  "Exhibits {a} to {c}") becomes the same number. Bodies already numbered ("Exhibit 7.") are kept;
 - placeholders on a line of their own: [[tiles]] (the key-figure row), [[contents]] (else the
   contents list goes before the first exhibit or section),
   [[financial-appendix]]; and [[excel]] inline, for the link to the Excel model.
@@ -21,22 +22,39 @@ The dialect is the Markdown the report is written in:
 render_report() takes the body, a dict of exhibits keyed as in the placeholders (SVG from
 report_charts, HTML, or a table as {'head', 'rows'}), the key figures, the Excel file name,
 the financial appendix tables and an optional source list, and returns the page. Text from
-the body is escaped before any tag is added, links are made only for http, https and mailto
-addresses, and the page carries a content security policy that allows no script and no
-outside requests other than the linked Google Fonts, so it stays complete when opened offline
-(the system serif stands in for Spectral).
+the body is escaped before any tag is added; links are made only for http and https
+addresses; the Excel model is linked by its file name, relative to the page, never by a local
+path; and the page carries a content security policy that allows no script and no outside
+requests other than the linked Google Fonts, so it stays complete when opened offline
+(the system serif stands in for Spectral). Tables built from data (exhibit tables given as
+{'head', 'rows'}, appendix tables) show their cells as literal text: only a cell wrapped whole
+in ** is set in bold. Pipe tables written in the body are Markdown.
 
-Printing: headless Chrome or Chromium, when one is found, prints the page with numbered pages.
-Exhibits are never split (a table taller than a whole page is the only exception, and it
-breaks between rows with its header repeated). Before printing, a layout pass measures every
-block at the printed width in Chrome and paginates the report. Where an exhibit would not fit
-at the foot of a page and would leave a large gap, the exhibit floats in the printed copy: the
-paragraph or two after it (never a heading or the next exhibit) fill the space, the exhibit
-opens the next page and the text continues below it, as a typeset book places its figures.
-Failing that, the charts on the page may be drawn up to a quarter smaller, or its tables set
-tighter, so that it fits. A
-float is kept only if the whole report then has fewer pages or less empty space. The reading
-copy is not changed; the printed copy has the same blocks in the same order.
+A body that breaks the dialect is reported (Report.problems; strict=True raises ReportError):
+an exhibit without a source or a body, an exhibit title or key in the wrong form, a chart or
+table placeholder outside an exhibit, an unknown placeholder, a reference to an unknown key,
+a "{key}" outside an exhibit reference, a table row with more or fewer cells than its head,
+unbalanced **, sections out of order, and one chart shown in two exhibits. What a chart had to
+change from its spec (an axis widened to show all the data) is in Report.warnings.
+
+Printing: headless Chrome or Chromium, when one is found, prints the page with numbered pages,
+a contents list with page numbers, ligatures off (so the PDF's text searches and copies as
+typed) and type no smaller than 7 pt. Charts and short tables are never split. A table taller
+than half a page may start where it falls and break between rows, with its header row
+repeated on each page; it is kept whole on one page where moving it would leave less than a
+fifth of a page empty. Before printing, a layout pass measures every block at the printed
+width in Chrome and paginates the report. Where an exhibit would not fit at the foot of a
+page and would leave a large gap, the exhibit floats in the printed copy: the paragraph or two
+after it (never a heading or the next exhibit) fill the space, the exhibit opens the next page
+and the text continues below it, as a typeset book places its figures. Failing that, the
+charts on the page may be drawn up to a quarter smaller (never so small that their text
+prints under 7 pt), or its tables set tighter, so that it fits. A float is kept only if the
+whole report then has fewer pages or less empty space. The reading copy is not changed; the
+printed copy has the same blocks in the same order. In the PDF the link to the Excel model is
+relative to the PDF's folder.
+
+On a phone each chart is drawn a second time on a narrower canvas, so its text stays as large
+as on a desktop, and small multiples stack one to a row.
 
 bold_share() measures bold as a share of body words, per section, for the check that holds
 it near a tenth.
@@ -53,6 +71,7 @@ import shutil
 import subprocess
 import tempfile
 from urllib.parse import urlsplit
+import zlib
 
 from . import report_charts
 
@@ -61,17 +80,35 @@ SANS = '"SF Pro Display",-apple-system,system-ui,BlinkMacSystemFont,Inter,"Segoe
 FONTS_URL = 'https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;1,400&display=swap'
 CSP = ("default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
        "img-src data:; base-uri 'none'; form-action 'none'")
-LONG_TABLE_ROWS = 15       # tables with more rows may continue on the next page, row by row
+LONG_TABLE_ROWS = 15       # tables with more rows may continue on the next page, row by row, without the layout pass
+MIN_PRINT_PT = 7.0         # the smallest type the printed copy may carry
+PRINT_COLUMN_PT = 162 / 25.4 * 72
+MINI_GAP_PT = 10.0         # gap between small-multiple panels in print
+CHART_CAP_MM, TALL_CAP_MM = 58.0, 84.0
+PHONE_MIN_PX = 9.0         # the smallest chart text on a phone, in CSS pixels, when a chart cannot be redrawn narrower
 
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 _HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$')
 _SEPARATOR = re.compile(r'^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$')
 _ITEM = re.compile(r'^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$')
 _PLACEHOLDER = re.compile(r'^\[\[([a-z][a-z0-9_-]*(?::[a-z0-9_-]+)?)\]\]$')
+_PLACEHOLDER_LIKE = re.compile(r'^\[\[[^\[\]]*\]\]$')
 _EXHIBIT = re.compile(r'^\*\*Exhibit (\{[a-z0-9_]+\}|\d+)\.\s+(.+?)\*\*$')
+_EXHIBIT_LIKE = re.compile(r'^\*\*Exhibits?\s+(\{[^}\n]*\}|\d+)\s*([.:;,\-–—]?)\s*(.*?)\*\*$')
 _SUBTITLE = re.compile(r'^\*(?!\*)(.+?)(?<!\*)\*$', re.S)
-_SOURCE = re.compile(r'^Sources?:\s')
+_SOURCE = re.compile(r'^Sources?:\s*\S')
 _KEYREF = re.compile(r'\{([a-z0-9_]+)\}')
+_KEY = r'\{[a-z0-9_]+\}'
+_JOIN = r'(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s+(?:to|through)\s+|\s*[-–]\s*)'
+_REFGROUP = re.compile(r'\bExhibits?\s+%s(?:%s%s)*' % (_KEY, _JOIN, _KEY))
+_REFGROUP_LOOSE = re.compile(r'\bExhibits?\s+\{[^}\n]*\}(?:%s\{[^}\n]*\})*' % _JOIN)
+_BOLD = re.compile(r'\*\*(?=\S)(.+?)(?<=\S)\*\*')
+_LINK = re.compile(r'\[((?:[^\[\]\n]|\[[^\[\]\n]*\]){1,500})\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\)){1,4000})>?'
+                   r'(?:\s+(?:"[^"\n]*"|\'[^\'\n]*\'|\([^()\n]*\)))?\s*\)')
+_HOLD_OPEN, _HOLD_CLOSE = '', ''
+_IMAGE = re.compile(r'!' + _LINK.pattern)
+_UNSAFE_HTML = re.compile(r'<\s*(script|iframe|object|embed|link|meta|base|form|style)\b|\son[a-z]+\s*=|javascript:|vbscript:', re.I)
+_CLASS_TOKEN = re.compile(r'^[a-z][a-z0-9-]{0,40}$')
 
 
 class ReportError(ValueError):
@@ -79,7 +116,7 @@ class ReportError(ValueError):
 
 
 class Report(str):
-    """The page as a string, with what was rendered attached: exhibits, sections, problems."""
+    """The page as a string, with what was rendered attached: exhibits, sections, problems, warnings."""
 
     def __new__(cls, markup, **attrs):
         obj = str.__new__(cls, markup)
@@ -89,22 +126,48 @@ class Report(str):
 
 # ---------------------------------------------------------------- inline text
 def _esc(text):
-    return _html.escape(str(text), quote=True)
+    """Escaped text on one line (a newline would break the page's one-block-per-line layout; in HTML it reads as a space)."""
+    return _html.escape(re.sub(r'\r\n?|\n', ' ', str(text)), quote=True)
 
 
 def _safe_href(url):
+    """The URL when it is an http or https address with a host; None for anything else (mailto, fragments, other schemes)."""
     url = url.strip()
-    if url.startswith('#') and re.match(r'^#[A-Za-z0-9_-]{1,80}$', url):
-        return url
+    if re.search(r'[\s<>"\x00-\x1f\x7f]', url):
+        return None
     try:
         parts = urlsplit(url)
     except ValueError:
         return None
     if parts.scheme.lower() in ('http', 'https') and parts.netloc:
         return url
-    if parts.scheme.lower() == 'mailto' and '@' in url:
-        return url
     return None
+
+
+def _excel_link(excel):
+    """(file name shown, href) for the Excel model: the workbook's file name, relative to the page, or an https address.
+
+    A local path (absolute, or a file: URL) is cut to its file name, so the page and the PDF never carry the folders above it.
+    """
+    if not excel:
+        return None, None
+    name = excel if isinstance(excel, str) else excel.get('name')
+    href = excel if isinstance(excel, str) else excel.get('href', name)
+    name, href = str(name or href or ''), str(href or name or '')
+
+    def local(p):
+        if p.lower().startswith('file:'):
+            p = urlsplit(p).path
+        return re.split(r'[\\/]', p)[-1]
+    if _safe_href(href):
+        return local(name) if re.search(r'[\\/]', name) else name, href
+    scheme = urlsplit(href).scheme if ':' in href else ''
+    if scheme and len(scheme) > 1 and scheme.lower() != 'file':
+        raise ReportError('the Excel link must be the workbook\'s file name or an http(s) address, not %r' % href)
+    href = local(href)
+    if not href or href in ('.', '..'):
+        raise ReportError('the Excel link needs a file name')
+    return local(name) or href, href
 
 
 class _Inline:
@@ -116,10 +179,10 @@ class _Inline:
 
     def hold(self, fragment):
         self.held.append(fragment)
-        return '%d' % (len(self.held) - 1)
+        return _HOLD_OPEN + '%d' % (len(self.held) - 1) + _HOLD_CLOSE
 
     def __call__(self, text):
-        text = text.replace('', '').replace('', '')
+        text = str(text).replace(_HOLD_OPEN, '').replace(_HOLD_CLOSE, '')
         text = text.replace('[[excel]]', self.hold(self.excel_html) if self.excel_html else '[[excel]]')
 
         def link(m):
@@ -127,22 +190,38 @@ class _Inline:
             if not href:
                 return self.hold(_esc(m.group(0)))
             return self.hold('<a href="%s">%s</a>' % (_esc(href), self.plain(label)))
-        text = re.sub(r'\[([^\[\]\n]{1,500})\]\((\S{1,4000}?)\)', link, text)
+        text = _IMAGE.sub(lambda m: self.hold(self.plain(m.group(1))), text)   # the report carries no images: the alt text stands
+        text = _LINK.sub(link, text)
         return self.restore(self.plain(text))
 
     def plain(self, text):
         out = _esc(text)
-        out = re.sub(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', r'<strong>\1</strong>', out)
+        out = _BOLD.sub(r'<strong>\1</strong>', out)
         out = re.sub(r'(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])', r'<em>\1</em>', out)
         return out
 
+    def literal(self, text):
+        """A data cell: escaped text, bold only when the whole cell is wrapped in **."""
+        text = str(text)
+        m = re.match(r'^\*\*(?=\S)(.+?)(?<=\S)\*\*$', text.strip())
+        if m and '**' not in m.group(1):
+            return '<strong>%s</strong>' % _esc(m.group(1))
+        return _esc(text)
+
     def restore(self, text):
+        pat = re.compile(_HOLD_OPEN + r'(\d+)' + _HOLD_CLOSE)
         for _ in range(4):
-            new = re.sub('(\\d+)', lambda m: self.held[int(m.group(1))], text)
+            new = pat.sub(lambda m: self.held[int(m.group(1))], text)
             if new == text:
                 break
             text = new
         return text
+
+
+def _unbalanced(text):
+    """True when a run of text has an odd number of ** markers outside link targets."""
+    t = _LINK.sub(lambda m: m.group(1), str(text))
+    return t.count('**') % 2 == 1
 
 
 # ---------------------------------------------------------------- blocks
@@ -177,7 +256,9 @@ def _align(line):
 
 def parse(markdown):
     """Blocks of the dialect: ('h', level, text), ('p', text), ('quote', blocks), ('table', head, align, rows),
-    ('list', ordered, start, items) where items are (text, sub-blocks), ('ph', name)."""
+    ('list', ordered, start, items) where items are (text, sub-blocks), ('ph', name).
+
+    Table rows keep the cells written; a row with more or fewer cells than the head is reported when the page is rendered."""
     lines = _CONTROL.sub('', markdown.replace('\r\n', '\n').replace('\r', '\n')).split('\n')
     return _parse_lines(lines)
 
@@ -212,7 +293,7 @@ def _parse_lines(lines):
             align = (align + [''] * len(head))[:len(head)]
             rows, i = [], i + 2
             while i < len(lines) and lines[i].strip().startswith('|'):
-                rows.append((_cells(lines[i]) + [''] * len(head))[:len(head)])
+                rows.append(_cells(lines[i]))
                 i += 1
             out.append(('table', head, align, rows))
             continue
@@ -274,10 +355,16 @@ def _parse_list(lines, i, out):
 
 
 def number_exhibits(markdown):
-    """Number keyed exhibits in one series and resolve every "{key}" reference; returns (text, {key: number}).
+    """Number keyed exhibits in one series and resolve every exhibit reference; returns (text, {key: number}).
 
-    Unknown keys and keys used for two exhibits raise ReportError.
+    A key is resolved in an exhibit title ("**Exhibit {key}.") and in a reference ("Exhibit {key}",
+    "Exhibits {a} and {b}", "Exhibits {a}, {b} and {c}", "Exhibits {a} to {c}"); a "{key}" anywhere
+    else is left as written (render_body reports it). Unknown keys, keys used for two exhibits,
+    keys not in lower case, and a body that mixes numbered and keyed exhibits raise ReportError.
     """
+    bad = sorted(set(k for g in _REFGROUP_LOOSE.findall(markdown) for k in re.findall(r'\{[^}\n]*\}', g) if not re.match(r'^\{[a-z0-9_]+\}$', k)))
+    if bad:
+        raise ReportError('exhibit keys must be lower-case letters, digits and underscores: %s' % ', '.join(bad))
     keys = re.findall(r'^\*\*Exhibit \{([a-z0-9_]+)\}\.', markdown, re.M)
     dup = sorted(set(k for k in keys if keys.count(k) > 1))
     if dup:
@@ -286,10 +373,10 @@ def number_exhibits(markdown):
     if keys and numbered:
         raise ReportError('the body mixes numbered exhibits with keyed ones; use one form')
     mapping = {k: n for n, k in enumerate(keys, 1)}
-    text = _KEYREF.sub(lambda m: str(mapping[m.group(1)]) if m.group(1) in mapping else m.group(0), markdown)
-    unknown = sorted(set(re.findall(r'Exhibits? \{([a-z0-9_]+)\}', text)))
+    unknown = sorted(set(k for g in _REFGROUP.findall(markdown) for k in _KEYREF.findall(g) if k not in mapping))
     if unknown:
         raise ReportError('references to unknown exhibit keys: %s' % ', '.join(unknown))
+    text = _REFGROUP.sub(lambda m: _KEYREF.sub(lambda k: str(mapping[k.group(1)]), m.group(0)), markdown)
     return text, mapping
 
 
@@ -300,6 +387,12 @@ def group_exhibits(blocks, problems):
         b = blocks[i]
         m = _EXHIBIT.match(b[1]) if b[0] == 'p' else None
         if not m:
+            if b[0] == 'p':
+                like = _EXHIBIT_LIKE.match(b[1])
+                if like and (not re.match(r'^(\{[a-z0-9_]+\}|\d+)$', like.group(1)) or like.group(2) not in ('.', '')
+                             or (like.group(2) == '.' and not like.group(3).strip())):
+                    problems.append('"%s" looks like an exhibit title but is not in the form **Exhibit {key}. Title** '
+                                    '(a lower-case key, a full stop, then the title)' % b[1][:80])
             out.append(b)
             i += 1
             continue
@@ -325,24 +418,42 @@ def group_exhibits(blocks, problems):
 
 # ---------------------------------------------------------------- tables
 def table_html(head, rows, spec=None, inline=None):
-    """A white table with hairline rules. Cells are Markdown text ("**x**" bolds a cell).
+    """A white table with hairline rules.
 
-    spec: align (list of '', 'r', 'c'; default: first column left, the rest right),
-          bold_rows (row indices set in bold), cls (extra classes on the wrapper).
+    Cells are literal text: only a cell wrapped whole in ** ("**Total**") is set in bold, so text
+    taken from a filing can never become a link or markup. spec: markdown (True reads every
+    cell as Markdown: links, bold, italics; for tables written in the body), align (list of
+    '', 'r', 'c'; default: first column left, the rest right), bold_rows (row indices set in
+    bold), cls (extra classes on the wrapper: lower-case words). A row with more cells than the
+    head widens the table (the extra cells are kept, under empty heads); a shorter row is padded.
     """
     spec = dict(spec or {})
     inline = inline or _Inline()
-    n = len(head)
-    align = spec.get('align') or ([''] + ['r'] * (n - 1))
+    cell = inline if spec.get('markdown') else inline.literal
+    rows = [list(r) for r in rows]
+    n = max([len(head)] + [len(r) for r in rows])
+    head = list(head) + [''] * (n - len(head))
+    align = list(spec.get('align') or ([''] + ['r'] * (n - 1)))
+    for a in align:
+        if a not in ('', 'r', 'c', 'l'):
+            raise ReportError('table alignment must be "", "l", "r" or "c", not %r' % (a,))
+    align = [('' if a == 'l' else a) for a in align]
+    align = (align + ['r'] * n)[:n]
     bold = set(spec.get('bold_rows') or [])
-    out = ['<div class="table%s"><table><thead><tr>' % ((' ' + spec['cls']) if spec.get('cls') else '')]
-    out += ['<th%s>%s</th>' % ((' class="%s"' % a) if a else '', inline(str(c))) for c, a in zip(head, align)]
+    extra = ''
+    if spec.get('cls'):
+        toks = str(spec['cls']).split()
+        if not all(_CLASS_TOKEN.match(t) for t in toks):
+            raise ReportError('table classes must be lower-case words: %r' % spec['cls'])
+        extra = ' ' + ' '.join(toks)
+    out = ['<div class="table%s"><table><thead><tr>' % extra]
+    out += ['<th%s>%s</th>' % ((' class="%s"' % a) if a else '', cell(str(c))) for c, a in zip(head, align)]
     out.append('</tr></thead><tbody>')
     for k, r in enumerate(rows):
         cells = []
-        for c, a in zip(list(r) + [''] * (n - len(r)), align):
+        for c, a in zip(r + [''] * (n - len(r)), align):
             text = '' if c is None else str(c)
-            h = inline(text)
+            h = cell(text)
             if k in bold and text and not h.startswith('<strong>'):
                 h = '<strong>%s</strong>' % h
             cells.append('<td%s>%s</td>' % ((' class="%s"' % a) if a else '', h))
@@ -352,8 +463,14 @@ def table_html(head, rows, spec=None, inline=None):
 
 
 def _md_table(head, align, rows, inline):
-    """A pipe table from the body, aligned as its separator row says (|---:| right, |:---:| centre)."""
-    return table_html(head, rows, {'align': list(align)}, inline)
+    """A pipe table from the body, aligned as its separator row says (|---:| right, |:---:| centre); its cells are Markdown."""
+    return table_html(head, rows, {'align': list(align), 'markdown': True}, inline)
+
+
+def _ragged(head, rows, where, problems):
+    for k, r in enumerate(rows, 1):
+        if len(r) != len(head):
+            problems.append('%s: row %d has %d cells under %d column heads ("%s")' % (where, k, len(r), len(head), ' | '.join(str(c) for c in r)[:60]))
 
 
 # ---------------------------------------------------------------- rendering
@@ -367,7 +484,7 @@ def _slug(text, used):
 
 
 def _plain(md_text):
-    return re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', md_text).replace('**', '').replace('*', '')
+    return _LINK.sub(lambda m: m.group(1), md_text).replace('**', '').replace('*', '')
 
 
 def tiles_html(tiles):
@@ -380,29 +497,174 @@ def tiles_html(tiles):
     return '<div class="tiles">%s</div>' % ''.join(cells) if cells else ''
 
 
-def _exhibit_inner(value, inline):
-    """HTML for an exhibit's body, its class ('chart' or 'tbl'), whether it is tall, and row count."""
+def _print_fit(chart):
+    """How a full-width chart must print for its smallest text to be at least MIN_PRINT_PT: (CSS for the figure, the least
+    svg height in px the layout pass may shrink it to, the smallest text in pt as it prints at the column's width)."""
+    w, h, m = float(chart.width or 640), float(chart.height or 1), float(chart.__dict__.get('min_font') or 11)
+    s_min = MIN_PRINT_PT / m                # pt for each canvas unit
+    s_w = PRINT_COLUMN_PT / w
+    tall = h / w >= 0.5
+    cap = (TALL_CAP_MM if tall else CHART_CAP_MM) / 25.4 * 72
+    style = ''
+    if min(s_w, cap / h) < s_min <= s_w:
+        style = '--pmin:%.1fmm' % (h * s_min / 72 * 25.4 + 0.2)
+    return style, h * min(s_min, s_w) * 96 / 72, m * s_w
+
+
+_HTML_TAGS = frozenset('div span p br strong em b i u small sup sub a table thead tbody tfoot tr th td caption colgroup col ul ol li '
+                       'svg g path rect line polyline polygon circle ellipse text tspan title desc defs clippath lineargradient '
+                       'radialgradient stop marker'.split())
+_HTML_VOID = frozenset(('br', 'col'))
+_HTML_ATTRS = frozenset('class id title role lang dir colspan rowspan scope headers align valign width height style xmlns viewbox '
+                        'preserveaspectratio x y x1 y1 x2 y2 cx cy r rx ry d points dx dy transform fill stroke stroke-width '
+                        'stroke-dasharray stroke-linecap stroke-linejoin stroke-opacity fill-opacity opacity fill-rule clip-rule '
+                        'clip-path text-anchor dominant-baseline font-size font-weight font-family font-style letter-spacing offset '
+                        'stop-color stop-opacity gradientunits gradienttransform markerwidth markerheight refx refy orient '
+                        'markerunits vector-effect shape-rendering focusable href xlink:href'.split())
+_STYLE_BAD = re.compile(r'url\s*\((?!\s*["\']?#)|expression|@import|behavior|binding|javascript|vbscript|\\', re.I)
+
+
+def _clean_html(markup, label='an exhibit'):
+    """An HTML exhibit rebuilt from what the standard parser reads in it, so the page carries only markup this module
+    checked: tags and attributes from an allowlist (tables, text, plain SVG), http(s) links, url() only to a #fragment,
+    no comments or declarations. Raises ReportError on anything else."""
+    from html.parser import HTMLParser
+    out = []
+
+    def bad(what):
+        raise ReportError('%s: an HTML exhibit may not carry %s' % (label, what))
+
+    def attrs(tag, items):
+        kept = []
+        for name, value in items:
+            name, value = name.lower(), '' if value is None else value
+            if not (name in _HTML_ATTRS or re.match(r'^(aria|data)-[a-z0-9-]{1,40}$', name)):
+                bad('the attribute %r' % name)
+            if name in ('href', 'xlink:href'):
+                if tag == 'a' and name == 'href':
+                    if not _safe_href(value):
+                        bad('a link to %r (only http and https)' % value[:60])
+                elif not re.match(r'^#[A-Za-z][\w.-]*$', value):
+                    bad('a reference to %r (only #fragments)' % value[:60])
+            if (name in ('style', 'fill', 'stroke', 'clip-path') and _STYLE_BAD.search(value)) or re.search(r'(?:java|vb)script\s*:', value, re.I):
+                bad('%r in the attribute %s' % (value[:60], name))
+            kept.append(' %s="%s"' % (name, _html.escape(value, quote=True)))
+        return ''.join(kept)
+
+    class Clean(HTMLParser):
+        def handle_starttag(self, tag, items):
+            if tag not in _HTML_TAGS:
+                bad('the tag <%s>' % tag)
+            out.append('<%s%s>' % (tag, attrs(tag, items)))
+
+        def handle_startendtag(self, tag, items):
+            if tag not in _HTML_TAGS:
+                bad('the tag <%s>' % tag)
+            out.append('<%s%s%s>' % (tag, attrs(tag, items), '' if tag in _HTML_VOID else '/'))
+
+        def handle_endtag(self, tag):
+            if tag not in _HTML_TAGS:
+                bad('the tag </%s>' % tag)
+            if tag not in _HTML_VOID:
+                out.append('</%s>' % tag)
+
+        def handle_data(self, data):
+            out.append(_esc(data))
+
+        def handle_comment(self, data):
+            pass
+
+        def handle_decl(self, decl):
+            bad('a declaration')
+
+        def unknown_decl(self, data):
+            bad('a declaration')
+
+        def handle_pi(self, data):
+            bad('a processing instruction')
+    parser = Clean(convert_charrefs=True)
+    parser.feed(markup)
+    parser.close()
+    return ''.join(out)
+
+
+def _exhibit_inner(value, inline, ctx=None):
+    """HTML for an exhibit's body, its class ('chart' or 'tbl'), whether it is tall, the row count and figure attributes."""
+    ctx = ctx if ctx is not None else {'ids': {}, 'warnings': [], 'problems': [], 'label': 'an exhibit'}
+    attrs = {}
     if isinstance(value, report_charts.Chart):
+        for note in value.__dict__.get('notes') or []:
+            ctx['warnings'].append('%s: %s' % (ctx['label'], note))
         if value.kind == 'svg':
+            def unique(chart):
+                svg, uid = str(chart), chart.__dict__.get('uid') or ''
+                n = ctx['ids'].get(uid, 0)
+                ctx['ids'][uid] = n + 1
+                if n and uid:
+                    svg = svg.replace(uid + '-', '%s-%d-' % (uid, n + 1))
+                    uid = '%s-%d' % (uid, n + 1)
+                return svg, uid
+            svg, uid = unique(value)
             tall = value.height / max(value.width, 1.0) >= 0.5
-            return str(value) + value.data_table(table_id=value.uid + '-data'), 'chart', tall, 0
+            style, minh, pt = _print_fit(value)
+            if pt < MIN_PRINT_PT - 0.05:
+                ctx['problems'].append('%s: the chart is %s units wide, so its smallest text would print at %.1f pt (under %g pt); draw it narrower'
+                                       % (ctx['label'], report_charts._n(float(value.width)), pt, MIN_PRINT_PT))
+            phone = None
+            if value.__dict__.get('_redraw') and value.width > report_charts.PHONE_WIDTH + 1:
+                try:
+                    phone = value.redraw(width=report_charts.PHONE_WIDTH)
+                except report_charts.ChartError:
+                    phone = None
+            if phone is not None:
+                body = svg.replace('<svg ', '<svg class="dk" ', 1) + unique(phone)[0].replace('<svg ', '<svg class="ph" ', 1)
+            else:
+                body = svg
+                w, m = float(value.width), float(value.__dict__.get('min_font') or 11)
+                attrs['phw'] = '%dpx' % int(round(w * PHONE_MIN_PX / m))
+            if style:
+                attrs['style'] = style
+            attrs['minh'] = '%.1f' % minh
+            body = re.sub(r'\r\n?|\n', ' ', body + value.data_table(table_id=uid + '-data'))   # one block per line, for the layout pass
+            return body, 'chart', tall, 0, attrs
         if value.__dict__.get('chart') == 'small-multiples':
-            return str(value) + value.data_table(), 'chart', True, 0
-        return str(value), 'tbl', False, len(value.rows)
+            markup = str(value)
+            cols, pw, m = value.__dict__.get('columns_n', 3), float(value.__dict__.get('panel_width') or 240), float(value.__dict__.get('min_font') or 12)
+            pc = cols
+            while pc > 1 and m * ((PRINT_COLUMN_PT - (pc - 1) * MINI_GAP_PT) / pc) / pw < MIN_PRINT_PT - 0.05:
+                pc -= 1
+            if pc != cols:
+                markup = markup.replace('style="--mini-cols:%d"' % cols, 'style="--mini-cols:%d;--mini-cols-print:%d"' % (cols, pc), 1)
+            return re.sub(r'\r\n?|\n', ' ', markup + value.data_table()), 'chart', True, 0, attrs
+        return re.sub(r'\r\n?|\n', ' ', str(value)), 'tbl', False, len(value.rows), attrs
     if isinstance(value, dict) and 'rows' in value:
-        return table_html(value.get('head', []), value['rows'], value, inline), 'tbl', False, len(value['rows'])
+        spec = dict(value)
+        return table_html(value.get('head', []), value['rows'], spec, inline), 'tbl', False, len(value['rows']), attrs
     if isinstance(value, (list, tuple)) and value and isinstance(value[0], (list, tuple)):
-        return table_html(value[0], value[1:], None, inline), 'tbl', False, len(value) - 1
-    s = str(value)
+        return table_html(value[0], value[1:], None, inline), 'tbl', False, len(value) - 1, attrs
+    s = str(value).replace('\n', ' ')
+    if _UNSAFE_HTML.search(s):
+        raise ReportError('%s: an HTML exhibit may not carry scripts, event handlers, frames, styles or javascript: links' % ctx['label'])
+    s = _clean_html(s, ctx['label'])
     if s.lstrip().startswith('<svg'):
-        return s, 'chart', False, 0
-    return s, 'tbl', False, s.count('<tr') - 1
+        return s, 'chart', False, 0, attrs
+    return s, 'tbl', False, s.count('<tr') - 1, attrs
+
+
+def _bold_marker_off(cell):
+    """An appendix row's first cell without the ** that marks the row bold ("**Revenue**" or "**Revenue"); any other
+    asterisk ("Adjusted EBITDA*") is part of the text."""
+    if not isinstance(cell, str) or not cell.startswith('**'):
+        return cell
+    inner = cell[2:]
+    return inner[:-2] if inner.endswith('**') and len(inner) > 2 else inner
 
 
 def appendix_html(appendix, inline=None):
-    """The financial appendix: {'title', 'intro', 'tables': [{'title', 'head', 'rows', 'source', 'bold_rows', 'cls'}], 'note'}.
+    """The financial appendix: {'title', 'intro', 'tables': [{'title', 'head', 'rows', 'source', 'bold_rows', 'cls', 'align'}], 'note'}.
 
     cls is 'wide' (the default: small type for many columns) or 'narrow' (a two- or three-column table).
+    Cells are literal text (a first cell starting with ** marks a bold row).
     """
     inline = inline or _Inline()
     if not appendix:
@@ -413,11 +675,14 @@ def appendix_html(appendix, inline=None):
         out.append('<p>%s</p>' % inline(appendix['intro']))
     for t in appendix.get('tables', []):
         rows = t.get('rows', [])
-        cls = ['exhibit', 'tbl', 'appx'] + (t.get('cls') or 'wide').split()
+        toks = (t.get('cls') or 'wide').split()
+        if not all(_CLASS_TOKEN.match(c) for c in toks):
+            raise ReportError('appendix table classes must be lower-case words: %r' % t.get('cls'))
+        cls = ['exhibit', 'tbl', 'appx'] + toks
         if len(rows) > LONG_TABLE_ROWS and 'long' not in cls:
             cls.append('long')
         bold = set(t.get('bold_rows') or [i for i, r in enumerate(rows) if r and isinstance(r[0], str) and r[0].startswith('**')])
-        body = table_html(t.get('head', []), [[c.strip('*') if isinstance(c, str) and i == 0 else c for i, c in enumerate(r)] for r in rows],
+        body = table_html(t.get('head', []), [[_bold_marker_off(c) if i == 0 else c for i, c in enumerate(r)] for r in rows],
                           {'bold_rows': bold, 'align': t.get('align')}, inline)
         out.append('<figure class="%s"><p class="ex-title">%s</p>%s%s</figure>' % (
             ' '.join(cls), _esc(t.get('title', '')), body, ('<p class="ex-src">%s</p>' % inline(t['source'])) if t.get('source') else ''))
@@ -446,27 +711,62 @@ def _sources_md(sources):
     return '\n'.join(lines)
 
 
+def _figure_attrs(attrs):
+    out = ''
+    style = attrs.get('style', '')
+    if attrs.get('phw'):
+        style = (style + ';' if style else '') + '--phw:%s' % attrs['phw']
+    if style:
+        out += ' style="%s"' % _esc(style)
+    if attrs.get('minh'):
+        out += ' data-minh="%s"' % _esc(attrs['minh'])
+    return out
+
+
 def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=None, contents=True, strict=True):
-    """The report as an HTML fragment, with the exhibits it rendered and any problems found."""
+    """The report as an HTML fragment, with the exhibits it rendered, any problems found and any warnings."""
     exhibits = dict(exhibits or {})
-    problems = []
+    problems, warnings = [], []
     text, mapping = number_exhibits(markdown)
     blocks = group_exhibits(parse(text), problems)
-    excel_name = excel if isinstance(excel, str) else (excel or {}).get('name') if excel else None
-    excel_href = (excel if isinstance(excel, str) else (excel or {}).get('href', excel_name)) if excel else None
+    excel_name, excel_href = _excel_link(excel)
     excel_html = ('<a href="%s">%s</a>' % (_esc(excel_href), _esc(excel_name))) if excel else ''
     inline = _Inline(excel_html)
     used = set()
     out, rendered, sections = [], [], []
     seen_h1, meta_done, numbers = False, False, []
+    ctx = {'ids': {}, 'warnings': warnings, 'problems': problems, 'label': ''}
+    shown = {}
+    leftover = re.compile(r'\{(%s)\}' % '|'.join(re.escape(k) for k in mapping)) if mapping else None
+
+    def check(t, where):
+        if _unbalanced(t):
+            problems.append('unbalanced ** in %s: "%s"' % (where, t[:70]))
+        if leftover and leftover.search(t):
+            problems.append('"{%s}" in %s is not an exhibit reference (write "Exhibit {%s}")' % (leftover.search(t).group(1), where, leftover.search(t).group(1)))
+
+    def check_blocks(bs, where):
+        for b in bs:
+            if b[0] == 'p':
+                check(b[1], where)
+            elif b[0] == 'list':
+                for t, sub in b[3]:
+                    check(t, where)
+                    check_blocks(sub, where)
+            elif b[0] == 'quote':
+                check_blocks(b[1], where)
+            elif b[0] == 'table':
+                _ragged(b[1], b[3], 'a table in %s' % where, problems)
     # The contents list goes where [[contents]] stands, else before the first exhibit or numbered section.
     toc_done = not contents or any(b[0] == 'ph' and b[1] == 'contents' for b in blocks)
     key_by_num = {v: k for k, v in mapping.items()}
+    sec_numbers, after_numbered_plain = [], []
     for idx, b in enumerate(blocks):
         kind = b[0]
         nxt = blocks[idx + 1] if idx + 1 < len(blocks) else None
         if kind == 'h':
             level, raw = b[1], b[2]
+            check(raw, 'a heading')
             if level == 2 and not toc_done:
                 out.append('[[contents]]')
                 toc_done = True
@@ -477,18 +777,27 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
                 if m:
                     out.append('<h2 id="%s"><span class="num">%s</span>%s</h2>' % (sid, m.group(1), inline(m.group(2))))
                     sections.append((sid, m.group(1), _plain(m.group(2))))
+                    sec_numbers.append(int(m.group(1)))
+                    if after_numbered_plain:
+                        problems.append('the section "%s" has no number but stands between numbered sections' % after_numbered_plain[0])
+                        after_numbered_plain.clear()
                 elif a:
                     out.append('<h2 id="%s" class="app"><span class="applab">%s</span>%s</h2>' % (sid, a.group(1), inline(a.group(2))))
                     sections.append((sid, a.group(1), _plain(a.group(2))))
                 else:
                     out.append('<h2 id="%s" class="plain">%s</h2>' % (sid, inline(raw)))
                     sections.append((sid, '', _plain(raw)))
+                    if sec_numbers:
+                        after_numbered_plain.append(_plain(raw))
             else:
                 out.append('<h%d id="%s">%s</h%d>' % (level, sid, inline(raw), level))
             seen_h1 = seen_h1 or level == 1
             continue
         if kind == 'p':
             t = b[1]
+            check(t, 'a paragraph')
+            if _PLACEHOLDER_LIKE.match(t.strip()):
+                problems.append('unknown placeholder %s (placeholders are lower case: [[chart:key]], [[tiles]], ...)' % t.strip())
             if seen_h1 and not meta_done and _SUBTITLE.match(t):
                 out.append('<p class="meta">%s</p>' % inline(_SUBTITLE.match(t).group(1)))
                 meta_done = True
@@ -501,12 +810,15 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
             out.append('<p>%s</p>' % inline(t))
             continue
         if kind == 'quote':
+            check_blocks(b[1], 'the answer box')
             out.append('<blockquote>%s</blockquote>' % _blocks_simple(b[1], inline))
             continue
         if kind == 'list':
+            check_blocks([b], 'a list')
             out.append(_list_html(b, inline))
             continue
         if kind == 'table':
+            _ragged(b[1], b[3], 'a table outside an exhibit', problems)
             out.append(_md_table(b[1], b[2], b[3], inline))
             continue
         if kind == 'ph':
@@ -526,8 +838,10 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
                 if not appendix:
                     problems.append('[[financial-appendix]] is in the body but no appendix was given')
             elif name in exhibits or name.split(':', 1)[-1] in exhibits:
-                inner, cls, tall, nrows = _exhibit_inner(exhibits.get(name, exhibits.get(name.split(':', 1)[-1])), inline)
-                out.append('<div class="loose %s">%s</div>' % (cls, inner))
+                problems.append('[[%s]] stands outside an exhibit: give it an "**Exhibit {key}. Title**" line above and a "Source:" line below' % name)
+                ctx['label'] = '[[%s]]' % name
+                inner, cls, tall, nrows, attrs = _exhibit_inner(exhibits.get(name, exhibits.get(name.split(':', 1)[-1])), inline, ctx)
+                out.append('<div class="loose %s"%s>%s</div>' % (cls, _figure_attrs(attrs), inner))
             else:
                 problems.append('unknown placeholder [[%s]]' % name)
             continue
@@ -536,37 +850,47 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
                 out.append('[[contents]]')
                 toc_done = True
             _, num, title, sub, body, src = b
+            for t, where in ((title, 'an exhibit title'), (sub or '', 'an exhibit subtitle'), (src or '', 'a source line')):
+                check(t, where)
             n = int(num) if num.isdigit() else None
             numbers.append(n)
             key = None
+            ctx['label'] = 'Exhibit %s' % num
+            attrs = {}
             if body is None:
                 inner, cls, tall, nrows = '<p class="missing">Exhibit missing</p>', 'tbl', False, 0
             elif body[0] == 'table':
+                _ragged(body[1], body[3], 'Exhibit %s' % num, problems)
                 inner, cls, tall, nrows = _md_table(body[1], body[2], body[3], inline), 'tbl', False, len(body[3])
             else:
                 key = body[1].split(':', 1)[1] if ':' in body[1] else (key_by_num.get(n) or (num.strip('{}') if not num.isdigit() else None))
                 value = exhibits.get(body[1], exhibits.get(key)) if ':' in body[1] else exhibits.get(key)
                 if value is not None:
-                    inner, cls, tall, nrows = _exhibit_inner(value, inline)
+                    if isinstance(value, report_charts.Chart) and id(value) in shown:
+                        problems.append('Exhibit %s shows the same chart as Exhibit %s' % (num, shown[id(value)]))
+                    shown.setdefault(id(value), num)
+                    inner, cls, tall, nrows, attrs = _exhibit_inner(value, inline, ctx)
                 else:
                     problems.append('Exhibit %s ("%s"): nothing was given for [[%s]]' % (num, title, body[1]))
                     inner, cls, tall, nrows = '<p class="missing">Missing: %s</p>' % _esc(body[1]), 'tbl', False, 0
-            classes = ['exhibit', cls] + (['tall'] if tall else []) + (['long'] if nrows > LONG_TABLE_ROWS else [])
+            classes = ['exhibit', cls] + (['tall'] if tall else []) + (['long'] if nrows > LONG_TABLE_ROWS else []) + (['wide-chart'] if attrs.get('phw') else [])
             eid = 'exhibit-%s' % num
-            out.append('<figure class="%s" id="%s"><p class="ex-num">Exhibit %s</p><p class="ex-title">%s</p>%s%s%s</figure>' % (
-                ' '.join(classes), eid, num, inline(title), ('<p class="ex-sub">%s</p>' % inline(sub)) if sub else '', inner,
+            out.append('<figure class="%s" id="%s"%s><p class="ex-num">Exhibit %s</p><p class="ex-title">%s</p>%s%s%s</figure>' % (
+                ' '.join(classes), eid, _figure_attrs(attrs), num, inline(title), ('<p class="ex-sub">%s</p>' % inline(sub)) if sub else '', inner,
                 ('<p class="ex-src">%s</p>' % inline(src)) if src else ''))
             rendered.append({'number': n, 'key': key, 'title': _plain(title), 'subtitle': _plain(sub) if sub else None,
                              'source': _plain(src) if src else None, 'kind': cls, 'id': eid})
             continue
     if numbers and all(n is not None for n in numbers) and numbers != list(range(1, len(numbers) + 1)):
         problems.append('exhibit numbers are not one series 1 to %d in order: %s' % (len(numbers), numbers))
+    if sec_numbers and sec_numbers != list(range(1, len(sec_numbers) + 1)):
+        problems.append('sections are not numbered 1 to %d in order: %s' % (len(sec_numbers), sec_numbers))
     html_out = '\n'.join(out)
     toc = _toc_html(sections) if contents and len(sections) >= 3 else ''
     html_out = html_out.replace('[[contents]]', toc, 1).replace('[[contents]]', '')
     if strict and problems:
         raise ReportError('; '.join(problems))
-    return html_out, {'exhibits': rendered, 'sections': sections, 'problems': problems, 'mapping': mapping}
+    return html_out, {'exhibits': rendered, 'sections': sections, 'problems': problems, 'mapping': mapping, 'warnings': warnings}
 
 
 def _toc_html(sections):
@@ -605,7 +929,7 @@ def _list_html(b, inline):
 
 
 CSS = """
-:root{--ink:#363737;--muted:#868787;--rule:#e6e6e6;--head:#6b6c6c;--tint:#f5f7fa;--blue:#2a78d6}
+:root{--ink:#363737;--muted:#6b6c6c;--rule:#e6e6e6;--head:#6b6c6c;--tint:#f5f7fa;--blue:#2a78d6}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:#fff;color:var(--ink);font:18.4px/1.6 SERIF}
@@ -639,6 +963,7 @@ blockquote p{margin:0 0 6px}blockquote p:last-child{margin:0}
 .toc li{margin:0 0 6px;break-inside:avoid;padding-left:1.9em;position:relative}
 .toc a{text-decoration:none}
 .toc .tn{position:absolute;left:0;color:var(--muted)}
+.toc .pg{display:none}
 .exhibit{margin:28px 0 30px;padding:0}
 .ex-num{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:0 0 2px}
 .ex-title{font-size:16px;line-height:1.3;font-weight:600;margin:0 0 2px;color:#111}
@@ -654,9 +979,11 @@ th:last-child,td:last-child{padding-right:0}
 .heat tbody th{font-weight:400;color:var(--ink);font-size:13.5px;border-bottom:1px solid var(--rule);vertical-align:top;padding:8px 8px 8px 0}
 .ex-src{font-size:11px;line-height:1.45;color:var(--muted);margin:9px 0 0}
 .ex-src a{color:inherit}
-.wide table{font-size:12px}.wide td{padding:7px 6px}.wide th{font-size:11px}
+.wide table{font-size:12px}.wide td,.wide th{padding-left:6px;padding-right:6px}.wide td{padding-top:7px;padding-bottom:7px}.wide th{font-size:11px}
+.wide td:first-child,.wide th:first-child{padding-left:0}.wide td:last-child,.wide th:last-child{padding-right:0}
 .narrow table{max-width:520px}
 .chart svg{display:block;margin-top:6px}
+.chart svg.ph{display:none}
 .mini{display:grid;grid-template-columns:repeat(var(--mini-cols,3),1fr);gap:14px 16px;margin:8px 0 4px}
 .mini figure{margin:0}
 .mini .mt{font:600 12.5px/1.3 SANS;color:#111;margin:0 0 4px;min-height:2.6em}
@@ -664,9 +991,11 @@ th:last-child,td:last-child{padding-right:0}
 .sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:var(--muted);font-size:12.5px;line-height:1.5;clear:both}
 @media (max-width:600px){body{font-size:17px}h1{font-size:26px}table{font-size:12.5px}.tiles{grid-template-columns:repeat(2,1fr)}.mini{grid-template-columns:repeat(2,1fr)}.toc ol{columns:1}}
+@media (max-width:520px){.chart>svg.dk{display:none}.chart>svg.ph{display:block}.wide-chart{overflow-x:auto}.wide-chart>svg{min-width:var(--phw,0)}main{padding-left:16px;padding-right:16px}}
+@media (max-width:480px){.mini{grid-template-columns:1fr}.mini .mt{min-height:0}}
 @media print{
-@page{size:letter;margin:14mm 16mm 16mm;@bottom-center{content:counter(page);font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:8pt;color:#868787}}
-body{font-size:10.4pt;line-height:1.48}
+@page{size:letter;margin:14mm 16mm 16mm;@bottom-center{content:counter(page);font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:8pt;color:#6b6c6c}}
+body{font-size:10.4pt;line-height:1.48;font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0,"dlig" 0}
 main{max-width:162mm;margin:0 auto;padding:0}
 .mast{font-size:7.4pt;margin-bottom:12pt;padding-bottom:6pt}
 h1{font-size:20pt}
@@ -676,8 +1005,10 @@ p{margin-bottom:8pt;orphans:3;widows:3}
 li{margin-bottom:4.5pt;break-inside:avoid}
 blockquote{padding:7pt 10pt;margin-bottom:10pt;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .tiles{gap:6pt;margin:10pt 0 14pt;break-inside:avoid}.tile{padding:6pt 8pt}.tv{font-size:15pt}.tl{font-size:8.2pt}.ts{font-size:7.2pt}
-.toc{margin:12pt 0 4pt;padding-top:9pt;break-inside:avoid}.toc ol{font-size:8.4pt;columns:1}.toc li{margin-bottom:1.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toc{margin:12pt 0 4pt;padding-top:9pt;break-inside:avoid}.toc ol{font-size:8.4pt;columns:1}.toc li{margin-bottom:1.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:3em}
+.toc .pg{display:inline;position:absolute;right:0;color:#6b6c6c;font-variant-numeric:tabular-nums}
 .exhibit{break-inside:avoid;margin:11pt 0 12pt}
+.exhibit.long{break-inside:auto}
 .long tr{break-inside:avoid}
 thead{display:table-header-group;break-after:avoid}
 .ex-num{font-size:7pt;break-after:avoid}.ex-title{font-size:10.4pt;break-after:avoid}.ex-sub{font-size:8.2pt;break-after:avoid}
@@ -685,11 +1016,14 @@ thead{display:table-header-group;break-after:avoid}
 table{font-size:8.4pt}th{font-size:7.6pt}td{padding:4.5pt 5pt}
 .heat tbody th{font-size:8.4pt;padding:4.5pt 5pt 4.5pt 0}
 .heat td{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.wide table{font-size:7.4pt}.wide th{font-size:6.8pt}.wide td{padding:4pt 4pt}
+td:first-child,th:first-child{padding-left:0}td:last-child,th:last-child{padding-right:0}
+.wide table{font-size:7.4pt}.wide th{font-size:7pt}.wide td{padding:4pt 4pt}.wide th{padding-left:4pt;padding-right:4pt}
+.wide td:first-child,.wide th:first-child{padding-left:0}.wide td:last-child,.wide th:last-child{padding-right:0}
 .appx td{padding-top:2.6pt;padding-bottom:2.6pt}.appx th{padding-top:3pt;padding-bottom:3pt}
 .meta{font-size:8.8pt}
-.chart svg{max-height:58mm}.chart.tall svg{max-height:84mm}
-.mini{gap:8pt 10pt}.mini .mt{font-size:7.6pt}.mini svg{max-height:none}
+.chart svg{max-height:max(58mm,var(--pmin,0mm))}.chart.tall svg{max-height:max(84mm,var(--pmin,0mm))}
+.chart svg.ph{display:none!important}.chart svg.dk{display:block!important}
+.mini{gap:8pt 10pt;grid-template-columns:repeat(var(--mini-cols-print,var(--mini-cols,3)),1fr)}.mini .mt{font-size:7.6pt}.mini svg{max-height:none}
 .sr-only{display:none}
 a{text-decoration:none}
 footer{font-size:8pt}
@@ -703,17 +1037,18 @@ def page_css():
 
 def render_report(markdown, exhibits=None, *, tiles=None, excel=None, appendix=None, sources=None, title=None,
                   kicker=None, footer=None, contents=True, strict=True, lang='en'):
-    """The reading copy as one HTML page (a Report string with .exhibits, .sections and .problems attached).
+    """The reading copy as one HTML page (a Report string with .exhibits, .sections, .problems and .warnings attached).
 
     markdown: the body in the dialect described at the top of this module.
-    exhibits: {key: Chart | HTML string | {'head', 'rows', 'bold_rows', 'align'} | [[head], rows...]}.
+    exhibits: {key: Chart | HTML string | {'head', 'rows', 'bold_rows', 'align', 'markdown'} | [[head], rows...]}.
               A key may carry its kind ('table:multiples') when a chart and a table share a name;
               [[table:multiples]] looks for 'table:multiples' first, then 'multiples'.
     tiles:    [(value, label, note)] for the key-figure row at [[tiles]].
-    excel:    the workbook's file name (or {'name', 'href'}), linked in the header and at [[excel]].
+    excel:    the workbook's file name (or {'name', 'href'}), linked in the header and at [[excel]],
+              relative to the page (a local path is cut to its file name).
     appendix: {'title', 'intro', 'tables': [...], 'note'} for [[financial-appendix]].
     sources:  appended as a Sources section when the body has none.
-    strict:   raise ReportError on a broken exhibit, a missing chart or a broken number series.
+    strict:   raise ReportError on any problem found in the body (see the module notes).
     """
     md = markdown
     if sources and not re.search(r'^## Sources\s*$', md, re.M):
@@ -724,8 +1059,7 @@ def render_report(markdown, exhibits=None, *, tiles=None, excel=None, appendix=N
         title = _plain(m.group(1)).strip() if m else 'Research report'
     mast = ''
     if kicker or excel:
-        name = excel if isinstance(excel, str) else (excel or {}).get('name')
-        href = excel if isinstance(excel, str) else (excel or {}).get('href', name)
+        name, href = _excel_link(excel)
         mast = '<header class="mast"><span>%s</span>%s</header>' % (_esc(kicker or ''), ('<span>Excel model: <a href="%s">%s</a></span>' % (_esc(href), _esc(name))) if excel else '')
     foot = '<footer>%s</footer>' % _Inline()(footer) if footer else ''
     page = ('<!doctype html>\n<html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
@@ -748,8 +1082,10 @@ def bold_share(markdown):
     """Bold words as a share of body words, per section.
 
     Body words are the words of paragraphs, list items and the answer box. Headings, exhibits
-    (titles, subtitles, tables, sources), placeholders, the financial appendix and the Sources
-    section are left out. Sections are the level-two headings; text before the first is "Opening".
+    (titles, subtitles, tables, sources), placeholders, the meta line under the title, the short
+    bold labels over the answer box ("**The answer**"), the financial appendix and the Sources
+    section are left out. Bold is counted as the page renders it. Sections are the level-two
+    headings; text before the first is "Opening".
     Returns {'sections': [{'section', 'words', 'bold_words', 'share'}], 'words', 'bold_words', 'share'}.
     """
     try:
@@ -760,8 +1096,8 @@ def bold_share(markdown):
     secs, cur = [], {'section': 'Opening', 'words': 0, 'bold_words': 0}
 
     def count(t):
-        t = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', t).replace('[[excel]]', 'model')
-        bold = sum(len(m.split()) for m in re.findall(r'\*\*(.+?)\*\*', t))
+        t = _LINK.sub(lambda m: m.group(1), t).replace('[[excel]]', 'model')
+        bold = sum(len(m.split()) for m in _BOLD.findall(t))
         words = len(t.replace('**', ' ').replace('*', ' ').split())
         return words, bold
 
@@ -779,14 +1115,25 @@ def bold_share(markdown):
                     cur['words'] += w
                     cur['bold_words'] += k
                     walk(sub)
-    skip = False
-    for b in blocks:
-        if b[0] == 'h' and b[1] == 2:
-            secs.append(cur)
-            name = _plain(b[2])
-            cur = {'section': name, 'words': 0, 'bold_words': 0}
-            skip = bool(re.match(r'^(Sources|Financial appendix|Appendix\b)', name))
+    skip, seen_h1, meta_done = False, False, False
+    for idx, b in enumerate(blocks):
+        if b[0] == 'h':
+            seen_h1 = seen_h1 or b[1] == 1
+            if b[1] == 2:
+                secs.append(cur)
+                name = _plain(b[2])
+                cur = {'section': name, 'words': 0, 'bold_words': 0}
+                skip = bool(re.match(r'^(Sources|Financial appendix|Appendix\b)', name))
             continue
+        if b[0] == 'p':
+            if seen_h1 and not meta_done and _SUBTITLE.match(b[1]):
+                meta_done = True
+                continue                                 # the meta line under the title
+            meta_done = True
+            nxt = blocks[idx + 1] if idx + 1 < len(blocks) else None
+            lab = re.match(r'^\*\*([^*]{1,60})\*\*$', b[1])
+            if lab and nxt and nxt[0] == 'quote' and len(lab.group(1).split()) <= 6:
+                continue                                 # a label over the answer box
         if skip:
             continue
         walk([b])
@@ -828,29 +1175,313 @@ def find_chrome(candidates=CHROME_CANDIDATES):
 
 
 class PrintResult(dict):
-    """{'ok': bool, 'pdf': path or None, 'note': what happened, 'layout': the layout plan or None}; keys read as attributes too."""
+    """{'ok': bool, 'pdf': path or None, 'note': what happened, 'layout': the layout plan or None, 'printed': what the PDF
+    shows (see print_pdf) or None}; keys read as attributes too."""
 
     def __getattr__(self, name):
-        if name in ('ok', 'pdf', 'note', 'layout'):
+        if name in ('ok', 'pdf', 'note', 'layout', 'printed'):
             return self.get(name, False if name == 'ok' else None)
         raise AttributeError(name)
 
+
+# ---------------------------------------------------------------- reading the printed PDF back
+_PDF_OBJ = re.compile(rb'(\d+)\s+(\d+)\s+obj\b')
+_PDF_TOKEN = re.compile(rb'\s*(?:(<<)|(>>)|(\[)|(\])|<([0-9A-Fa-f\s]*)>|\(((?:\\.|[^\\()])*)\)|(/[^\s/\[\]()<>{}%]*)'
+                        rb'|([-+]?(?:\d+\.\d*|\.\d+|\d+))|([A-Za-z\'"*][A-Za-z0-9\'"*]*)|(%[^\n]*))', re.S)
+_PDF_ESC = {b'n': b'\n', b'r': b'\r', b't': b'\t', b'b': b'\b', b'f': b'\f', b'(': b'(', b')': b')', b'\\': b'\\'}
+
+
+def _pdf_mul(m1, m2):
+    a, b, c, d, e, f = m1
+    A, B, C, D, E, F = m2
+    return (a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F)
+
+
+def _pdf_unescape(s):
+    out, i = bytearray(), 0
+    while i < len(s):
+        ch = s[i:i + 1]
+        if ch == b'\\' and i + 1 < len(s):
+            n = s[i + 1:i + 2]
+            if n in _PDF_ESC:
+                out += _PDF_ESC[n]
+                i += 2
+                continue
+            m = re.match(rb'[0-7]{1,3}', s[i + 1:i + 4])
+            if m:
+                out.append(int(m.group(0), 8) & 255)
+                i += 1 + len(m.group(0))
+                continue
+            i += 1
+            continue
+        out += ch
+        i += 1
+    return bytes(out)
+
+
+class _PrintedPDF:
+    """Just enough of a PDF reader, standard library only, for the PDFs Chrome prints: the pages in order, the named
+    destinations (where each linked heading printed), and each page's lines of text with their size and height."""
+
+    def __init__(self, path):
+        with open(path, 'rb') as fh:
+            self.data = fh.read()
+        self.objs = {}
+        for m in _PDF_OBJ.finditer(self.data):
+            self.objs.setdefault(int(m.group(1)), m.end())
+        self._cmaps = {}
+
+    def raw(self, num):
+        start = self.objs[num]
+        body = self.data[start:self.data.find(b'endobj', start)]
+        k = body.find(b'stream')
+        return body if k < 0 else body[:k]
+
+    def stream(self, num):
+        start, head = self.objs[num], self.raw(num)
+        p = self.data.find(b'stream', start + len(head) - 1) + len(b'stream')
+        if self.data[p:p + 2] == b'\r\n':
+            p += 2
+        elif self.data[p:p + 1] in (b'\n', b'\r'):
+            p += 1
+        m = re.search(rb'/Length\s+(\d+)(\s+0\s+R)?', head)
+        if m and m.group(2):
+            length = int(re.search(rb'(\d+)', self.raw(int(m.group(1)))).group(1))
+        elif m:
+            length = int(m.group(1))
+        else:
+            length = self.data.find(b'endstream', p) - p
+        data = self.data[p:p + length]
+        return zlib.decompress(data) if b'/FlateDecode' in head else data
+
+    def _ref(self, text, key):
+        m = re.search(rb'/' + key + rb'\s+(\d+)\s+0\s+R', text)
+        return int(m.group(1)) if m else None
+
+    def _root(self):
+        tail = self.data[self.data.rfind(b'trailer'):] if b'trailer' in self.data else b''
+        return self._ref(tail, b'Root') or int(re.search(rb'/Root\s+(\d+)\s+0\s+R', self.data).group(1))
+
+    def pages(self):
+        out = []
+
+        def walk(num, depth=0):
+            body = self.raw(num)
+            if re.search(rb'/Type\s*/Pages\b', body) and depth < 32:
+                for k in re.findall(rb'(\d+)\s+0\s+R', re.search(rb'/Kids\s*\[([^\]]*)\]', body).group(1)):
+                    walk(int(k), depth + 1)
+            else:
+                out.append(num)
+        walk(self._ref(self.raw(self._root()), b'Pages'))
+        return out
+
+    def dests(self):
+        """{name: (page number from 1, y of the destination in pt from the foot of the page)}."""
+        root = self.raw(self._root())
+        ref = self._ref(root, b'Dests')
+        body = self.raw(ref) if ref is not None else root
+        index = {num: k for k, num in enumerate(self.pages(), 1)}
+        out = {}
+        for name, page, y in re.findall(rb'/([^\s/\[\]()<>{}%]+)\s*\[\s*(\d+)\s+0\s+R\s*/XYZ\s+[-\d.]+\s+([-\d.]+)', body):
+            nm = re.sub(rb'#([0-9A-Fa-f]{2})', lambda m: bytes([int(m.group(1), 16)]), name).decode('utf-8', 'replace')
+            if int(page) in index:
+                out[nm] = (index[int(page)], float(y))
+        return out
+
+    def _fonts(self, page):
+        body = self.raw(page)
+        res = re.search(rb'/Resources\s+(\d+)\s+0\s+R', body)
+        if res:
+            body = self.raw(int(res.group(1)))
+        m = re.search(rb'/Font\s*<<(.*?)>>', body, re.S)
+        if not m:
+            ref = self._ref(body, b'Font')
+            m = re.search(rb'<<(.*?)>>', self.raw(ref), re.S) if ref else None
+        return {k.decode('latin-1'): int(v) for k, v in re.findall(rb'/([^\s/]+)\s+(\d+)\s+0\s+R', m.group(1))} if m else {}
+
+    def _cmap(self, font):
+        if font in self._cmaps:
+            return self._cmaps[font]
+        ref = self._ref(self.raw(font), b'ToUnicode')
+        width, table = 1, {}
+        if ref is not None:
+            cm = self.stream(ref)
+            sp = re.search(rb'begincodespacerange\s*<([0-9A-Fa-f]+)>', cm)
+            if sp:
+                width = len(sp.group(1)) // 2
+            for block in re.findall(rb'beginbfchar(.*?)endbfchar', cm, re.S):
+                for a, b in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>', block):
+                    table[int(a, 16)] = bytes.fromhex(b.decode()).decode('utf-16-be', 'replace')
+            for block in re.findall(rb'beginbfrange(.*?)endbfrange', cm, re.S):
+                for a, b, rest in re.findall(rb'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]*>|\[[^\]]*\])', block):
+                    lo, hi = int(a, 16), int(b, 16)
+                    if rest.startswith(b'['):
+                        for k, h in enumerate(re.findall(rb'<([0-9A-Fa-f]*)>', rest)):
+                            table[lo + k] = bytes.fromhex(h.decode()).decode('utf-16-be', 'replace')
+                    else:
+                        base = bytes.fromhex(rest[1:-1].decode())
+                        for k in range(min(hi - lo, 65535) + 1):
+                            table[lo + k] = (int.from_bytes(base, 'big') + k).to_bytes(len(base), 'big').decode('utf-16-be', 'replace')
+        self._cmaps[font] = (width, table)
+        return self._cmaps[font]
+
+    def _decode(self, font, raw):
+        width, table = self._cmap(font) if font is not None else (1, {})
+        return ''.join(table.get(int.from_bytes(raw[i:i + width], 'big'), '?') for i in range(0, len(raw) - width + 1, width))
+
+    def runs(self, page):
+        """[(text, y of the baseline in pt from the foot of the page, size in pt as printed, x)]."""
+        fonts, body = self._fonts(page), self.raw(page)
+        cont = re.search(rb'/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)', body)
+        if not cont:
+            return []
+        data = b'\n'.join(self.stream(int(n)) for n in re.findall(rb'(\d+)\s+0\s+R', cont.group(1)))
+        ident = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        ctm, stack, tm, tlm = ident, [], ident, ident
+        font, size, leading, ops, out, depth, arr = None, 0.0, 0.0, [], [], 0, None
+
+        def show(raw_bytes):
+            m = _pdf_mul(tm, ctm)
+            out.append((self._decode(fonts.get(font), raw_bytes), m[5], size * abs(m[0] * m[3] - m[1] * m[2]) ** 0.5, m[4]))
+        for t in _PDF_TOKEN.finditer(data):
+            dopen, dclose, aopen, aclose, hexs, lit, name, num, op, comment = t.groups()
+            if comment is not None:
+                continue
+            if dopen or dclose:
+                depth += 1 if dopen else -1
+                continue
+            if depth:
+                continue
+            if aopen:
+                arr = []
+                continue
+            if aclose:
+                ops.append(arr if arr is not None else [])
+                arr = None
+                continue
+            if op is None:
+                if hexs is not None:
+                    h = re.sub(rb'\s', b'', hexs)
+                    val = bytes.fromhex((h + (b'0' if len(h) % 2 else b'')).decode())
+                elif lit is not None:
+                    val = _pdf_unescape(lit)
+                elif name is not None:
+                    val = name[1:].decode('latin-1')
+                else:
+                    val = float(num)
+                (arr if arr is not None else ops).append(val)
+                continue
+            o = op.decode('latin-1')
+            nums = [v for v in ops if isinstance(v, float)]
+            if o == 'q':
+                stack.append(ctm)
+            elif o == 'Q':
+                ctm = stack.pop() if stack else ident
+            elif o == 'cm' and len(nums) >= 6:
+                ctm = _pdf_mul(tuple(nums[-6:]), ctm)
+            elif o == 'BT':
+                tm = tlm = ident
+            elif o == 'Tf' and len(ops) >= 2:
+                font, size = ops[-2], ops[-1] if isinstance(ops[-1], float) else size
+            elif o == 'TL' and nums:
+                leading = nums[-1]
+            elif o == 'Tm' and len(nums) >= 6:
+                tm = tlm = tuple(nums[-6:])
+            elif o in ('Td', 'TD') and len(nums) >= 2:
+                if o == 'TD':
+                    leading = -nums[-1]
+                tm = tlm = _pdf_mul((1.0, 0.0, 0.0, 1.0, nums[-2], nums[-1]), tlm)
+            elif o == 'T*':
+                tm = tlm = _pdf_mul((1.0, 0.0, 0.0, 1.0, 0.0, -leading), tlm)
+            elif o == 'Tj' and ops and isinstance(ops[-1], bytes):
+                show(ops[-1])
+            elif o == 'TJ' and ops and isinstance(ops[-1], list):
+                show(b''.join(x for x in ops[-1] if isinstance(x, bytes)))
+            elif o in ("'", '"') and ops and isinstance(ops[-1], bytes):
+                tm = tlm = _pdf_mul((1.0, 0.0, 0.0, 1.0, 0.0, -leading), tlm)
+                show(ops[-1])
+            ops = []
+        return out
+
+    def lines(self, page):
+        """[{'text', 'y', 'size' (largest)}], top to bottom: the runs that share a baseline, joined."""
+        out = []
+        for text, y, size, x in sorted(self.runs(page), key=lambda r: (-round(r[1] * 2) / 2.0, r[3])):
+            if out and abs(out[-1]['y'] - y) <= 1.0:
+                ln = out[-1]
+                if x > ln['end'] + 0.6 * size and not ln['text'].endswith(' ') and not text.startswith(' '):
+                    ln['text'] += ' '
+                ln['text'] += text
+                ln['size'] = max(ln['size'], size)
+                ln['end'] = x + len(text) * size * 0.45
+            else:
+                out.append({'text': text, 'y': y, 'size': size, 'end': x + len(text) * size * 0.45})
+        for ln in out:
+            ln['text'] = re.sub(r'\s+', ' ', ln['text']).strip()
+        return [ln for ln in out if ln['text']]
+
+
+SECTION_PT = 12.5         # printed type at least this large opens a section (h2 prints at 13 pt, the title at 20 pt)
+
+
+def read_print(pdf_path, page=None):
+    """What the printed PDF shows: {'pages', 'sections' ({heading id: page} for each heading the contents list links to),
+    'exhibits' ({number: page its label prints on}), 'gaps' (share of each page's text area left empty below its last line
+    of type), 'opens_section' (per page: its first line is a section heading), 'empty' ([(page, share)] for pages more
+    than MAX_EMPTY empty other than the last and a section's last), 'emptiest' ((page, share) or None, the same pages)}.
+    `page`, the printed HTML, names the contents list's headings. None when the PDF cannot be read."""
+    try:
+        pdf = _PrintedPDF(pdf_path)
+        pages = pdf.pages()
+        dests = pdf.dests()
+        lines = [pdf.lines(p) for p in pages]
+    except Exception:                      # a PDF this reader does not follow: the caller leaves the page numbers out
+        return None
+    bottom, top = PAGE['bottom_mm'] / 25.4 * 72, PAGE['top_mm'] / 25.4 * 72
+    content = PAGE['height_mm'] / 25.4 * 72 - top - bottom
+    gaps, opens, exhibits = [], [], {}
+    for k, lns in enumerate(lines, 1):
+        body = [ln for ln in lns if ln['y'] > bottom - 2]          # the page number prints in the bottom margin
+        low = min((ln['y'] - 0.25 * ln['size'] for ln in body), default=bottom + content)
+        gaps.append(round(min(max((low - bottom) / content, 0.0), 1.0), 3))
+        opens.append(bool(body) and body[0]['size'] >= SECTION_PT)
+        for ln in body:
+            m = re.match(r'^exhibit (\d+)$', ln['text'], re.I)
+            if m and ln['size'] < 8.5:
+                exhibits.setdefault(int(m.group(1)), k)
+    ids = re.findall(r'<a href="#([^"]+)"', re.search(r'<nav\b[^>]*class="toc".*?</nav>', page, re.S).group(0)) \
+        if page and re.search(r'<nav\b[^>]*class="toc"', page) else list(dests)
+    sections = {}
+    for sid in ids:
+        if sid in dests:
+            pg, y = dests[sid]
+            sections[sid] = pg + 1 if y < bottom + 4 and pg < len(pages) else pg    # a heading whose box begins in the foot margin prints overleaf
+    empty = [(k, g) for k, g in enumerate(gaps[:-1], 1) if g > MAX_EMPTY and not opens[k]]
+    mid = [(k, g) for k, g in enumerate(gaps[:-1], 1) if not opens[k]]
+    return {'pages': len(pages), 'sections': sections, 'contents': ids, 'exhibits': exhibits, 'gaps': gaps, 'opens_section': opens,
+            'empty': empty, 'emptiest': max(mid, key=lambda t: t[1]) if mid else None}
 
 
 # ---------------------------------------------------------------- print layout: measure, paginate, fill gaps
 PAGE = {'width_mm': 215.9, 'height_mm': 279.4, 'top_mm': 14.0, 'bottom_mm': 16.0, 'side_mm': 16.0, 'column_mm': 162.0}   # @page and main in the print CSS
 PX_PER_MM = 96 / 25.4
 GAP_THRESHOLD = 0.08      # a gap of 8% of a page or more at the foot of a page is worth filling
-MAX_SHRINK = 0.25         # a chart may be drawn up to a quarter smaller to make room
+MAX_SHRINK = 0.25         # a chart may be drawn up to a quarter smaller to make room (never under its 7 pt floor)
 MOVABLE = ('p', 'list')
 COMPACT_PX = 4.0          # a compact table's rows lose 1.5pt of padding above and below (4 px a row)
+COMPACT_APPX_PX = 2.9     # an appendix table's rows, already tight, lose 1.1pt above and below
+FLOW_MIN_ROWS = 3         # a table that flows starts on a page only if this many of its rows fit there
+FLOW_GAP = 0.20           # a table taller than half a page flows from where it falls when moving it whole would leave this much empty
+MAX_EMPTY = 0.20          # no page but a section's last should be more empty than this
 
 MEASURE_JS = r"""(function(){var m=document.querySelector('main'),out=[],k=m.children;
 for(var i=0;i<k.length;i++){var e=k[i],r=e.getBoundingClientRect(),cs=getComputedStyle(e),t=e.tagName.toLowerCase();
 var it={i:i,tag:t,cls:String(e.className||''),id:e.id||'',h:r.height,mt:parseFloat(cs.marginTop)||0,mb:parseFloat(cs.marginBottom)||0,lh:parseFloat(cs.lineHeight)||0};
 if(t=='ul'||t=='ol'){it.items=[].map.call(e.children,function(li){var q=li.getBoundingClientRect();return [q.top-r.top,q.height];});}
 if(t=='figure'){var s=e.querySelector(':scope > svg');if(s){it.svg=s.getBoundingClientRect().height;}
-it.rows=[].map.call(e.querySelectorAll('tbody tr'),function(tr){var q=tr.getBoundingClientRect();return [q.top-r.top,q.height];});}
+var th=e.querySelector('table:not(.sr-only) thead');if(th){it.thead=th.getBoundingClientRect().height;}
+var mh=e.getAttribute('data-minh');if(mh){it.minh=parseFloat(mh);}
+it.rows=[].map.call(e.querySelectorAll('table:not(.sr-only) tbody tr'),function(tr){var q=tr.getBoundingClientRect();return [q.top-r.top,q.height];});}
 out.push(it);}
 var p=document.createElement('pre');p.id='__measure';p.textContent=JSON.stringify(out);document.body.appendChild(p);})();"""
 
@@ -881,8 +1512,16 @@ def _kind(block):
     return 'avoid'
 
 
+def _compact_px(b):
+    return COMPACT_APPX_PX if 'appx' in b.get('cls', '').split() else COMPACT_PX
+
+
+def _is_table(b):
+    return _kind(b) == 'fig' and bool(b.get('rows')) and not b.get('svg')
+
+
 def _first_piece(b):
-    """Height of the least of a block that may start a page: three lines, one list item or the whole block."""
+    """Height of the least of a block that may start a page: three lines, one list item, a flowing table's head and first rows, or the whole block."""
     k = _kind(b)
     if k == 'p' and b.get('lh'):
         return min(b['h'], 3 * b['lh'])
@@ -892,35 +1531,48 @@ def _first_piece(b):
     return b['h']
 
 
-def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, compact=()):
+def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, compact=(), flow=()):
     """Paginate blocks (measured at print width) as Chrome's print does.
 
     Paragraphs break between lines (three lines at least on each side), lists between items,
     headings stay with the start of what follows, exhibits and other blocks move whole to the
-    next page unless taller than a page. Margins between blocks collapse and a page starts
-    with none. An exhibit in `floats` that does not fit waits: the paragraphs after it fill
-    the page, it opens the next page, and the rest of the text follows it; a block in `clears`
-    (or any block that is not a paragraph or list) goes below a waiting exhibit. `order` is
-    the print order of the blocks (default: as written); tables in `compact` have tighter rows.
+    next page unless taller than a page. A table in `flow` starts where it falls when its head
+    and its first FLOW_MIN_ROWS rows fit there (else on the next page) and breaks between rows,
+    its header repeated on each page and its source line kept with its last row. Margins
+    between blocks collapse and a page starts with none. An exhibit in `floats` that does not
+    fit waits: the paragraphs after it fill the page, it opens the next page, and the rest of
+    the text follows it; a block in `clears` (or any block that is not a paragraph or list) goes
+    below a waiting exhibit. `order` is the print order of the blocks (default: as written);
+    tables in `compact` have tighter rows.
     Returns {'pages', 'gaps' (space left at the foot of each page), 'pushed' ([(block, gap)]
-    for each exhibit that did not fit where it stood), 'page_of'}.
+    for each exhibit that did not fit where it stood), 'page_of', 'flow_breaks' (flowing tables
+    that had to start on a new page), 'flow_pages' ({table: (first page, last page)})}.
     """
     shrink = shrink or {}
+    flow = set(flow)
     st = {'pages': 1, 'y': 0.0, 'mb': 0.0, 'top': True}
-    gaps, pushed, page_of = [], [], {}
+    gaps, pushed, page_of, flow_breaks, flow_pages, y_of = [], [], {}, [], {}, {}
     pending = []
+
+    def rows_of(i):
+        rows = blocks[i].get('rows') or []
+        if i in compact:
+            c = _compact_px(blocks[i])
+            return [(t - c * k, h - c) for k, (t, h) in enumerate(rows)]
+        return [(t, h) for t, h in rows]
 
     def height(i):
         b = blocks[i]
-        return b['h'] - (b['svg'] - shrink[i] if i in shrink else 0.0) - (COMPACT_PX * len(b.get('rows') or []) if i in compact else 0.0)
+        return b['h'] - (b['svg'] - shrink[i] if i in shrink else 0.0) - (_compact_px(b) * len(b.get('rows') or []) if i in compact else 0.0)
 
     def new_page():
         gaps.append(max(page_h - st['y'], 0.0))
         st.update(pages=st['pages'] + 1, y=0.0, mb=0.0, top=True)
-        if pending:                       # the waiting exhibit opens the new page
+        if pending:                       # the waiting exhibit opens the new page; a float keeps its top margin there
             f = pending.pop()
             page_of[f] = st['pages']
-            st.update(y=height(f) + blocks[f]['mb'], mb=0.0, top=False)
+            st.update(y=blocks[f]['mt'] + height(f) + blocks[f]['mb'], mb=0.0, top=False)
+            y_of[f] = st['y']
 
     def put(i, h):
         b = blocks[i]
@@ -931,6 +1583,39 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
             gaps.append(0.0)
             st['pages'] += 1
         st.update(mb=b['mb'], top=False)
+        y_of[i] = st['y']
+
+    def put_flow(i):
+        b, rows, h = blocks[i], rows_of(i), height(i)
+        head = rows[0][0]
+        tail = h - (rows[-1][0] + rows[-1][1])
+        thead = b.get('thead') or 0.0
+        gap = 0.0 if st['top'] else max(st['mb'], b['mt'])
+        first = rows[:FLOW_MIN_ROWS]
+        need = head + sum(r[1] for r in first) + (tail if len(rows) <= FLOW_MIN_ROWS else 0.0)
+        if not st['top'] and st['y'] + gap + need > page_h + 0.5:
+            pushed.append((i, page_h - st['y']))
+            flow_breaks.append(i)
+            new_page()
+            gap = 0.0
+        start = st['pages']
+        page_of[i] = start
+        y = st['y'] + gap + head
+        for k, (t, rh) in enumerate(rows):
+            want = rh + (tail if k == len(rows) - 1 else 0.0)
+            if k > 0 and y + want > page_h + 0.5:          # break before row k; the header repeats on the next page
+                gaps.append(max(page_h - y, 0.0))
+                st['pages'] += 1
+                y = thead
+            y += rh
+        y += tail
+        while y > page_h + 0.5:
+            y -= page_h
+            gaps.append(0.0)
+            st['pages'] += 1
+        st.update(y=y, mb=b['mb'], top=False)
+        flow_pages[i] = (start, st['pages'])
+        y_of[i] = y
 
     order = list(range(len(blocks))) if order is None else order
     for pos, i in enumerate(order):
@@ -938,11 +1623,19 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
         k, h = _kind(b), height(i)
         if pending and (i in clears or k not in MOVABLE):
             new_page()
+        if i in flow and _is_table(b):
+            put_flow(i)
+            continue
         gap = 0.0 if st['top'] else max(st['mb'], b['mt'])
         room = page_h - st['y'] - gap
         if k == 'h':
             nxt = blocks[order[pos + 1]] if pos + 1 < len(order) else None
-            need = h + (max(b['mb'], nxt['mt']) + _first_piece(nxt) if nxt else 0.0)
+            if nxt is not None and order[pos + 1] in flow and _is_table(nxt):
+                nrows = rows_of(order[pos + 1])
+                first = nrows[0][0] + sum(r[1] for r in nrows[:FLOW_MIN_ROWS])
+            else:
+                first = _first_piece(nxt) if nxt else 0.0
+            need = h + (max(b['mb'], nxt['mt']) + first if nxt else 0.0)
             if not st['top'] and need > room:
                 new_page()
             put(i, h)
@@ -953,11 +1646,14 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
         if k == 'p' and b.get('lh'):
             n = max(int(round(h / b['lh'])), 1)
             fit = int(room // b['lh'])
-            if fit >= 3 and n - fit >= 3:
+            # Chrome keeps three lines at the foot (orphans) and moves lines down to leave three on the next page
+            # (widows) only as far as the orphans allow: a 4-line paragraph splits 3/1, a 5-line one 3/2, a 7-line one 4/3.
+            take = max(3, min(fit, n - 3))
+            if fit >= 3 and n >= 4 and take < n:
                 page_of[i] = st['pages']
-                st['y'] = page_h
+                st['y'] += gap + take * b['lh']
                 new_page()
-                st['y'] += (n - fit) * b['lh']
+                st['y'] += (n - take) * b['lh']
                 st.update(mb=b['mb'], top=False)
                 continue
         elif k == 'list' and b.get('items'):
@@ -979,44 +1675,75 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     if pending:
         new_page()
     gaps.append(max(page_h - st['y'], 0.0))
-    return {'pages': st['pages'], 'gaps': gaps, 'pushed': pushed, 'page_of': page_of}
+    return {'pages': st['pages'], 'gaps': gaps, 'pushed': pushed, 'page_of': page_of, 'flow_breaks': flow_breaks, 'flow_pages': flow_pages,
+            'y_of': y_of}
 
 
-def _score(sim, page_h, upto=None):
-    """Pages, then the sum of squared gaps (as shares of a page) on every page but the last, or on pages up to `upto`."""
+def empty_pages(sim, blocks, page_h, order=None, limit=MAX_EMPTY):
+    """Pages more than `limit` empty at the foot, other than the last page and a section's last page
+    (a page followed by one that opens with a level-two heading): [(page, share empty)]."""
+    order = list(range(len(blocks))) if order is None else order
+    first_on = {}
+    for i in order:
+        p = sim['page_of'].get(i)
+        if p is not None and p not in first_on:
+            first_on[p] = i
+    out = []
+    for p, g in enumerate(sim['gaps'][:-1], 1):
+        if g / page_h <= limit:
+            continue
+        nxt = first_on.get(p + 1)
+        if nxt is not None and blocks[nxt]['tag'] == 'h2':
+            continue
+        out.append((p, round(g / page_h, 3)))
+    return out
+
+
+def _score(sim, page_h, upto=None, blocks=None, order=None):
+    """Pages; then, given the blocks, the pages more than MAX_EMPTY empty that are not a section's last; then the sum of
+    squared gaps (as shares of a page) on every page but the last, or on pages up to `upto`."""
     body = sim['gaps'][:-1] if upto is None else sim['gaps'][:-1][:upto]   # the last page is never counted as empty
-    return (sim['pages'], round(sum((g / page_h) ** 2 for g in body), 9))
+    over = 0 if blocks is None else len([p for p, _ in empty_pages(sim, blocks, page_h, order) if upto is None or p <= upto])
+    return (sim['pages'], over, round(sum((g / page_h) ** 2 for g in body), 9))
 
 
 def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHRINK, max_moves=3, swap_threshold=0.15, trace=None):
     """Decide how the printed copy fills the gaps that exhibits would leave at the foot of pages.
 
-    For each exhibit that would move to the next page and leave at least `threshold` of a page
-    empty, these remedies are tried, alone and in pairs, and the one that leaves least empty
-    space is kept (the simpler one on a tie):
+    Tables taller than a page, and appendix tables taller than half a page, flow from where
+    they fall (see simulate). For each exhibit that would move to the next page and leave at
+    least `threshold` of a page empty, these remedies are tried, alone and in pairs, and the
+    one that leaves fewest pages more than a fifth empty (a section's last page aside), then
+    least empty space, is kept (the simpler one on a tie):
 
+    - flow: a table taller than half a page starts where it falls and breaks between rows,
+      when moving it whole would leave more than FLOW_GAP of the page empty;
     - float: up to `max_moves` paragraphs or lists after the exhibit (never a heading, never
       another exhibit) fill the space, and the block after them clears the float, so the
       exhibits keep their order and text never runs further ahead;
     - smaller: the tables on that page, and the exhibit if it is a table, are set with tighter
       rows, and the charts there, and the exhibit if it is a chart, are drawn smaller (each by
-      at most `max_shrink`), as far as it takes for the exhibit to fit;
+      at most `max_shrink`, and never below the height at which its text prints at 7 pt), as
+      far as it takes for the exhibit to fit;
     - ahead: where the gap is at least `swap_threshold` of a page, the exhibit is printed ahead
       of the one short paragraph or list before it (a quarter of a page at most).
 
     A remedy is judged on the pages up to the one after the gap and must not add a page; the
     pages after it are handled in turn. A list passed as `trace` collects each exhibit's options
-    and their scores. Returns {'order', 'floats', 'clears', 'shrink' ({block:
-    svg height}), 'compact', 'moves', 'shrunk', 'swaps', 'before', 'after'}.
+    and their scores. Returns {'order', 'floats', 'clears', 'shrink' ({block: svg height}),
+    'compact', 'flow', 'flow_breaks', 'page_of', 'moves', 'shrunk', 'swaps', 'flowed',
+    'before', 'after', 'empty' (pages over MAX_EMPTY empty that are not a section's last)}.
     """
     page_h = page_h or _page_size()[1]
     n_blocks = len(blocks)
-    state = {'order': list(range(n_blocks)), 'floats': set(), 'clears': set(), 'shrink': {}, 'compact': set()}
-    handled, moves, shrunk, swaps = set(), [], [], []
+    flow0 = set(i for i, b in enumerate(blocks) if _is_table(b) and (b['h'] > page_h + 0.5 or ('appx' in b.get('cls', '') and b['h'] > page_h / 2.0)))
+    state = {'order': list(range(n_blocks)), 'floats': set(), 'clears': set(), 'shrink': {}, 'compact': set(), 'flow': flow0}
+    handled, moves, shrunk, swaps, flowed = set(), [], [], [], []
 
     def run_sim(st):
-        return simulate(blocks, page_h, st['shrink'], st['floats'], st['clears'], st['order'], st['compact'])
-    before = sim = run_sim(state)
+        return simulate(blocks, page_h, st['shrink'], st['floats'], st['clears'], st['order'], st['compact'], st['flow'])
+    before = simulate(blocks, page_h, flow=set(i for i, b in enumerate(blocks) if _is_table(b) and 'long' in b.get('cls', '').split()))
+    sim = run_sim(state)
     for _ in range(2 * n_blocks + 10):
         # An exhibit is looked at again only if earlier changes have moved its gap.
         ev = next(((i, g) for i, g in sim['pushed'] if g >= threshold * page_h and (i, round(g)) not in handled), None)
@@ -1028,7 +1755,7 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
         pos = order.index(i)
         prev = order[pos - 1] if pos else None
         upto = sim['page_of'].get(prev, 1) + 1
-        base = _score(sim, page_h, upto)
+        base = _score(sim, page_h, upto, blocks, order)
 
         def floated(st, n):
             run = []
@@ -1040,6 +1767,10 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
                 return None
             after = st['order'].index(run[n - 1]) + 1
             return dict(st, floats=st['floats'] | {i}, clears=st['clears'] | ({st['order'][after]} if after < n_blocks else set()))
+
+        def floor(q):
+            b = blocks[q]
+            return max(b['svg'] * (1 - max_shrink), min(b.get('minh') or 0.0, b['svg']))
 
         def smaller(st, sm):
             """Charts on the page drawn smaller, or the table set tighter, so that exhibit i fits where it now falls."""
@@ -1053,24 +1784,25 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
             out = dict(st)
             on_page = [q for q in o[:pi] if sm['page_of'].get(q) == page] + [i]
             tables = [q for q in on_page if blocks[q].get('rows') and not blocks[q].get('svg') and q not in st['compact']
-                      and 'appx' not in blocks[q].get('cls', '')]          # appendix rows are tight already
+                      and q not in st['flow']]
             charts = [q for q in on_page if blocks[q].get('svg')]
             gap_before = max(blocks[pv]['mb'], blocks[i]['mt']) if pv is not None else 0.0
             over = blocks[i]['h'] + gap_before - gi + 2 - (blocks[i]['svg'] - st['shrink'][i] if i in st['shrink'] else 0.0) \
-                - (COMPACT_PX * len(blocks[i].get('rows') or []) if i in st['compact'] else 0.0)
+                - (_compact_px(blocks[i]) * len(blocks[i].get('rows') or []) if i in st['compact'] else 0.0)
             saved = 0.0
             for q in tables:
                 if saved >= over:
                     break
                 out['compact'] = out['compact'] | {q}
-                saved += COMPACT_PX * len(blocks[q]['rows'])
+                saved += _compact_px(blocks[q]) * len(blocks[q]['rows'])
             over -= saved
-            room = sum(max_shrink * blocks[q]['svg'] - (blocks[q]['svg'] - st['shrink'].get(q, blocks[q]['svg'])) for q in charts)
+            allowed = {q: max(st['shrink'].get(q, blocks[q]['svg']) - floor(q), 0.0) for q in charts}
+            room = sum(allowed.values())
             if over > 0 and charts and over <= room:
                 trial = dict(st['shrink'])
-                total = sum(blocks[q]['svg'] for q in charts)
                 for q in charts:
-                    trial[q] = st['shrink'].get(q, blocks[q]['svg']) - over * blocks[q]['svg'] / total
+                    if allowed[q] > 0:
+                        trial[q] = st['shrink'].get(q, blocks[q]['svg']) - over * allowed[q] / room
                 out['shrink'] = trial
             elif over > 0:
                 return None
@@ -1083,7 +1815,12 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
                 return None
             o = st['order']
             return dict(st, order=o[:pos - 1] + [i, prev] + o[pos + 1:])
-        cands = []
+
+        def flowing(st):
+            if not _is_table(blocks[i]) or i in st['flow'] or blocks[i]['h'] <= page_h / 2.0 or g <= FLOW_GAP * page_h:
+                return None
+            return dict(st, flow=st['flow'] | {i})
+        cands = [((0, 0), 'flow', flowing(state))]
         for n in range(1, max_moves + 1):
             cands.append(((0, n), 'float', floated(state, n)))
         cands.append(((1, 0), 'smaller', smaller(state, sim)))
@@ -1098,18 +1835,21 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
         scored = []
         if trace is not None:
             trace.append({'exhibit': blocks[i].get('id') or i, 'gap_px': round(g, 1), 'base': base,
-                          'options': [(name, _score(run_sim(st), page_h, upto) if st else None) for _, name, st in cands]})
+                          'options': [(name, _score(run_sim(st), page_h, upto, blocks, st['order']) if st else None) for _, name, st in cands]})
         for rank, name, st in cands:
             if st is None:
                 continue
             s2 = run_sim(st)
-            if s2['pages'] <= sim['pages'] and _score(s2, page_h, upto) < base:
-                scored.append((_score(s2, page_h, upto), rank, name, st, s2))
+            sc = _score(s2, page_h, upto, blocks, st['order'])
+            if s2['pages'] <= sim['pages'] and sc < base:
+                scored.append((sc, rank, name, st, s2))
         if not scored:
             continue
         # Among the remedies that help, near-equal results (within a hundredth) go to the simpler remedy.
-        _, rank, name, new, sim = min(scored, key=lambda t: (t[0][0], round(t[0][1], 2), t[1], t[0][1]))
+        _, rank, name, new, sim = min(scored, key=lambda t: (t[0][0], t[0][1], round(t[0][2], 2), t[1], t[0][2]))
         label = blocks[i].get('id') or i
+        if new['flow'] != state['flow']:
+            flowed.append({'exhibit': label, 'gap_px': round(g, 1)})
         if new['floats'] != state['floats']:
             moves.append({'exhibit': label, 'blocks_ahead': rank[1], 'gap_px': round(g, 1)})
         if new['shrink'] != state['shrink'] or new['compact'] != state['compact']:
@@ -1118,9 +1858,11 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
             swaps.append({'exhibit': label, 'gap_px': round(g, 1)})
         state = new
     return {'order': state['order'], 'floats': sorted(state['floats']), 'clears': sorted(state['clears']), 'shrink': state['shrink'],
-            'compact': sorted(state['compact']), 'moves': moves, 'shrunk': shrunk, 'swaps': swaps,
+            'compact': sorted(state['compact']), 'flow': sorted(state['flow']), 'flow_breaks': sorted(sim['flow_breaks']),
+            'page_of': {int(k): v for k, v in sim['page_of'].items()}, 'y_of': {int(k): round(v, 1) for k, v in sim['y_of'].items()}, 'moves': moves, 'shrunk': shrunk, 'swaps': swaps, 'flowed': flowed,
             'before': {'pages': before['pages'], 'gaps': [round(x, 1) for x in before['gaps']]},
-            'after': {'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]}}
+            'after': {'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]},
+            'empty': empty_pages(sim, blocks, page_h, state['order'])}
 
 
 def _chrome_cmd(exe, profile, offline, budget_ms):
@@ -1133,15 +1875,32 @@ def _chrome_cmd(exe, profile, offline, budget_ms):
     return cmd
 
 
-def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
-    """Each top-level block's height at the printed width, measured by Chrome with the print styles applied."""
+def _measure_page(page):
+    """(the measuring copy of the page, its blocks): print styles applied at the column's width, the page's content
+    security policy kept and widened only for the measuring script, which carries a one-time nonce."""
     width, _ = _page_size()
     head, lines, tail = _split_main(page)
     css_fix = '<style>main{width:%.2fpx!important;max-width:none!important;margin:0!important;padding:0!important}body{margin:0!important}</style>' % width
+    nonce = os.urandom(12).hex()
+    script_src = "; script-src 'nonce-%s'" % nonce
     probe = (head + '\n'.join(lines) + tail)
-    probe = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>', '', probe, count=1)
+    csp = re.compile(r'(<meta http-equiv="Content-Security-Policy" content=")([^"]*)(")')
+    if csp.search(probe):
+        probe = csp.sub(lambda m: m.group(1) + re.sub(r'(?:;\s*)?script-src[^;]*', '', m.group(2)) + _esc(script_src) + m.group(3), probe, count=1)
+    else:
+        probe = probe.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="%s">' % _esc(CSP + script_src), 1)
     probe = probe.replace('@media print{', '@media all{').replace('</head>', css_fix + '</head>', 1)
-    probe = probe.replace('</body>', '<script>%s</script></body>' % MEASURE_JS, 1)
+    probe = probe.replace('</body>', '<script nonce="%s">%s</script></body>' % (nonce, MEASURE_JS), 1)
+    return probe, lines
+
+
+def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
+    """Each top-level block's height at the printed width, measured by Chrome with the print styles applied.
+
+    The page is rendered from report_html's own output, in a temporary copy that keeps its content
+    security policy: the policy is widened only to run the measuring script, named by a one-time
+    nonce, so no script in the page itself can run. Chrome runs offline by default."""
+    probe, lines = _measure_page(page)
     with tempfile.TemporaryDirectory(prefix='report-measure-') as tmp:
         path = Path(tmp) / 'measure.html'
         path.write_text(probe, encoding='utf-8')
@@ -1157,31 +1916,151 @@ def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
     return blocks if len(blocks) == len(lines) else None
 
 
-def print_copy(page, plan):
-    """The page with the planned print rules: floated exhibits, the blocks that clear them, smaller charts.
+def _number_contents(page, pages):
+    """The page with each contents entry's page number written in (pages: {heading id: page}); entries not in `pages`
+    get none. The numbers sit in an absolutely placed span, so writing them cannot move anything on the page."""
+    m = re.search(r'<nav\b[^>]*class="toc"[^>]*>.*?</nav>', page, re.S)
+    if not m or not pages:
+        return page
+    nav = re.sub(r'<a href="#([^"]+)">(.*?)</a>', lambda a: '<a href="#%s">%s%s</a>' % (
+        a.group(1), a.group(2), ('<span class="pg">%d</span>' % pages[a.group(1)]) if a.group(1) in pages else ''), m.group(0))
+    return page[:m.start()] + nav + page[m.end():]
+
+
+def planned_pages(page, plan):
+    """{heading id: page} as the layout plan predicts them, for the headings the contents list links to. A prediction
+    only: print_pdf writes the pages it reads back from the printed PDF."""
+    _, lines, _ = _split_main(page)
+    page_of = plan.get('page_of') or {}
+    out = {}
+    for n, ln in enumerate(lines):
+        m = re.match(r'^<h2 id="([^"]+)"', ln)
+        if m and n in page_of:
+            out[m.group(1)] = page_of[n]
+    return out
+
+
+def print_copy(page, plan, pages=None):
+    """The page with the planned print rules: floated exhibits, the blocks that clear them, smaller charts, tables that flow
+    (or that are kept whole), and, when `pages` ({heading id: page}) is given, the page of each section in the contents list.
 
     Each block gets a data-pb index so the rules can name it; the rules apply in print only. The
     blocks keep their order except where the plan prints an exhibit ahead of the paragraph before it.
+    Without `pages` the contents list has no page numbers: print_pdf reads them from the printed PDF.
     """
     head, lines, tail = _split_main(page)
     tagged = [re.sub(r'^<([a-z0-9]+)', lambda m: '<%s data-pb="%d"' % (m.group(1), n), ln, count=1) for n, ln in enumerate(lines)]
+    if pages:
+        tagged = [_number_contents(ln, pages) if ln.startswith('<nav data-pb') and 'class="toc"' in ln else ln for ln in tagged]
     out = [tagged[i] for i in plan.get('order', range(len(lines)))]
     rules = ['[data-pb="%d"]{float:left;width:100%%}' % i for i in plan['floats']]
     rules += ['[data-pb="%d"]{clear:both}' % i for i in plan['clears']]
     rules += ['[data-pb="%d"]>svg{max-height:%.1fpx!important}' % (i, px) for i, px in sorted(plan['shrink'].items())]
-    rules += ['[data-pb="%d"] td,[data-pb="%d"] tbody th{padding-top:3pt!important;padding-bottom:3pt!important}' % (i, i) for i in plan.get('compact', [])]
+    rules += ['[data-pb="%d"] td,[data-pb="%d"] tbody th{padding-top:%s!important;padding-bottom:%s!important}' % (
+        i, i, *(('1.5pt', '1.5pt') if re.match(r'^<figure class="[^"]*\bappx\b', lines[i]) else ('3pt', '3pt'))) for i in plan.get('compact', [])]
+    flow = set(plan.get('flow', []))
+    # !important: the print style's .exhibit.long{break-inside:auto} is more specific than an attribute selector
+    rules += ['[data-pb="%d"]{break-inside:auto!important}[data-pb="%d"] tr{break-inside:avoid}' % (i, i) for i in sorted(flow)]
+    rules += ['[data-pb="%d"]{break-before:page}' % i for i in plan.get('flow_breaks', [])]
+    rules += ['[data-pb="%d"]{break-inside:avoid!important}' % n for n, ln in enumerate(lines)
+              if n not in flow and re.match(r'^<figure class="[^"]*\blong\b', ln)]
     if rules:
         head = head.replace('</head>', '<style>@media print{%s}</style></head>' % ''.join(rules), 1)
     return head + '\n'.join(out) + tail
+
+
+def _relative_pdf_links(pdf_path, base_dir):
+    """Rewrite each file: link in the PDF as a path relative to the folder the page was printed from (the file name of
+    the Excel model, for one), in place and at the same byte length, so no local folder name stays in the PDF."""
+    data = Path(pdf_path).read_bytes()
+    bases = []
+    for p in (Path(base_dir).absolute(), Path(base_dir).resolve()):
+        u = p.as_uri().rstrip('/') + '/'
+        for v in (u, u.replace('file:///private/', 'file:///', 1)):
+            b = v.encode('ascii', 'replace')
+            if b not in bases:
+                bases.append(b)
+    bases.sort(key=len, reverse=True)
+    count = [0]
+
+    def fix(m):
+        uri = m.group(2)
+        rel = None
+        for b in bases:
+            if uri.startswith(b):
+                rel = uri[len(b):]
+                break
+        if rel is None:
+            rel = re.split(rb'/', uri.split(b'#')[0])[-1]
+        rel = rel or b'#'
+        new = m.group(1) + b'(' + rel + b')'
+        count[0] += 1
+        return new + b' ' * (len(m.group(0)) - len(new))
+    out = re.sub(rb'(/URI\s*)\((file:(?:[^()\\]|\\.)*)\)', fix, data)
+    if out != data:
+        Path(pdf_path).write_bytes(out)
+    return count[0]
+
+
+MAX_PRINTS = 3            # Chrome prints a report at most this many times to settle its contents page numbers
+
+
+def _print_score(read):
+    """A printed copy's measured result, better when smaller: pages, pages over MAX_EMPTY empty mid-section, then the sum
+    of squared gaps on every page but the last."""
+    return (read['pages'], len(read['empty']), round(sum(g * g for g in read['gaps'][:-1]), 4))
+
+
+def _correction(blocks, plan, page, read):
+    """Where the printed PDF departs from the plan: {block: px} for the first exhibit or heading (in print order) that
+    printed a page later than planned, the room the plan left after it on its planned page plus one pixel, so that the
+    plan, told it does not fit there, finds a remedy for the gap it leaves. None when no exhibit or heading moved."""
+    _, lines, _ = _split_main(page)
+    actual = {}
+    for n, ln in enumerate(lines):
+        m = re.match(r'^<h2 id="([^"]+)"', ln)
+        if m and m.group(1) in read['sections']:
+            actual[n] = read['sections'][m.group(1)]
+        m = re.match(r'^<figure class="[^"]*" id="exhibit-(\d+)"', ln)
+        if m and int(m.group(1)) in read['exhibits']:
+            actual[n] = read['exhibits'][int(m.group(1))]
+    page_h = _page_size()[1]
+    for i in plan['order']:
+        if i in actual and i in plan['page_of'] and actual[i] != plan['page_of'][i]:
+            if actual[i] > plan['page_of'][i] and i in plan.get('y_of', {}):
+                return {i: max(page_h - plan['y_of'][i], 0.0) + 1.0}
+            return None
+    return None
+
+
+def _padded(blocks, pads, order):
+    """The blocks with extra space above those in `pads`, beyond any margin collapsing with the block before."""
+    out = [dict(b) for b in blocks]
+    for i, px in pads.items():
+        pos = order.index(i)
+        prev_mb = blocks[order[pos - 1]]['mb'] if pos else 0.0
+        out[i]['mt'] = max(blocks[i]['mt'], prev_mb) + px
+    return out
 
 
 def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=True, timeout=180, budget_ms=9000):
     """Print the page to PDF with headless Chrome. Returns a PrintResult; never raises when Chrome is absent.
 
     layout=True runs the layout pass first (measure, paginate, fill gaps; see the module
-    notes) on pages written by render_report, and prints the rearranged copy; the HTML file
-    itself is not changed. offline=True blocks every network request (the page then uses its
-    system fonts in place of the linked Google Fonts); offline=False lets Chrome fetch them.
+    notes) on pages written by render_report, and prints the rearranged copy, written in a
+    temporary folder; the HTML file itself is not changed and nothing is written beside it.
+    offline=True blocks every network request (the page then uses its system fonts in place of
+    the linked Google Fonts); offline=False lets Chrome fetch them. Links to local files (the
+    Excel model) are written into the PDF relative to its folder.
+
+    The printed PDF is read back. The contents list's page numbers are the pages its headings
+    printed on: Chrome prints, the pages are read, the numbers are written and the report is
+    printed again until the numbers it carries are the pages it prints (at most MAX_PRINTS
+    prints; the numbers sit where they cannot move anything). If the PDF shows a page more than
+    a fifth empty mid-section and an exhibit or heading printed later than planned, the layout
+    pass plans again from that break and the better print, measured, is kept. Where the pages
+    cannot be read or do not settle, the contents list has no page numbers; it never carries
+    predicted ones. result.printed holds what the kept PDF shows (see read_print) and 'prints'.
     """
     html_path = Path(html_path).resolve()
     pdf_path = Path(pdf_path) if pdf_path else html_path.with_suffix('.pdf')
@@ -1189,41 +2068,115 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
     if not exe:
         return PrintResult(ok=False, pdf=None, note='PDF skipped: no Chrome or Chromium found (looked for %s). The HTML is complete; print it from a browser.' % ', '.join(CHROME_CANDIDATES))
     page = html_path.read_text(encoding='utf-8')
-    plan, source = None, html_path
+    plan, blocks, first_plan = None, None, None
     with tempfile.TemporaryDirectory(prefix='report-print-') as tmp:
-        if layout and '<main>\n' in page:
+        source = Path(tmp) / html_path.name
+        structured = '<main>\n' in page and '\n</main>' in page
+        if layout and structured:
             blocks = measure_blocks(page, exe, offline=offline, timeout=timeout, budget_ms=budget_ms)
             if blocks:
-                plan = plan_layout(blocks)
-                source = html_path.with_name('.%s.print.html' % html_path.stem)
-                source.write_text(print_copy(page, plan), encoding='utf-8')
-        cmd = _chrome_cmd(exe, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % pdf_path.resolve(), source.as_uri()]
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome did not finish within %d seconds' % timeout)
-        except OSError as exc:
-            return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome could not start (%s)' % exc.__class__.__name__)
-        finally:
-            if source != html_path and source.exists():
-                source.unlink()
-    if proc.returncode != 0 or not pdf_path.exists() or pdf_path.stat().st_size < 100:
-        tail = ' '.join((proc.stderr or '').strip().splitlines()[-2:])[:300]
-        return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome exited with %s. %s' % (proc.returncode, tail))
-    with open(pdf_path, 'rb') as fh:
-        if fh.read(5) != b'%PDF-':
-            return PrintResult(ok=False, pdf=None, note='PDF skipped: Chrome wrote something that is not a PDF')
+                plan = first_plan = plan_layout(blocks)
+
+        def render(pl, pages):
+            if pl is not None:
+                return print_copy(page, pl, pages)
+            return _number_contents(page, pages) if pages else page
+
+        def chrome_print(html, k):
+            source.write_text(html, encoding='utf-8')
+            out = Path(tmp) / ('print-%d.pdf' % k)
+            cmd = _chrome_cmd(exe, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % out, source.as_uri()]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return None, 'PDF skipped: Chrome did not finish within %d seconds' % timeout
+            except OSError as exc:
+                return None, 'PDF skipped: Chrome could not start (%s)' % exc.__class__.__name__
+            if proc.returncode != 0 or not out.exists() or out.stat().st_size < 100:
+                tail = ' '.join((proc.stderr or '').strip().splitlines()[-2:])[:300]
+                return None, 'PDF skipped: Chrome exited with %s. %s' % (proc.returncode, tail)
+            with open(out, 'rb') as fh:
+                if fh.read(5) != b'%PDF-':
+                    return None, 'PDF skipped: Chrome wrote something that is not a PDF'
+            return out, None
+
+        has_toc = bool(re.search(r'<nav\b[^>]*class="toc"', page))
+        attempts, replanned = [], None
+        cur_plan, cur_pages = plan, (planned_pages(page, plan) if plan is not None else None) or None
+        final = None
+        for k in range(MAX_PRINTS + 1):
+            html = render(cur_plan, cur_pages)
+            out, err = chrome_print(html, k)
+            if err:
+                return PrintResult(ok=False, pdf=None, note=err)
+            read = read_print(out, html)
+            want = None
+            if read is not None and has_toc and read['contents'] and all(sid in read['sections'] for sid in read['contents']):
+                want = {sid: read['sections'][sid] for sid in read['contents']}
+            settled = (cur_pages or None) == want if has_toc else True
+            if read is None:
+                settled = not cur_pages                   # unreadable: only a copy without numbers can stand
+            att = {'k': k, 'pdf': out, 'plan': cur_plan, 'pages': cur_pages, 'read': read, 'settled': settled, 'want': want}
+            attempts.append(att)
+            if k == MAX_PRINTS:                           # the copy without page numbers, when they did not settle
+                final = att
+                break
+            left = MAX_PRINTS - (k + 1)
+            if k == 0 and cur_plan is not None and read is not None and read['empty'] and left >= 2:
+                pads = _correction(blocks, cur_plan, page, read)
+                if pads:
+                    new = plan_layout(_padded(blocks, pads, cur_plan['order']))
+                    if any(new[x] != cur_plan[x] for x in ('order', 'floats', 'clears', 'shrink', 'compact', 'flow', 'flow_breaks')):
+                        replanned = {'page': read['empty'][0][0], 'share': read['empty'][0][1], 'block': next(iter(pads)),
+                                     'px': round(next(iter(pads.values())), 1)}
+                        cur_plan, cur_pages = new, planned_pages(page, new) or None
+                        continue
+            scored = [a for a in attempts if a['read'] is not None] or attempts
+            best = min(scored, key=lambda a: (_print_score(a['read']) if a['read'] else (0,), not a['settled'], a['k']))
+            if best['settled']:
+                final = best
+                break
+            cur_plan = best['plan']
+            cur_pages = best['want'] if left >= 1 else None   # the last resort prints no numbers
+        if final is None:
+            final = attempts[-1]
+        shutil.copyfile(str(final['pdf']), str(pdf_path))
+        _relative_pdf_links(pdf_path, tmp)
+    plan, read = final['plan'], final['read']
     note = 'Printed with %s' % os.path.basename(exe)
+    if read is not None:
+        note += ', %d pages' % read['pages']
     if plan:
-        note += ('; layout pass: %d exhibit(s) floated so text fills the gap, charts drawn smaller for %d, %d exhibit(s) printed '
-                 'ahead of the paragraph before them (planned %d pages, %d without the pass)') % (
-            len(plan['moves']), len(plan['shrunk']), len(plan['swaps']), plan['after']['pages'], plan['before']['pages'])
-        note = note.replace('charts drawn smaller for', 'charts or tables set smaller for')
-    elif layout:
+        note += ('; layout pass: %d table(s) flow from where they fall, %d exhibit(s) floated so text fills the gap, charts or tables set '
+                 'smaller for %d, %d exhibit(s) printed ahead of the paragraph before them (planned %d pages, %d without the pass)') % (
+            len(plan['flow']), len(plan['moves']), len(plan['shrunk']), len(plan['swaps']), plan['after']['pages'], plan['before']['pages'])
+        if replanned:
+            note += ('; the first print left page %d %.0f%% empty mid-section, so the pass planned again from where Chrome broke the page (%s)'
+                     % (replanned['page'], 100 * replanned['share'], 'kept' if plan is not first_plan else 'not kept: the first print measured better'))
+    elif layout and structured:
         note += '; layout pass skipped (the page could not be measured), printed in reading order'
-    return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan)
+    elif layout:
+        note += '; layout pass skipped (the page was not written by render_report), printed in reading order'
+    if read is not None:
+        if read['emptiest']:
+            note += '; measured on the PDF, the emptiest page mid-section is page %d (%.0f%% empty)' % (read['emptiest'][0], 100 * read['emptiest'][1])
+        if read['empty']:
+            note += '; pages more than a fifth empty mid-section: %s' % ', '.join('%d (%.0f%%)' % (p, 100 * g) for p, g in read['empty'])
+    if has_toc:
+        if final['pages']:
+            note += '; contents page numbers read from the PDF (%d print%s)' % (len(attempts), '' if len(attempts) == 1 else 's')
+        else:
+            note += '; contents page numbers left out: %s' % ('the PDF could not be read back' if read is None else 'the printed pages did not settle')
+    runs = [{'score': _print_score(a['read']) if a['read'] else None, 'replanned': a['plan'] is not first_plan, 'settled': a['settled']} for a in attempts]
+    printed = dict(read or {}, prints=len(attempts), numbered=bool(final['pages']), attempts=runs, kept=attempts.index(final))
+    if read is None:
+        printed = {'prints': len(attempts), 'numbered': False, 'attempts': runs, 'kept': attempts.index(final)}
+    if plan:
+        plan = dict(plan, planned_empty=plan['empty'], empty=list(read['empty']) if read is not None else plan['empty'], replanned=replanned)
+    return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan, printed=printed)
 
 
 __all__ = ['render_report', 'render_body', 'write_report', 'parse', 'number_exhibits', 'group_exhibits', 'table_html',
            'tiles_html', 'appendix_html', 'bold_share', 'bold_problems', 'find_chrome', 'print_pdf', 'PrintResult',
-           'Report', 'ReportError', 'CSS', 'page_css', 'plan_layout', 'simulate', 'measure_blocks', 'print_copy']
+           'Report', 'ReportError', 'CSS', 'page_css', 'plan_layout', 'simulate', 'measure_blocks', 'print_copy', 'empty_pages',
+           'read_print', 'planned_pages']

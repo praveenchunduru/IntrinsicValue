@@ -63,8 +63,19 @@ STYLE_ORDER = ["numFmts", "fonts", "fills", "borders", "cellStyleXfs", "cellXfs"
 FONT_ORDER = ["b", "i", "strike", "condense", "extend", "outline", "shadow", "u", "vertAlign", "sz", "color",
               "name", "family", "charset", "scheme"]
 
-# Microsoft's future-function list ([MS-XLSX] 2.2.2) as the test's own oracle: the module must
-# prefix exactly these, and nothing else.
+# The oracle for future functions is not a copy of the module's list. It is XlsxWriter 3.2.9's copy of
+# Microsoft's future-function table ([MS-XLSX] 2.2.2), taken from its Worksheet._prepare_formula into
+# fixtures/future_functions_xlsxwriter.json (XlsxWriterCopyTest checks the copy against an installed
+# XlsxWriter), and the functions XlsxWriter's copy leaves out, each named on Microsoft's own function
+# pages: ENCODEURL (Excel 2013) and the Excel 365 functions released after that copy.
+XLSXWRITER_FUTURE = json.loads((FIXTURES / "future_functions_xlsxwriter.json").read_text(encoding="utf-8"))["functions"]
+LATER_FUTURE = dict.fromkeys("""
+ENCODEURL COPILOT DETECTLANGUAGE FIELDVALUE GROUPBY PERCENTOF PIVOTBY REGEXEXTRACT REGEXREPLACE REGEXTEST
+STOCKHISTORY TRANSLATE TRIMRANGE
+""".split(), "_xlfn.")
+FUTURE_ORACLE = dict(XLSXWRITER_FUTURE, **LATER_FUTURE)
+# The same names by release, for the tests that walk them; test_the_module_list_is_microsofts_list holds
+# these lists to the oracle above.
 MS_FUTURE_2010_2019 = """
 ACOT ACOTH AGGREGATE ARABIC BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT
 BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST
@@ -97,7 +108,11 @@ NOT_FUTURE = """
 NETWORKDAYS.INTL WORKDAY.INTL ISO.CEILING SUM IF IFERROR VLOOKUP INDEX MATCH SUMIFS COUNTIFS AVERAGEIFS
 CONCATENATE STDEV PERCENTILE RANK CEILING FLOOR FORECAST NETWORKDAYS WORKDAY DAYS360 NPV XNPV IRR XIRR
 """.split()
-ALL_FUTURE = set(MS_FUTURE_2010_2019) | set(MS_FUTURE_365) | set(MS_XLWS)
+ALL_FUTURE = set(FUTURE_ORACLE)
+# Built-in number formats, from ECMA-376 Part 1, 18.8.30 (numFmt): the ones whose display is the same in
+# every locale. Any other code must be written out as a custom format (id 164 and up).
+ECMA_BUILTIN_FORMATS = {0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%",
+                        11: "0.00E+00", 12: "# ?/?", 13: "# ??/??", 49: "@"}
 
 BLUE, GREEN = "0000FF", "008000"
 F_M = '#,##0_);(#,##0);"-"_)'
@@ -360,6 +375,14 @@ def feature_workbook():
     values["B15"].cached_value = dt.date(2026, 11, 28)
     values["B16"] = "=NOW()-TODAY()"
     values["B16"].cached_value = dt.timedelta(hours=6)
+    # Text that needs escaping or cleaning on each path: cached text, a carriage return, non-characters.
+    values["B17"] = '="A & B <x>"'
+    values["B17"].cached_value = "A & B <x>\r\n\ufffe"
+    values["B18"] = "=A1"
+    values["B18"].cached_value = "#SPILL!"
+    values["C1"] = "carriage\r\nreturn"
+    values["C2"] = "non\ufffe\uffff\ufdd0\U0001fffe\ud800-characters"
+    cover["D6"].set_text("0000104169")
     values.row_dimensions.group(3, 5, outline_level=2, hidden=True)
     values.row_dimensions[6].collapsed = True
     values.row_dimensions[6].outline_level = 1
@@ -652,12 +675,47 @@ def _check(el, ctype, path, problems):
             _check(ch, entry["children"][ctag], path, problems)
 
 
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+THEME_COLORS = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+                "hlink", "folHlink"]
+
+
+def theme_problems(part, root):
+    """A theme part (DrawingML, outside the SpreadsheetML fixture) against CT_OfficeStyleSheet's required
+    structure; XmllintSchemaTest validates it in full against dml-main.xsd."""
+    problems = []
+    tags = lambda el: [c.tag.replace(A, "") for c in el]
+    if root.tag != A + "theme" or tags(root)[:1] != ["themeElements"]:
+        return ["%s: not a theme with themeElements first" % part]
+    elements = root.find(A + "themeElements")
+    if tags(elements) != ["clrScheme", "fontScheme", "fmtScheme"]:
+        problems.append("%s: themeElements holds %s" % (part, tags(elements)))
+        return problems
+    colors = elements.find(A + "clrScheme")
+    if tags(colors) != THEME_COLORS:
+        problems.append("%s: the colour scheme holds %s" % (part, tags(colors)))
+    for c in colors:
+        if len(c) != 1 or c[0].tag not in (A + "srgbClr", A + "sysClr") or \
+                not re.fullmatch(r"[0-9A-F]{6}", c[0].get("val") if c[0].tag == A + "srgbClr" else c[0].get("lastClr", "")):
+            problems.append("%s: colour %s is not one RGB or system colour" % (part, local(c.tag)))
+    for font in ("majorFont", "minorFont"):
+        el = elements.find(A + "fontScheme").find(A + font)
+        if el is None or tags(el)[:3] != ["latin", "ea", "cs"] or any(c.get("typeface") is None for c in el):
+            problems.append("%s: %s needs latin, ea and cs typefaces" % (part, font))
+    lists = elements.find(A + "fmtScheme")
+    if tags(lists) != ["fillStyleLst", "lnStyleLst", "effectStyleLst", "bgFillStyleLst"] or any(len(x) < 3 for x in lists):
+        problems.append("%s: the format scheme needs four lists of three styles or more" % part)
+    return problems
+
+
 def schema_problems(book):
-    """Every SpreadsheetML part of the file against the schema fixture."""
+    """Every SpreadsheetML part of the file against the schema fixture, and a theme part's structure."""
     problems = []
     for part, root in sorted(book.xml.items()):
         if root.tag.startswith(M) and local(root.tag) in SCHEMA["roots"]:
             _check(root, SCHEMA["roots"][local(root.tag)], part, problems)
+        elif part.startswith("xl/theme/"):
+            problems.extend(theme_problems(part, root))
         elif part.startswith("xl/") and not part.endswith(".rels"):
             problems.append("%s: no schema root for %s" % (part, root.tag))
     for name in ("worksheet", "styleSheet", "workbook"):
@@ -682,10 +740,14 @@ REL_TYPES = {
     _NSR + "extended-properties": "application/vnd.openxmlformats-officedocument.extended-properties+xml",
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties":
         "application/vnd.openxmlformats-package.core-properties+xml",
+    _NSR + "theme": "application/vnd.openxmlformats-officedocument.theme+xml",
     _NSR + "hyperlink": None,                             # external
 }
 REF_RE = re.compile(r"^\$?([A-Z]{1,3})\$?([0-9]{1,7})$")
 ERRORS = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")
+# The error values Excel 365 added, which a formula's cached result may hold (Microsoft's list of them).
+NEWER_ERRORS = ("#SPILL!", "#CALC!", "#FIELD!", "#BLOCKED!", "#CONNECT!", "#BUSY!", "#UNKNOWN!", "#GETTING_DATA",
+                "#PYTHON!")
 CALL_RE = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*)\s*\(")
 STRING_RE = re.compile(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'")
 
@@ -848,6 +910,12 @@ def package_problems(book):
             problems.append("an xf names the undefined number format %d" % n)
         if xf.get("xfId") is not None and int(xf.get("xfId")) >= counts["cellStyleXfs"]:
             problems.append("an xf names a missing cell style")
+    known = dict(ECMA_BUILTIN_FORMATS)                    # every id must mean one code across the file
+    known.update((int(f.get("numFmtId")), f.get("formatCode")) for f in (numfmts if numfmts is not None else ()))
+    for f in st.iter(M + "numFmt"):
+        if known.get(int(f.get("numFmtId"))) != f.get("formatCode"):
+            problems.append("number format %r has id %s, which is another code's" % (f.get("formatCode"),
+                                                                                   f.get("numFmtId")))
     fills = st.find(M + "fills")
     if fills is None or len(fills) < 2 or fills[0].find(M + "patternFill").get("patternType") not in (None, "none") \
             or fills[1].find(M + "patternFill").get("patternType") != "gray125":
@@ -907,7 +975,7 @@ def package_problems(book):
                         problems.append("%s: cell %s holds %r, which is not a number" % (tag, c.get("r"), text))
                 elif t == "b" and text not in ("0", "1"):
                     problems.append("%s: boolean cell %s holds %r" % (tag, c.get("r"), text))
-                elif t == "e" and text not in ERRORS:
+                elif t == "e" and text not in ERRORS + (NEWER_ERRORS if f is not None else ()):
                     problems.append("%s: error cell %s holds %r" % (tag, c.get("r"), text))
                 elif t == "str" and f is None:
                     problems.append("%s: a str cell %s with no formula" % (tag, c.get("r")))
@@ -1030,6 +1098,8 @@ def package_problems(book):
                     problems.append("%s: hyperlink on a bad reference" % tag)
                 if rid is None and h.get("location") is None:
                     problems.append("%s: hyperlink %s goes nowhere" % (tag, h.get("ref")))
+                if len16(h.get("tooltip") or "") > 255:
+                    problems.append("%s: hyperlink %s has a tooltip longer than 255" % (tag, h.get("ref")))
                 if rid is not None:
                     if rid in seen:
                         problems.append("%s: two hyperlinks share %s" % (tag, rid))
@@ -1739,6 +1809,28 @@ class XlsxFeatureTest(CheckedTest):
         self.assertEqual([(s.get("pane"), s.get("activeCell"), s.get("sqref")) for s in sels],
                          [("topRight", None, None), ("bottomLeft", None, None), ("bottomRight", "C3", "C3")])
 
+    def test_text_paths_are_escaped_and_cleaned(self):
+        b = self.book
+        self.assertEqual(b.value("Values", "C1"), "carriage\r\nreturn")             # &#13; keeps the \r
+        self.assertEqual(b.value("Values", "C2"), "non-characters")
+        self.assertEqual((b.cell("Values", "B17").get("t"), b.value("Values", "B17")), ("str", "A & B <x>\r\n"))
+        self.assertIn(b"<v>A &amp; B &lt;x&gt;&#13;\n</v>", b.parts[b.sheet_parts["Values"]])
+        self.assertEqual((b.cell("Values", "B18").get("t"), b.value("Values", "B18")), ("e", "#SPILL!"))
+        self.assertEqual((b.value("Cover", "D6"), b.xf("Cover", "D6").get("quotePrefix")), ("0000104169", "1"))
+
+    def test_theme_colours_come_with_the_office_theme(self):
+        theme = self.book.xml["xl/theme/theme1.xml"]
+        elements = theme.find(A + "themeElements")
+        colors = {local(c.tag): c[0].get("val") for c in elements.find(A + "clrScheme")}
+        self.assertEqual([colors[k] for k in ("accent1", "accent2", "accent5", "accent6", "hlink")],
+                         ["4472C4", "ED7D31", "5B9BD5", "70AD47", "0563C1"])
+        fonts = elements.find(A + "fontScheme")
+        self.assertEqual([fonts.find(A + f).find(A + "latin").get("typeface") for f in ("majorFont", "minorFont")],
+                         ["Calibri Light", "Calibri"])
+        rels = [r for r in self.book.xml["xl/_rels/workbook.xml.rels"] if r.get("Type") == _NSR + "theme"]
+        self.assertEqual([r.get("Target") for r in rels], ["theme/theme1.xml"])
+        self.assertNotIn("xl/theme/theme1.xml", Book(sample_workbook().to_bytes()).parts)   # RGB colours only
+
     def test_document_properties_and_calculation(self):
         core = self.book.xml["docProps/core.xml"]
         got = {local(c.tag): c.text for c in core}
@@ -1799,9 +1891,12 @@ class XlsxFormulaTest(unittest.TestCase):
         self.assertEqual(xlsx._formula("=IFNA+Sheet1!IFNA(1)"), "IFNA+Sheet1!IFNA(1)")    # names, not calls
 
     def test_the_module_list_is_microsofts_list(self):
-        self.assertEqual(set(xlsx._FUTURE), ALL_FUTURE)
-        self.assertEqual({n for n, p in xlsx._FUTURE.items() if p != "_xlfn."}, set(MS_XLWS))
+        self.assertEqual(xlsx._FUTURE, FUTURE_ORACLE)                   # every name, with its prefix
+        self.assertEqual(len(XLSXWRITER_FUTURE), 155)
+        self.assertEqual(set(MS_FUTURE_2010_2019) | set(MS_FUTURE_365) | set(MS_XLWS), ALL_FUTURE)
+        self.assertEqual({n for n, p in FUTURE_ORACLE.items() if p != "_xlfn."}, set(MS_XLWS))
         self.assertEqual(set(xlsx._SPILLING), set(MS_SPILLING))
+        self.assertTrue(set(MS_SPILLING) <= ALL_FUTURE)
 
     def test_spilling_functions_are_refused_in_cells_and_allowed_in_names(self):
         ws = Workbook().active
@@ -1818,16 +1913,23 @@ class XlsxFormulaTest(unittest.TestCase):
         ws = Workbook().active
         for text in ("=> see note 3", "==A1", "= 15% of sales", "=1st quarter", "=5 years of data", "=SUM(A1",
                      "=A1)", "=A1+", '="open', "='open", "=1,000 units", "=A1;B1", "= ", "=*2", "=A1 *",
-                     "=(,1)", "={1,2", "=A1!", "=[1]Sheet1!A1", "=A1 ~ B1", '=A1 "x"'):
+                     "=(,1)", "={1,2", "=A1!", "=[1]Sheet1!A1", "=A1 ~ B1", '=A1 "x"',
+                     # review 2, m5: what Excel cannot read either
+                     "=$A$0", "=A1048577", "=XFE1", "=SUM(A1:XFE2)", "=Sheet1!$A$0", "=$XFE:$XFE", "=1:1048577",
+                     "=Table1[Col]", "=Table1[[#Headers],[Col]]", "={A1,B1}", "={1,2;3}", "={1,,2}", "=A1!B1",
+                     "=R1C1!A1", "='C:\\x\\[B.xlsx]S'!A1", "=SUM(1)(2)", "=(1)(2)", "=SUM (A1)", "=IFNA (A1,0)",
+                     "=$A$1$"):
             with self.assertRaises(ValueError, msg=text) as caught:
                 ws["C7"] = text
             self.assertIn("C7", str(caught.exception))
             self.assertIn("set_text", str(caught.exception))
         for text in ("=A1 B1", "=SUM(A1:A3) / 2", "=-(A1)", "=IF(A1,,B1)", "=SUM()", "={1,2;3,4}", "=A1:B2 C3:D4",
                      '="a"&"b"', "=TRUE", "=#N/A", "=IFERROR(A1,#REF!)", "=SUMPRODUCT(--ISERROR(A1:A3))", "=1E+5",
-                     "=.5", "=5%", "=A:A", "=1:1", "='My Sheet'!A1:B2", "=Données*2", "=SUM (A1)", "=A1\n+B1",
-                     "=Sheet1:Sheet3!A1", "=Table1[Col]", "=Table1[[#Headers],[Col]]", "=LAMBDA(x,x*2)(3)",
-                     "=IF(A1>0,\"a;b\",'x;y'!A1)"):
+                     "=.5", "=5%", "=A:A", "=1:1", "='My Sheet'!A1:B2", "=Données*2", "=A1\n+B1",
+                     "=Sheet1:Sheet3!A1", "=LAMBDA(x,x*2)(3)", "=LET(f,LAMBDA(x,x*2),f)(3)",
+                     "=IF(A1>0,\"a;b\",'x;y'!A1)", "=XFD1048576", "=$A$1:$XFD$1048576", "=$A:$XFD", "=1:1048576",
+                     "='A1'!B1", '={1,-2.5;"a",TRUE}', "={#N/A,FALSE}", "=A1:B5 (B2:C6)", "=LOG10(100)",
+                     "=SUM(Sheet1!A1, 'My Sheet'!$B$2)"):
             ws["C8"] = text
             self.assertEqual(ws["C8"].data_type, "f", text)
 
@@ -2248,6 +2350,374 @@ class XlsxLimitsTest(CheckedTest):
                 DefinedName(bad, attr_text="1")
 
 
+class XlsxReview2Test(CheckedTest):
+    """The second review: formulas outside cells, openpyxl's dict append and date formats, every text
+    path, built-in format ids and style keys (M1 to M4), and the MINOR findings."""
+
+    def refuses(self, build, *words):
+        wb = Workbook()
+        with self.assertRaises(ValueError) as caught:
+            build(wb)
+            wb.to_bytes()
+        for word in words:
+            self.assertIn(word, str(caught.exception))
+        return str(caught.exception)
+
+    @staticmethod
+    def validation(formula1, kind="list"):
+        def build(wb):
+            dv = DataValidation(type=kind, formula1=formula1)
+            wb.active.add_data_validation(dv)
+            dv.add("B2:B4")
+        return build
+
+    def test_formulas_outside_cells_get_the_cell_checks(self):
+        self.refuses(self.validation('"a,b'), "Sheet", "B2:B4", "quote")
+        self.refuses(self.validation("a,b,c"), "B2:B4", '"a,b,c"')                     # the quoted form to write
+        self.refuses(self.validation("$A$1:$A$3,$C$1:$C$3"), "B2:B4", "quoted")
+        self.refuses(self.validation("A1>", kind="custom"), "custom", "B2:B4")
+        self.refuses(self.validation("$A$0"), "outside the sheet")
+        self.refuses(self.validation("Missing!$A$1:$A$3"), "Missing")
+        self.refuses(lambda wb: wb.active.conditional_formatting.add(
+            "C1:C3", FormulaRule(formula=["A1>"], font=Font(bold=True))), "expression", "C1:C3")
+        self.refuses(lambda wb: wb.active.conditional_formatting.add(
+            "C1", CellIsRule(operator="between", formula=["1", "SUM (A1)"], font=Font(bold=True))), "C1", "space")
+        for text in ("Sheet!$A$1:", "'My Sheet!$A$1", "1st quarter", "Sheet!XFE1", "Missing!$A$1", "Book1.xlsx!Name",
+                     "Table1[Col]", "SUM(1)(2)"):
+            self.refuses(lambda wb, t=text: wb.defined_names.add(DefinedName("N", attr_text=t)), "'N'")
+        wb = Workbook()
+        ws = wb.active
+        for formula1, ref in (('"a,b,c"', "A1"), ("=$D$1:$D$3", "A2"), ("Choices", "A3")):
+            dv = DataValidation(type="list", formula1=formula1)
+            ws.add_data_validation(dv)
+            dv.add(ref)
+        wb.defined_names.add(DefinedName("Choices", attr_text="Sheet!$D$1:$D$3"))
+        wb.defined_names.add(DefinedName("Both", attr_text="Sheet!$A$1:$A$2,Sheet!$C$1"))   # a union is a name
+        ws.conditional_formatting.add("A4", FormulaRule(formula=["AND(A4>0,IFNA(A4,0)<5)"], font=Font(bold=True)))
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual([f.text for f in book.sheets["Sheet"].iter(M + "formula1")], ['"a,b,c"', "$D$1:$D$3", "Choices"])
+        self.assertEqual(next(book.sheets["Sheet"].iter(M + "formula")).text, "AND(A4>0,_xlfn.IFNA(A4,0)<5)")
+        names = {d.get("name"): d.text for d in book.workbook.iter(M + "definedName")}
+        self.assertEqual(names["Both"], "Sheet!$A$1:$A$2,Sheet!$C$1")
+
+    def test_append_takes_a_dict_as_openpyxl_does(self):
+        ws = Workbook().active
+        ws.append({"B": 5, 3: "x"})
+        ws.append({1: "=B1*2", "d": None})
+        ws.append([7, 8])
+        self.assertEqual([(c.coordinate, c.value) for row in ws.iter_rows() for c in row if c.value is not None],
+                         [("B1", 5), ("C1", "x"), ("A2", "=B1*2"), ("A3", 7), ("B3", 8)])
+        self.assertEqual((ws.max_row, ws.max_column), (3, 4))
+        for bad, kind in (({1.5: "x"}, TypeError), ({True: "x"}, TypeError), ({"XFE": 1}, ValueError)):
+            with self.assertRaises(kind):
+                ws.append(bad)
+
+    def test_a_date_into_a_number_format_switches_it_to_a_date_format(self):
+        wb = Workbook()
+        ws = wb.active
+        for ref, fmt, value in (("A1", "#,##0", dt.date(2026, 11, 28)), ("A2", "0.0%", dt.datetime(2026, 11, 28, 6)),
+                                ("A3", "d mmm yyyy", dt.date(2026, 11, 28)), ("A4", "[h]:mm", dt.timedelta(hours=30)),
+                                ("A5", '"Q"0', dt.time(6)), ("A6", "General", dt.timedelta(minutes=5))):
+            ws[ref].number_format = fmt
+            ws[ref] = value
+        ws["A7"] = dt.date(2026, 1, 2)
+        ws["A7"].number_format = "0"                                    # set after the date: it wins
+        self.assertEqual([ws["A%d" % r].number_format for r in range(1, 8)],
+                         ["yyyy-mm-dd", "yyyy-mm-dd h:mm:ss", "d mmm yyyy", "[h]:mm", "h:mm:ss", "[hh]:mm:ss", "0"])
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual((book.number_format("Sheet", "A1"), book.value("Sheet", "A1")), ("yyyy-mm-dd", "46354"))
+        for code, is_date in (("General", False), ("#,##0_);(#,##0)", False), ('0 "days"', False), ("[Red]0.0", False),
+                              ("0.00E+00", False), ("@", False), ("\\d0", False), ("_m0", False), ("*s0", False),
+                              ("[$-409]0", False), ('0;"x";d', False), ('"d";0', False), ("yyyy", True),
+                              ("d-mmm", True), ("h:mm AM/PM", True), ("[hh]:mm:ss", True), ("[ss]", True),
+                              ("[$-409]d mmm yyyy", True), ("mm:ss.0", True)):
+            self.assertEqual(xlsx._is_date_format(code), is_date, code)
+
+    def test_every_text_path_is_escaped_and_cleaned(self):
+        nasty = "A & B <x> \"q\" 'a'\r\n\tz\ufffe\uffff\ufdd0\U0001fffe\ud800"
+        clean = "A & B <x> \"q\" 'a'\r\n\tz"
+        name = "A & B <x>"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = name
+        ws["A1"] = nasty                                                # a shared string
+        ws["A2"].set_text("=" + nasty)
+        ws["A3"] = '="x"'
+        ws["A3"].cached_value = nasty                                   # cached text
+        ws["A4"] = '="%s"' % nasty.replace('"', '""')                   # a string in a formula
+        ws["A5"].hyperlink = Hyperlink(ref="A5", target="https://example.com/?a=1&b=<2>", tooltip=nasty, display=nasty)
+        ws["A6"].hyperlink = Hyperlink(ref="A6", location="'%s'!A1" % name)
+        ws["B1"] = 1
+        ws["B1"].number_format = '"%s"0' % name
+        ws["B1"].font = Font(name=name)
+        dv = DataValidation(type="list", formula1='"a,b"', prompt=nasty, promptTitle=nasty, error=nasty,
+                            errorTitle=nasty)
+        ws.add_data_validation(dv)
+        dv.add("C1")
+        ws.conditional_formatting.add("C1", Rule(type="containsText", operator="containsText", text=nasty,
+                                                 formula=['NOT(ISERROR(SEARCH("x",C1)))'], dxf=OK_DXF))
+        ws.oddHeader.center.text = escape_header_footer(nasty)
+        wb.defined_names.add(DefinedName("Note", attr_text="'%s'!$A$1" % name, comment=nasty))
+        wb.properties.title, wb.properties.lastPrinted = nasty, "2026 & <x>"
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual([book.value(name, r) for r in ("A1", "A2", "A3")], [clean, "=" + clean, clean])
+        self.assertEqual(book.cell(name, "A3").get("t"), "str")
+        self.assertEqual(book.formula(name, "A4"), '"%s"' % clean.replace('"', '""'))
+        links = {h.get("ref"): h for h in book.sheets[name].iter(M + "hyperlink")}
+        self.assertEqual((links["A5"].get("tooltip"), links["A5"].get("display")), (clean, clean))
+        self.assertEqual(links["A6"].get("location"), "'%s'!A1" % name)
+        self.assertEqual(self.book_target(book, name), "https://example.com/?a=1&b=%3C2%3E")
+        got = next(book.sheets[name].iter(M + "dataValidation"))
+        self.assertEqual([got.get(k) for k in ("prompt", "promptTitle", "error", "errorTitle")], [clean] * 4)
+        self.assertEqual(next(book.sheets[name].iter(M + "cfRule")).get("text"), clean)
+        self.assertEqual(book.number_format(name, "B1"), '"%s"0' % name)
+        self.assertEqual(child(book.font(name, "B1"), "name").get("val"), name)
+        self.assertEqual(child(book.sheets[name], "headerFooter")[0].text, "&C" + escape_header_footer(clean))
+        self.assertEqual(next(book.workbook.iter(M + "definedName")).get("comment"), clean)
+        core = {local(c.tag): c.text for c in book.xml["docProps/core.xml"]}
+        self.assertEqual((core["title"], core["lastPrinted"]), (clean, "2026 & <x>"))
+        self.assertEqual(book.xml["docProps/app.xml"].find(EP + "TitlesOfParts")[0][0].text, name)
+
+    @staticmethod
+    def book_target(book, sheet):
+        rels = book.rels(book.sheet_parts[sheet])
+        return [r.get("Target") for r in rels.values()][0]
+
+    def test_builtin_number_formats_use_their_ecma_ids(self):
+        wb = Workbook()
+        ws = wb.active
+        table = sorted(ECMA_BUILTIN_FORMATS.items())
+        for r, (_, code) in enumerate(table, 1):
+            ws.cell(r, 1, 1.5).number_format = code
+        ws.cell(20, 1, 1.5).number_format = "0.000"
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual([int(book.xf("Sheet", "A%d" % r).get("numFmtId")) for r in range(1, len(table) + 1)],
+                         [n for n, _ in table])
+        self.assertEqual(book.number_format("Sheet", "A20"), "0.000")
+        for code, n in xlsx._BUILTIN_FORMATS.items():
+            self.assertEqual(ECMA_BUILTIN_FORMATS[n], code)
+
+    def test_a_conditional_format_number_format_has_its_own_id(self):
+        wb = Workbook()
+        ws = wb.active
+        ws["A1"] = 1
+        ws["A1"].number_format = "0.000"
+        for ref, code in (("A1", "0.0000%"), ("A2", "0.000"), ("A3", "0.00")):
+            ws.conditional_formatting.add(ref, Rule(type="expression", formula=["TRUE"],
+                                                    dxf=DifferentialStyle(numFmt=code)))
+        book = self.assertValidFile(wb.to_bytes())
+        ids = {f.get("formatCode"): f.get("numFmtId") for f in book.styles.find(M + "dxfs").iter(M + "numFmt")}
+        self.assertEqual(ids["0.000"], book.xf("Sheet", "A1").get("numFmtId"))
+        self.assertNotEqual(ids["0.0000%"], ids["0.000"])
+        self.assertEqual(ids["0.00"], "2")
+
+    def test_cells_that_differ_in_one_style_detail_keep_their_own_format(self):
+        wb = Workbook()
+        ws = wb.active
+        ws["A1"].fill = PatternFill("lightGrid", fgColor="FF0000", bgColor="00FF00")
+        ws["A2"].fill = PatternFill("lightGrid", fgColor="FF0000", bgColor="0000FF")
+        ws["B1"].alignment = Alignment(horizontal="left")
+        ws["B2"].alignment = Alignment(horizontal="left", indent=2)
+        ws["C1"].border = Border(top=Side(style="thin", color="FF0000"))
+        ws["C2"].border = Border(top=Side(style="thin", color="0000FF"))
+        ws["D1"].font = Font(name="Arial", bold=True)
+        ws["D1"].number_format = "0.0"
+        for ref in ("A1", "A2", "B1", "B2", "C1", "C2", "D1"):
+            ws[ref].value = 1
+        book = self.assertValidFile(wb.to_bytes())
+        bg = lambda ref: book.fill("Sheet", ref).find(M + "patternFill").find(M + "bgColor").get("rgb")
+        self.assertEqual((bg("A1"), bg("A2")), ("FF00FF00", "FF0000FF"))
+        self.assertEqual([book.xf("Sheet", r).find(M + "alignment").get("indent") for r in ("B1", "B2")], [None, "2"])
+        top = lambda ref: book.border("Sheet", ref).find(M + "top").find(M + "color").get("rgb")
+        self.assertEqual((top("C1"), top("C2")), ("FFFF0000", "FF0000FF"))
+        self.assertEqual([book.xf("Sheet", r).get(a) for r, a in (("A1", "applyFill"), ("C1", "applyBorder"),
+                                                                 ("D1", "applyFont"), ("D1", "applyNumberFormat"))],
+                         ["1"] * 4)
+
+    def test_page_setup_margins_and_view_values_are_checked(self):
+        ps = Workbook().active.page_setup
+        for name, bad in (("paperSize", "A4"), ("scale", 90.5), ("scale", 5), ("pageOrder", "sideways"),
+                          ("cellComments", "bottom"), ("errors", "zero"), ("fitToWidth", 1.5), ("copies", -1),
+                          ("firstPageNumber", -5), ("horizontalDpi", "high"), ("orientation", "upright"),
+                          ("blackAndWhite", "yes"), ("paperHeight", "297")):
+            with self.assertRaises(ValueError, msg=name):
+                setattr(ps, name, bad)
+        ps.paperSize, ps.scale, ps.fitToWidth, ps.paperHeight = "9", 90.0, 0, "297mm"
+        self.assertEqual((ps.paperSize, ps.scale, ps.fitToWidth), (9, 90, 0))
+        margins = PageMargins()
+        for bad in (None, -0.1, "wide", 50):
+            with self.assertRaises(ValueError):
+                margins.left = bad
+        with self.assertRaises(ValueError):
+            PageMargins(top=None)
+        for name, bad in (("view", "pageBreakPreviewX"), ("topLeftCell", "nonsense"), ("topLeftCell", "XFE1")):
+            wb = Workbook()
+            setattr(wb.active.sheet_view, name, bad)
+            with self.assertRaises(ValueError) as caught:
+                wb.to_bytes()
+            self.assertIn("Sheet", str(caught.exception))
+        wb = Workbook()
+        wb.active.sheet_view.view, wb.active.sheet_view.topLeftCell = "pageLayout", "B3"
+        wb.active.page_margins.left = "0.25"
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual(child(book.sheets["Sheet"], "pageMargins").get("left"), "0.25")
+
+    def test_validation_texts_set_later_are_checked_when_written(self):
+        for name, text in (("errorTitle", "x" * 40), ("promptTitle", "y" * 33), ("prompt", "z" * 300),
+                           ("error", "e" * 256)):
+            def build(wb, name=name, text=text):
+                dv = DataValidation(type="list", formula1='"a,b"')
+                setattr(dv, name, text)
+                wb.active.add_data_validation(dv)
+                dv.add("A1")
+            self.refuses(build, name, "A1", "Sheet")
+
+        def bad_type(wb):
+            dv = DataValidation(type="list", formula1='"a,b"')
+            dv.type = "lists"
+            wb.active.add_data_validation(dv)
+            dv.add("A1")
+        self.refuses(bad_type, "type")
+
+    def test_a_rule_added_to_two_ranges_gets_a_priority_for_each(self):
+        wb = Workbook()
+        ws = wb.active
+        rule = CellIsRule(operator="equal", formula=['"OK"'], font=Font(color="006100"))
+        other = FormulaRule(formula=["A1>1"], font=Font(bold=True))
+        ws.conditional_formatting.add("A1:A5", rule)
+        ws.conditional_formatting.add("C1:C5", rule)
+        ws.conditional_formatting.add("D1", other)
+        self.assertEqual((rule.priority, other.priority), (1, 3))       # as openpyxl: the next number, when added
+        book = self.assertValidFile(wb.to_bytes())
+        got = [(cf.get("sqref"), r.get("priority")) for cf in book.sheets["Sheet"].iter(M + "conditionalFormatting")
+               for r in cf]
+        self.assertEqual(got, [("A1:A5", "1"), ("C1:C5", "2"), ("D1", "3")])
+
+    def test_a_name_scoped_to_a_missing_sheet_is_refused(self):
+        for local in (5, -1, True):
+            self.refuses(lambda wb, n=local: wb.defined_names.add(DefinedName("N", attr_text="Sheet!$A$1",
+                                                                              localSheetId=n)), "'N'", "0 to 0")
+        wb = Workbook()
+        wb.create_sheet("Two")
+        wb.defined_names.add(DefinedName("N", attr_text="Two!$A$1", localSheetId=1))
+        self.assertValidFile(wb.to_bytes())
+
+    def test_a_formula_naming_a_missing_sheet_is_refused_when_written(self):
+        for text in ("=Missing!A1", "=Book1.xlsx!Name", "='Gone sheet'!A1+1", "=SUM(Sheet:Nope!A1)", "='Sheet:Nope'!A1"):
+            wb = Workbook()
+            wb.active["B2"] = text
+            with self.assertRaises(ValueError, msg=text) as caught:
+                wb.to_bytes()
+            self.assertIn("Sheet!B2", str(caught.exception))
+            self.assertIn("external link", str(caught.exception))
+        wb = Workbook()
+        ws = wb.active
+        ws["A1"] = "=Later!A1"                                          # a sheet made afterwards
+        wb.create_sheet("Later")
+        ws["A2"] = "='later'!B2+'Sheet:Later'!C3"                       # any case, and a 3-D range
+        self.assertValidFile(wb.to_bytes())
+
+    def test_newer_error_codes_are_cached_as_errors(self):
+        wb = Workbook()
+        ws = wb.active
+        for r, code in enumerate(xlsx._CACHED_ERRORS, 1):
+            ws.cell(r, 1, "=1").cached_value = code
+            self.assertEqual([k for k, _ in xlsx._tokens(code)], ["err"], code)
+        ws["B1"] = "#SPILL!"                                            # a value, as openpyxl: text
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual(set(xlsx._CACHED_ERRORS), set(ERRORS + NEWER_ERRORS))
+        for r, code in enumerate(xlsx._CACHED_ERRORS, 1):
+            self.assertEqual((book.cell("Sheet", "A%d" % r).get("t"), book.value("Sheet", "A%d" % r)), ("e", code))
+        self.assertEqual(book.cell("Sheet", "B1").get("t"), "s")
+
+    def test_hyperlinks_need_a_place_and_a_short_tooltip(self):
+        def link(value, *sheets):
+            def build(wb):
+                for s in sheets:
+                    wb.create_sheet(s)
+                wb.active["A1"].hyperlink = value
+            return build
+        self.refuses(link(Hyperlink(ref="A1", display="nothing")), "Sheet!A1", "target")
+        self.refuses(link(Hyperlink(ref="A1", target="https://x.example/", tooltip="t" * 256)), "Sheet!A1", "255")
+        self.refuses(link(Hyperlink(ref="A1", location="Model's view!A1"), "Model's view"), "location")
+        self.refuses(link(Hyperlink(ref="A1", location="SUM(A1)")), "location")
+        self.refuses(link("#Nowhere!A1"), "Nowhere")
+        wb = Workbook()
+        wb.create_sheet("Model's view")
+        ws = wb.active
+        ws["A1"].hyperlink = Hyperlink(ref="A1", location="'Model''s view'!B2:C3", tooltip="t" * 255)
+        wb.defined_names.add(DefinedName("Target", attr_text="Sheet!$A$1"))
+        ws["A2"].hyperlink = Hyperlink(ref="A2", location="Target")
+        self.assertValidFile(wb.to_bytes())
+
+    def test_number_format_codes_are_checked(self):
+        c = Workbook().active["A1"]
+        for bad in ('"abc', "0;0;0;0;0", "[Red", "0]", "0_", "0\\", '0.0"x'):
+            with self.assertRaises(ValueError, msg=bad) as caught:
+                c.number_format = bad
+            self.assertIn("A1", str(caught.exception))
+        with self.assertRaises(ValueError):
+            DifferentialStyle(numFmt="[Red")
+        for good in ('#,##0_);(#,##0);"-"_)', "0.00%;[Red]-0.00%", "[$-409]d mmm yyyy;@", "0;0;0;@", '"a;b"0',
+                     "\\;0", "[>=100]0;0"):
+            c.number_format = good
+        wb = Workbook()
+        wb._named_styles["Normal"].number_format = "0;0;0;0;0"
+        with self.assertRaises(ValueError):
+            wb.to_bytes()
+
+    def test_numbers_beyond_excels_range(self):
+        ws = Workbook().active
+        for bad in (1e308, -1e308, 10 ** 308, Decimal("1e308")):
+            with self.assertRaises(ValueError):
+                ws["A1"] = bad
+        ws["A2"] = "=1"
+        with self.assertRaises(ValueError):
+            ws["A2"].cached_value = 1e308
+        ws["A3"], ws["A4"], ws["A5"], ws["A6"] = 9.99999999999999e307, 5e-324, -1e-310, 2.2250738585072014e-308
+        book = self.assertValidFile(ws.parent.to_bytes())
+        self.assertEqual([book.value("Sheet", "A%d" % r) for r in range(3, 7)],
+                         ["9.99999999999999e+307", "0", "0", "2.2250738585072014e-308"])
+
+    def test_theme_colours_and_fonts_bring_a_theme_part(self):
+        uses = (lambda ws: setattr(ws["A1"], "font", Font(color=Color(theme=4))),
+                lambda ws: setattr(ws["A1"], "font", Font(name="Calibri", scheme="minor")),
+                lambda ws: setattr(ws["A1"], "fill", PatternFill("solid", fgColor=Color(theme=1))),
+                lambda ws: setattr(ws["A1"], "border", Border(left=Side(style="thin", color=Color(theme=2)))),
+                lambda ws: setattr(ws.sheet_properties, "tabColor", Color(theme=5)),
+                lambda ws: ws.conditional_formatting.add("A1", Rule(type="expression", formula=["TRUE"], dxf=(
+                    DifferentialStyle(font=Font(color=Color(theme=3)))))))
+        for use in uses:
+            wb = Workbook()
+            use(wb.active)
+            book = self.assertValidFile(wb.to_bytes())
+            self.assertIn("xl/theme/theme1.xml", book.parts)
+        wb = Workbook()
+        wb.active["A1"].font = Font(color="FF0000")
+        self.assertNotIn("xl/theme/theme1.xml", Book(wb.to_bytes()).parts)
+
+    def test_set_text_quotes_what_excel_would_read_as_a_formula_or_number(self):
+        wb = Workbook()
+        ws = wb.active
+        quoted = ["-5% versus plan", "+ see note", "@risk", "0000104169", "1,234", "12.5", "5%", "1e5", "=x"]
+        plain = ["note", "", "Q1 2026", "#N/A", "'apostrophe"]
+        for r, text in enumerate(quoted + plain, 1):
+            ws.cell(r, 1).set_text(text)
+        self.assertEqual([ws.cell(r, 1).quotePrefix for r in range(1, len(quoted + plain) + 1)],
+                         [True] * len(quoted) + [False] * len(plain))
+        ws["B1"], ws["B2"] = "-5% versus plan", "0000104169"            # the value path, as openpyxl: none
+        self.assertEqual((ws["B1"].quotePrefix, ws["B2"].quotePrefix), (False, False))
+        ws["A5"].quotePrefix = False
+        ws["A6"] = 5                                                    # a number is never quoted
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual([book.xf("Sheet", r).get("quotePrefix") for r in ("A1", "A4", "A5", "A6", "B1")],
+                         ["1", "1", None, None, None])
+
+    def test_the_application_name_has_libreoffice_lay_out_as_excel(self):
+        app = Book(Workbook().to_bytes()).xml["docProps/app.xml"]
+        self.assertTrue(app.find(EP + "Application").text.startswith("Microsoft"))
+
+
 class XlsxCheckersCatchBreakage(unittest.TestCase):
     """The whole-file checks themselves: each refuses a file broken in a way Excel would repair."""
 
@@ -2285,6 +2755,23 @@ class XlsxCheckersCatchBreakage(unittest.TestCase):
         ]
         for part, old, new in cases:
             self.assertNotEqual(self.broken(part, old, new), [], (part, new))
+
+
+@unittest.skipUnless(importlib.util.find_spec("xlsxwriter"), "XlsxWriter is not installed")
+class XlsxWriterCopyTest(unittest.TestCase):
+    """fixtures/future_functions_xlsxwriter.json is a faithful copy of XlsxWriter's list."""
+
+    def test_fixture_is_xlsxwriters_future_function_list(self):
+        source = Path(importlib.util.find_spec("xlsxwriter").origin).with_name("worksheet.py").read_text(encoding="utf-8")
+        body = source[source.index("def _prepare_formula"):]
+        body = body[:body.index("\n    def ", 10)]
+        found = dict(re.findall(r're\.sub\(\s*r"\\b?\\?([A-Z][A-Z0-9.]*)\\\(",\s*"(_xlfn\.(?:_xlws\.)?)\1\(",'
+                                r'\s*formula\s*\)', body))
+        self.assertTrue(set(XLSXWRITER_FUTURE.items()) <= set(found.items()))
+        version = re.search(r'__version__\s*=\s*"([^"]+)"', Path(importlib.util.find_spec("xlsxwriter").origin)
+                            .read_text(encoding="utf-8"))
+        if version and version.group(1) == "3.2.9":
+            self.assertEqual(found, XLSXWRITER_FUTURE)
 
 
 @unittest.skipUnless(importlib.util.find_spec("openpyxl"), "openpyxl is not installed")
@@ -2426,7 +2913,12 @@ class XmllintSchemaTest(unittest.TestCase):
                 for name in files:
                     path = os.path.join(dirpath, name)
                     rel = os.path.relpath(path, tmp).replace(os.sep, "/")
-                    if rel.startswith("xl/") and rel.endswith(".xml"):
+                    if rel.startswith("xl/theme/"):
+                        if "dml-main.xsd" not in schemas:
+                            problems.append("%s: dml-main.xsd is not in the schema folder" % rel)
+                            continue
+                        xsd = schemas["dml-main.xsd"]
+                    elif rel.startswith("xl/") and rel.endswith(".xml"):
                         xsd = schemas["sml.xsd"]
                     elif rel.endswith(".rels"):
                         xsd = schemas["opc-relationships.xsd"]

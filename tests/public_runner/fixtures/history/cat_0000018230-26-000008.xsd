@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xs="http://www.w3.org/2001/XMLSchema" attributeFormDefault="unqualified" elementFormDefault="qualified" targetNamespace="http://www.cat.com/20251231">
+  <xs:annotation>
+    <xs:appinfo>
+      <link:roleType id="ConsolidatedResultsofOperationsfortheYearsEndedDecember31" roleURI="http://www.cat.com/role/ConsolidatedResultsofOperationsfortheYearsEndedDecember31">
+        <link:definition>9952151 - Statement - Consolidated Results of Operations for the Years Ended December 31</link:definition>
+        <link:usedOn>link:presentationLink</link:usedOn>
+        <link:usedOn>link:calculationLink</link:usedOn>
+        <link:usedOn>link:definitionLink</link:usedOn>
+      </link:roleType>
+      <link:roleType id="ConsolidatedFinancialPositionatDecember31" roleURI="http://www.cat.com/role/ConsolidatedFinancialPositionatDecember31">
+        <link:definition>9952153 - Statement - Consolidated Financial Position at December 31</link:definition>
+        <link:usedOn>link:presentationLink</link:usedOn>
+        <link:usedOn>link:calculationLink</link:usedOn>
+        <link:usedOn>link:definitionLink</link:usedOn>
+      </link:roleType>
+      <link:roleType id="ConsolidatedFinancialPositionatDecember31Parenthetical" roleURI="http://www.cat.com/role/ConsolidatedFinancialPositionatDecember31Parenthetical">
+        <link:definition>9952154 - Statement - Consolidated Financial Position at December 31 (Parenthetical)</link:definition>
+        <link:usedOn>link:presentationLink</link:usedOn>
+        <link:usedOn>link:calculationLink</link:usedOn>
+        <link:usedOn>link:definitionLink</link:usedOn>
+      </link:roleType>
+      </xs:appinfo>
+  </xs:annotation>
+  </xs:schema>

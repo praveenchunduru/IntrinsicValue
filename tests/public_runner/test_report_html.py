@@ -4,6 +4,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 from investmentideas import report_charts as rc
@@ -257,6 +258,14 @@ class LayoutTests(unittest.TestCase):
         sim = rh.simulate(blocks, self.PAGE)
         self.assertEqual(sim['page_of'][1], 2)
 
+    def test_paragraph_split_follows_chrome(self):
+        # Measured in Chrome (orphans 3, widows 3): lines left at the foot of the page for n-line paragraphs by room.
+        for n, room, first in ((4, 3, 3), (5, 3, 3), (5, 4, 3), (6, 5, 3), (7, 4, 4), (7, 6, 4), (8, 5, 5), (8, 7, 5), (3, 2, 0), (8, 2, 0)):
+            lead = 1000.0 - room * 20.0 - 1.0
+            sim = rh.simulate([block('div', lead, mb=0.0), para(n)], self.PAGE)
+            on_first = (1000.0 - sim['gaps'][0] - lead) / 20.0
+            self.assertAlmostEqual(on_first, first, delta=0.06, msg=(n, room))
+
     def test_heading_stays_with_what_follows(self):
         blocks = [para(46), block('h3', 20, mt=17, mb=7), para(5)]
         sim = rh.simulate(blocks, self.PAGE)
@@ -372,6 +381,385 @@ class PrinterTests(unittest.TestCase):
         self.assertIsNotNone(r.layout)                          # the page was measured and paginated
         self.assertGreaterEqual(r.layout['after']['pages'], 1)
 
+
+
+# ---------------------------------------------------------------- escaping of every field
+EVIL = '<script>alert(1)</script><img src=x onerror=alert(2)><svg onload=alert(3)>&lt;b&gt;"\''
+ALLOWED_TAGS = {'html', 'head', 'meta', 'title', 'link', 'style', 'body', 'main', 'header', 'span', 'a', 'h1', 'h2', 'h3', 'p', 'strong', 'em',
+                'blockquote', 'div', 'ul', 'ol', 'li', 'nav', 'figure', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'caption', 'svg', 'desc',
+                'line', 'polyline', 'polygon', 'circle', 'rect', 'path', 'text', 'g', 'footer'}
+
+
+class TagAudit(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tags, self.handlers, self.hrefs, self.text = [], [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append(tag)
+        for k, v in attrs:
+            if k.lower().startswith('on'):
+                self.handlers.append((tag, k))
+            if k == 'href':
+                self.hrefs.append(v)
+
+    def handle_data(self, data):
+        self.text.append(data)
+
+
+def audit(page):
+    a = TagAudit()
+    a.feed(str(page))
+    return a
+
+
+class EscapingTests(unittest.TestCase):
+    def test_every_field_renders_as_text(self):
+        e = EVIL
+        body = """# Title %(e)s
+
+*Meta %(e)s [[excel]]*
+
+**Answer %(e)s**
+
+> **Claim %(e)s** and *aside %(e)s*
+
+[[tiles]]
+
+## 1. Section %(e)s
+
+Paragraph %(e)s with **bold %(e)s** and *italic %(e)s* (Exhibits {c} and {t}).
+
+### Sub %(e)s
+
+- Item %(e)s
+- Item two
+
+| Head %(e)s | B |
+|---|---|
+| Cell %(e)s | 2 |
+
+**Exhibit {c}. Chart title %(e)s**
+
+*Subtitle %(e)s*
+
+[[chart:c]]
+
+Source: Source %(e)s.
+
+**Exhibit {t}. Table %(e)s**
+
+[[table:t]]
+
+Source: data %(e)s.
+
+## 2. Two
+
+**Exhibit {g}. Grid %(e)s**
+
+[[table:g]]
+
+Source: grid %(e)s.
+
+**Exhibit {m}. Minis %(e)s**
+
+[[chart:m]]
+
+Source: minis %(e)s.
+
+[[financial-appendix]]
+""" % {'e': e}
+        ex = {'c': rc.column_chart(['Cat %s' % e, 'B'], [{'name': 'Series %s' % e, 'values': [1, 2]}], {'label': 'Chart label %s' % e}),
+              't': {'head': ['H %s' % e, 'V'], 'rows': [['Row %s' % e, '1']]},
+              'g': rc.heat_grid(['R %s' % e], ['C %s' % e], [[1]], {'corner': 'Corner %s' % e, 'caption': 'Cap %s' % e}),
+              'm': rc.small_multiples([{'title': 'Panel %s' % e, 'kind': 'bars', 'rows': [{'label': 'Bar %s' % e, 'value': 3}]}])}
+        appendix = {'title': 'Appendix %s' % e, 'intro': 'Intro %s' % e, 'note': 'Note %s' % e,
+                    'tables': [{'title': 'T %s' % e, 'head': ['H %s' % e, 'V'], 'rows': [['**Bold %s**' % e, '1']], 'source': 'Src %s' % e}]}
+        page = rh.render_report(body, ex, tiles=[('V %s' % e, 'L %s' % e, 'N %s' % e)], excel='Model %s.xlsx' % e, appendix=appendix,
+                                kicker='Kicker %s' % e, footer='Footer %s' % e, sources=[{'text': 'Src item %s' % e, 'url': 'https://example.com/x'}])
+        a = audit(page)
+        self.assertEqual(a.handlers, [])
+        self.assertLessEqual(set(a.tags), ALLOWED_TAGS)
+        self.assertEqual(a.tags.count('script'), 0)
+        text = ''.join(a.text)
+        for field in ('Title', 'Meta', 'Answer', 'Claim', 'aside', 'Section', 'Paragraph', 'bold', 'italic', 'Sub', 'Item', 'Head', 'Cell',
+                      'Chart title', 'Subtitle', 'Source', 'Cat', 'Series', 'Chart label', 'Table', 'H', 'Row', 'Grid', 'R', 'C', 'Corner', 'Cap',
+                      'Minis', 'Panel', 'Bar', 'Appendix', 'Intro', 'Note', 'T', 'Bold', 'Src', 'V', 'L', 'N', 'Kicker', 'Footer', 'Src item'):
+            self.assertIn('%s <script>alert(1)</script>' % field, text, field)
+        self.assertIn('&lt;b&gt;', text)                                  # an entity in the source stays as typed
+        self.assertIn('Excel model: script><img src=x onerror=alert(2)>', text)   # a slash makes it a path: the file name is kept, as text
+
+    def test_link_schemes_and_forms(self):
+        inline = rh._Inline()
+        for bad in ('javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:alert(1)', 'data:text/html,x', 'vbscript:x', 'file:///etc/passwd',
+                    '//evil.example/x', 'mailto:a@b.c', '#section', 'java&#115;cript:x'):
+            out = inline('[x](%s)' % bad)
+            self.assertNotIn('<a ', out, bad)
+        self.assertIn('<a href="https://en.wikipedia.org/wiki/Walmart_(disambiguation)">W</a>', inline('[W](https://en.wikipedia.org/wiki/Walmart_(disambiguation))'))
+        self.assertIn('<a href="https://example.com/a">A</a>', inline('[A](https://example.com/a "A title")'))
+        self.assertIn('<a href="https://example.com/b">Walmart [WMT] 10-K</a>', inline('[Walmart [WMT] 10-K](https://example.com/b)'))
+        self.assertIn('<a href="https://example.com/?a=1&amp;b=2">q</a>', inline('[q](https://example.com/?a=1&b=2)'))
+        self.assertNotIn('<a ', inline('[q](https://example.com/?a="x")'))         # a quote in the address is not a link
+
+    def test_excel_link_is_the_file_name(self):
+        for given in ('/Users/someone/Research/Walmart-model.xlsx', 'file:///Users/someone/Walmart-model.xlsx', 'C:\\Users\\x\\Walmart-model.xlsx', 'Walmart-model.xlsx'):
+            page = str(render(excel=given))
+            self.assertIn('<a href="Walmart-model.xlsx">Walmart-model.xlsx</a>', page, given)
+            self.assertNotIn('someone', page)
+        with self.assertRaises(rh.ReportError):
+            render(excel='javascript:alert(1)')
+
+    def test_html_string_exhibits_and_classes_are_checked(self):
+        body = '# T\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n'
+        with self.assertRaises(rh.ReportError):
+            rh.render_report(body, {'a': '<div onclick="x()">x</div>'})
+        with self.assertRaises(rh.ReportError):
+            rh.render_report(body, {'a': '<svg><script>x</script></svg>'})
+        with self.assertRaises(rh.ReportError):
+            rh.appendix_html({'tables': [{'title': 't', 'head': ['a'], 'rows': [['1']], 'cls': 'wide" onmouseover="x'}]})
+        with self.assertRaises(rh.ReportError):
+            rh.table_html(['a'], [['1']], {'align': ['r" onclick="x']})
+
+
+class DataTableTests(unittest.TestCase):
+    def test_cells_from_data_stay_text(self):
+        h = rh.table_html(['Name', 'Note'], [['[click](https://phish.example/login) **Kroger**', '*x*'], ['**Total**', '2']])
+        self.assertNotIn('<a ', h)
+        self.assertIn('[click](https://phish.example/login) **Kroger**', h)
+        self.assertIn('<td><strong>Total</strong></td>', h)                  # a cell wrapped whole in ** is bold
+        self.assertIn('<a href="https://x.example/a">a</a>', rh.table_html(['h'], [['[a](https://x.example/a)']], {'markdown': True}))
+
+    def test_ragged_rows_are_reported_and_nothing_is_lost(self):
+        body = '# T\n\n| a | b |\n|---|---|\n| 1 | 2 | 3 |\n| 4 |\n'
+        with self.assertRaises(rh.ReportError):
+            rh.render_report(body)
+        rep = rh.render_report(body, strict=False)
+        self.assertEqual(len([p for p in rep.problems if 'cells under 2 column heads' in p]), 2)
+        self.assertIn('<td class="r">3</td>', rep)
+
+
+class MalformedBodyTests(unittest.TestCase):
+    def problems(self, body, exhibits=None):
+        with self.assertRaises(rh.ReportError):
+            rh.render_report(body, exhibits or {})
+        return rh.render_report(body, exhibits or {}, strict=False).problems
+
+    def chart(self):
+        return exhibits()['record']
+
+    def test_exhibit_titles_in_the_wrong_form(self):
+        for title in ('**Exhibit 1: Title**', '**Exhibit 1 - Title**', '**Exhibit 1.**'):
+            ps = self.problems('# T\n\n%s\n\n[[chart:a]]\n\nSource: x.\n' % title, {'a': self.chart()})
+            self.assertTrue(any('looks like an exhibit title' in p for p in ps), (title, ps))
+        with self.assertRaises(rh.ReportError):
+            rh.render_report('# T\n\n**Exhibit {Rev}. Title**\n\n[[chart:rev]]\n\nSource: x.\n', {'rev': self.chart()})
+        with self.assertRaises(rh.ReportError):
+            rh.number_exhibits('**Exhibit {a}. A**\n\nSee Exhibits {a} and {B}.\n')
+
+    def test_loose_and_unknown_placeholders_and_unbalanced_bold(self):
+        ps = self.problems('# T\n\nText.\n\n[[chart:a]]\n', {'a': self.chart()})
+        self.assertTrue(any('outside an exhibit' in p for p in ps))
+        ps = self.problems('# T\n\n[[Chart:Rev]]\n')
+        self.assertTrue(any('unknown placeholder' in p for p in ps))
+        ps = self.problems('# T\n\nA **bold claim that never closes.\n')
+        self.assertTrue(any('unbalanced **' in p for p in ps))
+
+    def test_keys_resolve_only_in_exhibit_references(self):
+        body = ('# T\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n\n**Exhibit {b}. B**\n\n[[chart:b]]\n\nSource: y.\n\n'
+                '**Exhibit {c}. C**\n\n[[chart:c]]\n\nSource: z.\n\nSee Exhibits {a} and {b}, Exhibits {a} to {c}, and Exhibits {a}, {b} and {c}.\n')
+        ch = self.chart()
+        two = rc.line_chart(['A', 'B'], [{'name': 'S', 'values': [1, 2]}])
+        three = rc.line_chart(['A', 'B'], [{'name': 'S', 'values': [2, 1]}])
+        text, mapping = rh.number_exhibits(body)
+        self.assertIn('See Exhibits 1 and 2, Exhibits 1 to 3, and Exhibits 1, 2 and 3.', text)
+        ps = self.problems(body.replace('See Exhibits', 'The set {a} and Exhibits'), {'a': ch, 'b': two, 'c': three})
+        self.assertTrue(any('not an exhibit reference' in p for p in ps))
+        self.assertIn('The set {a}', rh.number_exhibits(body.replace('See Exhibits', 'The set {a} and Exhibits'))[0])
+
+    def test_sections_in_order_and_source_without_a_space(self):
+        ps = self.problems('# T\n\n## 1. A\n\nx\n\n## 2. B\n\nx\n\n## 5. C\n\nx\n')
+        self.assertTrue(any('not numbered 1 to 3' in p for p in ps))
+        ps = self.problems('# T\n\n## 1. A\n\nx\n\n## Interlude\n\nx\n\n## 2. B\n\nx\n')
+        self.assertTrue(any('has no number' in p for p in ps))
+        rep = rh.render_report('# T\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource:x.\n', {'a': self.chart()})
+        self.assertEqual(rep.problems, [])
+
+    def test_one_chart_in_two_exhibits(self):
+        body = '# T\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n\n**Exhibit {b}. B**\n\n[[chart:a]]\n\nSource: y.\n'
+        ps = self.problems(body, {'a': self.chart()})
+        self.assertTrue(any('same chart' in p for p in ps))
+        page = str(rh.render_report(body, {'a': self.chart()}, strict=False))
+        ids = re.findall(r' id="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)))
+
+
+class BoldShareTests(unittest.TestCase):
+    def test_labels_and_meta_line_are_not_body_words(self):
+        body = '# Title\n\n*Meta line with five words.*\n\n**The answer**\n\n> **One two three.** four five\n\n## 1. A\n\nPlain ** spaced ** text.\n'
+        r = rh.bold_share(body)
+        opening = r['sections'][0]
+        self.assertEqual((opening['words'], opening['bold_words']), (5, 3))
+        self.assertEqual(r['sections'][1]['bold_words'], 0)
+
+
+class PrintCssTests(unittest.TestCase):
+    def print_block(self):
+        css = rh.page_css()
+        return css[css.index('@media print{'):]
+
+    def test_print_rules(self):
+        p = self.print_block()
+        self.assertIn('.exhibit{break-inside:avoid', p)
+        self.assertIn('.exhibit.long{break-inside:auto}', p)
+        self.assertIn('thead{display:table-header-group', p)
+        self.assertIn('@bottom-center{content:counter(page)', p)
+        self.assertIn('font-variant-ligatures:none', p)
+        self.assertIn('.toc .pg{display:inline', p)
+
+    def test_no_print_type_under_seven_points(self):
+        sizes = [float(x) for x in re.findall(r'font-size:([\d.]+)pt', self.print_block())]
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(min(sizes), rh.MIN_PRINT_PT)
+
+    def test_charts_print_large_enough_and_have_a_phone_copy(self):
+        page = str(render())
+        self.assertIn('<svg class="dk"', page)
+        self.assertIn('<svg class="ph"', page)
+        tall = rc.line_chart(['A', 'B', 'C'], [{'name': 'S', 'values': [1, 2, 3]}], {'height': 300})
+        style, minh, pt = rh._print_fit(tall)
+        self.assertIn('--pmin', style)
+        self.assertGreaterEqual(pt, rh.MIN_PRINT_PT)
+        small = rc.small_multiples([{'title': 't', 'x_labels': ['a', 'b'], 'series': [{'name': 's', 'values': [1, 2]}], 'spec': {'width': 400}}] * 3)
+        html = rh._exhibit_inner(small, rh._Inline())[0]
+        self.assertIn('--mini-cols-print:', html)
+
+
+def table_block(rows, row_h=20.0, head=60.0, tail=20.0, appx=False):
+    rs = [[head + k * row_h, row_h] for k in range(rows)]
+    return block('figure', head + rows * row_h + tail, 'exhibit tbl' + (' appx wide' if appx else '') + (' long' if rows > 15 else ''),
+                 mt=15, mb=16, rows=rs, thead=22.0)
+
+
+class FlowLayoutTests(unittest.TestCase):
+    PAGE = 1000.0
+
+    def test_a_long_table_starts_where_it_falls_and_repeats_its_header(self):
+        blocks = [para(20), table_block(60)]                       # 400 px of text, then a 1,280 px table
+        sim = rh.simulate(blocks, self.PAGE, flow={1})
+        self.assertEqual(sim['page_of'][1], 1)
+        self.assertEqual(sim['flow_pages'][1], (1, 2))
+        self.assertLess(max(sim['gaps'][:-1]), 0.05 * self.PAGE)
+        self.assertEqual(sim['flow_breaks'], [])
+
+    def test_a_flowing_table_needs_room_for_three_rows(self):
+        blocks = [para(46), table_block(60)]                       # 920 px of text: only the head and one row would fit
+        sim = rh.simulate(blocks, self.PAGE, flow={1})
+        self.assertEqual(sim['page_of'][1], 2)
+        self.assertEqual(sim['flow_breaks'], [1])
+
+    def test_planner_flows_a_table_only_when_moving_it_leaves_a_fifth_empty(self):
+        plan = rh.plan_layout([para(20), table_block(30), para(10)], self.PAGE)   # a 680 px table after 400 px: 60% would be left empty
+        self.assertIn(1, plan['flow'])
+        self.assertEqual(plan['empty'], [])
+        plan = rh.plan_layout([para(42), table_block(28), para(10)], self.PAGE)   # moving it leaves 15% empty: kept whole
+        self.assertNotIn(1, plan['flow'])
+        plan = rh.plan_layout([para(5), table_block(70)], self.PAGE)              # taller than a page: always flows
+        self.assertIn(1, plan['flow'])
+
+    def test_empty_pages_spare_a_sections_last_page(self):
+        blocks = [para(30), block('h2', 40, mt=27, mb=12), fig(700), para(30), fig(700)]
+        sim = rh.simulate(blocks, self.PAGE)
+        empty = [p for p, _ in rh.empty_pages(sim, blocks, self.PAGE)]
+        self.assertGreater(sim['gaps'][0], 0.2 * self.PAGE)      # page 1 ends its section: the heading opens page 2
+        self.assertNotIn(1, empty)
+        self.assertIn(3, empty)                                  # page 3 is left 60% empty inside a section
+
+    def test_charts_never_shrink_below_their_type_floor(self):
+        blocks = [para(10), fig(300, id='exhibit-1', svg=250.0, minh=240.0), fig(300, id='exhibit-2', svg=250.0, minh=240.0),
+                  fig(300, id='exhibit-3', svg=250.0, minh=240.0), block('h2', 40, mt=27, mb=12), para(30)]
+        plan = rh.plan_layout(blocks, self.PAGE)
+        self.assertTrue(all(px >= 240.0 - 1e-6 for px in plan['shrink'].values()))
+
+    def test_print_copy_carries_flow_breaks_and_contents_pages(self):
+        page = str(render())
+        head, lines, tail = rh._split_main(page)
+        h2 = [i for i, ln in enumerate(lines) if ln.startswith('<h2 id="')]
+        tbl = next(i for i, ln in enumerate(lines) if ln.startswith('<figure class="exhibit tbl'))
+        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'compact': [tbl], 'flow': [tbl], 'flow_breaks': [tbl],
+                'page_of': {i: 3 + k for k, i in enumerate(h2)}}
+        out = rh.print_copy(page, plan)
+        self.assertIn('[data-pb="%d"]{break-inside:auto!important}' % tbl, out)
+        self.assertIn('[data-pb="%d"]{break-before:page}' % tbl, out)
+        nav = re.search(r'<nav[^>]*class="toc".*?</nav>', out).group(0)
+        self.assertNotIn('class="pg"', nav)                    # never the plan's prediction: print_pdf reads the pages from the PDF
+        ids = [re.match(r'^<h2 id="([^"]+)"', lines[i]).group(1) for i in h2]
+        self.assertEqual(rh.planned_pages(page, plan), {sid: 3 + k for k, sid in enumerate(ids)})
+        out = rh.print_copy(page, plan, rh.planned_pages(page, plan))
+        nav = re.search(r'<nav[^>]*class="toc".*?</nav>', out).group(0)
+        self.assertEqual(re.findall(r'<span class="pg">(\d+)</span>', nav)[:2], ['3', '4'])
+
+
+class ReviewTwoMinorTests(unittest.TestCase):
+    """The second review's minor findings in the page renderer: raw HTML exhibits, newlines, appendix asterisks, images,
+    and the measuring copy's content security policy."""
+    BODY = '# T\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n'
+
+    def test_raw_html_exhibits_pass_an_allowlist_and_are_rebuilt(self):
+        for evil in ('<svg/onload=alert(1)>', '<img/src=x/onerror=alert(1)>', '<a href="java&#115;cript:alert(1)">x</a>',
+                     '<div style="background:url(https://x.example/a.png)">x</div>', '<scr<script>ipt>alert(1)</script>',
+                     '<svg><use href="https://x.example/s.svg#a"/></svg>', '<!DOCTYPE html><p>x</p>', '<iframe src="https://x.example"></iframe>'):
+            with self.assertRaises(rh.ReportError, msg=evil):
+                rh.render_report(self.BODY, {'a': evil})
+        ok = '<table><tr><td class="r" title="a &quot;q&quot;">1 &amp; 2<!-- note --></td></tr></table>'
+        page = str(rh.render_report(self.BODY, {'a': ok}))
+        self.assertIn('<table><tr><td class="r" title="a &quot;q&quot;">1 &amp; 2</td></tr></table>', page)
+        svg = '<svg viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2" fill="url(#g)"/></svg>'
+        self.assertIn('<rect x="1" y="1" width="2" height="2" fill="url(#g)"/>', str(rh.render_report(self.BODY, {'a': svg})))
+
+    def test_newlines_in_cells_tiles_and_footer_keep_one_block_per_line(self):
+        body = '# T\n\n[[tiles]]\n\n## 1. A\n\nText.\n\n**Exhibit {t}. A table**\n\n[[table:t]]\n\nSource: x.\n'
+        page = str(rh.render_report(body, {'t': {'head': ['a\nb', 'c'], 'rows': [['line one\nline two', '1\r\n2']]}},
+                                    tiles=[('$1\n2', 'a\nb', 'c')], footer='one\ntwo', kicker='k\nk'))
+        _, lines, _ = rh._split_main(page)
+        self.assertTrue(all(re.match(r'^<(header|h1|div|h2|p|figure|footer|nav|ul|ol|blockquote)\b', ln) for ln in lines), lines)
+        self.assertIn('line one line two', page)
+        self.assertIn('<footer>one two</footer>', page)
+
+    def test_appendix_first_cells_keep_their_asterisks(self):
+        ap = rh.appendix_html({'tables': [{'title': 'T', 'head': ['a', 'b'], 'rows': [['**Revenue**', '1'], ['Adjusted EBITDA*', '2'], ['**Bold row', '3']]}]})
+        self.assertEqual(re.findall(r'<tr><td>(.*?)</td>', ap), ['<strong>Revenue</strong>', 'Adjusted EBITDA*', '<strong>Bold row</strong>'])
+
+    def test_image_syntax_prints_its_alt_text(self):
+        page = str(rh.render_report('# T\n\n## 1. A\n\nSee ![the chart](https://x.example/a.png) here.\n'))
+        self.assertIn('<p>See the chart here.</p>', page)
+        self.assertNotIn('x.example', page)
+
+    def test_the_measuring_copy_keeps_the_policy_and_runs_only_its_own_script(self):
+        page = str(render())
+        probe, _ = rh._measure_page(page)
+        meta = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)"', probe).group(1)
+        policy = rh._html.unescape(meta)
+        self.assertIn("default-src 'none'", policy)
+        nonce = re.search(r"script-src 'nonce-([0-9a-f]{24})'", policy).group(1)
+        self.assertNotIn('unsafe-inline', policy.split('script-src')[1])
+        self.assertEqual(re.findall(r'<script\b[^>]*>', probe), ['<script nonce="%s">' % nonce])
+        self.assertNotEqual(nonce, re.search(r"nonce-([0-9a-f]{24})", rh._html.unescape(rh._measure_page(page)[0])).group(1))
+
+
+class PdfLinkTests(unittest.TestCase):
+    def test_local_links_become_relative_at_the_same_length(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            uri = (base.resolve().as_uri() + '/Walmart-model.xlsx').encode()
+            raw = b'%PDF-1.4\n1 0 obj\n<</A <</S /URI /URI (' + uri + b')>> >>\nendobj\n2 0 obj\n<</A <</S /URI /URI (https://www.sec.gov/x)>> >>\nendobj\n'
+            pdf = base / 'x.pdf'
+            pdf.write_bytes(raw)
+            self.assertEqual(rh._relative_pdf_links(pdf, base), 1)
+            out = pdf.read_bytes()
+            self.assertEqual(len(out), len(raw))
+            self.assertIn(b'/URI (Walmart-model.xlsx)', out)
+            self.assertNotIn(b'file:', out)
+            self.assertIn(b'/URI (https://www.sec.gov/x)', out)
 
 if __name__ == '__main__':
     unittest.main()

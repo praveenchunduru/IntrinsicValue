@@ -1,0 +1,429 @@
+"""The printed report, read back from the PDF headless Chrome writes (skipped when no Chrome is found).
+
+Two bodies are printed: a long one (the Walmart exhibits, appendix and sections, with ordinary prose between the
+exhibits) and a short one (four sections, a 40-row table exhibit, peer panels with a negative value and six rows,
+a bridge and a 70-row appendix table). For each: the page count is the one the layout pass planned and every exhibit
+prints on its planned page; no page but a section's last is more than a fifth empty; no chart or short table is
+split, and a table that flows repeats its header row on each page; no type is under 7 pt; every page is numbered and
+the contents list gives each section's page; the text layer reads "profit" as typed; the Excel link is the workbook's
+file name, relative, and no local path is left in the PDF.
+"""
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from investmentideas import report_charts as rc
+from investmentideas import report_html as rh
+
+import pdf_probe
+import report_golden as g
+
+MARGIN_BOTTOM_PT, MARGIN_TOP_PT = 16 / 25.4 * 72, 14 / 25.4 * 72
+PROSE = ('Operating profit and cash flows rose in the fiscal year as the firm refitted its stores, and the financial effect '
+         'shows in the margin a year later. The figures come from the filings, and the model holds every line of them. ')
+
+
+def long_body():
+    """The Walmart skeleton (exhibits, sections, appendix) with prose in the proportion of the real report: a paragraph
+    after each heading and two after each exhibit, about a hundred words an exhibit."""
+    fix, expected, skeleton = g.load()
+    out, k = [], 0
+    for line in skeleton.split('\n'):
+        out.append(line)
+        if line.startswith('Source:') or line.startswith('## ') or line.startswith('### '):
+            k += 1
+            out += ['', PROSE * (1 + k % 2)]
+            if line.startswith('Source:'):
+                out += ['', PROSE * (1 + (k + 1) % 2)]
+    return fix, '\n'.join(out)
+
+
+SHORT = """# Northwind Retail (NWR): the price needs a 12% return on capital
+
+*Northwind Retail Inc. November 28, 2026. Model: [[excel]].*
+
+**The answer**
+
+> **The price requires a 12% return on invested capital held for ten years. Northwind has earned 4% to 12% and averaged 8%.**
+
+[[tiles]]
+
+## 1. Returns have ranged from 4% to 12%
+
+**Returns rose with the store refits and fell with the 2022 write-down.** The company refitted 300 stores from 2017 to 2020, and the return on invested capital rose from 4% to 12% while it did. Operating profit followed. The record by year is in Exhibit {roic}.
+
+**Exhibit {roic}. Return on invested capital peaked at 12% in 2020**
+
+*Return on invested capital, reported basis*
+
+[[chart:roic]]
+
+Source: Northwind's annual reports; model sheet History.
+
+The return has been above 9.5% in only two years. Both were years of heavy refitting, when the margin rose faster than the capital base.
+
+## 2. The segments
+
+**Two of the four segments earn less than their cost of capital.** Exhibit {segments} sets out each segment's sales, operating profit and margin over fifteen years.
+
+**Exhibit {segments}. Fifteen years by segment**
+
+*Sales and operating profit, $M*
+
+[[table:segments]]
+
+Source: Northwind's annual reports, segment notes; model sheet Segments.
+
+**Exhibit {peers}. Peers' returns over the decade**
+
+*Return on invested capital by company, earliest and latest year*
+
+[[chart:peers]]
+
+Source: each company's filings; model sheet Peers.
+
+## 3. The bridge from our value to the price
+
+**The gap is margin, then multiple.** Exhibit {bridge} walks from our value per share to the price.
+
+**Exhibit {bridge}. From $41 to $88 a share**
+
+*Value per share, $*
+
+[[chart:bridge]]
+
+Source: our model, Bridge sheet.
+
+## 4. What would change our view
+
+**A return above 10% for two years without refits would.** """ + PROSE * 12 + """
+
+[[financial-appendix]]
+
+## Sources
+
+- [Annual report 2026](https://www.sec.gov/example/nwr-10k-2026.htm)
+"""
+
+
+def short_exhibits():
+    years = ['FY%d' % y for y in range(2012, 2027)]
+    roic = [4.1, 4.6, 5.2, 5.9, 6.4, 7.6, 9.1, 10.8, 12.0, 9.4, 7.0, 7.5, 8.1, 8.6, 9.2]
+    ex = {'roic': rc.column_chart(years, [{'name': 'ROIC', 'values': roic}], {'fmt': '{:.0f}%', 'label_fmt': '{:.1f}%', 'highlight': [8]})}
+    rows = []
+    for i, y in enumerate(years):
+        for seg, base in (('Stores', 9000), ('Online', 800)):
+            s = base * (1.04 ** i)
+            p = s * (0.06 if seg == 'Stores' else -0.03 + 0.004 * i)
+            rows.append(['%s %s' % (y, seg), '{:,.0f}'.format(s), '{:,.0f}'.format(p), '{:.1f}%'.format(100 * p / s)])
+    ex['table:segments'] = {'head': ['Year and segment', 'Sales', 'Operating profit', 'Margin'], 'rows': rows[:40]}
+    peers = (('Northwind', 5.2), ('Costco Wholesale Corporation', 18.0), ('Target', 11.0), ('Kroger', -2.0), ('Dollar General', 15.4), ("BJ's Wholesale", 9.0))
+    ex['peers'] = rc.small_multiples([{'title': 'Ten years earlier', 'kind': 'bars', 'rows': [{'label': n, 'value': v} for n, v in peers], 'spec': {'fmt': '{:.0f}%'}},
+                                      {'title': 'Latest year', 'kind': 'bars', 'rows': [{'label': n, 'value': v + 3} for n, v in peers], 'spec': {'fmt': '{:.0f}%'}},
+                                      {'title': 'Northwind ROIC', 'x_labels': ['FY2012', 'FY2026'], 'series': [{'name': 'Northwind', 'values': roic, 'role': 'subject'}],
+                                       'spec': {'value_fmt': '{:.1f}%', 'grid': [0, 5, 10]}}])
+    ex['bridge'] = rc.waterfall([{'label': 'Our value', 'value': 41, 'kind': 'total'}, {'label': 'Margin held at 6%', 'value': 29},
+                                 {'label': 'Multiple at the peer median', 'value': 12}, {'label': 'Buybacks', 'value': 6},
+                                 {'label': 'Share price', 'value': 88, 'kind': 'total'}], {'fmt': {'fmt': '${:.0f}', 'sign': 'parens'}})
+    long_rows = [['FY%d Q%d' % (2009 + i // 4, 1 + i % 4), '{:,.0f}'.format(2000 + 37 * i), '{:,.0f}'.format(120 + 3 * i), '{:.1f}%'.format(6 + (i % 7) * 0.3)] for i in range(70)]
+    appendix = {'title': 'Financial appendix', 'intro': 'Tables drawn from the model.',
+                'tables': [{'title': 'A1. Quarterly history', 'head': ['Quarter', 'Sales $M', 'Operating profit $M', 'Margin'], 'rows': long_rows, 'source': 'Model sheet Quarterly.'}],
+                'note': 'Model checks: 40 OK.'}
+    return ex, appendix
+
+
+class Printed:
+    """Render, print and read back one body; the checks are shared by the long and the short body."""
+    workbook = 'Model.xlsx'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.exe = rh.find_chrome()
+        if not cls.exe:
+            raise unittest.SkipTest('no Chrome or Chromium on this machine; print_pdf reports that and skips the PDF')
+        cls.tmp = tempfile.TemporaryDirectory()
+        d = Path(cls.tmp.name)
+        cls.report = cls.render()
+        html = d / 'report.html'
+        html.write_text(str(cls.report), encoding='utf-8')
+        cls.result = rh.print_pdf(html, d / 'report.pdf', chrome=cls.exe, timeout=240)
+        if not cls.result.ok and 'sandbox' in (cls.result.note or '').lower():
+            raise unittest.SkipTest('Chrome cannot start its sandbox here: ' + cls.result.note)
+        assert cls.result.ok, cls.result.note
+        assert not list(d.glob('.*.print.html')), 'nothing is written beside the page'
+        cls.pdf = pdf_probe.PDF(cls.result.pdf)
+        cls.pages = cls.pdf.pages()
+        cls.lines = [cls.pdf.lines(p) for p in cls.pages]
+        cls.blocks = rh._split_main(str(cls.report))[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def body_lines(self, k):
+        return [ln for ln in self.lines[k] if ln['y'] > MARGIN_BOTTOM_PT - 2]
+
+    def opens_section(self, k):
+        top = self.body_lines(k)
+        return bool(top) and top[0]['size'] >= 12.5
+
+    def label_pages(self):
+        label_page = {}
+        for k, lines in enumerate(self.lines, 1):
+            for ln in lines:
+                m = re.match(r'^EXHIBIT (\d+)$', ln['text'])
+                if m:
+                    label_page.setdefault(int(m.group(1)), k)
+        return label_page
+
+    def test_the_pdf_is_read_back_as_printed(self):
+        """What print_pdf reports it printed is what this independent reader finds in the PDF."""
+        self.assertIsNotNone(self.result.layout)
+        printed = self.result.printed
+        self.assertEqual(printed['pages'], len(self.pages))
+        self.assertEqual(printed['exhibits'], self.label_pages())
+        self.assertEqual(len(printed['exhibits']), len(self.report.exhibits))
+        self.assertLessEqual(printed['prints'], rh.MAX_PRINTS)
+
+    allow_gaps = False
+
+    def test_no_page_but_a_sections_last_is_a_fifth_empty(self):
+        """Measured on the PDF: every page more than a fifth empty mid-section is reported, with its measured share, and
+        (for these bodies) there is none."""
+        content = 792.0 - MARGIN_TOP_PT - MARGIN_BOTTOM_PT
+        reported = dict(self.result.layout['empty'])
+        for k in range(len(self.pages) - 1):
+            body = self.body_lines(k)
+            lowest = min(ln['y'] - 0.25 * ln['size'] for ln in body)
+            gap = (lowest - MARGIN_BOTTOM_PT) / content
+            if gap > rh.MAX_EMPTY + 0.01 and not self.opens_section(k + 1):
+                self.assertIn(k + 1, reported, 'page %d is %.0f%% empty and the layout pass did not say so' % (k + 1, 100 * gap))
+                self.assertAlmostEqual(reported[k + 1], gap, delta=0.02)
+                self.assertIn('%d (%.0f%%)' % (k + 1, 100 * reported[k + 1]), self.result.note)
+        if not self.allow_gaps:
+            self.assertEqual(self.result.layout['empty'], [])
+
+    def test_exhibits_never_split_and_flowing_tables_repeat_their_header(self):
+        flowing = set()
+        for i in self.result.layout['flow']:
+            m = re.search(r' id="exhibit-(\d+)"', self.blocks[i])
+            if m:
+                flowing.add(m.group(1))
+        open_ex, heads = None, {}
+        for k, lines in enumerate(self.lines, 1):
+            for ln in lines:
+                m = re.match(r'^EXHIBIT (\d+)$', ln['text'])
+                if m:
+                    open_ex = (m.group(1), k)
+                elif open_ex and ln['text'].startswith('Source'):
+                    if open_ex[0] not in flowing:
+                        self.assertEqual(k, open_ex[1], 'Exhibit %s splits across pages %d and %d' % (open_ex[0], open_ex[1], k))
+                    else:
+                        heads[open_ex[0]] = (open_ex[1], k)
+                    open_ex = None
+        for num, (first, last) in heads.items():
+            i = next(i for i, ln in enumerate(self.blocks) if ' id="exhibit-%s"' % num in ln)
+            th = re.sub(r'<[^>]+>', '', re.search(r'<th[^>]*>(.*?)</th>', self.blocks[i]).group(1))
+            for k in range(first, last + 1):
+                self.assertTrue(any(ln['text'].startswith(th) for ln in self.lines[k - 1]), 'Exhibit %s: no header row on page %d' % (num, k))
+
+    def test_no_type_under_seven_points(self):
+        sizes = [r['size'] for p in self.pages for r in self.pdf.runs(p)]
+        self.assertGreaterEqual(min(sizes), rh.MIN_PRINT_PT - 0.05)
+
+    def test_pages_are_numbered_and_the_contents_list_says_where(self):
+        for k, lines in enumerate(self.lines, 1):
+            self.assertIn(str(k), [ln['text'] for ln in lines if ln['y'] < MARGIN_BOTTOM_PT], 'page %d has no number' % k)
+        heads = {}
+        for k, lines in enumerate(self.lines, 1):
+            for ln in lines:
+                if ln['size'] >= 12.5:
+                    heads.setdefault(re.sub(r'^\d+\s*', '', ln['text'])[:24], k)
+        checked = 0
+        toc_pages = [k for k, lines in enumerate(self.lines) if any(ln['text'] == 'CONTENTS' for ln in lines)]
+        self.assertTrue(toc_pages)
+        entries = [ln['text'] for ln in self.lines[toc_pages[0]]]
+        for sid, num, title in self.report.sections:
+            want = re.sub(r'^Appendix [A-Z]: ', '', title)[:24]
+            line = next((t for t in entries if title[:24] in t or ('%s %s' % (num, title))[:24] in t), None)
+            self.assertIsNotNone(line, title)
+            printed = int(re.search(r'(\d+)$', line).group(1))
+            self.assertEqual(printed, heads.get(want), title)
+            checked += 1
+        self.assertGreaterEqual(checked, 3)
+
+    def test_text_layer_and_links(self):
+        text = ' '.join(ln['text'] for lines in self.lines for ln in lines)
+        self.assertIn('profit', text)
+        self.assertIn('refitted', text)
+        self.assertIn('financial', text)
+        self.assertFalse([c for c in text if 0xE000 <= ord(c) <= 0xF8FF or 0xFB00 <= ord(c) <= 0xFB06])
+        uris = self.pdf.uris()
+        self.assertFalse([u for u in uris if u.lower().startswith('file:')], uris)
+        self.assertIn(self.workbook, uris)
+        self.assertTrue([u for u in uris if u.startswith('https://')])
+
+
+class LongPrintTests(Printed, unittest.TestCase):
+    workbook = 'Walmart-model.xlsx'
+
+    @classmethod
+    def render(cls):
+        fix, body = long_body()
+        return rh.render_report(body, g.exhibits(fix), tiles=fix['tiles'], excel=cls.workbook, appendix=g.build_appendix(fix),
+                                kicker='Valuation research')
+
+
+class ShortPrintTests(Printed, unittest.TestCase):
+    workbook = 'Northwind-model.xlsx'
+
+    @classmethod
+    def render(cls):
+        ex, appendix = short_exhibits()
+        return rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', 'November 25, 2026'), ('$41', 'Our value', 'standard method')],
+                                excel='/Users/someone/Research/' + cls.workbook, appendix=appendix, kicker='Valuation research', footer='Not investment advice.')
+
+    def test_the_long_tables_flow(self):
+        self.assertGreaterEqual(len(self.result.layout['flow']), 2)
+
+
+def _short_charts(real):
+    """measure_blocks, with every chart measured 8% shorter than it prints: the plan's pages then drift from Chrome's."""
+    def measure(*a, **kw):
+        blocks = real(*a, **kw)
+        for b in blocks or []:
+            if b.get('svg'):
+                cut = 0.08 * b['svg']
+                b['svg'] -= cut
+                b['h'] -= cut
+        return blocks
+    return measure
+
+
+class DriftPrintTests(Printed, unittest.TestCase):
+    """The long body, its plan made to drift from what Chrome prints: the contents list still gives the page each heading
+    prints on, because the numbers are read back from the PDF, never taken from the plan."""
+    workbook = 'Walmart-model.xlsx'
+    allow_gaps = True
+
+    @classmethod
+    def setUpClass(cls):
+        real = rh.measure_blocks
+        rh.measure_blocks = _short_charts(real)
+        try:
+            super().setUpClass()
+        finally:
+            rh.measure_blocks = real
+
+    @classmethod
+    def render(cls):
+        return LongPrintTests.render()
+
+    def test_the_plan_drifted_and_the_pages_were_read_back(self):
+        printed = self.result.printed
+        self.assertGreaterEqual(printed['prints'], 2, self.result.note)
+        self.assertTrue(printed['numbered'])
+        self.assertIn('contents page numbers read from the PDF', self.result.note)
+
+    def test_a_gappy_print_is_planned_again_and_the_better_print_kept(self):
+        printed, layout = self.result.printed, self.result.layout
+        self.assertIsNotNone(layout['replanned'], self.result.note)
+        self.assertTrue(any(a['replanned'] for a in printed['attempts']))
+        best = min(a['score'] for a in printed['attempts'] if a['score'])
+        self.assertEqual(printed['attempts'][printed['kept']]['score'], best)
+        self.assertTrue(printed['attempts'][printed['kept']]['settled'])
+        self.assertIn('planned again from where Chrome broke the page', self.result.note)
+
+
+class UnreadablePrintTests(unittest.TestCase):
+    """When the printed PDF cannot be read back, the contents list carries no page numbers rather than predicted ones."""
+
+    def test_no_numbers_without_a_read_back(self):
+        exe = rh.find_chrome()
+        if not exe:
+            self.skipTest('no Chrome or Chromium on this machine')
+        ex, appendix = short_exhibits()
+        report = rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', 'November 25, 2026')], appendix=appendix, excel='Northwind-model.xlsx')
+        real = rh.read_print
+        rh.read_print = lambda *a, **kw: None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                html = Path(tmp) / 'report.html'
+                html.write_text(str(report), encoding='utf-8')
+                res = rh.print_pdf(html, Path(tmp) / 'report.pdf', chrome=exe, timeout=240)
+                self.assertTrue(res.ok, res.note)
+                pdf = pdf_probe.PDF(res.pdf)
+                toc = next(pdf.lines(p) for p in pdf.pages() if any(ln['text'] == 'CONTENTS' for ln in pdf.lines(p)))
+        finally:
+            rh.read_print = real
+        texts = [ln['text'] for ln in toc]
+        entries = texts[texts.index('CONTENTS') + 1:texts.index('CONTENTS') + 7]
+        self.assertEqual(entries[0], '1 Returns have ranged from 4% to 12%', texts)
+        self.assertEqual(entries[-1], 'Sources', texts)
+        self.assertFalse([t for t in entries if re.search(r'\d$', t)], entries)
+        self.assertIn('contents page numbers left out', res.note)
+        self.assertFalse(res.printed['numbered'])
+
+
+class PageNumberSourceTests(unittest.TestCase):
+    """Without Chrome nothing is printed, and the print copy never writes the plan's predicted page numbers."""
+
+    def test_print_copy_writes_only_the_pages_it_is_given(self):
+        ex, appendix = short_exhibits()
+        page = str(rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', '')], appendix=appendix))
+        _, lines, _ = rh._split_main(page)
+        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'page_of': {i: 1 for i in range(len(lines))}}
+        self.assertNotIn('class="pg"', rh.print_copy(page, plan))
+        self.assertEqual(set(rh.planned_pages(page, plan).values()), {1})
+        ids = re.findall(r'<a href="#([^"]+)">', re.search(r'<nav\b.*?</nav>', page, re.S).group(0))
+        numbered = rh.print_copy(page, plan, {ids[0]: 7, ids[1]: 12})
+        self.assertIn('<span class="pg">7</span>', numbered)
+        self.assertIn('<span class="pg">12</span>', numbered)
+        self.assertEqual(numbered.count('class="pg"'), 2)
+
+    def test_no_chrome_no_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / 'r.html'
+            html.write_text(str(rh.render_report(SHORT, short_exhibits()[0], tiles=[('$88', 'Share price', '')], appendix=short_exhibits()[1])), encoding='utf-8')
+            real = rh.find_chrome
+            rh.find_chrome = lambda *a, **kw: None
+            try:
+                res = rh.print_pdf(html)
+            finally:
+                rh.find_chrome = real
+            self.assertFalse(res.ok)
+            self.assertIsNone(res.pdf)
+            self.assertFalse(list(Path(tmp).glob('*.pdf')))
+
+    def test_a_floated_exhibit_keeps_its_top_margin_at_the_head_of_a_page(self):
+        """Chrome keeps a float's top margin at the top of a page (the cause of the drift the second review found)."""
+        page_h = 1000.0
+        P = lambda h: {'tag': 'p', 'cls': '', 'h': h, 'mt': 0.0, 'mb': 10.0, 'lh': 20.0}
+        F = {'tag': 'figure', 'cls': 'exhibit chart', 'h': 300.0, 'mt': 14.0, 'mb': 16.0, 'svg': 240.0, 'rows': []}
+        sim = rh.simulate([P(800), F, P(60), P(60)], page_h, floats={1})
+        self.assertEqual(sim['page_of'][1], 2)
+        self.assertAlmostEqual(sim['y_of'][1], 14.0 + 300.0 + 16.0)
+        self.assertAlmostEqual(sim['y_of'][2], 800 + 10 + 60)      # the paragraph after the float fills page 1
+
+    def test_a_block_that_printed_a_page_late_is_planned_again(self):
+        """The first exhibit or heading Chrome printed later than planned is padded by the room the plan left after it, so
+        the plan, planned again, moves it to the next page and fills the gap it leaves."""
+        page_h = rh._page_size()[1]
+        P = lambda h: {'tag': 'p', 'cls': '', 'h': h, 'mt': 0.0, 'mb': 10.0, 'lh': 20.0}
+        F = lambda h: {'tag': 'figure', 'cls': 'exhibit chart', 'id': 'exhibit-1', 'h': h, 'mt': 14.0, 'mb': 16.0, 'svg': h - 60, 'rows': []}
+        blocks = [P(page_h - 330), F(300), P(200), P(200)]
+        plan = rh.plan_layout(blocks)
+        self.assertEqual(plan['page_of'][1], 1)
+        page = '<html><head></head><body><main>\n<p>a</p>\n<figure class="exhibit chart" id="exhibit-1"><p>x</p></figure>\n<p>b</p>\n<p>c</p>\n</main></body></html>'
+        read = {'sections': {}, 'exhibits': {1: 2}}
+        pads = rh._correction(blocks, plan, page, read)
+        self.assertEqual(list(pads), [1])
+        self.assertAlmostEqual(pads[1], page_h - plan['y_of'][1] + 1, places=3)
+        again = rh.plan_layout(rh._padded(blocks, pads, plan['order']))
+        self.assertTrue(again['floats'] or again['shrink'] or again['page_of'][1] == 2, again)
+        self.assertIsNone(rh._correction(blocks, plan, page, {'sections': {}, 'exhibits': {1: 1}}))
+
+
+if __name__ == '__main__':
+    unittest.main()
