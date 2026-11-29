@@ -106,7 +106,9 @@ class PointerTests(unittest.TestCase):
     def test_pointer_wordings(self):
         wfc = lines('wfc_10k')
         risk = D.pointer_reference(wfc[wfc.index('ITEM 1A. RISK FACTORS') + 1])
-        self.assertEqual((risk['titles'], risk['external']), ([['Financial Review', 'Risk Factors']], True))
+        # The whole quoted title is tried as one heading first, then its nested reading.
+        self.assertEqual((risk['titles'][:2], risk['external']),
+                         ([['Financial Review – Risk Factors'], ['Financial Review', 'Risk Factors']], True))
         mdna = D.pointer_reference(wfc[wfc.index('ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND '
                                                   'RESULTS OF OPERATIONS') + 1])
         self.assertEqual(mdna['titles'], [['Financial Review']])
