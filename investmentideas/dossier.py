@@ -6509,31 +6509,44 @@ def _dangling(line):
 
 
 def _reading_cut(kept, kept_lines, kept_words, section_lines, stopped_at, room):
-    """(kept lines, their words, marker or None) at a reading-copy cut. A cut inside a table keeps the table's total
-    row: the rows that do not fit give way to a marker and the total ("Net income $ 9.04 $ 8.24 ..."), so a table is
-    never handed without its total."""
+    """(kept lines, their words, marker or None) at a reading-copy cut. A cut inside a table keeps the table's totals:
+    the rows that do not fit give way to markers and the total rows after the cut (every one when the budget allows,
+    else the first and the last, else the last: "Total current assets" ... "Total liabilities"), so a table is never
+    handed without its total."""
     if not (_row(section_lines[stopped_at]) and _cell(kept[-1]) and _row(kept[-1])):
         return kept, kept_words, None
     end = stopped_at
-    while end < len(section_lines) and _row(section_lines[end]) and end - stopped_at < 400:
+    while end < len(section_lines) and (_row(section_lines[end]) or not section_lines[end].strip()) and end - stopped_at < 600:
         end += 1
-    rows = [number for number in range(stopped_at, end) if section_lines[number].strip()]
-    if not rows:
-        return kept, kept_words, None
-    total = next((number for number in reversed(rows) if re.match(r'(?i)\s*(?:total|net\s+(?:income|earnings|loss|sales|revenues?))\b',
-                                                                   section_lines[number])), rows[-1])
-    total_line = ' '.join(section_lines[total].split())
+    total = re.compile(r'(?i)\s*(?:total|net\s+(?:income|earnings|loss|sales|revenues?))\b')
     first_cell = len(kept_lines)
     while first_cell > 0 and _row(kept[first_cell - 1]):
         first_cell -= 1
-    omitted = total - stopped_at
-    while kept and len(kept) > first_cell:
-        marker = f'[{omitted} table rows left out here]'
-        if kept_words + _words(marker) + _words(total_line) <= room:
-            return kept + [marker, total_line], kept_words + _words(marker) + _words(total_line), marker
-        kept_words -= _words(kept.pop())
-        kept_lines.pop()
-        omitted += 1
+    for choice in ('all', 'ends', 'last'):
+        trial, trial_words, trial_lines = list(kept), kept_words, list(kept_lines)
+        while trial and len(trial) > first_cell:
+            cut = trial_lines[-1] + 1
+            totals = [number for number in range(cut, end) if total.match(section_lines[number])]
+            if not totals:
+                return kept, kept_words, None
+            chosen = totals if choice == 'all' else sorted({totals[0], totals[-1]}) if choice == 'ends' else totals[-1:]
+            tail, previous = [], cut - 1
+            for number in chosen:
+                if number - previous > 1:
+                    tail.append(f'[{number - previous - 1} table rows left out here]')
+                tail.append(' '.join(section_lines[number].split()))
+                previous = number
+            need = sum(_words(line) for line in tail)
+            if trial_words + need <= room:
+                kept_lines[:] = trial_lines
+                return trial + tail, trial_words + need, tail[0]
+            trial_words -= _words(trial.pop())
+            trial_lines.pop()
+    if first_cell > 0:
+        # No total fits: the cut moves back before the table, so no table is handed in part.
+        dropped = kept[first_cell:]
+        del kept_lines[first_cell:]
+        return kept[:first_cell], kept_words - sum(_words(line) for line in dropped), None
     return kept, kept_words, None
 
 
