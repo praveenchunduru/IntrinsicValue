@@ -118,9 +118,10 @@ def lint(formula):
         raise WorkbookError('formula nested deeper than Excel allows: %s...' % formula[:80])
 
 
+# ISFORMULA (Excel 2013 and later) counts formulas typed over (model-style 5.4 as amended in version 1.9).
 ALLOWED_FUNCTIONS = {'SUM', 'SUMPRODUCT', 'PRODUCT', 'INDEX', 'MATCH', 'CHOOSE', 'IF', 'IFERROR', 'AND', 'OR', 'ABS',
                      'MIN', 'MAX', 'ROUND', 'COUNT', 'COUNTIF', 'COUNTA', 'SUMIF', 'ISERROR', 'AVERAGE', 'MEDIAN', 'YEARFRAC', 'DATE',
-                     'YEAR', 'MONTH', 'DAY'}
+                     'YEAR', 'MONTH', 'DAY', 'ISFORMULA'}
 
 
 def col(letter):
@@ -161,6 +162,7 @@ class Sheet(object):
         self.paper = 'letter'
         self.fixed_scale = None
         self.one_page_tall = False
+        self.no_wrap = set()
         ws = self.ws
         ws.sheet_view.showGridLines = False
         ws.sheet_view.zoomScale = 85
@@ -658,11 +660,23 @@ def finish_sheet(s):
     if s.fixed_scale:
         scale = min(scale, s.fixed_scale)
     ws.page_setup.paperSize = PAPER_CODE[paper]
-    # A fixed scale that fits the width: fit-to-height scaling would override the manual breaks.
-    ws.sheet_properties.pageSetUpPr = xlsx.PageSetupProperties(fitToPage=False)
+    # Fit to one page wide and as many tall as the content needs (round 12, m5): a column widened in Excel still
+    # prints on one page across. The scale computed here is the floor test and LibreOffice's starting point;
+    # LibreOffice keeps the manual breaks with this setting. The Cover fits one page in both directions.
+    ws.sheet_properties.pageSetUpPr = xlsx.PageSetupProperties(fitToPage=True)
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1 if s.one_page_tall else 0
     ws.page_setup.scale = scale
     s.print_scale, s.print_paper = scale, paper
-    paginate(s, scale)
+    if s.one_page_tall:
+        s.page_breaks, s.rows_per_page = [], None
+        tall = sum((s.ws.row_dimensions[r].height or ROW_PT) for r in range(1, s.r))
+        fit = min(scale, int(PAGE_HEIGHT_PT / tall * 100)) if tall else scale
+        if fit < MIN_SCALE:
+            raise WorkbookError('%s does not fit one page above the %d%% floor (%d%%)' % (s.name, MIN_SCALE, fit))
+        s.print_scale = fit
+    else:
+        paginate(s, scale)
     for view in ws.sheet_view.selection:
         view.activeCell = 'A1'
         view.sqref = 'A1'
@@ -678,7 +692,7 @@ def wrap_long_labels(s):
     width = ws.column_dimensions['B'].width or 8.43
     from .xlsx import Alignment
     for (r, c), cell in list(ws._cells.items()):
-        if c != 2 or r <= s.titles or not isinstance(cell.value, str) or cell.data_type == 'f':
+        if c != 2 or r <= s.titles or not isinstance(cell.value, str) or cell.data_type == 'f' or r in s.no_wrap:
             continue
         # Arial 10 averages about 1.1 characters to a width unit; bold runs wider.
         cap = width * (0.95 if (cell.font is not None and cell.font.bold) else 1.05)
@@ -725,8 +739,14 @@ def paginate(s, scale):
 
 def apply_cached_values(builder):
     """Evaluate every formula in Python and store the result as the cell's cached value (rule 5.13)."""
-    from .workbook_eval import evaluate, XLError
+    from .workbook_eval import evaluate
     values, ev = evaluate(builder.wb)
+    return values, ev, set_cached_values(builder, values)
+
+
+def set_cached_values(builder, values):
+    """Store evaluated values as the cells' cached values; return the error values found."""
+    from .workbook_eval import XLError
     errors = []
     for (sheet, row, column), value in values.items():
         cell = builder.wb[sheet]._cells[(row, column)]
@@ -737,7 +757,7 @@ def apply_cached_values(builder):
             cell.cached_value = 0
         else:
             cell.cached_value = value
-    return values, ev, errors
+    return errors
 
 
 def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None, built=None, keys_out=None,
@@ -770,11 +790,16 @@ def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None,
     workbook_report.build_sources(b)
     workbook_report.build_cover(b)
     workbook_report.build_checks(b)
-    from . import workbook_gaps
+    from . import workbook_gaps, workbook_integrity
     try:
         workbook_gaps.guard(b)
     except ValueError as error:
         raise WorkbookError(str(error))
+    from .workbook_eval import evaluate
+    values, ev = evaluate(b.wb)
+    # The integrity layer: move bounds from the evaluated paths, link totals, row tests, the registers and the
+    # counts of formulas typed over, each evaluated as it is written.
+    values = workbook_integrity.finish(b, values, ev)
     for name in SHEETS:
         finish_sheet(b.s[name])
     b.wb.active = 0
@@ -784,10 +809,7 @@ def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None,
     b.wb.calculation.iterate = False
     b.wb.properties.title = '%s discounted cash flow model' % run.entity
     b.wb.properties.creator = 'IntrinsicValue'
-    values, ev, errors = apply_cached_values(b)
-    # The register of inputs changed from the run takes its saved checksums from the evaluated inputs.
-    workbook_model.fill_register(b, values)
-    values, ev, errors = apply_cached_values(b)
+    errors = set_cached_values(b, values)
     summary = workbook_report.summarize(b, values)
     summary['error_values'] = errors
     if strict and (errors or summary['master'] != 'OK' or summary['engine'] != 'OK' or summary['master2'] != 'OK'):
