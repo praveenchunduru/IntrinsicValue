@@ -2254,15 +2254,18 @@ def _cover_reference(dei, day, as_of):
             'accession': best['accn']} if best else None
 
 
-def share_tie(count, references):
-    """None where the count ties to a reference (within 15%, or by a split ratio), else the reason it does not."""
+def share_tie(count, references, splits=()):
+    """None where the count ties to a reference (within 15%, or by the ratio of one of the issuer's stock ``splits``),
+    else the reason it does not."""
     known = {name: ref for name, ref in references.items() if ref and ref.get('value')}
     if not count or not known:
         return None
+    factors = [factor for _, factor in splits or ()]
     misses = []
     for name, ref in known.items():
         ratio = float(count) / float(ref['value'])
-        if abs(ratio - 1) <= SHARE_TIE_TOLERANCE or snap_split(ratio) != ratio:
+        if abs(ratio - 1) <= SHARE_TIE_TOLERANCE or any(
+                abs(ratio / factor - 1) <= .02 or abs(ratio * factor - 1) <= .02 for factor in factors):
             return None
         misses.append(f'{ref["value"]:,} ({name.replace("_", " ")}, {ref.get("date") or ref.get("accession")})')
     return (f'The count {_plain(count):,} is more than {SHARE_TIE_TOLERANCE:.0%} away from ' + ' and '.join(misses) +
@@ -2340,7 +2343,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             if before is not None:
                 parts = debt['sources'][year]['derived']
                 schedule = _instant_row(gaap, ('LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths',), day, as_of, currency)
-                if schedule and schedule[1]['val'] > 0 and 'current' not in parts:
+                if schedule and schedule[1]['val'] > 0 and not {'debt_current', 'long_term_debt_current'} & set(parts.split(' + ')):
                     status = 'gap'
                     _drop(debt, year, f'Total debt would leave out current maturities: the maturity schedule shows '
                                       f'{_plain(schedule[1]["val"]):,} due within twelve months on {day} '
@@ -2453,7 +2456,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             status = 'gap'
         elif counted and counted.get('value') is not None:
             value = counted['value']
-            miss = share_tie(value, references)
+            miss = share_tie(value, references, splits)
             changed = before is not None and not _close(before, value)
             status = ('replaced' if changed else 'face_only' if before is None else 'tied') if face else 'unavailable'
             if not changed and before is not None and _trailing_zeros(value) < _trailing_zeros(before):
@@ -2483,7 +2486,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
         else:
             status = 'unavailable'
             if before is not None:
-                miss = share_tie(before, references)
+                miss = share_tie(before, references, splits)
                 if miss:
                     _drop(shares, year, miss)
                     status = 'gap'

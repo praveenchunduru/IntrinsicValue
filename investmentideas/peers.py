@@ -2162,7 +2162,12 @@ def history_agreement(record, payload, annual, as_of, cik):
         adjusted = own['lines']['shares_outstanding'].get('values_split_adjusted', {}).get(year)
         share_check.update(history=theirs, history_split_adjusted=adjusted)
         compared += 1
-        if shares.get('value') not in (theirs, adjusted):
+        def same_count(a, b):
+            # Within the coarser count's rounding: a cover count of 465,287,332 is history's 465,300,000.
+            if a is None or b is None:
+                return False
+            return abs(a - b) < 10 ** max(_history._trailing_zeros(round(a)), _history._trailing_zeros(round(b)))
+        if not any(same_count(shares.get('value'), other) for other in (theirs, adjusted)):
             share_check['reason'] = ('the count is put on the valuation date\'s split basis' if 'stock splits' in str(
                 (shares.get('source') or {}).get('formula')) else 'the counts differ')
             if share_check['reason'] == 'the counts differ':
