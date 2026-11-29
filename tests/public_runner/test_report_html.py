@@ -761,5 +761,131 @@ class PdfLinkTests(unittest.TestCase):
             self.assertNotIn(b'file:', out)
             self.assertIn(b'/URI (https://www.sec.gov/x)', out)
 
+
+class ReviewThreeTests(unittest.TestCase):
+    """The third review's page-renderer findings, and the rules its surviving mutations showed untested."""
+    EX = '# T\n\n## 1. A\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n'
+
+    def inner(self, chart):
+        ctx = {'ids': {}, 'warnings': [], 'problems': [], 'label': 'Exhibit 1', 'used': set()}
+        return rh._exhibit_inner(chart, rh._Inline(), ctx)[0], ctx
+
+    def test_a_chart_refused_at_phone_width_shows_its_table_on_a_phone(self):          # R3-1, the last step
+        chart = rc.hbar_chart([{'label': 'Row', 'value': 5, 'text': 'a value label far too long for a phone, sixty characters!'}])
+        with self.assertRaises(rc.ChartError):
+            chart.redraw(width=rc.PHONE_WIDTH)
+        html, _ = self.inner(chart)
+        self.assertIn('<svg class="dk"', html)
+        self.assertNotIn('<svg class="ph"', html)
+        self.assertIn('<div class="ph-tbl table" aria-hidden="true"><table class="">', html)
+        self.assertIn('a value label far too long', html.split('ph-tbl')[1])
+        css = rh.page_css()
+        self.assertIn('.chart .ph-tbl{display:none}', css[:css.index('@media')])
+        self.assertIn('.chart>.ph-tbl{display:block', css[css.index('@media (max-width:520px)'):])
+        self.assertIn('.chart .ph-tbl{display:none!important}', css[css.index('@media print'):])
+
+    def test_the_phone_copy_is_hidden_on_a_desktop_and_in_print(self):               # M21
+        css = rh.page_css()
+        screen, phone, prt = css[:css.index('@media')], css[css.index('@media (max-width:520px)'):], css[css.index('@media print'):]
+        self.assertIn('.chart svg.ph{display:none}', screen)
+        self.assertNotRegex(screen, r'svg\.ph\{display:block')
+        self.assertIn('.chart>svg.dk{display:none}.chart>svg.ph{display:block}', phone)
+        self.assertIn('.chart svg.ph,.chart .ph-tbl{display:none!important}.chart svg.dk{display:block!important}', prt)
+
+    def test_type_under_seven_points_is_reported(self):                                # M18
+        _, ctx = self.inner(rc.line_chart(['a', 'b'], [{'name': 'S', 'values': [1, 2]}], {'width': 1600}))
+        self.assertTrue(any('under 7 pt' in p for p in ctx['problems']), ctx['problems'])
+        _, ctx = self.inner(rc.line_chart(['a', 'b'], [{'name': 'S', 'values': [1, 2]}]))
+        self.assertEqual(ctx['problems'], [])
+
+    def test_a_chart_taller_than_a_page_is_reported(self):                             # R3-10
+        tall = rc.hbar_chart([{'label': 'Row %d' % i, 'value': i + 1} for i in range(70)])
+        _, ctx = self.inner(tall)
+        self.assertTrue(any('more than a page' in p for p in ctx['problems']), ctx['problems'])
+        _, ctx = self.inner(rc.hbar_chart([{'label': 'Row %d' % i, 'value': i + 1} for i in range(12)]))
+        self.assertEqual(ctx['problems'], [])
+
+    def test_a_heading_at_the_foot_of_a_page_is_numbered_overleaf(self):              # M15
+        bottom = rh.PAGE['bottom_mm'] / 25.4 * 72
+
+        class Fake:
+            def __init__(self, path):
+                pass
+
+            def pages(self):
+                return [1, 2, 3]
+
+            def dests(self):
+                return {'foot': (1, bottom + 1.0), 'body': (1, bottom + 200.0), 'last': (3, bottom + 1.0)}
+
+            def lines(self, page):
+                return []
+        real = rh._PrintedPDF
+        rh._PrintedPDF = Fake
+        try:
+            read = rh.read_print('x.pdf')
+        finally:
+            rh._PrintedPDF = real
+        self.assertEqual(read['sections'], {'foot': 2, 'body': 1, 'last': 3})
+
+    def test_placeholders_inside_text_are_reported(self):                              # R3-7
+        r = rh.render_body('# T\n\nSee the [[excel]] model and [[chart:zz]] inline.\n', strict=False)[1]
+        self.assertTrue(any('[[chart:zz]]' in p and 'prints as typed' in p for p in r['problems']), r['problems'])
+        self.assertTrue(any('no Excel model' in p for p in r['problems']), r['problems'])
+        r = rh.render_body('# T\n\nSee the [[excel]] model.\n', excel='M.xlsx', strict=False)[1]
+        self.assertEqual(r['problems'], [])
+        with self.assertRaises(rh.ReportError):
+            rh.render_body('# T\n\nSee [[tiles]] here.\n')
+
+    def test_sources_cannot_add_structure(self):                                       # R3-8
+        body = BODY.split('## Sources')[0]
+        page = render(body, sources=[{'group': 'Filings\n## 9. Injected heading', 'items': [
+            {'text': 'A title\n\n**Exhibit {zz}. Fake**', 'url': 'https://example.com/a b', 'note': 'note\n\n- item'},
+            {'text': 'Unbalanced', 'url': 'https://en.wikipedia.org/wiki/A_(b'}, {'text': 'Not a web address', 'url': 'mailto:a@b.c'}]}])
+        self.assertNotIn('Injected heading', ' '.join(t for _, _, t in page.sections))
+        self.assertEqual(len(page.exhibits), len(render().exhibits))
+        self.assertIn('<a href="https://example.com/a%20b">A title <strong>Exhibit {zz}. Fake</strong></a>, note - item', page)
+        self.assertIn('<a href="https://en.wikipedia.org/wiki/A_(b">Unbalanced</a>', page)
+        self.assertIn('Not a web address (mailto:a@b.c)', page)
+        self.assertIn('<p><strong>Filings ## 9. Injected heading</strong></p>', page)
+
+    def test_printed_contents_wrap_long_headings(self):                               # R3-9
+        prt = rh.page_css()[rh.page_css().index('@media print'):]
+        toc = re.search(r'\.toc li\{[^}]*\}', prt).group(0)
+        self.assertNotIn('ellipsis', toc)
+        self.assertNotIn('nowrap', toc)
+
+    def test_no_two_elements_share_an_id(self):                                        # R3-14
+        page = str(render('# T\n\n## Financial appendix\n\nText.\n\n## Exhibit 1\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n\n[[financial-appendix]]\n',
+                          strict=False) if False else rh.render_report(
+            '# T\n\n## Financial appendix\n\nText.\n\n## Exhibit 1\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n\n[[financial-appendix]]\n',
+            {'a': rc.column_chart(['A', 'B'], [{'name': 'S', 'values': [1, 2]}])}, appendix=APPENDIX))
+        ids = re.findall(r'\sid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)), sorted(i for i in ids if ids.count(i) > 1))
+        self.assertIn('<h2 id="financial-appendix-2" class="plain">Financial appendix</h2>', page)
+        self.assertIn('href="#financial-appendix-2"', page)
+        self.assertIn('id="exhibit-1-section"', page)
+
+    def test_html_exhibits_may_not_cover_the_page_or_take_an_id(self):               # R3-15
+        for style in ('position:fixed;top:0', 'position: sticky', 'POSITION:absolute'):
+            with self.assertRaises(rh.ReportError):
+                rh.render_report(self.EX, {'a': '<div style="%s">x</div>' % style})
+        r = rh.render_report(self.EX, {'a': '<table id="1-a"><tr><td>x</td></tr></table>'}, strict=False)
+        self.assertTrue(any('"1-a"' in p for p in r.problems), r.problems)
+        r = rh.render_report(self.EX, {'a': '<table id="exhibit-3"><tr><td>x</td></tr></table>'}, strict=False)
+        self.assertTrue(any('"exhibit-3"' in p for p in r.problems), r.problems)
+        self.assertEqual(rh.render_report(self.EX, {'a': '<table id="own"><tr><td>x</td></tr></table>'}, strict=False).problems, [])
+
+    def test_workbook_names_are_encoded_in_their_link(self):                         # R3-16
+        name, href = rh._excel_link('Model v3#2 ?final 100%.xlsx')
+        self.assertEqual(name, 'Model v3#2 ?final 100%.xlsx')
+        self.assertEqual(href, 'Model v3%232 %3Ffinal 100%25.xlsx')
+
+    def test_a_new_delimiter_starts_a_new_list(self):                                 # R3-17
+        b = rh.parse('1. a\n2. b\n3. c\n\n5) d\n6) e\n')
+        self.assertEqual([(x[0], x[2], len(x[3])) for x in b], [('list', 1, 3), ('list', 5, 2)])
+        self.assertIn('<ol start="5">', str(rh.render_report('# T\n\n1. a\n2. b\n\n5) d\n6) e\n')))
+
+
 if __name__ == '__main__':
     unittest.main()

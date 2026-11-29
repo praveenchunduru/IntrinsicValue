@@ -17,7 +17,8 @@ The dialect is the Markdown the report is written in:
   "Exhibits {a} to {c}") becomes the same number. Bodies already numbered ("Exhibit 7.") are kept;
 - placeholders on a line of their own: [[tiles]] (the key-figure row), [[contents]] (else the
   contents list goes before the first exhibit or section),
-  [[financial-appendix]]; and [[excel]] inline, for the link to the Excel model.
+  [[financial-appendix]]; and [[excel]] inline, for the link to the Excel model. Any other
+  placeholder inside a line of text, or [[excel]] with no workbook given, is reported.
 
 render_report() takes the body, a dict of exhibits keyed as in the placeholders (SVG from
 report_charts, HTML, or a table as {'head', 'rows'}), the key figures, the Excel file name,
@@ -54,7 +55,12 @@ printed copy has the same blocks in the same order. In the PDF the link to the E
 relative to the PDF's folder.
 
 On a phone each chart is drawn a second time on a narrower canvas, so its text stays as large
-as on a desktop, and small multiples stack one to a row.
+as on a desktop, and small multiples stack one to a row. A chart that cannot be drawn that narrow
+with every label clear of every other label, mark and line (report_charts refuses it) shows its
+data table on a phone instead.
+
+A PDF printed from a browser's own print dialog, not print_pdf, carries the Excel link as the
+file's full local path: browsers resolve the relative link before they print.
 
 bold_share() measures bold as a share of body words, per section, for the check that holds
 it near a tenth.
@@ -86,6 +92,7 @@ PRINT_COLUMN_PT = 162 / 25.4 * 72
 MINI_GAP_PT = 10.0         # gap between small-multiple panels in print
 CHART_CAP_MM, TALL_CAP_MM = 58.0, 84.0
 PHONE_MIN_PX = 9.0         # the smallest chart text on a phone, in CSS pixels, when a chart cannot be redrawn narrower
+EXHIBIT_HEAD_PX = 56.0     # an exhibit's label, title and subtitle above its chart in print, at the least (px)
 
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 _HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$')
@@ -167,7 +174,9 @@ def _excel_link(excel):
     href = local(href)
     if not href or href in ('.', '..'):
         raise ReportError('the Excel link needs a file name')
-    return local(name) or href, href
+    shown = local(name) or href
+    # A file name is a relative URL: '#', '?' and '%' in it are percent-encoded, so the link names this file and no other.
+    return shown, re.sub(r'[#?%]', lambda m: '%%%02X' % ord(m.group(0)), href)
 
 
 class _Inline:
@@ -321,21 +330,24 @@ def _parse_list(lines, i, out):
     base = len(first.group(1).expandtabs(4))
     ordered = first.group(2)[0].isdigit()
     start = int(re.match(r'\d+', first.group(2)).group(0)) if ordered else 1
+    delim = first.group(2)[-1] if ordered else None
+    # An item of the other kind, or a numbered item with the other delimiter ("5)" after "1."), starts a new list.
+    other = lambda mm: mm.group(2)[0].isdigit() != ordered or (ordered and mm.group(2)[-1] != delim)
     items = []
     while i < len(lines):
         line = lines[i]
         if not line.strip():
             nxt = lines[i + 1] if i + 1 < len(lines) else ''
             m2 = _ITEM.match(nxt)
-            same_kind = m2 and (m2.group(2)[0].isdigit() == ordered or len(m2.group(1).expandtabs(4)) > base)
+            same_kind = m2 and (not other(m2) or len(m2.group(1).expandtabs(4)) > base)
             if m2 and same_kind and len(m2.group(1).expandtabs(4)) >= base:
                 i += 1
                 continue
             break
         m = _ITEM.match(line)
         indent = len(m.group(1).expandtabs(4)) if m else len(line) - len(line.lstrip())
-        if m and indent == base and m.group(2)[0].isdigit() != ordered:
-            break                      # a bulleted list after a numbered one (or the reverse) is a new list
+        if m and indent == base and other(m):
+            break                      # a bulleted list after a numbered one (or the reverse), or "1)" after "1.", is a new list
         if m and indent == base:
             items.append([m.group(3).strip(), []])
             i += 1
@@ -476,6 +488,8 @@ def _ragged(head, rows, where, problems):
 # ---------------------------------------------------------------- rendering
 def _slug(text, used):
     base = re.sub(r'[^a-z0-9]+', '-', re.sub(r'<[^>]+>', '', text).lower()).strip('-')[:60] or 'section'
+    if re.match(r'^exhibit-\d+$', base):
+        base += '-section'                 # "exhibit-N" is the id of exhibit N
     slug, n = base, 2
     while slug in used:
         slug, n = '%s-%d' % (base, n), n + 1
@@ -548,6 +562,8 @@ def _clean_html(markup, label='an exhibit'):
                     bad('a reference to %r (only #fragments)' % value[:60])
             if (name in ('style', 'fill', 'stroke', 'clip-path') and _STYLE_BAD.search(value)) or re.search(r'(?:java|vb)script\s*:', value, re.I):
                 bad('%r in the attribute %s' % (value[:60], name))
+            if name == 'style' and re.search(r'position\s*:\s*(?:fixed|sticky|absolute)', value, re.I):
+                bad('a fixed, sticky or absolute position (%r), which can cover the page' % value[:60])
             kept.append(' %s="%s"' % (name, _html.escape(value, quote=True)))
         return ''.join(kept)
 
@@ -610,14 +626,22 @@ def _exhibit_inner(value, inline, ctx=None):
             if pt < MIN_PRINT_PT - 0.05:
                 ctx['problems'].append('%s: the chart is %s units wide, so its smallest text would print at %.1f pt (under %g pt); draw it narrower'
                                        % (ctx['label'], report_charts._n(float(value.width)), pt, MIN_PRINT_PT))
-            phone = None
+            if minh + EXHIBIT_HEAD_PX > _page_size()[1]:
+                ctx['problems'].append('%s: the chart is %s units tall, so with its text at %g pt or more it prints %.0f mm tall, more than a page '
+                                       'holds with its title; charts are never split across pages, so split it in two or show its table'
+                                       % (ctx['label'], report_charts._n(float(value.height)), MIN_PRINT_PT, minh / PX_PER_MM))
+            phone, refused = None, False
             if value.__dict__.get('_redraw') and value.width > report_charts.PHONE_WIDTH + 1:
                 try:
                     phone = value.redraw(width=report_charts.PHONE_WIDTH)
                 except report_charts.ChartError:
-                    phone = None
+                    phone, refused = None, True
             if phone is not None:
                 body = svg.replace('<svg ', '<svg class="dk" ', 1) + unique(phone)[0].replace('<svg ', '<svg class="ph" ', 1)
+            elif refused:
+                # The chart cannot be drawn at phone width with every label clear: a phone shows its table instead.
+                body = svg.replace('<svg ', '<svg class="dk" ', 1) + '<div class="ph-tbl table" aria-hidden="true">%s</div>' % report_charts.data_table_html(
+                    value.__dict__.get('title', ''), value.__dict__.get('columns', []), value.__dict__.get('rows', []), cls='')
             else:
                 body = svg
                 w, m = float(value.width), float(value.__dict__.get('min_font') or 11)
@@ -646,6 +670,12 @@ def _exhibit_inner(value, inline, ctx=None):
     if _UNSAFE_HTML.search(s):
         raise ReportError('%s: an HTML exhibit may not carry scripts, event handlers, frames, styles or javascript: links' % ctx['label'])
     s = _clean_html(s, ctx['label'])
+    used = ctx.get('used')
+    for hid in re.findall(r'\sid="([^"]*)"', s):
+        if used is not None and (hid in used or re.match(r'^exhibit-\d+$', hid)):
+            ctx['problems'].append('%s: the id "%s" in an HTML exhibit is already the id of a heading or an exhibit on the page' % (ctx['label'], hid[:40]))
+        elif used is not None:
+            used.add(hid)
     if s.lstrip().startswith('<svg'):
         return s, 'chart', False, 0, attrs
     return s, 'tbl', False, s.count('<tr') - 1, attrs
@@ -660,17 +690,18 @@ def _bold_marker_off(cell):
     return inner[:-2] if inner.endswith('**') and len(inner) > 2 else inner
 
 
-def appendix_html(appendix, inline=None):
+def appendix_html(appendix, inline=None, heading_id=None):
     """The financial appendix: {'title', 'intro', 'tables': [{'title', 'head', 'rows', 'source', 'bold_rows', 'cls', 'align'}], 'note'}.
 
     cls is 'wide' (the default: small type for many columns) or 'narrow' (a two- or three-column table).
-    Cells are literal text (a first cell starting with ** marks a bold row).
+    Cells are literal text (a first cell starting with ** marks a bold row). heading_id: the id of its heading (render_body
+    gives one no other element of the page has).
     """
     inline = inline or _Inline()
     if not appendix:
         return ''
     title = appendix.get('title', 'Financial appendix')
-    out = ['<h2 id="%s" class="plain">%s</h2>' % (_slug(title, set()), _esc(title))]  # one block per line, for the layout pass
+    out = ['<h2 id="%s" class="plain">%s</h2>' % (_esc(heading_id or _slug(title, set())), _esc(title))]  # one block per line, for the layout pass
     if appendix.get('intro'):
         out.append('<p>%s</p>' % inline(appendix['intro']))
     for t in appendix.get('tables', []):
@@ -689,6 +720,38 @@ def appendix_html(appendix, inline=None):
     if appendix.get('note'):
         out.append('<p class="ex-src">%s</p>' % inline(appendix['note']))
     return '\n'.join(out)
+
+
+def _quote_url(url):
+    """A URL with spaces and other characters a link cannot carry percent-encoded (an address someone typed with a space)."""
+    from urllib.parse import quote
+    return quote(str(url).strip(), safe=":/?#[]@!$&'()*+,;=%~-._")
+
+
+def _sources_blocks(sources, inline):
+    """The Sources list as HTML blocks (one a line), from [{'group', 'items': [{'text', 'url', 'note'}]}] or a flat list of items
+    or Markdown strings. Titles and notes are inline text only (a newline is a space, ** and * still mark bold and italics), so
+    nothing in them can add a heading, an exhibit or a list; a URL that is not http(s) prints as text, without a link."""
+    groups = sources if sources and isinstance(sources[0], dict) and 'items' in sources[0] else [{'group': '', 'items': sources}]
+    out = []
+    one_line = lambda t: ' '.join(str(t).split())
+    for g in groups:
+        if g.get('group'):
+            out.append('<p><strong>%s</strong></p>' % inline.plain(one_line(g['group'])))
+        items = []
+        for it in g.get('items') or []:
+            if isinstance(it, str):
+                items.append(inline(one_line(it)))
+                continue
+            text, note = inline.plain(one_line(it.get('text', ''))), (', ' + inline.plain(one_line(it['note']))) if it.get('note') else ''
+            href = _safe_href(_quote_url(it['url'])) if it.get('url') else None
+            if href:
+                items.append('<a href="%s">%s</a>%s' % (_esc(href), text, note))
+            else:
+                items.append('%s%s%s' % (text, (' (%s)' % _esc(it['url'])) if it.get('url') else '', note))
+        if items:
+            out.append('<ul>%s</ul>' % ''.join('<li>%s</li>' % t for t in items))
+    return out
 
 
 def _sources_md(sources):
@@ -723,8 +786,9 @@ def _figure_attrs(attrs):
     return out
 
 
-def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=None, contents=True, strict=True):
-    """The report as an HTML fragment, with the exhibits it rendered, any problems found and any warnings."""
+def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=None, contents=True, strict=True, sources=None):
+    """The report as an HTML fragment, with the exhibits it rendered, any problems found and any warnings.
+    sources: the list render_report takes, drawn where the body has [[sources-list]]."""
     exhibits = dict(exhibits or {})
     problems, warnings = [], []
     text, mapping = number_exhibits(markdown)
@@ -735,13 +799,19 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
     used = set()
     out, rendered, sections = [], [], []
     seen_h1, meta_done, numbers = False, False, []
-    ctx = {'ids': {}, 'warnings': warnings, 'problems': problems, 'label': ''}
+    ctx = {'ids': {}, 'warnings': warnings, 'problems': problems, 'label': '', 'used': used}
     shown = {}
     leftover = re.compile(r'\{(%s)\}' % '|'.join(re.escape(k) for k in mapping)) if mapping else None
 
     def check(t, where):
         if _unbalanced(t):
             problems.append('unbalanced ** in %s: "%s"' % (where, t[:70]))
+        if not _PLACEHOLDER_LIKE.match(t.strip()):
+            for name in re.findall(r'\[\[([^\[\]\n]{0,60})\]\]', t):
+                if name != 'excel':
+                    problems.append('[[%s]] in %s prints as typed: a placeholder other than [[excel]] stands on a line of its own' % (name, where))
+                elif not excel:
+                    problems.append('[[excel]] in %s, but no Excel model was given' % where)
         if leftover and leftover.search(t):
             problems.append('"{%s}" in %s is not an exhibit reference (write "Exhibit {%s}")' % (leftover.search(t).group(1), where, leftover.search(t).group(1)))
 
@@ -830,11 +900,16 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
             elif name == 'contents':
                 out.append('[[contents]]')
                 toc_done = True
+            elif name == 'sources-list' and sources:
+                out.extend(_sources_blocks(sources, inline))
             elif name == 'financial-appendix':
-                out.append(appendix_html(appendix, inline) if appendix else '')
                 if appendix:
                     title = appendix.get('title', 'Financial appendix')
-                    sections.append((_slug(title, set()), '', title))
+                    aid = _slug(title, used)
+                    out.append(appendix_html(appendix, inline, heading_id=aid))
+                    sections.append((aid, '', title))
+                else:
+                    out.append('')
                 if not appendix:
                     problems.append('[[financial-appendix]] is in the body but no appendix was given')
             elif name in exhibits or name.split(':', 1)[-1] in exhibits:
@@ -984,6 +1059,7 @@ th:last-child,td:last-child{padding-right:0}
 .narrow table{max-width:520px}
 .chart svg{display:block;margin-top:6px}
 .chart svg.ph{display:none}
+.chart .ph-tbl{display:none}
 .mini{display:grid;grid-template-columns:repeat(var(--mini-cols,3),1fr);gap:14px 16px;margin:8px 0 4px}
 .mini figure{margin:0}
 .mini .mt{font:600 12.5px/1.3 SANS;color:#111;margin:0 0 4px;min-height:2.6em}
@@ -991,7 +1067,7 @@ th:last-child,td:last-child{padding-right:0}
 .sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:var(--muted);font-size:12.5px;line-height:1.5;clear:both}
 @media (max-width:600px){body{font-size:17px}h1{font-size:26px}table{font-size:12.5px}.tiles{grid-template-columns:repeat(2,1fr)}.mini{grid-template-columns:repeat(2,1fr)}.toc ol{columns:1}}
-@media (max-width:520px){.chart>svg.dk{display:none}.chart>svg.ph{display:block}.wide-chart{overflow-x:auto}.wide-chart>svg{min-width:var(--phw,0)}main{padding-left:16px;padding-right:16px}}
+@media (max-width:520px){.chart>svg.dk{display:none}.chart>svg.ph{display:block}.chart>.ph-tbl{display:block;margin-top:6px}.wide-chart{overflow-x:auto}.wide-chart>svg{min-width:var(--phw,0)}main{padding-left:16px;padding-right:16px}}
 @media (max-width:480px){.mini{grid-template-columns:1fr}.mini .mt{min-height:0}}
 @media print{
 @page{size:letter;margin:14mm 16mm 16mm;@bottom-center{content:counter(page);font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:8pt;color:#6b6c6c}}
@@ -1005,7 +1081,7 @@ p{margin-bottom:8pt;orphans:3;widows:3}
 li{margin-bottom:4.5pt;break-inside:avoid}
 blockquote{padding:7pt 10pt;margin-bottom:10pt;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .tiles{gap:6pt;margin:10pt 0 14pt;break-inside:avoid}.tile{padding:6pt 8pt}.tv{font-size:15pt}.tl{font-size:8.2pt}.ts{font-size:7.2pt}
-.toc{margin:12pt 0 4pt;padding-top:9pt;break-inside:avoid}.toc ol{font-size:8.4pt;columns:1}.toc li{margin-bottom:1.5pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:3em}
+.toc{margin:12pt 0 4pt;padding-top:9pt;break-inside:avoid}.toc ol{font-size:8.4pt;columns:1}.toc li{margin-bottom:1.5pt;padding-right:3em}
 .toc .pg{display:inline;position:absolute;right:0;color:#6b6c6c;font-variant-numeric:tabular-nums}
 .exhibit{break-inside:avoid;margin:11pt 0 12pt}
 .exhibit.long{break-inside:auto}
@@ -1022,7 +1098,7 @@ td:first-child,th:first-child{padding-left:0}td:last-child,th:last-child{padding
 .appx td{padding-top:2.6pt;padding-bottom:2.6pt}.appx th{padding-top:3pt;padding-bottom:3pt}
 .meta{font-size:8.8pt}
 .chart svg{max-height:max(58mm,var(--pmin,0mm))}.chart.tall svg{max-height:max(84mm,var(--pmin,0mm))}
-.chart svg.ph{display:none!important}.chart svg.dk{display:block!important}
+.chart svg.ph,.chart .ph-tbl{display:none!important}.chart svg.dk{display:block!important}
 .mini{gap:8pt 10pt;grid-template-columns:repeat(var(--mini-cols-print,var(--mini-cols,3)),1fr)}.mini .mt{font-size:7.6pt}.mini svg{max-height:none}
 .sr-only{display:none}
 a{text-decoration:none}
@@ -1051,9 +1127,14 @@ def render_report(markdown, exhibits=None, *, tiles=None, excel=None, appendix=N
     strict:   raise ReportError on any problem found in the body (see the module notes).
     """
     md = markdown
+    listed = None
     if sources and not re.search(r'^## Sources\s*$', md, re.M):
-        md = md.rstrip() + '\n\n' + _sources_md(sources) + '\n'
-    body, info = render_body(md, exhibits, tiles=tiles, excel=excel, appendix=appendix, contents=contents, strict=strict)
+        if isinstance(sources, str):
+            md = md.rstrip() + '\n\n' + _sources_md(sources) + '\n'
+        else:
+            md = md.rstrip() + '\n\n## Sources\n\n[[sources-list]]\n'
+            listed = sources
+    body, info = render_body(md, exhibits, tiles=tiles, excel=excel, appendix=appendix, contents=contents, strict=strict, sources=listed)
     if title is None:
         m = re.search(r'^# (.+)$', markdown, re.M)
         title = _plain(m.group(1)).strip() if m else 'Research report'
@@ -2066,7 +2147,9 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
     pdf_path = Path(pdf_path) if pdf_path else html_path.with_suffix('.pdf')
     exe = chrome or find_chrome()
     if not exe:
-        return PrintResult(ok=False, pdf=None, note='PDF skipped: no Chrome or Chromium found (looked for %s). The HTML is complete; print it from a browser.' % ', '.join(CHROME_CANDIDATES))
+        return PrintResult(ok=False, pdf=None, note='PDF skipped: no Chrome or Chromium found (looked for %s). The HTML is complete; print it from a browser '
+                                                    '(a browser\'s own print writes the link to the Excel model as the full local path of the file, folders '
+                                                    'and all; print_pdf writes it relative to the PDF).' % ', '.join(CHROME_CANDIDATES))
     page = html_path.read_text(encoding='utf-8')
     plan, blocks, first_plan = None, None, None
     with tempfile.TemporaryDirectory(prefix='report-print-') as tmp:

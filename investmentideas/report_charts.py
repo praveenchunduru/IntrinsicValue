@@ -1372,7 +1372,7 @@ def line_chart(x_labels, series, spec=None):
             def cands(ls, px=px, py=py):
                 up = py - 6 - 13.2 * (len(ls) - 1)
                 return [(x0, y0, anc) for y0 in (up, py + 14) for x0, anc in ((px, 'start'), (px, 'end'), (L + 4, 'start'), (W - R - 4, 'end'))]
-            cv.place(lines, cands, 11, r.get('color', DARK), required=False, key='Dashed line: %s' % r['label'], wraps=(room / 2.0, room / 3.0, 40))
+            cv.place(lines, cands, 11, r.get('color', DARK), required=False, key='Reference line: %s' % r['label'], wraps=(room / 2.0, room / 3.0, 40))
     for a, px, py in notes_at:
         cands = [(px + 9, py + 14, 'start'), (px + 9, py - 8, 'start'), (px - 9, py - 8, 'end'), (px - 9, py + 14, 'end'), (px, py - 11, 'middle'),
                  (px, py + 19, 'middle')] + _ring(px, py, 24) + _ring(px, py, 40)
