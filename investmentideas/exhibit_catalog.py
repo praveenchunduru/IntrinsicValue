@@ -815,7 +815,8 @@ def cash_uses(inp, ctx):
             # A statement about what we found, not about what the company reported.
             notes.append(f'{name.lower()} are not shown: no figure for them was found in the tagged data of the filings')
             continue
-        total = sum(inp.h(line, y) for y in got)
+        # A use of cash is the positive amount paid, whatever sign a source stores it with.
+        total = sum(abs(inp.h(line, y)) for y in got)
         share = total / ocf
         partial = len(got) != len(years)
         label = name if not partial else f'{name} (figures for {len(got)} of the {len(years)} years)'
@@ -828,7 +829,7 @@ def cash_uses(inp, ctx):
                         measure='share', part=name.lower(), of=of, conditions=conds)]
         if partial:
             notes.append(f'{name.lower()}: years without a figure are left out of the total')
-    returned = [inp.h(l, y) for l in ('dividends', 'repurchases') for y in years if inp.h(l, y) is not None]
+    returned = [abs(inp.h(l, y)) for l in ('dividends', 'repurchases') for y in years if inp.h(l, y) is not None]
     if returned:
         facts.append(level('dividends and repurchases as a share of operating cash flow', sum(returned) / ocf, 'pct', inp.history_span(years), inp.name,
                            inp.history_span(years), window=win, measure='share', part='dividends and share repurchases', of=of))
@@ -839,6 +840,10 @@ def cash_uses(inp, ctx):
                    subtitle=f'Uses of cash from operations, {inp.history_span(years)}, as a share of the total',
                    source=source_line(inp, ['filings'], ['Historicals'], (note[:1].upper() + note[1:]) if note else None, span=[years[0], years[-1]]),
                    sheets=['Historicals'], units='% of cumulative operating cash flow', facts=facts)
+
+
+LIABILITY_LINES = ('Short-term borrowings', 'Long-term debt, including the part due within a year', 'Financial debt', 'Finance lease liabilities',
+                   'Debt including finance leases', 'Operating lease liabilities')
 
 
 @builder('debt_leases', 'Debt, leases and working capital', 'history')
@@ -886,7 +891,9 @@ def debt_leases(inp, ctx):
             if v is None:
                 return NA
             if not is_ratio:
-                return F(v, 'B1_neg')
+                # A liability is the positive amount the filing shows, whatever sign a source stores it with;
+                # only working capital, an asset less a liability, can be negative, in parentheses.
+                return F(abs(v) if label in LIABILITY_LINES else v, 'B1_neg')
             # A ratio near zero keeps two decimals, so a small net cash position does not read as "0.0x".
             form = 'x2' if abs(float(v)) < 0.1 else 'x1'
             return Txt('net cash {}', F(-v, form)) if net and float(v) < 0 else F(v, form)
@@ -920,7 +927,7 @@ def debt_leases(inp, ctx):
                    args={'head': ['$B unless stated'] + [f'{long_date(inp.ends[x])}' for x in years], 'rows': rows},
                    table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
                    data={'columns': ['$B'] + [inp.fy(x) for x in years], 'rows': rows},
-                   subtitle=f'Balance sheet at the end of {inp.fy(years[0])} and {inp.fy(y)}, $B',
+                   subtitle=f'Balance sheet at the end of {inp.fy(years[0])} and {inp.fy(y)}, $B; liabilities as positive amounts, a negative working capital in parentheses',
                    source=source_line(inp, ['filings'], ['Historicals'], 'Operating leases stay in operating costs in our valuation; finance leases are deducted in the bridge to equity'
                                       + ('' if cols[-1]['Finance lease liabilities'] is not None else
                                          '; no finance lease figure was found in the tagged data of the filings, so debt including finance leases is n.a.')
@@ -1939,7 +1946,7 @@ def fcff_forecast(inp, ctx):
     return Exhibit('fcff_forecast', 'The base case, from revenue to free cash flow', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [5, 7], 'cls': 'wide'},
                    data={'columns': head, 'rows': rows},
-                   subtitle='Base case, $B unless stated; the first forecast year is the part still to come',
+                   subtitle='Base case, $B unless stated; tax and net new investment are deductions, in parentheses; the first forecast year is the part still to come',
                    source=source_line(inp, ['model', 'filings'], ['DCF', 'Historicals'], 'The first year is discounted for the part of it still ahead of the valuation date'),
                    sheets=['DCF', 'Historicals'], units='$B', facts=facts)
 
@@ -1997,11 +2004,11 @@ def equity_bridge(inp, ctx):
     head = ['$B unless stated'] + [SCENARIO_NAMES[x] for x in SCENARIOS]
     net_cash = float(s('base', 'net_debt')) < 0
     rows = [['Enterprise value'] + [F(s(x, 'enterprise_value'), 'B1') for x in SCENARIOS],
-            (['Plus net cash'] + [F(-s(x, 'net_debt'), 'B1') for x in SCENARIOS]) if net_cash else
-            (['Less net debt'] + [F(-s(x, 'net_debt'), 'B1_neg') for x in SCENARIOS]),
-            [f'Less other claims ({_other_claims_words(inp)})'] + [F(-s(x, 'other_equity_claims'), 'B1_neg') for x in SCENARIOS]]
+            (['Net cash'] + [F(-s(x, 'net_debt'), 'B1') for x in SCENARIOS]) if net_cash else
+            (['Net debt'] + [F(-s(x, 'net_debt'), 'B1_neg') for x in SCENARIOS]),
+            [f'Other claims ({_other_claims_words(inp)})'] + [F(-s(x, 'other_equity_claims'), 'B1_neg') for x in SCENARIOS]]
     if any(float(s(x, 'nonoperating_assets') or 0) for x in SCENARIOS):
-        rows.append(['Plus nonoperating assets'] + [F(s(x, 'nonoperating_assets'), 'B1') for x in SCENARIOS])
+        rows.append(['Nonoperating assets'] + [F(s(x, 'nonoperating_assets'), 'B1') for x in SCENARIOS])
     rows += [['**Equity value**'] + [F(s(x, 'equity_value'), 'B1', True) for x in SCENARIOS],
              ['Diluted shares (billions)'] + [F(s(x, 'diluted_shares'), 'B1') for x in SCENARIOS],
              ['**Value per share ($)**'] + [F(s(x, 'per_share_value'), 'usd2', True) for x in SCENARIOS],
@@ -2026,7 +2033,7 @@ def equity_bridge(inp, ctx):
               level('share price', inp.price, 'usd_per_share', f'{long_date(inp.price_date)} close', inp.name, tense='present', when=close)]
     return Exhibit('equity_bridge', 'From enterprise value to value per share', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
-                   data={'columns': head, 'rows': rows}, subtitle='The bridge to value per share in each scenario, $B unless stated',
+                   data={'columns': head, 'rows': rows}, subtitle='The bridge to value per share in each scenario, $B unless stated; deductions in parentheses',
                    source=source_line(inp, ['model'], ['DCF', 'Summary'], _net_debt_note(inp)),
                    sheets=['DCF', 'Summary'], units='$B', facts=facts)
 

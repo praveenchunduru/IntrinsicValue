@@ -579,8 +579,9 @@ class ReviewTwoFixes(unittest.TestCase):
     def test_bridge_note_names_what_net_debt_nets(self):   # M4, m7
         apple = build('AAPL')['equity_bridge']
         self.assertIn('long-term marketable securities', apple.source)
-        self.assertEqual(apple.data['rows'][1][0], 'Plus net cash')
-        self.assertEqual(walmart()['equity_bridge'].data['rows'][1][0], 'Less net debt')
+        self.assertEqual(apple.data['rows'][1][0], 'Net cash')
+        self.assertEqual(walmart()['equity_bridge'].data['rows'][1][0], 'Net debt')
+        self.assertTrue(walmart()['equity_bridge'].data['rows'][1][1].startswith('('))   # a deduction, in parentheses
         # The debt table carries the bridge's own net debt, so the two exhibits cannot disagree.
         last = build('AAPL')['debt_leases'].data['rows'][-1]
         self.assertEqual(last[0], 'Net cash in our bridge to equity')
@@ -781,6 +782,46 @@ class WriterStageItems(unittest.TestCase):
                               (dict(rows=[{'cells': [{'value': 'Flipkart'}, {'text': 'Vizio in fiscal 2025', 'source': 'D1', 'quote': quote}]}]), 'names its label')):
             _, problems = exhibits.evidence_exhibit(dict(spec, **change), inputs)
             self.assertTrue(any(words in p for p in problems), (change, problems))
+
+
+class SignConvention(unittest.TestCase):
+    """One sign convention in every printed table: negatives in parentheses, liabilities and uses of cash positive."""
+
+    AMOUNTS = ('B1', 'B0', 'B1_neg', 'usdB1', 'usdB0', 'usd0', 'usd2')
+
+    def test_no_amount_prints_with_a_minus_sign(self):
+        for ticker in TICKERS:
+            cat = walmart() if ticker == 'WMT' else build(ticker)
+            for record in cat.available():
+                for cell in record.cells:
+                    if cell.get('format') in self.AMOUNTS:
+                        self.assertFalse(re.match(r'^\*?\*?-', cell['text']), (ticker, record.key, cell['where'], cell['text']))
+
+    def test_liabilities_and_uses_print_positive(self):
+        lines = ('Short-term borrowings', 'Long-term debt', 'Financial debt', 'Finance lease liabilities', 'Debt including finance leases',
+                 'Operating lease liabilities')
+        for ticker in TICKERS:
+            cat = walmart() if ticker == 'WMT' else build(ticker)
+            for row in cat['debt_leases'].data['rows']:
+                if row[0].strip('*').startswith(lines) and '/' not in row[0]:
+                    self.assertFalse(any(str(c).startswith('(') for c in row[1:]), (ticker, row))
+            for row in cat['cash_uses'].data['rows']:
+                self.assertFalse(any(str(c).startswith('(') for c in row[1:]), (ticker, row))
+        # Liabilities a source stores as negative numbers still print as the filings show them.
+        history = records('WMT')['history']
+        for line in ('total_debt', 'long_term_debt', 'short_term_borrowings', 'finance_lease_liability', 'operating_lease_liability', 'capital_expenditure',
+                     'dividends', 'repurchases'):
+            history['annual']['lines'][line]['values'] = {y: -abs(v) for y, v in history['annual']['lines'][line]['values'].items()}
+        cat = build('WMT', history=history)
+        rows = {r[0].strip('*'): r[1:] for r in cat['debt_leases'].data['rows']}
+        self.assertEqual(rows['Financial debt'][-1], '44.8')
+        self.assertFalse(any(str(c).startswith('(') for r in cat['cash_uses'].data['rows'] for c in r[1:]))
+
+    def test_deductions_say_so(self):
+        cat = walmart()
+        self.assertIn('deductions in parentheses', cat['equity_bridge'].subtitle)
+        self.assertIn('in parentheses', cat['fcff_forecast'].subtitle)
+        self.assertTrue(all(not r[0].startswith(('Less ', 'Plus ')) for r in cat['equity_bridge'].data['rows']))
 
 
 def fee_table(**changes):

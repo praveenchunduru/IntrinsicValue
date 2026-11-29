@@ -278,9 +278,13 @@ FORMATS = {
     'pct1_signed': (100, {'fmt': '{:.1f}%', 'sign': 'plus'}), 'pct0_signed': (100, {'fmt': '{:.0f}%', 'sign': 'parens'}),
     'pts1': (100, {'fmt': '{:.1f} pts', 'sign': 'plus'}),
     'bp': (1e4, {'fmt': '{:.0f} bp', 'sign': 'plus'}), 'bp_plain': (1e4, '{:.0f} bp'),
-    'usd0': (1, 'usd0'), 'usd2': (1, 'usd2'), 'usdB0': (1e-9, 'usdB0'), 'usdB1': (1e-9, 'usdB1'),
+    # One sign convention in every table: a negative amount is in parentheses, never a minus sign; liabilities and
+    # uses of cash are printed as the positive amounts the filings show.
+    'usd0': (1, 'usd0'), 'usd2': (1, 'usd2'), 'usdB0': (1e-9, {'fmt': '${:,.0f}B', 'sign': 'neg_parens'}),
+    'usdB1': (1e-9, {'fmt': '${:,.1f}B', 'sign': 'neg_parens'}),
     'usdB1_signed': (1e-9, {'fmt': '${:,.1f}B', 'sign': 'parens'}), 'usdB0_signed': (1e-9, {'fmt': '${:,.0f}B', 'sign': 'parens'}),
-    'B1': (1e-9, '{:,.1f}'), 'B0': (1e-9, '{:,.0f}'), 'B1_neg': (1e-9, {'fmt': '{:,.1f}', 'sign': 'neg_parens'}),
+    'B1': (1e-9, {'fmt': '{:,.1f}', 'sign': 'neg_parens'}), 'B0': (1e-9, {'fmt': '{:,.0f}', 'sign': 'neg_parens'}),
+    'B1_neg': (1e-9, {'fmt': '{:,.1f}', 'sign': 'neg_parens'}),
     'x0': (1, 'x0'), 'x1': (1, 'x1'), 'x2': (1, '{:.2f}x'), 'num0': (1, 'int'), 'num1': (1, 'num1'), 'num2': (1, 'num2'),
     'usd_per2': (1, '${:,.2f}'), 'sh_B1': (1e-9, '{:,.1f}B'), 'num3': (1, '{:.3f}'),
     'usd2_signed': (1, {'fmt': '${:,.2f}', 'sign': 'parens'}), 'usd0_signed': (1, {'fmt': '${:,.0f}', 'sign': 'parens'}),
