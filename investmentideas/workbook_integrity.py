@@ -37,7 +37,7 @@ CHECKS = 'Checks'
 NO_ROW_TESTS = ('Cover', 'Sources', 'Advantage')
 PART_CHARS = 7400         # a part formula stays well inside Excel's 8,192 characters
 LINK_PART = 120            # cells summed in one part: within Excel's 255 arguments to a function
-TEXT_PART = 500            # cells joined in one part: 12 characters each at most, inside 8,192
+TEXT_PART = 300            # links joined in one part: formula and joined text inside Excel's limits
 F_TOT = '0.000000_)'
 
 
@@ -136,6 +136,8 @@ def value_col(s):
 def _row(s, key, label, formula, fmt=F_CNT):
     """A row of the integrity section: label in B, the value in the sheet's error-count column."""
     r = s.row(key, label, None)
+    if isinstance(formula, str):
+        formula = formula.replace('{r}', str(r))
     s.put('%s%d' % (value_col(s), r), formula, fmt=fmt)
     b = s.b
     b.integrity_rows.setdefault(s.name, set()).add(r)
@@ -180,23 +182,29 @@ def reserve(b):
         _row(s, 'typed_over', 'Formulas and links typed over on this sheet', '=0')
         if tested:
             _row(s, 'recalc_off', 'Formulas that differ from their recomputation in the row test column', '=0')
+        # Links against the cells they read: numbers by a plain sum (no squares, so a rate beside $ millions still
+        # moves it), text joined in parts, each summed or joined in the same order on both sheets.
         for (dest, src) in sorted(b.link_pairs):
             if dest == name:
-                _row(s, 'lk_n_' + src, 'Links from %s on this sheet: check total of the numbers' % src, '=0', F_TOT)
-                _row(s, 'lk_t_' + src, 'Links from %s on this sheet: the text they read, joined' % src, '=""', None)
+                _row(s, 'lk_n_' + src, 'Links from %s on this sheet: sum of the numbers' % src, '=0', F_TOT)
+                for j in range(_n_parts(b.link_pairs[(dest, src)])):
+                    _row(s, 'lk_t_%s_%d' % (src, j), 'Links from %s on this sheet: text, joined, part %d' % (src, j + 1), '=""', None)
         for (dest, src) in sorted(b.link_pairs):
             if src == name:
-                _row(s, 'lks_n_' + dest, 'Cells %s links to: check total of the numbers' % dest, '=0', F_TOT)
-                _row(s, 'lks_t_' + dest, 'Cells %s links to: their text, joined' % dest, '=""', None)
+                _row(s, 'lks_n_' + dest, 'Cells %s links to: sum of the numbers' % dest, '=0', F_TOT)
+                for j in range(_n_parts(b.link_pairs[(dest, src)])):
+                    _row(s, 'lks_t_%s_%d' % (dest, j), 'Cells %s links to: text, joined, part %d' % (dest, j + 1), '=""', None)
         if name == b.hist_sheet_name and getattr(b, 'hist_settings', None):
-            # The bounds typed on this sheet, summed against their sum when built: any change reads ERROR.
-            cells = ['E%d' % r for r in b.hist_settings]
-            vals = [s.ws[c].value for c in cells]
-            r = _row(s, 'settings_h', 'Check settings on this sheet changed since the build', '=0')
-            s.put('F%d' % r, sum(vals) + sum(v * v for v in vals), fmt=F_TOT)
-            s.put('D%d' % r, 'MC', h='center')
+            # The bounds typed on this sheet, each beside its value when built: any change reads ERROR.
+            flags = []
+            for r0 in b.hist_settings:
+                label = s.ws['B%d' % r0].value
+                r = _row(s, None, 'As built: %s' % (label[0].lower() + label[1:]), '=IF(E%d=F%d,0,1)' % (r0, s.r))
+                s.put('F%d' % r, s.ws['E%d' % r0].value, fmt=s.ws['E%d' % r0].number_format)
+                s.put('D%d' % r, 'MC', h='center')
+                flags.append(r)
             b.cite('MC')
-            s.put('E%d' % r, '=IF(ABS(%s-F%d)>%s*MAX(1,ABS(F%d)),1,0)' % (_join_numeric(cells), r, s.ref('tol_f_l'), r), fmt=F_CNT)
+            _row(s, 'settings_h', 'Check settings on this sheet changed since the build', '=SUM(E%d:E%d)' % (flags[0], flags[-1]))
         if name == 'Inputs':
             _row(s, 'changed', 'Inputs changed from the saved run', '=0')
             _row(s, 'settings_changed', 'Check settings, engine figures and saved sums changed since the build', '=0')
@@ -247,49 +255,44 @@ def finish(b, values, ev):
     return values
 
 
-def _join_numeric(cells):
-    """Sum and sum of squares of ``cells`` written in one fixed order (the same order on both sides)."""
-    return 'SUM(%s)+%s' % (','.join(cells), '+'.join('%s*%s' % (x, x) for x in cells))
+def _n_parts(links):
+    return max(1, -(-len(links) // TEXT_PART))
 
 
-def _parts(s, key, label, cells, kind):
-    """A total over many cells, in parts of at most LINK_PART cells, the parts in rows under the total."""
-    col_ = value_col(s)
-    total_row = s.k[key]
+def _sum_parts(s, key, label, cells):
+    """A plain sum of many cells, in parts of at most LINK_PART cells (rows added under everything else)."""
+    vc = value_col(s)
     if not cells:
-        s.put('%s%d' % (col_, total_row), '=0' if kind == 'n' else '=""', fmt=F_TOT if kind == 'n' else None)
+        s.put('%s%d' % (vc, s.k[key]), '=0', fmt=F_TOT)
         return
-    # The same number of cells to a part on both sides of a pair, so the two totals are built alike.
-    size = LINK_PART if kind == 'n' else TEXT_PART
-    chunks = [cells[i:i + size] for i in range(0, len(cells), size)]
+    chunks = [cells[i:i + LINK_PART] for i in range(0, len(cells), LINK_PART)]
     if len(chunks) == 1:
-        body = _join_numeric(chunks[0]) if kind == 'n' else '&"|"&'.join(chunks[0])
-        s.put('%s%d' % (col_, total_row), '=' + body, fmt=F_TOT if kind == 'n' else None)
+        s.put('%s%d' % (vc, s.k[key]), '=SUM(%s)' % ','.join(chunks[0]), fmt=F_TOT)
         return
     rows = []
     for j, part in enumerate(chunks):
         r = s.row(None, '%s, part %d' % (label, j + 1), None, italic=True)
         s.b.integrity_rows.setdefault(s.name, set()).add(r)
-        body = _join_numeric(part) if kind == 'n' else '&"|"&'.join(part)
-        s.put('%s%d' % (col_, r), '=' + body, fmt=F_TOT if kind == 'n' else None, italic=True)
+        s.put('%s%d' % (vc, r), '=SUM(%s)' % ','.join(part), fmt=F_TOT, italic=True)
         rows.append(r)
-    if kind == 'n':
-        s.put('%s%d' % (col_, total_row), '=SUM(%s%d:%s%d)' % (col_, rows[0], col_, rows[-1]), fmt=F_TOT)
-    else:
-        s.put('%s%d' % (col_, total_row), '=' + '&"#"&'.join('%s%d' % (col_, r) for r in rows))
+    s.put('%s%d' % (vc, s.k[key]), '=SUM(%s%d:%s%d)' % (vc, rows[0], vc, rows[-1]), fmt=F_TOT)
 
 
 def link_totals(b, values):
+    """Each pair of sheets: the numeric links summed and the text links joined on one, the cells they read summed
+    and joined in the same order on the other."""
     for (dest, src), links in sorted(b.link_pairs.items()):
         D, S_ = b.s[dest], b.s[src]
         num, txt = [], []
         for r, c, sr, sc in links:
-            v = values.get((dest, r, c))
-            (txt if isinstance(v, str) else num).append((r, c, sr, sc))
-        _parts(D, 'lk_n_' + src, 'Links from %s, numbers' % src, ['%s%d' % (L(c), r) for r, c, _, _ in num], 'n')
-        _parts(S_, 'lks_n_' + dest, 'Cells %s links to, numbers' % dest, ['%s%d' % (L(sc), sr) for _, _, sr, sc in num], 'n')
-        _parts(D, 'lk_t_' + src, 'Links from %s, text' % src, ['%s%d' % (L(c), r) for r, c, _, _ in txt], 't')
-        _parts(S_, 'lks_t_' + dest, 'Cells %s links to, text' % dest, ['%s%d' % (L(sc), sr) for _, _, sr, sc in txt], 't')
+            (txt if isinstance(values.get((dest, r, c)), str) else num).append((r, c, sr, sc))
+        _sum_parts(D, 'lk_n_' + src, 'Links from %s, numbers' % src, ['%s%d' % (L(c), r) for r, c, _, _ in num])
+        _sum_parts(S_, 'lks_n_' + dest, 'Cells %s links to, numbers' % dest, ['%s%d' % (L(sc), sr) for _, _, sr, sc in num])
+        for j in range(_n_parts(links)):
+            part = txt[j * TEXT_PART:(j + 1) * TEXT_PART]
+            for sheet, key, refs in ((D, 'lk_t_%s_%d' % (src, j), ['%s%d' % (L(c), r) for r, c, _, _ in part]),
+                                     (S_, 'lks_t_%s_%d' % (dest, j), ['%s%d' % (L(sc), sr) for _, _, sr, sc in part])):
+                sheet.put('%s%d' % (value_col(sheet), sheet.k[key]), ('=' + '&"|"&'.join(refs)) if refs else '=""')
 
 
 # ---------------------------------------------------------------- row tests
@@ -496,18 +499,16 @@ def frozen_register(b, values):
               % (r, r, tol, r, r, r, tol, r), fmt=F_CNT)
         b.frozen_rows.append(r)
         return r
-    ef = [(r, col('E')) for r in sorted(set(b.engine_rows.values()))]
-    row('The engine\'s figures for the saved run', ef)
+    # The engine's figures sit beside their values when built (Inputs, engine figures); the register's saved sums
+    # need no freezing: a saved sum changed alone reads as an input changed, and changed to hide an input changed
+    # leaves the engine match differing with no input changed, which reads ERROR (rule 6.9).
     q = [(r, col('Q')) for key, r in b.case_rows.items() if not key.startswith('b:')
          and I.ws._cells.get((r, col('Q'))) is not None]
     if q:
         row('Engine values of the alternative cases', q)
-    # Every register row, text rows too: SUM and SUMPRODUCT read their text as nil, so the ranges stay whole.
-    saved = [(r, col(c)) for kind, r in b.register for c in ('E', 'G', 'I')]
-    b.saved_sum_row = row('Saved sums of the register above', saved)
     flags = ['K%d' % r for r in b.frozen_rows]
-    settings = 'SUM(I%d:I%d)' % (b.settings_rows[0], b.settings_rows[-1])
-    I.put('E%d' % I.k['settings_changed'], '=%s+%s' % (settings, '+'.join(flags)), fmt=F_CNT)
+    settings = 'SUM(I%d:I%d)+SUM(I%d:I%d)' % (b.settings_rows[0], b.settings_rows[-1], b.engine_span[0], b.engine_span[1])
+    I.put('E%d' % I.k['settings_changed'], '=%s%s' % (settings, ''.join('+' + f for f in flags)), fmt=F_CNT)
 
 
 def fill_frozen(b, values):

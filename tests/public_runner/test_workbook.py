@@ -231,6 +231,31 @@ class FiveRunsTest(unittest.TestCase):
                                and not ((ws._cells.get((r, 4)) is not None and ws._cells[(r, 4)].value) or ids)]
                     self.assertEqual(missing, [], name)
 
+    def test_a_rate_beside_millions_still_trips_its_checks(self):
+        # Round 12 rerun: a premium pointed at another month, a bound on Historicals and an engine rate changed a
+        # little, on every company; each must read ERROR whatever the magnitudes beside it.
+        for t, (summary, b, values, out) in self.built.items():
+            I, H = b.s['Inputs'], b.s['Historicals']
+            cases = [[('Inputs', 'E%d' % I.k['erp'], '=Historicals!$F$%d' % H.k['m_first'])],
+                     [('Historicals', 'E%d' % H.k['m_step'], H.ws['E%d' % H.k['m_step']].value * 10)],
+                     [('Inputs', 'E%d' % b.engine_rows['e_r0'], I.ws['E%d' % b.engine_rows['e_r0']].value + 0.001)]]
+            for edits in cases:
+                with self.subTest(t, edit=edits[0][1]):
+                    saved, touched = [], set()
+                    for sheet, ref, value in edits:
+                        cell = b.wb[sheet][ref]
+                        saved.append((cell, cell.value, cell.cached_value if cell.data_type == 'f' else None))
+                        cell.value = value
+                        touched.add((sheet, cell.row, cell.column))
+                    try:
+                        got, _ = E.evaluate(b.wb, known=values, stale=touched | b.graph.downstream(touched), trees=b.graph.trees)
+                    finally:
+                        for cell, value, cached in saved:
+                            cell.value = value
+                            if cached is not None:
+                                cell.cached_value = cached
+                    self.assertEqual(got[('Cover', b.cover_rows['master'], 3)], 'ERROR')
+
     def test_every_cited_source_is_listed(self):
         for t, (summary, b, values, out) in self.built.items():
             with self.subTest(t):

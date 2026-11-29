@@ -921,10 +921,15 @@ def engine_figures(b, s):
             fig(v['key'] + '_rT', 'Terminal rate, rates %s' % v['label'].lower(), '%', row['terminal_rate'],
                 'convention_panel row of the same name, terminal_rate', F_RATE)
     s.page_break_before(s.r)
-    s.sec('Figures the engine publishes for the saved run')
+    s.sec('Figures the engine publishes for the saved run, each beside its value when built')
+    s.header_row('Figure', ['Value', None, 'Value as built', None, 'Changed'])
     for key, label, unit, value, path, fmt, note in figs:
-        s.one('ef_' + key, label, unit, 'HA', value, fmt, note=path)
+        r = s.one('ef_' + key, label, unit, 'HA', value, fmt, note=path)
+        # Frozen, cell by cell (round 12, M3): a figure the engine published is never an input.
+        s.v('G', r, value, fmt)
+        s.v('I', r, '=IF(E%d=G%d,0,1)' % (r, r), F_CNT)
     b.engine_rows = {key: k['ef_' + key] for key, *_ in figs}
+    b.engine_span = (min(b.engine_rows.values()), max(b.engine_rows.values()))
     for r, key in getattr(b, 'pending_engine_links', []):
         target = b.engine_rows[key]
         if s.ws['G%d' % r].value is None:          # a constant-growth path: years link the solution

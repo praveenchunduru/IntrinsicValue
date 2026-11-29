@@ -595,13 +595,15 @@ def build_checks(b):
         test('Links from %s on %s equal the cells they read: numbers' % (src, dest), None,
              '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_n_' + src]),
              '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_n_' + dest]), 'tol_r', '0.000000_)',
-             'Check totals summed in the same order on each sheet: exact unless a link is typed over or moved')
+             'Plain sums in the same order on each sheet: exact unless a link is typed over or pointed elsewhere')
     for (dest, src) in sorted(b.link_pairs):
         D_, S_ = b.s[dest], b.s[src]
-        text_test('Links from %s on %s equal the cells they read: text' % (src, dest),
-                  '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_t_' + src]),
-                  '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_t_' + dest]),
-                  'The path, rule and case names a MATCH reads, joined on each sheet')
+        n = len([key for key in D_.k if key.startswith('lk_t_%s_' % src)])
+        for j in range(n):
+            text_test('Links from %s on %s equal the cells they read: text%s' % (src, dest, (', part %d' % (j + 1)) if n > 1 else ''),
+                      '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_t_%s_%d' % (src, j)]),
+                      '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_t_%s_%d' % (dest, j)]),
+                      'The path, rule and case names a MATCH reads, joined in the same order on each sheet' if j == 0 else None)
     s.gap()
     s.sec('Error values: these feed the master check')
     for name in SHEETS:
