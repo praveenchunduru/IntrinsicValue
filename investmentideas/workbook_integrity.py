@@ -560,7 +560,9 @@ def register(b, values, graph):
             for a, z in _runs(num):
                 ranges.append('%s%d:%s%d' % (L(a), r, L(z), r) if z > a else '%s%d' % (L(a), r))
                 weights.append('%s$8:%s$8' % (L(a), L(z)) if z > a else '%s$8' % L(a))
-            money = all(ws._cells[(r, c)].number_format in MONEY_FORMATS for c in num)
+            # Dollar amounts and share counts, and every reported figure linked from Historicals whatever its unit (a
+            # change in a margin as a company reports it, say): none is a lever a what-if moves threefold.
+            money = all(ws._cells[(r, c)].number_format in MONEY_FORMATS or is_link(ws._cells[(r, c)]) for c in num)
             numeric_row(label, ranges, weights, money=money)
         if txt:
             text_row(label, ['%s%d' % (L(c), r) for c in txt])
