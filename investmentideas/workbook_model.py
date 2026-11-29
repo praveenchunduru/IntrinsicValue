@@ -1137,7 +1137,6 @@ def settings_block(b, s):
     s.one('b_g_hi', 'Bound: highest growth a year', '%', 'MC', hi, F_PCT,
           note='Ten points above the highest: a what-if of a few points passes, a slipped decimal does not')
     s2c = [v for sk in SCN for v in (run.definitions[sk].get('sales_to_capital_path') or [run.definitions[sk]['sales_to_capital']] * 10)]
-    s2c += [p['value'] for p in b.cases['s2c_paths'] if p.get('kind') == 'flat' and isinstance(p.get('value'), (int, float))]
     s.one('b_s_lo', 'Bound: lowest sales per $1 of new capital', 'x', 'MC', round(min(s2c) / 2, 2), F_S2C,
           note='Half the lowest ratio in the run')
     s.one('b_s_hi', 'Bound: highest sales per $1 of new capital', 'x', 'MC', round(max(s2c) * 2, 2), F_S2C,
@@ -1620,7 +1619,9 @@ def bounds_block(b, s):
     if ratio_rows:
         s.one('ratio_out', 'Margins and expense ratios outside 0 to 1', 'count', None, '=' + '+'.join(
             'SUMPRODUCT(--(G%d:P%d<0))+SUMPRODUCT(--(G%d:P%d>1))' % (k[x], k[x], k[x], k[x]) for x in ratio_rows), F_CNT)
-    srows = ['s0', 's1', 's2'] + [x for x in k if x.startswith('s2cp_') or (x.startswith('flat_') and _typed_numbers(s.ws, k[x], 'E'))]
+    # The engine's diagnostic ratios (one ratio in every year) take the bound on the engine's case figures instead:
+    # sized over them, this bound would let a scenario's ratio typed ten times over pass.
+    srows = ['s0', 's1', 's2'] + [x for x in k if x.startswith('s2cp_')]
     s.one('s_out', 'Sales-to-capital outside the bounds or moving beyond each path\'s bound', 'count', None, '=' + '+'.join(
         'SUMPRODUCT(--(G%d:P%d<%s))+SUMPRODUCT(--(G%d:P%d>%s))' % (k[x], k[x], s.ref('b_s_lo'), k[x], k[x], s.ref('b_s_hi'))
         for x in srows) + ''.join('+' + m for m in moves(('s2c',))), F_CNT)
