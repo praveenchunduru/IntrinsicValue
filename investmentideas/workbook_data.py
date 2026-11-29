@@ -923,8 +923,10 @@ def build_peers(b):
     s.put('B6', 'Company', bold=True)
     for c, rec in zip(pc, [subject] + rivals):
         s.put('%s6' % c, b.peer_name(rec) if rec is not subject else (b.extras.get('subject_short') or b.peer_name(rec)),
-              bold=True, h='right')
-    s.put('%s6' % med, 'Median, rivals', bold=True, h='right')
+              bold=True, h='right', wrap=True)
+    s.put('%s6' % med, 'Median, rivals', bold=True, h='right', wrap=True)
+    # Company names wrap in their 14-wide columns (rule 7.11): two lines for the header row.
+    s.ws.row_dimensions[6].height = 26
     s.put('%s6' % note, 'Notes', bold=True)
     s.border(6, 2, col(note), bottom=THIN)
     s.r = 7
