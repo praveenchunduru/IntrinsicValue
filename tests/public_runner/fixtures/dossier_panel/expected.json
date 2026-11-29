@@ -1,0 +1,4981 @@
+{
+ "AAPL": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "People and Compensation Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table—2025, 2024, and 2023",
+    "nth": 1
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards—2025",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Equity Compensation Plan Information",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "ABNB": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 2
+   },
+   "end": {
+    "line": "Report of the People and Compensation Committee",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards in 2025",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN BENEFICIAL OWNERS AND MANAGEMENT",
+    "nth": 2
+   },
+   "end": {
+    "line": "OTHER MATTERS",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "ALL": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 3
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards at Fiscal Year-end 2025",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Stock Ownership Information",
+    "nth": 2
+   },
+   "end": {
+    "line": "Section 16(a) Beneficial Ownership Reporting Compliance",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "•Average tenure of independent director nominees is eight years, and 10 out of 11 director candidates are independent",
+    "nth": 1
+   },
+   "contains": "eight years",
+   "max_words": 120
+  }
+ ],
+ "AXP": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS (MD&A)",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Section 7: Report of the Compensation and Benefits Committee",
+    "nth": 3
+   },
+   "note": "heading over CD&A's own section list; end = Section 7: Report of the Compensation and Benefits Committee"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Stock Ownership Information",
+    "nth": 2
+   },
+   "end": {
+    "line": "Delinquent Section 16(a) Reports",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "chart titled 'Director Nominees' Average Tenure and Age' but the figure is not in the text"
+  }
+ ],
+ "BKNG": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 3
+   },
+   "end": {
+    "line": "Talent and Compensation Committee Report",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 3
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards Table",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Executive Compensation",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "TENURE*",
+    "nth": 1
+   },
+   "contains": "Average: 6.9",
+   "max_words": 120
+  }
+ ],
+ "BRK-B": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business Description",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "note": "the committee report sits before the CD&A; the CD&A runs straight into the Summary Compensation Table (its one-sentence table intro falls inside this range)"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "PAY VERSUS PERFORMANCE TABLE",
+    "nth": 1
+   },
+   "note": "no grants table (no equity awards); the next table is Pay Versus Performance"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "parts": [
+    {
+     "start": {
+      "line": "Security Ownership of Directors and Executive Officers",
+      "nth": 1
+     },
+     "end": {
+      "line": "Security Ownership of Certain Beneficial Owners",
+      "nth": 1
+     }
+    },
+    {
+     "start": {
+      "line": "Security Ownership of Certain Beneficial Owners",
+      "nth": 1
+     },
+     "end": {
+      "line": "Director Compensation",
+      "nth": 1
+     }
+    }
+   ],
+   "note": "the directors/officers table and the 5% holders paragraph are two adjacent sections"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "C": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "OVERVIEW",
+    "nth": 2
+   },
+   "end": {
+    "line": "MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION",
+    "nth": 1
+   },
+   "note": "Topical layout; the cross-reference index gives Item 1 as pages 4-36, 121-127, 129, 160-164, 299-300. Recorded the first part, OVERVIEW (pages 4-7, with Non-GAAP Financial Measures and the five reportable segments); pages 8-36 are the MD&A part"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "RISK FACTORS",
+    "nth": 2
+   },
+   "end": {
+    "line": "SUSTAINABILITY",
+    "nth": 2
+   },
+   "note": "Topical layout; index gives Item 1A as pages 49-62, the RISK FACTORS part"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION",
+    "nth": 1
+   },
+   "end": {
+    "line": "CAPITAL RESOURCES",
+    "nth": 2
+   },
+   "note": "Topical layout; index gives Item 7 as pages 8-36 and 64-120. Recorded the first part, the MD&A part (pages 8-36); pages 64-120 are the separate MANAGING GLOBAL RISK part"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "The Compensation, Performance Management and Culture Committee",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Stock",
+    "nth": 1
+   },
+   "end": {
+    "line": "Insider",
+    "nth": 1
+   },
+   "note": "Section heading 'Stock Ownership' is split over two lines; the section holds the directors-and-officers table and the more-than-5% owners table"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "The",
+    "nth": 1
+   },
+   "contains": "8.7 years",
+   "max_words": 120,
+   "note": "Sentence 'The average board tenure of our nominees is 8.7 years' is broken after 'The'"
+  }
+ ],
+ "CNH": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Management's Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "REPORT OF INDEPENDENT REGISTERED PUBLIC ACCOUNTING FIRM",
+    "nth": 2
+   },
+   "note": "Item 7 says only 'See the information under the caption \"Management's Discussion and Analysis\"'; that titled part follows the signatures and runs to the auditor's report before the financial statements"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION & ANALYSIS",
+    "nth": 2
+   },
+   "end": {
+    "line": "Additional Information",
+    "nth": 1
+   },
+   "note": "The heading 'Additional Information', with no text of its own, sits directly over the Human Capital and Compensation Committee Report, so it is taken as the first heading after the CD&A"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Fiscal 2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "Fiscal 2025 Grants of Plan-Based Awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Share Ownership Information",
+    "nth": 1
+   },
+   "end": {
+    "line": "Equity Compensation Plan Information",
+    "nth": 1
+   },
+   "note": "Share Ownership Information holds the more-than-5% table first, then Security Ownership of Directors and Executive Officers"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated; only each nominee's year joined the Board"
+  }
+ ],
+ "COST": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1—Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A—Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A—Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B—Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7—Management's Discussion and Analysis of Financial Condition and Results of Operations (amounts in millions, except per share, share, percentages and warehouse count data)",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A—Quantitative and Qualitative Disclosures About Market Risk (amounts in millions)",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "REPORT OF THE COMPENSATION COMMITTEE OF THE BOARD OF DIRECTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "FISCAL 2025 GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "PRINCIPAL SHAREHOLDERS",
+    "nth": 1
+   },
+   "end": {
+    "line": "EQUITY COMPENSATION PLAN INFORMATION",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average/median board tenure stated"
+  }
+ ],
+ "CRWV": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "Report of the Compensation Committee",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards Table",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN BENEFICIAL OWNERS AND MANAGEMENT",
+    "nth": 1
+   },
+   "end": {
+    "line": "REPORT OF THE AUDIT COMMITTEE",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "CVX": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 2
+   },
+   "end": {
+    "line": "Quarterly Results",
+    "nth": 2
+   },
+   "note": "Item 7 points to the MD&A in the Financial Table of Contents of the same document. Its title repeats atop every MD&A page (pages 34-59); the start is its first body appearance, on page 34. Quarterly Results (page 60) carries no MD&A header and is a separate entry, so it is the end"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "compensation discussion and analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "summary compensation table",
+    "nth": 2
+   },
+   "note": "The 'executive compensation' heading above it repeats atop every page of the compensation part. The Management Compensation Committee Report sits in Corporate Governance, ahead of this part, so the end is the Summary Compensation Table"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "summary compensation table",
+    "nth": 2
+   },
+   "end": {
+    "line": "grants of plan-based awards in",
+    "nth": 1
+   },
+   "note": "Next table heading is split over two lines: 'grants of plan-based awards in' / 'fiscal year 2025'"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "stock ownership information",
+    "nth": 2
+   },
+   "end": {
+    "line": "business conduct and ethics code",
+    "nth": 2
+   },
+   "note": "One table holds the more-than-5% holders, directors, NEOs and the group; the stock ownership information section then continues with business conduct and ethics code and insider trading subsections, which are not ownership"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "7.2 years",
+    "nth": 1
+   },
+   "contains": "7.2 years",
+   "max_words": 120,
+   "note": "Figures 42% / 25% / 7.2 years / 68 are stacked before their labels (are women, are people of color, average tenure, average age)"
+  }
+ ],
+ "DE": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS.",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A.",
+    "nth": 2
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A.",
+    "nth": 2
+   },
+   "end": {
+    "line": "ITEM 1B.",
+    "nth": 2
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "MANAGEMENT’S DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "STATEMENTS OF CONSOLIDATED INCOME",
+    "nth": 1
+   },
+   "note": "Item 7 points to the captioned MD&A part later in the document; ends where the consolidated financial statements begin"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Fiscal 2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "FISCAL 2025 GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Review and Approval of Related Person Transactions",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Avg. Tenure:(1)",
+    "nth": 1
+   },
+   "contains": "5.9 yrs",
+   "max_words": 120
+  }
+ ],
+ "DUK": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 2
+   },
+   "end": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "note": "the Compensation and People Development Committee report sits before the CD&A in this proxy"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN BENEFICIAL",
+    "nth": 1
+   },
+   "end": {
+    "line": "Insider Trading Policy and Prohibition on Hedging and Pledging",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated (only a nominee table)"
+  }
+ ],
+ "EMR": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1 - BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A - RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A - RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B - UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7 - MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A - QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Tables",
+    "nth": 2
+   },
+   "note": "Compensation Committee Report sits earlier, in the board section"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Ownership of Emerson Equity Securities",
+    "nth": 2
+   },
+   "end": {
+    "line": "Delinquent Section 16(a) Reports",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "•Balance of new and continuing Directors, with average tenure for all Directors of 7.8 years",
+    "nth": 1
+   },
+   "contains": "7.8 years",
+   "max_words": 120
+  }
+ ],
+ "EQIX": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. Management's Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. Quantitative and Qualitative Disclosures about Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation discussion and analysis",
+    "nth": 3
+   },
+   "end": {
+    "line": "Talent, culture and compensation committee report",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Equinix stock ownership",
+    "nth": 2
+   },
+   "end": {
+    "line": "Related-party transactions",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Our Board values and appreciates both the new ideas, perspectives and skills that newer directors bring to the Board, and the knowledge and experience gained over multiple years with Equinix that are brought to our Board by our longer-tenured directors. The Board believes that a mix of tenures provides optimum oversight. The average tenure of our Board nominees as of the record date is 7.99 years.",
+    "nth": 1
+   },
+   "contains": "7.99 years",
+   "max_words": 120
+  }
+ ],
+ "FIG": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "gap": "emerging growth company: no CD&A, only Executive Compensation narrative"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table (2023, 2024, and 2025)",
+    "nth": 1
+   },
+   "end": {
+    "line": "Outstanding Equity Awards at 2025 Year-End",
+    "nth": 1
+   },
+   "note": "no GPBA table; end = Outstanding Equity Awards; 'Narrative to the Summary Compensation Table' (70424) sits inside"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial",
+    "nth": 1
+   },
+   "end": {
+    "line": "Report of the Audit Committee",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average/median tenure stated"
+  }
+ ],
+ "GE": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ABOUT GE AEROSPACE. General Electric Company operates as GE Aerospace (GE Aerospace or the Company). GE Aerospace is a global aerospace leader with the industry's largest and growing commercial propulsion fleet. The Company’s installed base of approximately 50,000 commercial and 30,000 military engines, including parked aircraft in addition to fleet in service, supports our aftermarket services business, which represents approximately 70% of revenue, reflecting the strength of customer demand across our business. Through FLIGHT DECK, the Company's proprietary lean operating model, GE Aerospace is prioritizing safety, quality, delivery and cost, to drive focused execution and bridge strategy to results. We are focused on delivering against our strategic priorities for today (ramping services and equipment), tomorrow (expanding capacity and capabilities) and the future (inventing the future of flight). Our global team is building on more than a century of innovation and learning, as we invent the future of flight, lift people up and bring them home safely.",
+    "nth": 1
+   },
+   "end": {
+    "line": "MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS (MD&A). The consolidated financial statements of GE Aerospace are prepared in conformity with U.S. generally accepted accounting principles (GAAP). Unless otherwise noted, tables are presented in U.S. dollars in millions. Certain columns and rows within tables may not add due to the use of rounded numbers. Percentages presented in this report are calculated from the underlying numbers in millions. Discussions throughout this MD&A are based on continuing operations unless otherwise noted. Results for the years ended December 31, 2025 versus 2024 are discussed within this report. Refer to our Annual Report on Form 10-K for the year ended December 31, 2024 for discussions of results for the years ended December 31, 2024 versus 2023. The MD&A should be read in conjunction with the Financial Statements and Notes to the consolidated financial statements.",
+    "nth": 1
+   },
+   "note": "Topical layout with run-in headings; the cross-reference index gives Item 1 as pages 4-7, 9-10, 71-73. Recorded the first part, ABOUT GE AEROSPACE (pages 4-7), up to the MD&A part"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "RISK FACTORS. The following discussion of the material factors, events and uncertainties that may make an investment in the Company speculative or risky contains “forward-looking statements,\" as discussed in the Forward-Looking Statements section. These risk factors may be important to understanding any statement in this report or elsewhere. The risks described below should not be considered a complete list of potential risks that we face, and additional risks not currently known to us or that we currently consider immaterial may also negatively impact us. The following information should be read in conjunction with the MD&A section and the consolidated financial statements and related notes. The risks we describe in this report or in our other SEC filings could, in ways we may not be able to accurately predict, recognize or control, have a material adverse effect on our business, reputation, financial position, results of operations, cash flows and stock price, and they could cause our future results to be materially different than we presently anticipate.",
+    "nth": 1
+   },
+   "end": {
+    "line": "LEGAL PROCEEDINGS. Refer to Legal Matters and Environmental, Health and Safety Matters in Note 24 to the consolidated financial statements for further information relating to our legal matters.",
+    "nth": 1
+   },
+   "note": "Topical layout; index gives Item 1A as pages 24-31, the RISK FACTORS part; the next part is LEGAL PROCEEDINGS (run-in heading)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS (MD&A). The consolidated financial statements of GE Aerospace are prepared in conformity with U.S. generally accepted accounting principles (GAAP). Unless otherwise noted, tables are presented in U.S. dollars in millions. Certain columns and rows within tables may not add due to the use of rounded numbers. Percentages presented in this report are calculated from the underlying numbers in millions. Discussions throughout this MD&A are based on continuing operations unless otherwise noted. Results for the years ended December 31, 2025 versus 2024 are discussed within this report. Refer to our Annual Report on Form 10-K for the year ended December 31, 2024 for discussions of results for the years ended December 31, 2024 versus 2023. The MD&A should be read in conjunction with the Financial Statements and Notes to the consolidated financial statements.",
+    "nth": 1
+   },
+   "end": {
+    "line": "CYBERSECURITY",
+    "nth": 1
+   },
+   "note": "Topical layout; index gives Item 7 as pages 7-22, the MD&A part; the next part is CYBERSECURITY (Item 1C)"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation",
+    "nth": 4
+   },
+   "end": {
+    "line": "Summary Compensation",
+    "nth": 3
+   },
+   "note": "The CD&A heading reads only 'Compensation' over 'This Compensation Discussion & Analysis section ...' and its list of sections; that list also takes in the compensation tables and the committee report, so the end is the first table section, Summary Compensation"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Incentive Compensation",
+    "nth": 3
+   },
+   "note": "Next table (2025 Grants of Plan-Based Awards) sits under the section heading Incentive Compensation"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Stock Ownership Information",
+    "nth": 2
+   },
+   "end": {
+    "line": "DELINQUENT SECTION 16(a) REPORTS. The company believes, based on our records and review of filings with the SEC, that during 2025, our directors and executive officers filed all reports under Section 16(a) of the Securities Exchange Act of 1934 on a timely basis, except that a Form 4 for Mr. Garden was filed late due to administrative oversight related to a gift of shares, resulting in one transaction not being reported on a timely basis.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "5.1 years average tenure",
+    "nth": 1
+   },
+   "contains": "5.1 years",
+   "max_words": 120
+  }
+ ],
+ "GOOGL": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1.BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A.RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A.RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B.UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7.MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A.QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Leadership Development, Inclusion and Compensation Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards in 2025",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Common Stock Ownership of Certain Beneficial Owners and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Delinquent Section 16(a) Reports",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "GS": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION MATTERS—COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION MATTERS—EXECUTIVE COMPENSATION",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "BENEFICIAL OWNERSHIP",
+    "nth": 1
+   },
+   "end": {
+    "line": "ADDITIONAL INFORMATION",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Nominee Tenure",
+    "nth": 1
+   },
+   "contains": "~7",
+   "max_words": 120
+  }
+ ],
+ "HD": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "note": "Compensation Committee Report is at the end of the proxy; first section after CD&A is the SCT"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "FISCAL 2025 GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   },
+   "note": "the first SUMMARY COMPENSATION TABLE heading stands over the introduction that leads straight into the table (the same reading as Goldman Sachs)"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "BENEFICIAL OWNERSHIP OF COMMON STOCK",
+    "nth": 2
+   },
+   "end": {
+    "line": "ABOUT THE 2026 ANNUAL MEETING OF SHAREHOLDERS",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "The average tenure of our director nominees is 10.1 years. We remain committed to ongoing Board refreshment to support the evolution of our strategy.",
+    "nth": 1
+   },
+   "contains": "10.1 years",
+   "max_words": 120
+  }
+ ],
+ "IBM": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business:",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors:",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors:",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments:",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "Management Discussion",
+    "nth": 1
+   },
+   "end": {
+    "line": "Report of Management",
+    "nth": 2
+   },
+   "note": "Item 7 points to pages 6 through 38 of the exhibit 13 annual report (Management Discussion); the title also repeats as a running header on later pages; Report of Management on page 39 follows"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Compensation discussion and analysis",
+    "nth": 3
+   },
+   "end": {
+    "line": "2025 Summary compensation table and related narrative",
+    "nth": 3
+   },
+   "note": "the compensation committee report sits before the CD&A, so the CD&A ends at the Summary Compensation Table; the title repeats as a running header on later pages"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary compensation table and related narrative",
+    "nth": 3
+   },
+   "end": {
+    "line": "2025 Grants of plan-based awards table",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Ownership of securities",
+    "nth": 1
+   },
+   "end": {
+    "line": "Responsible business at IBM",
+    "nth": 2
+   },
+   "note": "5% holders first, then directors and executive officers table, in the same section"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "7",
+    "nth": 4
+   },
+   "contains": "7",
+   "max_words": 120,
+   "note": "figure line '7' set just before its label 'Average tenure in years of our director nominees as of the date of the Annual Meeting'"
+  }
+ ],
+ "INTC": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Overview",
+    "nth": 2
+   },
+   "end": {
+    "line": "Management's Discussion and Analysis",
+    "nth": 2
+   },
+   "note": "Topical layout; the cross-reference index gives Item 1 as pages 3-24, 33, 52, 72-75. Recorded the first contiguous block (Overview, Our Strategy, Our Business, pages 3-17) up to the MD&A part; the remaining pieces sit inside MD&A, Other Key Information and the notes"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Risk Factors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Other Key Information",
+    "nth": 2
+   },
+   "note": "Topical layout; index gives Item 1A as pages 37-51, the Risk Factors part"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "parts": [
+    {
+     "start": {
+      "line": "Management's Discussion and Analysis",
+      "nth": 2
+     },
+     "end": {
+      "line": "Properties",
+      "nth": 2
+     }
+    },
+    {
+     "start": {
+      "line": "Critical Accounting Estimates",
+      "nth": 2
+     },
+     "end": {
+      "line": "Risk Factors",
+      "nth": 2
+     }
+    }
+   ],
+   "note": "Topical layout; the cross-reference index gives Item 7 as results of operations (pages 18-29), liquidity and capital resources (29-32) and critical accounting estimates (34-36); Properties (Item 2, page 32) and market risk (Item 7A, page 33) sit between, so the MD&A is two parts"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 3
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards in Fiscal Year 2025",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Share Ownership",
+    "nth": 3
+   },
+   "end": {
+    "line": "Director Compensation",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "4 years",
+    "nth": 1
+   },
+   "contains": "4 years",
+   "max_words": 120
+  }
+ ],
+ "JPM": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Management’s discussion and analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "Management’s report on internal control over financial reporting",
+    "nth": 1
+   },
+   "note": "Item 7 says the MD&A appears on pages 46-160 of the same document; recorded that titled part, ending at management's report on internal control set before the audited financial statements"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation discussion and analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation & Management Development Committee report",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "I. Summary compensation table (SCT)",
+    "nth": 2
+   },
+   "end": {
+    "line": "II. 2025 Grants of plan-based awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security ownership of directors and executive officers",
+    "nth": 2
+   },
+   "end": {
+    "line": "Audit matters",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated; only per-nominee years on the board in the matrix"
+  }
+ ],
+ "KO": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "cOMPENSATION COMMITTEE REPORT",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "parts": [
+    {
+     "start": {
+      "line": "DIRECTORS AND EXECUTIVE OFFICERS",
+      "nth": 1
+     },
+     "end": {
+      "line": "PRINCIPAL SHAREOWNERS",
+      "nth": 1
+     }
+    },
+    {
+     "start": {
+      "line": "PRINCIPAL SHAREOWNERS",
+      "nth": 1
+     },
+     "end": {
+      "line": "ITEM 2: ADVISORY VOTE TO APPROVE EXECUTIVE COMPENSATION",
+      "nth": 1
+     }
+    }
+   ]
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "only per-director tenure lines; no average or median stated"
+  }
+ ],
+ "LOW": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1 - Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A - Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A - Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B - Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7 - Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A - Quantitative and Qualitative Disclosures about Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "VI. Compensation Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 1
+   },
+   "end": {
+    "line": "General Information",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "7.6 Years",
+    "nth": 1
+   },
+   "contains": "7.6 Years",
+   "max_words": 120
+  }
+ ],
+ "MDLZ": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures about Market Risk.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS (CD&A)",
+    "nth": 1
+   },
+   "end": {
+    "line": "EXECUTIVE COMPENSATION TABLES",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "OWNERSHIP OF EQUITY SECURITIES",
+    "nth": 2
+   },
+   "end": {
+    "line": "ITEM 2. ADVISORY VOTE TO APPROVE",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "•Average tenure for current directors is approximately six years.",
+    "nth": 1
+   },
+   "contains": "six years",
+   "max_words": 120
+  }
+ ],
+ "MET": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "note": "Compensation Committee Report comes before the CD&A in this proxy; CD&A runs straight into the SCT"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards in 2025",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership Information",
+    "nth": 2
+   },
+   "end": {
+    "line": "Frequently Asked Questions About the Annual Meeting",
+    "nth": 1
+   },
+   "note": "umbrella heading holds directors table then 5% holders table"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "only per-director tenure numbers in a demographics table; no average or median stated"
+  }
+ ],
+ "MRK": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1.Business.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A.Risk Factors.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A.Risk Factors.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B.Unresolved Staff Comments.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7.Management’s Discussion and Analysis of Financial Condition and Results of Operations.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A.Quantitative and Qualitative Disclosures about Market Risk.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation and Management Development Committee Report",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "CEO Pay Ratio",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Stock Ownership Information",
+    "nth": 2
+   },
+   "end": {
+    "line": "Insider Trading Policy",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Tenure (years) (average ~9)",
+    "nth": 1
+   },
+   "contains": "~9",
+   "max_words": 120
+  }
+ ],
+ "MRNA": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 2
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 2
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures about Market Risk",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "Executive Compensation Tables",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards for Fiscal Year 2025",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "PROPOSAL 3",
+    "nth": 5
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "chart labelled Tenure shows no average or median figure"
+  }
+ ],
+ "MS": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Business",
+    "nth": 2
+   },
+   "end": {
+    "line": "Risk Factors",
+    "nth": 2
+   },
+   "note": "Body headings carry no Item numbers; the table of contents maps Business to Item 1 (includes Information about our Executive Officers)"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Risk Factors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Cybersecurity",
+    "nth": 2
+   },
+   "note": "Contents maps Risk Factors to Item 1A; next is Cybersecurity (Item 1C)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 2
+   },
+   "end": {
+    "line": "Quantitative and Qualitative Disclosures about Risk",
+    "nth": 2
+   },
+   "note": "Contents maps MD&A to Item 7; next is Quantitative and Qualitative Disclosures about Risk (Item 7A)"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis (CD&A)",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation, Management Development and Succession Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards(1)",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Stock Ownership of Executive Officers and Directors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Shareholder Proposals",
+    "nth": 1
+   },
+   "note": "Directors-and-officers table (Stock Ownership of Executive Officers and Directors) is followed directly by Principal Shareholders (5% holders), both under Ownership of Our Stock; that parent section opens with ownership-commitment and trading policies, so the start is the table's own subsection"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "7 years",
+    "nth": 1
+   },
+   "contains": "7 years",
+   "max_words": 120,
+   "note": "Key-statistics box: figures 7 years / 66 years / 5 stacked above their labels; the same figure is restated later as 'the average tenure of the members of the Board will be approximately seven years'"
+  }
+ ],
+ "MSB": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "OVERVIEW",
+    "nth": 2
+   },
+   "end": {
+    "line": "RISK FACTORS",
+    "nth": 2
+   },
+   "note": "Item 1 only points to several exhibit 13 parts (Overview, Overview of Trust's Royalty Structure, Trustees' Discussion and Analysis, The Trust Estate, Leasehold Royalties, Land Trust and Fee Royalties, Description of the Mineral Properties); recorded the first, Overview"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "RISK FACTORS",
+    "nth": 2
+   },
+   "end": {
+    "line": "OVERVIEW OF TRUST’S ROYALTY STRUCTURE",
+    "nth": 2
+   },
+   "note": "Item 1A incorporates 'Risk Factors' from the exhibit 13 annual report"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "TRUSTEES’ DISCUSSION AND ANALYSIS OF FINANCIAL",
+    "nth": 1
+   },
+   "end": {
+    "line": "TO THE HOLDERS OF",
+    "nth": 1
+   },
+   "note": "Item 7 incorporates 'Trustees' Discussion and Analysis' (heading split over two lines) plus Leasehold Royalties, Trust Expenses and Unallocated Reserve; recorded the Trustees' Discussion and Analysis part, which ends where the letter to certificate holders (The Trust Estate etc.) begins"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "Trustees' Compensation Report",
+    "nth": 1
+   },
+   "note": "2018 special-meeting proxy; the trustees' compensation report stands in for a compensation committee report"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "TRUST GOVERNANCE",
+    "nth": 2
+   },
+   "note": "trustee compensation table; no grants table follows, the next section is Trust Governance"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN BENEFICIAL OWNERS,",
+    "nth": 1
+   },
+   "end": {
+    "line": "CERTAIN RELATIONSHIPS AND RELATED TRANSACTIONS",
+    "nth": 2
+   },
+   "note": "heading split over two lines; states no 5% holder is known and gives the trustees table with an 'All trustees as a group' row"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "trust has trustees, no board; no average or median tenure stated, only individual 'since' years"
+  }
+ ],
+ "MSFT": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "parts": [
+    {
+     "start": {
+      "line": "Principal Shareholders",
+      "nth": 2
+     },
+     "end": {
+      "line": "Stock Ownership Information",
+      "nth": 2
+     }
+    },
+    {
+     "start": {
+      "line": "Stock Ownership Information",
+      "nth": 2
+     },
+     "end": {
+      "line": "Delinquent Section 16(a) Reports",
+      "nth": 2
+     }
+    }
+   ]
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Board tenure. We are committed to board refreshment. To strike a balance between retaining directors with deep knowledge of the Company and adding directors with a fresh perspective, the Board seeks to maintain an average tenure of 10 years or less for its independent directors as a group. The average tenure for our independent director nominees is 6.7 years. The average tenure is 6.8 years if Mr. Nadella is included",
+    "nth": 1
+   },
+   "contains": "6.7 years",
+   "max_words": 120
+  }
+ ],
+ "NKE": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION COMMITTEE REPORT",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS IN FISCAL 2026",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "STOCK OWNERSHIP INFORMATION",
+    "nth": 2
+   },
+   "end": {
+    "line": "DELINQUENT SECTION 16(a) REPORTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "'TENURE' chart label only; figures not in text"
+  }
+ ],
+ "NRT": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1.",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 1A.",
+    "nth": 2
+   },
+   "note": "Item headings are split: 'Item 1.' then 'Business.' on the next line"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "gap": "smaller reporting company; Item 1A says the information is omitted under scaled disclosure"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7.",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 7A.",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "Summary Compensation Table",
+    "nth": 1
+   },
+   "note": "no compensation committee report; the CD&A runs straight into the Summary Compensation Table"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "Pay Versus Performance",
+    "nth": 1
+   },
+   "note": "no grants table; the next table is Pay Versus Performance"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN BENEFICIAL OWNERS AND MANAGEMENT",
+    "nth": 1
+   },
+   "end": {
+    "line": "EXECUTIVE COMPENSATION",
+    "nth": 1
+   },
+   "note": "trustees and executive officers table, then 'Other Unit Ownership' saying no 5% holder is known"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median trustee tenure stated"
+  }
+ ],
+ "O": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1: Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A: Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A: Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B: Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7: Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A: Quantitative and Qualitative Disclosures about Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION AND TALENT COMMITTEE REPORT",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS TABLE",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN BENEFICIAL OWNERS AND MANAGEMENT",
+    "nth": 1
+   },
+   "end": {
+    "line": "EQUITY COMPENSATION PLAN INFORMATION AS OF December 31, 2025",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Average Tenure (years): 11",
+    "nth": 1
+   },
+   "contains": "11",
+   "max_words": 120
+  }
+ ],
+ "PGR": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Supplemental Information",
+    "nth": 1
+   },
+   "note": "Item 7 is incorporated by reference from the MD&A in the exhibit 13 annual report, which follows the financial statements and is followed by Supplemental Information (ten-year summary)"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION COMMITTEE REPORT",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF CERTAIN",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "note": "heading is split over two lines; the section holds the 5% holders table first, then the directors and executive officers table"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated anywhere in the proxy"
+  }
+ ],
+ "PLD": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Talent and Compensation Committee Report",
+    "nth": 3
+   },
+   "note": "CD&A opens with its own contents list; heading over that list used"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table for Fiscal Year 2025*",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP",
+    "nth": 1
+   },
+   "end": {
+    "line": "EQUITY COMPENSATION PLANS",
+    "nth": 1
+   },
+   "note": "one heading; 5% table then directors table, page headers repeat SECURITY OWNERSHIP"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "only a tenure-band mix (4 under 4 yrs, 4 of 6-12, 3 over 12); no average/median stated"
+  }
+ ],
+ "PSA": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. Quantitative and Qualitative Disclosures about Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS (CD&A)",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION and Human Capital COMMITTEE REPORT",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table. The following table sets forth information concerning the compensation earned by each of our NEOs for the years ended December 31, 2025, 2024, and 2023.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards. The following table sets forth information relating to estimated future payouts under non-equity incentive plan awards, AO LTIP Unit awards, and LTIP Unit awards granted pursuant to our equity incentive plans during the year ended December 31, 2025, to each of our NEOs.",
+    "nth": 1
+   },
+   "note": "run-in headings; the section heading above is EXECUTIVE COMPENSATION TABLES"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Share Ownership of Trustees and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Additional Information About Trustees, Executive Officers, and Management",
+    "nth": 1
+   },
+   "note": "trustees/management table then 5% holders table in one section"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Tenure: 8.6 Years Average; 3 Years or Less—3 Trustee Nominees; 3 to 7 Years—5 Trustee Nominees; 7 or More Years—4 Trustee Nominees",
+    "nth": 1
+   },
+   "contains": "8.6 Years",
+   "max_words": 120
+  }
+ ],
+ "SCHW": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 3
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 3
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards Table",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Delinquent Section 16(a) Reports",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "SEB": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION COMMITTEE REPORT",
+    "nth": 1
+   },
+   "note": "the CD&A comes after the compensation tables in this proxy"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "PAY RATIO",
+    "nth": 1
+   },
+   "note": "no grants of plan-based awards table (no equity plans); the next section is Pay Ratio"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "parts": [
+    {
+     "start": {
+      "line": "PRINCIPAL STOCKHOLDERS",
+      "nth": 1
+     },
+     "end": {
+      "line": "SHARE OWNERSHIP OF MANAGEMENT AND DIRECTORS",
+      "nth": 1
+     }
+    },
+    {
+     "start": {
+      "line": "SHARE OWNERSHIP OF MANAGEMENT AND DIRECTORS",
+      "nth": 1
+     },
+     "end": {
+      "line": "ITEM 1: ELECTION OF DIRECTORS",
+      "nth": 1
+     }
+    }
+   ],
+   "note": "5% holders and the directors/officers table are two adjacent top-level sections"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "SHOP": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1: Business",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 1A: Risk Factors",
+    "nth": 2
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A: Risk Factors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 1B: Unresolved Staff Comments",
+    "nth": 2
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7: Management's Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 2
+   },
+   "end": {
+    "line": "Item 7A: Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "note": "10-K/A Part III; no compensation committee report, first section after CD&A is the 2025 Summary Compensation Table"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "Outstanding Option-Based and Share-Based Awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Item 12: Security Ownership of Certain Beneficial Owners and Management and Related Stockholder Matters",
+    "nth": 2
+   },
+   "end": {
+    "line": "Securities Authorized for Issuance Under Equity Compensation Plans",
+    "nth": 1
+   },
+   "note": "Item 12 heading; Principal Shareholders (5%) then Security Ownership table (directors/NEOs); end = Securities Authorized for Issuance subsection"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no tenure statement in 10-K/A Part III"
+  }
+ ],
+ "SNOW": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "COMPENSATION DISCUSSION AND ANALYSIS",
+    "nth": 1
+   },
+   "end": {
+    "line": "REPORT OF THE",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS IN FISCAL YEAR 2026",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "SECURITY OWNERSHIP OF",
+    "nth": 1
+   },
+   "end": {
+    "line": "DELINQUENT SECTION 16(a) REPORTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "SONY": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 4.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 4A.",
+    "nth": 1
+   },
+   "note": "20-F Item 4; Item headings are split over two lines ('Item 4.' / 'Information on the Company')"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 3.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 4.",
+    "nth": 1
+   },
+   "note": "20-F Item 3 (Key Information, holding Risk Factors)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 5.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 6.",
+    "nth": 1
+   },
+   "note": "20-F Item 5"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "gap": "20-F filer, no proxy statement"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "gap": "20-F filer, no proxy statement"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "gap": "20-F filer, no proxy statement"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "20-F filer, no proxy statement"
+  }
+ ],
+ "SPG": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1.",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Executive Compensation Tables",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of Plan-Based Awards in 2025",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Ownership of Equity Securities of the Company",
+    "nth": 2
+   },
+   "end": {
+    "line": "Proposal 2: Advisory Vote to Approve the Compensation of Our Named Executive Officers",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Our average independent Director tenure has been reduced from 11.4 years in 2021 to 9.3 years in 2026.",
+    "nth": 1
+   },
+   "contains": "9.3 years",
+   "max_words": 120
+  }
+ ],
+ "T": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "COMPENSATION COMMITTEE REPORT",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "SUMMARY COMPENSATION TABLE",
+    "nth": 1
+   },
+   "end": {
+    "line": "GRANTS OF PLAN-BASED AWARDS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "COMMON STOCK OWNERSHIP",
+    "nth": 2
+   },
+   "end": {
+    "line": "Corporate Responsibility Oversight and Reporting",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "gap": "only per-director Director Since years; no average or median stated"
+  }
+ ],
+ "TR": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. Business.",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. Risk Factors.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. Risk Factors.",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. Unresolved Staff Comments.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations.",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. Quantitative and Qualitative Disclosures About Market Risk.",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 1
+   },
+   "end": {
+    "line": "Report of the Board of Directors on Executive Compensation",
+    "nth": 1
+   },
+   "note": "end = Report of the Board of Directors on Executive Compensation"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation Table for Fiscal Years Ended December 31, 2025, 2024 and 2023",
+    "nth": 1
+   },
+   "end": {
+    "line": "Nonqualified Deferred Compensation as of and for the Fiscal Year Ended December 31, 2025",
+    "nth": 1
+   },
+   "note": "no GPBA table; end = Nonqualified Deferred Compensation table"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "OWNERSHIP OF COMMON STOCK AND CLASS B COMMON STOCK",
+    "nth": 1
+   },
+   "end": {
+    "line": "Insider Trading Policy",
+    "nth": 1
+   },
+   "note": "5% holders and management tables adjacent; end = Insider Trading Policy (before Delinquent 16(a) at 32515)"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no tenure statement in proxy"
+  }
+ ],
+ "TSM": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 4.INFORMATION ON THE COMPANY",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 4A.UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   },
+   "note": "20-F Item 4"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 3.KEY INFORMATION",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 4.INFORMATION ON THE COMPANY",
+    "nth": 1
+   },
+   "note": "20-F Item 3 (Key Information, holding Risk Factors)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 5.OPERATING AND FINANCIAL REVIEWS AND PROSPECTS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 6.DIRECTORS, SENIOR MANAGEMENT AND EMPLOYEES",
+    "nth": 1
+   },
+   "note": "20-F Item 5"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "gap": "20-F filer, no proxy statement"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "gap": "20-F filer, no proxy statement"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "gap": "20-F filer, no proxy statement"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "20-F filer, no proxy statement"
+  }
+ ],
+ "TXN": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. Risk factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. Risk factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. Unresolved staff comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. Management’s discussion and analysis of financial condition and results of operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. Quantitative and qualitative disclosures about market risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation discussion and analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation committee report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 summary compensation table",
+    "nth": 2
+   },
+   "end": {
+    "line": "Grants of plan-based awards in 2025",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "parts": [
+    {
+     "start": {
+      "line": "Security ownership of certain beneficial owners",
+      "nth": 2
+     },
+     "end": {
+      "line": "Security ownership of directors and management",
+      "nth": 2
+     }
+    },
+    {
+     "start": {
+      "line": "Security ownership of directors and management",
+      "nth": 2
+     },
+     "end": {
+      "line": "Related person transactions",
+      "nth": 1
+     }
+    }
+   ]
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "no average or median board tenure stated"
+  }
+ ],
+ "UNH": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation and Human Resources Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 2
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners and Management",
+    "nth": 1
+   },
+   "end": {
+    "line": "Certain Relationships and Transactions",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Independent Director Tenure Decline",
+    "nth": 1
+   },
+   "contains": "5.6 years",
+   "max_words": 120
+  }
+ ],
+ "USB": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "Risk Factors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Managing Committee",
+    "nth": 2
+   },
+   "note": "Item 1A points to 'Risk Factors' on pages 135 to 150 of the exhibit 13 annual report"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "Management’s Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Controls and Procedures",
+    "nth": 2
+   },
+   "note": "Item 7 points to the MD&A on pages 22 to 59; Item 9A points separately to the Controls and Procedures heading on page 59, so the MD&A ends at that heading"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation discussion and analysis",
+    "nth": 3
+   },
+   "end": {
+    "line": "Compensation Committee report",
+    "nth": 3
+   },
+   "note": "each section title is preceded by the same text as a page-top running header (#2)"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary compensation table for fiscal year 2025",
+    "nth": 1
+   },
+   "end": {
+    "line": "Grants of plan-based awards in fiscal year 2025",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security ownership of certain beneficial owners and management",
+    "nth": 3
+   },
+   "end": {
+    "line": "Questions and answers about the annual meeting and voting",
+    "nth": 3
+   },
+   "note": "5% holders under the Principal shareholders subheading in the same section"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Board age, tenure, and other directorships",
+    "nth": 1
+   },
+   "contains": "6 avg.",
+   "max_words": 120,
+   "note": "figure is the average row of the Years on the board column in the nominee table"
+  }
+ ],
+ "VZ": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1. Business",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 1A. Risk Factors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 1B. Unresolved Staff Comments",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "Item 7A. Quantitative and Qualitative Disclosures About Market Risk",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation discussion and analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Committee report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary compensation",
+    "nth": 1
+   },
+   "end": {
+    "line": "Plan-based awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security ownership of certain beneficial owners and management",
+    "nth": 2
+   },
+   "end": {
+    "line": "Items 5 – 7",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "Board tenure and age*",
+    "nth": 1
+   },
+   "contains": "5.7 years",
+   "max_words": 120
+  }
+ ],
+ "WFC": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "Risk Factors",
+    "nth": 2
+   },
+   "end": {
+    "line": "Controls and Procedures",
+    "nth": 2
+   },
+   "note": "Item 1A points to Item 1 of the 10-K and to 'Financial Review - Risk Factors' in the exhibit 13; recorded the exhibit 13 Risk Factors part, which ends where Controls and Procedures begins"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report-EX-13",
+   "start": {
+    "line": "Financial Review",
+    "nth": 2
+   },
+   "end": {
+    "line": "Controls and Procedures",
+    "nth": 2
+   },
+   "note": "Item 7 points to 'Financial Review' in the exhibit 13; that part runs from Overview through Risk Factors and is followed by the separate Controls and Procedures part"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "2025 Summary Compensation Table",
+    "nth": 1
+   },
+   "end": {
+    "line": "2025 Grants of Plan-Based Awards",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Security Ownership of Certain Beneficial Owners, Officers, and Directors",
+    "nth": 1
+   },
+   "end": {
+    "line": "Delinquent Section 16(a) Reports",
+    "nth": 1
+   },
+   "note": "5% holders follow under the Principal Shareholders subheading in the same Ownership of Our Common Stock section"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "6 years",
+    "nth": 1
+   },
+   "contains": "6 years",
+   "max_words": 120
+  }
+ ],
+ "WMT": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 7. MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK",
+    "nth": 1
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "Compensation Discussion and Analysis",
+    "nth": 2
+   },
+   "end": {
+    "line": "Compensation Committee Report",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "Summary Compensation",
+    "nth": 2
+   },
+   "end": {
+    "line": "Fiscal 2026 Grants of Plan-Based Awards",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "start": {
+    "line": "Holdings of Major Shareholders",
+    "nth": 2
+   },
+   "end": {
+    "line": "Shareholder Proposals",
+    "nth": 2
+   }
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "8 years",
+    "nth": 1
+   },
+   "contains": "8 years",
+   "max_words": 120
+  }
+ ],
+ "XOM": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1. BUSINESS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "doc": "annual_report",
+   "start": {
+    "line": "ITEM 1A. RISK FACTORS",
+    "nth": 1
+   },
+   "end": {
+    "line": "ITEM 1B. UNRESOLVED STAFF COMMENTS",
+    "nth": 1
+   }
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "doc": "annual_report",
+   "start": {
+    "line": "MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+    "nth": 1
+   },
+   "end": {
+    "line": "MANAGEMENT’S REPORT ON INTERNAL CONTROL OVER FINANCIAL REPORTING",
+    "nth": 1
+   },
+   "note": "Item 7 refers to the section of that name in the Financial Section of the same document; it runs to Management's Report on Internal Control over Financial Reporting, set before the auditor's report and statements. The MD&A title also repeats atop every MD&A page"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "doc": "proxy",
+   "start": {
+    "line": "EXECUTIVE COMPENSATION COMPENSATION DISCUSSION AND ANALYSIS Executive Summary Letter to Shareholders 46 Shareholder Engagement 46 Why Vote “FOR” Say-on-Pay? 47 Strong Governance Practices 47 Compensation Design Approach to Executive Compensation 48 Overview 49 Accountability and Performance 50 Long-Term Award Program 52 Bonus Program 54 Salary Program 54 Determining Compensation Annual Benchmarking 55 2025 Business Performance 56 2025 Compensation Actions 58 Risk and Governance Stock Ownership 60 Forfeiture Provisions 60 Clawback Policies 60 Anti-Hedging Policy 60 Employment Arrangements 61 Change-in-Control 61 Frequently Used Terms 62 Footnotes 63 EXECUTIVE COMPENSATION TABLES Summary Compensation Table 65 Grants of Plan-Based Awards 68 Outstanding Equity Awards 69 Stock Vested 70 Pension Benefits 70 Nonqualified Deferred Compensation 72 Other Compensation Elements 73 The Compensation Discussion and Analysis and Executive Compensation Tables outline ExxonMobil’s executive compensation program and process for determining pay as it applies to the Named Executive Officers (NEOs). For 2025, Named Executive Officers were: Darren W. Woods Chairman and CEO Exxon Mobil Corporation Kathryn A. Mikells Senior Vice President and Chief Financial Officer Exxon Mobil Corporation Neil A. Chapman Senior Vice President Exxon Mobil Corporation Jack P. Williams, Jr. Senior Vice President Exxon Mobil Corporation Jon M. Gibbs Senior President, ExxonMobil Global Operations",
+    "nth": 1
+   },
+   "end": {
+    "line": "EXECUTIVE COMPENSATION TABLES SUMMARY COMPENSATION TABLE FOR 2025 Change in Pension Value and Nonqualified Non-Equity Deferred Stock Option Incentive Plan Compensation All Other Name and Salary Bonus Awards Awards Compensation Earnings Compensation Total Principal Position Year ($)1 ($)2 ($)3 ($) ($) ($)4 ($)5 ($) D.W. Woods 2025 2,058,000 4,093,000 25,886,250 0 0 0 961,378 32,998,628 Chairman and CEO 2024 1,969,000 4,548,000 26,721,000 0 0 10,417,644 396,893 44,052,537 2023 1,875,000 4,787,000 23,199,750 0 0 5,922,953 1,135,195 36,919,898 K.A. Mikells 2025 1,321,000 2,556,000 12,126,270 0 0 1,042,399 93,727 17,139,396 Senior Vice President; CFO 2024 1,276,000 2,875,000 13,253,616 0 0 1,417,238 90,577 18,912,431 2023 1,221,000 3,154,000 12,146,358 0 0 1,119,807 406,391 18,047,556 N.A. Chapman 2025 1,316,000 2,697,000 13,552,890 0 0 0 181,959 17,747,849 Senior Vice President 2024 1,259,000 3,118,000 14,726,240 0 0 6,423,300 168,167 25,694,707 2023 1,199,000 3,282,000 12,785,640 0 0 4,107,361 541,441 21,915,442 J.P. Williams, Jr. 2025 1,328,000 2,697,000 13,552,890 0 0 0 107,439 17,685,329 Senior Vice President 2024 1,271,000 3,118,000 14,726,240 0 0 6,045,333 241,057 25,401,630 2023 1,210,000 3,282,000 12,785,640 0 0 5,279,287 380,389 22,937,316 J.M. Gibbs 2025 849,500 2,393,000 11,827,140 0 0 2,095,214 73,418 17,238,272 Senior President, ExxonMobil Global Operations COMPENSATION ADJUSTED FOR NEGATIVE CHANGE IN PENSION In 2025, the annual change in pension value was negative for Messrs. Woods, Chapman, and Williams. However, SEC regulations prohibit the inclusion of negative pension amounts in the Summary Compensation Table. The pro forma table on page 66 reflects the impact of the negative pension value on 2025 total reported pay. TOTAL DIRECT COMPENSATION The following pro forma table displays total direct compensation, which includes salary, bonus, and stock award value. In its pay deliberations, the Compensation Committee considers total direct compensation as it excludes the volatility that results from changes in pension value and all other compensation. Total Direct Salary Bonus Stock Awards Compensation Name Year ($)1 ($)2 ($)3 ($) D.W. Woods 2025 2,058,000 4,093,000 25,886,250 32,037,250 2024 1,969,000 4,548,000 26,721,000 33,238,000 2023 1,875,000 4,787,000 23,199,750 29,861,750 K.A. Mikells 2025 1,321,000 2,556,000 12,126,270 16,003,270 2024 1,276,000 2,875,000 13,253,616 17,404,616 2023 1,221,000 3,154,000 12,146,358 16,521,358 N.A. Chapman 2025 1,316,000 2,697,000 13,552,890 17,565,890 2024 1,259,000 3,118,000 14,726,240 19,103,240 2023 1,199,000 3,282,000 12,785,640 17,266,640 J.P. Williams, Jr. 2025 1,328,000 2,697,000 13,552,890 17,577,890 2024 1,271,000 3,118,000 14,726,240 19,115,240 2023 1,210,000 3,282,000 12,785,640 17,277,640 J.M. Gibbs 2025 849,500 2,393,000 11,827,140 15,069,640",
+    "nth": 1
+   },
+   "note": "Each page is extracted as one long line; the CD&A opens with its own list of sections. The Compensation Committee Report comes before the CD&A in this proxy, so the end is Executive Compensation Tables"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "doc": "proxy",
+   "start": {
+    "line": "EXECUTIVE COMPENSATION TABLES SUMMARY COMPENSATION TABLE FOR 2025 Change in Pension Value and Nonqualified Non-Equity Deferred Stock Option Incentive Plan Compensation All Other Name and Salary Bonus Awards Awards Compensation Earnings Compensation Total Principal Position Year ($)1 ($)2 ($)3 ($) ($) ($)4 ($)5 ($) D.W. Woods 2025 2,058,000 4,093,000 25,886,250 0 0 0 961,378 32,998,628 Chairman and CEO 2024 1,969,000 4,548,000 26,721,000 0 0 10,417,644 396,893 44,052,537 2023 1,875,000 4,787,000 23,199,750 0 0 5,922,953 1,135,195 36,919,898 K.A. Mikells 2025 1,321,000 2,556,000 12,126,270 0 0 1,042,399 93,727 17,139,396 Senior Vice President; CFO 2024 1,276,000 2,875,000 13,253,616 0 0 1,417,238 90,577 18,912,431 2023 1,221,000 3,154,000 12,146,358 0 0 1,119,807 406,391 18,047,556 N.A. Chapman 2025 1,316,000 2,697,000 13,552,890 0 0 0 181,959 17,747,849 Senior Vice President 2024 1,259,000 3,118,000 14,726,240 0 0 6,423,300 168,167 25,694,707 2023 1,199,000 3,282,000 12,785,640 0 0 4,107,361 541,441 21,915,442 J.P. Williams, Jr. 2025 1,328,000 2,697,000 13,552,890 0 0 0 107,439 17,685,329 Senior Vice President 2024 1,271,000 3,118,000 14,726,240 0 0 6,045,333 241,057 25,401,630 2023 1,210,000 3,282,000 12,785,640 0 0 5,279,287 380,389 22,937,316 J.M. Gibbs 2025 849,500 2,393,000 11,827,140 0 0 2,095,214 73,418 17,238,272 Senior President, ExxonMobil Global Operations COMPENSATION ADJUSTED FOR NEGATIVE CHANGE IN PENSION In 2025, the annual change in pension value was negative for Messrs. Woods, Chapman, and Williams. However, SEC regulations prohibit the inclusion of negative pension amounts in the Summary Compensation Table. The pro forma table on page 66 reflects the impact of the negative pension value on 2025 total reported pay. TOTAL DIRECT COMPENSATION The following pro forma table displays total direct compensation, which includes salary, bonus, and stock award value. In its pay deliberations, the Compensation Committee considers total direct compensation as it excludes the volatility that results from changes in pension value and all other compensation. Total Direct Salary Bonus Stock Awards Compensation Name Year ($)1 ($)2 ($)3 ($) D.W. Woods 2025 2,058,000 4,093,000 25,886,250 32,037,250 2024 1,969,000 4,548,000 26,721,000 33,238,000 2023 1,875,000 4,787,000 23,199,750 29,861,750 K.A. Mikells 2025 1,321,000 2,556,000 12,126,270 16,003,270 2024 1,276,000 2,875,000 13,253,616 17,404,616 2023 1,221,000 3,154,000 12,146,358 16,521,358 N.A. Chapman 2025 1,316,000 2,697,000 13,552,890 17,565,890 2024 1,259,000 3,118,000 14,726,240 19,103,240 2023 1,199,000 3,282,000 12,785,640 17,266,640 J.P. Williams, Jr. 2025 1,328,000 2,697,000 13,552,890 17,577,890 2024 1,271,000 3,118,000 14,726,240 19,115,240 2023 1,210,000 3,282,000 12,785,640 17,277,640 J.M. Gibbs 2025 849,500 2,393,000 11,827,140 15,069,640",
+    "nth": 1
+   },
+   "end": {
+    "line": "Aircraft. Similarly, based on the same security considerations, the Board requires the Chairman and CEO to use the Company aircraft for both business and personal travel. The Board considers these costs necessary security-related business expenses rather than perquisites. Per the disclosure regulations, the incremental cost of aircraft usage for personal travel is reported. Incremental cost for personal use of the aircraft is based on direct operating costs (fuel, airport fees, incremental pilot costs, etc.) and does not include capital costs of the aircraft since the Company already incurs these costs for business purposes. Financial Planning. The Company provides financial planning services to senior executives, including tax preparation. This benefit is valued based on the actual charge for the services. The Company eliminated this benefit for all newly eligible senior executives as of January 2021. The Company continues to make a broad-based financial planning program available for all U.S.-dollar-paid employees. Relocation. The Company provides relocation assistance to all eligible employees on a consistent basis. Relocation costs in 2025 are the result of the closure of the office in Irving, Texas, and relocation of personnel to Spring, Texas during summer 2023; NEOs received the same relocation assistance as all other employees. Of the amount shown for Messrs. Woods and Chapman, $44,646 and $14,405 are for tax reimbursement related to these relocation payments, respectively. GRANTS OF PLAN-BASED AWARDS FOR 2025 All Other All Other Estimated Estimated Stock Option Future Payouts Future Payouts Awards: Awards: Exercise Grant Date Under Non-Equity Under Equity Number of Number of or Base Fair Value Incentive Plan Awards Incentive Plan Awards Shares of Securities Price of of Stock and Stock or Underlying Option Option Threshold Target Maximum Threshold Target Maximum Units Options Awards Awards Name Grant Date ($) ($) ($) (#) (#) (#) (#) (#) ($/Sh) ($) D.W. Woods 11/25/2025 0 0 0 0 0 0 225,000 0 0 25,886,250 K.A. Mikells 11/25/2025 0 0 0 0 0 0 105,400 0 0 12,126,270 N.A. Chapman 11/25/2025 0 0 0 0 0 0 117,800 0 0 13,552,890 J.P. Williams, Jr. 11/25/2025 0 0 0 0 0 0 117,800 0 0 13,552,890 J.M. Gibbs 11/25/2025 0 0 0 0 0 0 102,800 0 0 11,827,140 In 2025, performance share grants were made in the form of restricted stock units. Each stock unit represents one share of ExxonMobil common stock. Performance shares granted to NEOs may be settled only in stock. During the restricted period, the executive receives a cash payment on each performance share corresponding to the cash dividends paid on an outstanding share of ExxonMobil stock. Unlike common stock, performance shares granted in stock units do not carry voting rights prior to settlement. The performance shares will vest subject to the following conditions: 50% of the shares will vest 5 years after grant date, and the remaining 50% will vest 10 years after grant date. These vesting periods cannot be accelerated except in the event of the participant’s death. The grant date of November 25, 2025, reflects the date on which the Compensation Committee met and formally approved the annual awards. For details of grant date fair value, see page 66. For more information on performance shares and details regarding ExxonMobil’s restrictions and forfeiture provisions, see pages 52, 53, and 60.",
+    "nth": 1
+   },
+   "note": "Page-per-line extraction: the SCT heading follows 'EXECUTIVE COMPENSATION TABLES' on the same line, and the next table heading, GRANTS OF PLAN-BASED AWARDS FOR 2025, starts about 1,500 characters into the end line, after the last All Other Compensation footnote (aircraft)"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "doc": "proxy",
+   "parts": [
+    {
+     "start": {
+      "line": "CERTAIN BENEFICIAL OWNERS",
+      "nth": 2
+     },
+     "end": {
+      "line": "DIRECTOR AND EXECUTIVE OFFICER STOCK OWNERSHIP",
+      "nth": 2
+     }
+    },
+    {
+     "start": {
+      "line": "DIRECTOR AND EXECUTIVE OFFICER STOCK OWNERSHIP",
+      "nth": 2
+     },
+     "end": {
+      "line": "Delinquent Section 16(a) Reports",
+      "nth": 1
+     }
+    }
+   ],
+   "note": "Two adjacent sections: CERTAIN BENEFICIAL OWNERS (more-than-5% holders) and DIRECTOR AND EXECUTIVE OFFICER STOCK OWNERSHIP"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "doc": "proxy",
+   "start": {
+    "line": "¡ Average independent director tenure of 4.6 years, balancing continuity and fresh perspective",
+    "nth": 1
+   },
+   "contains": "4.6 years",
+   "max_words": 120,
+   "note": "Restated under the Board Tenure heading: 'the average tenure of ExxonMobil's non-employee directors is 4.6 years'"
+  }
+ ],
+ "RY": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  }
+ ],
+ "CNQ": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  }
+ ],
+ "CNI": [
+  {
+   "role": "annual_report",
+   "key": "business",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "annual_report",
+   "key": "risk_factors",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "annual_report",
+   "key": "mdna",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "compensation_discussion",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "summary_compensation_table",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "beneficial_ownership",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  },
+  {
+   "role": "proxy",
+   "key": "board_tenure",
+   "gap": "Form 40-F: the collector does not split a 40-F (its content is filed as exhibits)"
+  }
+ ]
+}

@@ -359,9 +359,9 @@ class ProxyReviewTests(unittest.TestCase):
         rows = lines('pld_tenure')  # Prologis: the board's mix of tenures, and its executive officers' 19 years
         body = rows[-1]
         self.assertIsNone(D._tenure_window(body, list(D._heading_lines(body)), set()))
+        # Review 3: tenure is a stated average or median; Prologis gives only the mix of its directors' tenures.
         body = '\n'.join(rows)
-        start, _, _, _, line, _ = D._tenure_window(body, list(D._heading_lines(body)), set())
-        self.assertTrue(line.startswith('As a result of our regular Board refreshment'))
+        self.assertIsNone(D._tenure_window(body, list(D._heading_lines(body)), set()))
         body = '\n'.join(['Board composition'] + lines('wfc_tenure'))  # Wells Fargo: the figure sits above its label
         start, _, _, _, line, _ = D._tenure_window(body, list(D._heading_lines(body)), set())
         self.assertTrue(body[start:].startswith('6 Years\naverage tenure of independent director nominees'))
@@ -641,10 +641,15 @@ class CheckSectionTests(unittest.TestCase):
 
     def test_verdicts(self):
         self.assertEqual(D.check_section('mdna', 'Item 7. MD&A\n' + 'Sales rose. ' * 30)[0], 'reject')  # 50 words
+        # Review 3: a notice that the item is omitted is no risk-factors section, so it is a gap that quotes it.
         verdict, reasons = D.check_section('risk_factors', 'Item 1A. Risk Factors. Consistent with the rules applicable to '
                                                            '“Smaller Reporting Companies,” we have elected scaled disclosure '
                                                            'reporting, and therefore have omitted information required by this '
                                                            'Item.')
+        self.assertEqual(verdict, 'reject')
+        self.assertTrue(reasons[0].startswith('the filer states it omits or scales this disclosure: "Item 1A. Risk Factors.'))
+        verdict, reasons = D.check_section('risk_factors', 'Item 1A. Risk Factors. As a smaller reporting company we give '
+                                                           'these risks in summary. ' + 'Our business faces many risks. ' * 30)
         self.assertEqual((verdict, reasons), ('warn', ['the filer states it omits or scales this disclosure']))
         verdict, reasons = D.check_section('letter', 'Letter to Stockholders\nLetter to Stockholders is intentionally omitted '
                                                      'from Exhibit 13. ' + 'Net sales rose. ' * 60)
