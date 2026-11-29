@@ -1607,7 +1607,8 @@ def main(argv=None):
         return 0
     out = Path(args.out or Path(args.cache) / 'out')
     only = set(args.only.split(',')) if args.only else None
-    tickers = [ticker for ticker in COMPANIES if not only or ticker in only]
+    # Rivals (cik 0) are read only inside their peer sets, never as history cases of their own.
+    tickers = [ticker for ticker in COMPANIES if COMPANIES[ticker]['cik'] and (not only or ticker in only)]
     if args.check_only:
         (out / 'checks').mkdir(parents=True, exist_ok=True)
         for stale in (out / 'checks').glob('*.json'):
