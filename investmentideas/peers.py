@@ -1734,6 +1734,24 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                 record['notes'].append(f'Debt and cash cannot both be read on the {later_date} balance sheet; the whole '
                                        f'fiscal-year bridge ({day}) and its share count are kept, so the '
                                        'enterprise value has one date.')
+    newest = max((item for item in faces.values() if item.get('status') == 'read' and 'balance' in item['statements'] and
+                  item.get('report_date') and _history.face_has_period(item, item['report_date'])),
+                 key=lambda item: item['report_date'], default=None)
+    if balance_sheet == 'latest' and not financial and newest is not None and sheet_date and newest['report_date'] > sheet_date:
+        # The bridges stop at an earlier date (Hershey's fiscal year end, where the bridge declined its debt): the latest
+        # balance sheet's own lines are read with history's face readers, so the claims and the share count share its date.
+        later = newest['report_date']
+        record['notes'].append(f'The bridges stop at {sheet_date}; the claims are read from the {later} balance sheet\'s own '
+                               f'lines ({newest["form"]} {newest["accession"]}).')
+        lines = {key: dict(line, carried_from=sheet_date) for key, line in lines.items()}
+        lines['debt'], lines['cash'] = {'value': None}, {'value': None}
+        sheet_date, basis = later, 'latest'
+        cover = _latest_cover(faces, valuation_date)
+        if cover and cover[1] >= later:
+            shares = (float(cover[0]), _computed('cover count of the latest filing read', [
+                {'kind': 'sec_filing', 'concept': 'dei:EntityCommonStockSharesOutstanding', 'value': _number(cover[0]),
+                 'accession': cover[2]['accession'], 'form': cover[2].get('form'), 'instant': cover[1],
+                 'filing_index': _filing_index(cik, cover[2]['accession'])}]), cover[1], 'latest cover count')
     face = _face_on(faces, sheet_date) if sheet_date else None
     record['face_statements']['balance_sheet'] = _face_guard(lines, face, sheet_date, gaap, valuation_date, cik, record,
                                                             financial, (figures.get('preferred_dividends') or {}).get('value'))
@@ -1874,7 +1892,8 @@ def _check_preferred(lines, gaap, day, as_of, cik, record):
 
 FACE_LINES = {'debt': ('debt', lambda face, day: _history.face_debt(face, day, leases=True)),
               'cash': ('cash and short-term investments', _history.face_cash),
-              'preferred_stock': ('preferred stock', _history.face_preferred)}
+              'preferred_stock': ('preferred stock', _history.face_preferred),
+              'noncontrolling_interests': ('noncontrolling interests', _history.face_noncontrolling)}
 
 
 def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None, preferred_dividends=None):

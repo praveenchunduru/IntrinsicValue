@@ -2438,6 +2438,39 @@ def face_cash(face, day):
     return record
 
 
+FACE_NONCONTROLLING = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest\w*|TemporaryEquity\w*Noncontrolling\w*|'
+                                 r'\w*NoncontrollingInterest\w*(?:Amount|Value|Equity))$')
+NONCONTROLLING_LABEL = re.compile(r'noncontrolling|non-controlling|minority interest|redeemable preferred units|'
+                                  r'preferred (?:units|interests?) (?:of|in) (?:a )?subsidiar', re.I)
+NONCONTROLLING_NOT = re.compile(r'Shares|PerShare|Dividend|Distribution|Income|Loss|Ownership|Percent|Units?Outstanding')
+
+
+def face_noncontrolling(face, day):
+    """Noncontrolling interests on ``day``: equity and temporary-equity lines of the subsidiaries' outside holders, by
+    concept or label (Altice USA's redeemable preferred units of a subsidiary, 528m in temporary equity), never a zero by
+    absence: no line and nothing tagged is zero with its basis, a tagged amount the statement does not present is a gap."""
+    if not _has_values(face, day):
+        return {'status': 'gap', 'value': None, 'filing': face.get('accession'), 'date': day,
+                'reason': f'The balance sheet of {face.get("accession")} has no values on {day}.'}
+    lines = [line for line in _balance_lines(face) if not NONCONTROLLING_NOT.search(_local(line['concept'])) and
+             (FACE_NONCONTROLLING.search(_local(line['concept'])) or
+              (NONCONTROLLING_LABEL.search(line.get('text') or '') and line['section'] in ('equity', 'liabilities') and
+               not re.search(r'^(?:StockholdersEquity|LiabilitiesAndStockholdersEquity|Liabilities)', _local(line['concept'])) and
+               not re.search(r'total (?:equity|liabilities)', line.get('text') or '', re.I)))]
+    record = _face_sum(face, 'balance', lines, (None, day), 'noncontrolling interests')
+    if record['status'] != 'read':
+        return record
+    if not record['lines']:
+        tagged = _tagged_elsewhere(face, day, re.compile(r'^MinorityInterest$|^RedeemableNoncontrollingInterestEquityCarryingAmount$'))
+        if tagged:
+            return {'status': 'gap', 'value': None, 'filing': face['accession'], 'date': day,
+                    'reason': (f'The balance sheet presents no noncontrolling-interest line with a value on {day}, but the '
+                               'filing tags ' + ', '.join(f'{concept} {_plain(value):,}' for concept, value in tagged[:3]) +
+                               ': noncontrolling interests are not read as zero.')}
+        record['zero_basis'] = 'No noncontrolling-interest line is presented on the date and none is tagged on it.'
+    return record
+
+
 def _preferred_class_tagged(face, day):
     """Whether the filing tags temporary equity on ``day`` by a class of preferred stock (Reddit's convertible preferred
     series before its IPO): temporary equity that is preferred stock, not a convertible note's equity component."""
