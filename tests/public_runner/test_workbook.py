@@ -325,6 +325,58 @@ class WalmartExtrasTest(unittest.TestCase):
         self.assertLess(self.values[('Historicals', H.k['buy_cash'], W.col('S'))], 0)
         self.assertGreater(self.values[('Historicals', H.k['buy_px'], W.col('S'))], 0)
 
+    def inp(self, key, column='E'):
+        return self.values[('Inputs', self.b.s['Inputs'].k[key], W.col(column))]
+
+    def sens(self, key, column):
+        return self.values[('Sensitivity', self.b.s['Sensitivity'].k[key], W.col(column))]
+
+    def test_round11_readings_of_what_was_kept(self):
+        # Report v4.0, section 8: every reading on one basis, and the range that counts every cost (3% to about half).
+        for rid, share in (('rep', 0.034), ('pp', 0.211), ('sbc', 0.569), ('us2', 0.248), ('usq', 0.355), ('tar', 0.524)):
+            self.assertAlmostEqual(self.inp('kr_%s_k' % rid), share, delta=0.0006, msg=rid)
+        self.assertAlmostEqual(self.inp('kr_lo'), self.inp('kr_rep_k'), places=12)
+        self.assertAlmostEqual(self.inp('kr_hi'), self.inp('kr_tar_k'), places=12)
+        self.assertLess(self.inp('kr_l12_g'), 0)          # no gain to keep over fifteen years
+        # The fee cases read their shares from the readings, so the two figures cannot drift apart.
+        self.assertEqual(self.inp('fp_k_us'), self.inp('kr_us2_k'))
+        self.assertEqual(self.inp('fp_k_rep'), self.inp('kr_rep_k'))
+
+    def test_round11_cases_report_v40_cites(self):
+        expect = {'fee_kept_pp': 31.50, 'fee_kept_usq': 33.21, 'fee_ceil_2': 35.87, 'fee_ceil_4': 42.73, 'fee_ceil_6': 48.26,
+                  'fee_ceil_6_aug15': 120.84, 'fee_grid_b_2': 37.88, 'fee_grid_0_0': 31.24, 'fee_grid_2_1_aug15': 118.35,
+                  'fee_grid_2_2_aug15': 140.47, 'fee_grid_3_1_aug15': 146.93, 'gg_f15a_9': 126.90, 'gg_f15a_10': 135.46}
+        for key, value in expect.items():
+            self.assertAlmostEqual(self.vps(key), value, delta=0.006, msg=key)
+        # The grid's half-kept cell at the base case's growth is the fee case itself.
+        self.assertAlmostEqual(self.vps('fee_grid_b_0'), self.vps('fee_kept_us'), delta=0.05)
+        numbers = [c['number'] for c in self.b.cases['cases']]
+        self.assertEqual(numbers, list(range(1, len(numbers) + 1)))
+        self.assertEqual([c['group'] for c in self.b.cases['cases'][-4:]], ['proof'] * 4)
+
+    def test_round11_fee_illustration_uses_the_floor(self):
+        # The price's row on Sensitivity measures against the 7.3% of the most generous terms, as Exhibit 25 prints it.
+        self.assertAlmostEqual(self.sens('f_mpx', 'E'), self.values[('Cases', self.b.blocks['aug21_15']['y10'], 5)], places=12)
+        self.assertAlmostEqual(self.sens('f_kp', 'F'), 0.637, delta=0.001)
+        self.assertAlmostEqual(self.sens('f_kp', 'G'), 0.383, delta=0.001)
+
+    def test_round11_signposts_read_the_proof_case(self):
+        S = self.b.s['Sensitivity']
+        proof = self.b.blocks['proof_ramp_aug21_15']
+        for t, c in enumerate('GHIJKLMNOP'):
+            fy = 2027 + t
+            self.assertEqual(S.ws['H%d' % S.k['sg_m%d' % fy]].value, '=Cases!$%s$%d' % (c, proof['mg']))
+        self.assertAlmostEqual(self.sens('sg_m2036', 'H'), self.values[('Cases', proof['y10'], 5)], places=12)
+        self.assertAlmostEqual(self.sens('sg_m2029', 'I'), 0.00293, delta=0.00002)
+        self.assertAlmostEqual(self.sens('sg_m2032', 'J'), 0.00432, delta=0.00002)
+        self.assertAlmostEqual(self.sens('sg_mem2030', 'H'), 18038, delta=2)
+
+    def test_case_reference_in_an_extras_formula(self):
+        from investmentideas.workbook_data import template
+        S = self.b.s['Sensitivity']
+        row = self.b.blocks['scenario_base']['vps']
+        self.assertEqual(template(self.b, S, '=Cases!$E$[case:scenario_base:vps]', 'E', list('EFGHIJ')), '=Cases!$E$%d' % row)
+
 
 class LabeledGapsTest(unittest.TestCase):
     """A figure history or peers could not supply shows as n.a., drops out of medians, and is never nil."""

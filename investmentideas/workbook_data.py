@@ -896,9 +896,11 @@ SHEET_ABBREV = {'H': HIST, 'I': 'Inputs', 'W': 'WACC', 'Dc': 'DCF', 'Cs': 'Cases
 
 def template(b, s, f, c, cols):
     """An extras formula for column ``c``: {key} is this column of that row, {<key} the column before, X[key] a fixed
-    column of this sheet, and [S:key] the row of a key on sheet S (H, I, ...), for a fixed reference there."""
+    column of this sheet, [S:key] the row of a key on sheet S (H, I, ...), for a fixed reference there, and
+    [case:KEY:FIELD] the row of FIELD in case KEY's block on Cases (sheets built after Cases only)."""
     k = s.k
     prev = L(col(c) - 1)
+    f = re.sub(r'\[case:([a-z0-9_]+):([a-z0-9_]+)\]', lambda m: '%d' % b.blocks[m.group(1)][m.group(2)], f)
     f = re.sub(r'\{<([a-z0-9_]+)\}', lambda m: '%s%d' % (prev, k[m.group(1)]), f)
     f = re.sub(r'\{([a-z0-9_]+)\}', lambda m: '%s%d' % (c, k[m.group(1)]), f)
     f = re.sub(r'\[([A-Za-z]+):([a-z0-9_]+)\]', lambda m: '%d' % b.s[SHEET_ABBREV[m.group(1)]].k[m.group(2)], f)
