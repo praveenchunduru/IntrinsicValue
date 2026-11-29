@@ -2754,6 +2754,16 @@ def share_count(found, filing=None, references=None):
         return dict(base, value=_plain(tag), status='read', basis=(
             'Shares outstanding as tagged: the tag equals issued shares, but the cover count and weighted shares agree '
             'with it, so the treasury shares are already left out.'))
+    if outstanding and treasury and treasury[1] > 0 and not issued and references:
+        # The outstanding tag holds the treasury shares, with no issued count tagged (Occidental 2011-2015 tags 891,360,091
+        # 'outstanding' beside 127,681,335 in treasury; the cover of 2016-01-31 is 763,845,316): the cover count and
+        # weighted shares decide, as where the tag equals the issued count.
+        tag, net = outstanding[1], outstanding[1] - treasury[1]
+        near_tag, near_net = _nearest(tag, references), _nearest(net, references)
+        if near_net is not None and near_net < near_tag and near_tag > SHARE_CHECK and near_net <= SHARE_BRACKET_MARGIN:
+            return dict(base, value=_plain(net), status='derived', basis=(
+                f'Shares outstanding as tagged less the {_plain(treasury[1]):,} treasury shares tagged on the date: the tag '
+                'holds them (no issued count is tagged), as the cover count and weighted shares show.'))
     if outstanding:
         return dict(base, value=_plain(outstanding[1]), status='read', basis='Shares outstanding as presented.')
     if issued and treasury:

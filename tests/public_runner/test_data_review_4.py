@@ -212,6 +212,18 @@ class ShareCounts(unittest.TestCase):
         counted = history.outstanding_shares(gaap, D, None, statement, references)
         self.assertEqual(counted['value'], 470433478)
 
+    def test_an_outstanding_tag_holding_treasury_shares_with_no_issued_count(self):
+        # Occidental 2015: 891,360,091 'outstanding' and 127,681,335 treasury shares tagged, no issued count; the cover of
+        # 2016-01-31 is 763,845,316.
+        found = {'outstanding': ('us-gaap:CommonStockSharesOutstanding', Decimal(891360091), 'balance_parenthetical'),
+                 'treasury': ('us-gaap:TreasuryStockShares', Decimal(127681335), 'balance_parenthetical')}
+        references = {'cover': {'value': 763845316, 'date': '2016-01-31'}, 'weighted_basic': {'value': 765600000}}
+        counted = history.share_count(found, references=references)
+        self.assertEqual(counted['value'], 891360091 - 127681335)
+        # Where the references agree with the tag, the tag stands.
+        references = {'cover': {'value': 890000000, 'date': '2016-01-31'}}
+        self.assertEqual(history.share_count(found, references=references)['value'], 891360091)
+
     def test_a_zero_count_never_ties(self):
         self.assertIn('zero shares', history.share_tie(0, {'cover': {'value': 7e9, 'date': '2026-01-31'}}))
 
