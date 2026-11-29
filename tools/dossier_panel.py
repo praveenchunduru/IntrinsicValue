@@ -79,6 +79,7 @@ PANEL = (
 ANNUAL_TRUTH = ('business', 'risk_factors', 'mdna')
 PROXY_TRUTH = ('compensation_discussion', 'summary_compensation_table', 'beneficial_ownership', 'board_tenure')
 TEXT_ROLES = ('annual_report', 'proxy')
+BANDED = ('business', 'risk_factors', 'mdna', 'compensation_discussion', 'summary_compensation_table', 'beneficial_ownership')
 
 
 def norm(line):
@@ -122,9 +123,15 @@ def collect_one(ticker, cache_root, out_dir, texts_dir, live, write_texts):
         if text is None:
             continue
         for section in doc['sections']:
-            if section.get('same_as') or not hasattr(D, 'section_problems'):
+            if section.get('same_as') or not hasattr(D, 'section_problems') or (section.get('part') or 1) > 1:
                 continue
-            found = D.section_problems(text, section['key'], section['start_char'], section['full_end_char'],
+            body, start, end = text, section['start_char'], section['full_end_char']
+            if section.get('parts') and doc['role'] == 'proxy':
+                # A proxy topic in parts is checked as one text, as the collector checks it.
+                body = '\n'.join(text[other['start_char']:other['full_end_char']] for other in doc['sections']
+                                 if other['key'] == section['key'])
+                start, end = 0, len(body)
+            found = D.section_problems(body, section['key'], start, end,
                                        {'form': doc['form'], 'role': doc['role'], 'exhibit': doc.get('exhibit'),
                                         'doc_words': doc['words'], 'part': section.get('part')})
             if found:
@@ -424,30 +431,100 @@ def command_bands(args):
     for ticker, role, key in sorted(good):
         dossier = json.loads((out_dir / f'{ticker}.json').read_text(encoding='utf-8'))
         for doc in dossier['documents']:
-            for section in doc['sections']:
-                if doc['role'] == role and section['key'] == key and not section.get('same_as'):
-                    family = D.share_family(doc) if hasattr(D, 'share_family') else doc['form']
-                    shares.setdefault((key, family), []).append((section['full_words'] / max(1, doc['words']), ticker))
+            words = [section['full_words'] for section in doc['sections']
+                     if doc['role'] == role and section['key'] == key and not section.get('same_as')]
+            if words:  # a section in parts counts as the sum of its parts
+                family = D.share_family(doc)
+                shares.setdefault((key, family), []).append((sum(words) / max(1, doc['words']), ticker))
+    bands = {}
     for (key, family), values in sorted(shares.items()):
         ordered = sorted(values)
         print(f"{key:28} {family:10} n={len(values):3} min={ordered[0][0]:.4f} ({ordered[0][1]}) "
               f"median={statistics.median(v for v, _ in values):.4f} max={ordered[-1][0]:.4f} ({ordered[-1][1]})")
+        if key in BANDED:
+            # Widened by half each side; by two thirds below and double above where the panel has fewer than five.
+            low, high = (0.5, 1.5) if len(values) >= 5 else (1 / 3, 2.0)
+            bands[(key, family)] = (round(ordered[0][0] * low, 4), round(min(1.0, ordered[-1][0] * high), 4))
+    print('SHARE_BANDS = {')
+    for (key, family), (low, high) in sorted(bands.items()):
+        print(f"    ({key!r}, {family!r}): ({low}, {high}),")
+    print('}')
 
 
-_STAND_IN = ('The company describes its business and results in this paragraph of the filing, which the panel '
-             'fixture keeps only as a count of its words.')
+_STAND_IN = ('the company describes its business and results in this paragraph of the filing which the panel fixture '
+             'keeps only as a count of its words').split()
+# Long lines a fixture keeps word for word: what the locators read inside prose (pointers, tenure statements, a CD&A
+# titled by its first sentence, run-in headings).
+_VERBATIM = re.compile(r'(?i)incorporated|refer\s+to|\bsee\b|appears?\s+on|pages?\s+\d|tenure|director\s+since|'
+                       r'compensation\s+discussion|^[A-Z][A-Z’\'&,\- ]{3,150}\.\s|^[A-Z][\w’\'&\- ]{2,60}\.\s')
 
 
-def trim(text, keep):
-    """Lines of ``text`` with every short line kept and longer prose replaced by {"w": words, "p": first words}."""
+def trim(text):
+    """Lines of ``text``: every line of 25 words or fewer and every line ``_VERBATIM`` names kept whole, other prose as
+    {"w": words, "p": its first twelve words, "e": its last character}."""
     out = []
-    for start, _, line in _heading_lines(text):
+    for _, _, line in _heading_lines(text):
         words = line.split()
-        if len(words) <= 25 or start in keep:
+        if len(words) <= 25 or _VERBATIM.search(line):
             out.append(line)
         else:
             out.append({'w': len(words), 'p': ' '.join(words[:12]), 'e': line[-1:]})
     return out
+
+
+def expand(lines):
+    """The text a trimmed fixture stands for: each stand-in prose line rebuilt with its word count and last mark."""
+    out = []
+    for line in lines:
+        if isinstance(line, str):
+            out.append(line)
+            continue
+        words = line['p'].split()
+        filler = (_STAND_IN * (line['w'] // len(_STAND_IN) + 1))[:max(0, line['w'] - len(words))]
+        rebuilt = ' '.join(words + filler)
+        out.append(rebuilt + (line['e'] if line['e'] in '.:;!?)”"' and not rebuilt.endswith(line['e']) else ''))
+    return '\n'.join(out)
+
+
+class _NoNetwork:
+    network_calls = 0
+
+    def fetch_text(self, url):
+        raise D.DossierFetchError('the panel slice reads no network')
+
+    fetch_json = fetch_text
+
+
+def slice_verdicts(payload):
+    """{(role, key): (verdict, detail)} of one trimmed panel company: its annual report and exhibit 13 split by
+    ``annual_sections``, its proxy by ``proxy_document``, each judged against the recorded boundaries."""
+    collector = D._Collector(_NoNetwork(), (), {'peer': {}, 'earlier': {}}, 4, 3)
+    texts, by_key = {}, {}
+    for key, meta in payload['documents'].items():
+        text = expand(meta['lines'])
+        role = 'proxy' if key == 'proxy' else 'annual_report'
+        doc = {'doc_id': f'D{len(collector.documents) + 1}', 'role': role, 'ticker': payload['ticker'],
+               'issuer': payload['issuer'], 'form': meta['form'], 'exhibit': meta.get('exhibit'), 'sections': [],
+               'words': len(text.split()), 'cleaned_text_sha256': D._sha(text), '_profile': payload.get('filer')}
+        collector.documents.append(doc)
+        collector.texts[doc['doc_id']] = text
+        texts[doc['doc_id']] = text
+        by_key[key] = doc
+    row = {'accessionNumber': '0000000001-26-000001', 'form': (by_key.get('annual_report') or {}).get('form', '10-K'),
+           'filingDate': '2026-01-01', 'reportDate': '2025-12-31'}
+    company = {'ticker': payload['ticker'], 'cik': 1, 'issuer': payload['issuer'], 'profile': payload.get('filer')}
+    collector.exhibits[row['accessionNumber']] = [(doc, texts[doc['doc_id']]) for key, doc in by_key.items()
+                                                  if key.startswith('annual_report-EX-13')]
+    if 'annual_report' in by_key:
+        doc = by_key['annual_report']
+        collector.annual_sections(doc, texts[doc['doc_id']], 'annual_report', company, row,
+                                  ('business', 'risk_factors', 'mdna'))
+    if 'proxy' in by_key:
+        doc = by_key['proxy']
+        collector.proxy_document(doc, texts[doc['doc_id']], payload['ticker'])
+    dossier = {'documents': collector.documents, 'gaps': collector.gaps}
+    keyed = {doc['doc_id']: text for doc_id, text in texts.items() for doc in collector.documents if doc['doc_id'] == doc_id}
+    return {(entry['role'], entry['key']): judge(entry, dossier, keyed) for entry in payload['expected']}
 
 
 def command_fixtures(args):
@@ -463,14 +540,15 @@ def command_fixtures(args):
             if doc['role'] not in TEXT_ROLES or not path.exists():
                 continue
             text = path.read_text(encoding='utf-8')
-            docs[doc_key(doc)] = {'form': doc['form'], 'url': doc['url'], 'words': doc['words'],
-                                  'cleaned_text_sha256': doc['cleaned_text_sha256'], 'lines': trim(text, set())}
+            docs[doc_key(doc)] = {'form': doc['form'], 'exhibit': doc.get('exhibit'), 'url': doc['url'],
+                                  'lines': trim(text)}
         payload = {'ticker': ticker, 'issuer': dossier['issuer'], 'filer': dossier.get('filer'),
                    'expected': expected.get(ticker, []), 'documents': docs}
+        verdicts = slice_verdicts(payload)
+        payload['verdicts'] = [[role, key, verdict] for (role, key), (verdict, _) in sorted(verdicts.items())]
         raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         (dest / f'{ticker}.json.gz').write_bytes(gzip.compress(raw, mtime=0))
-        print(ticker, f'{len(raw):,} bytes, {sum(len(doc["lines"]) for doc in docs.values()):,} lines',
-              hashlib.sha256(raw).hexdigest()[:12])
+        print(ticker, f'{len(raw):,} bytes', ' '.join(f'{key}={verdict}' for (_, key), (verdict, _) in sorted(verdicts.items())))
 
 
 def main(argv=None):

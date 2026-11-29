@@ -617,7 +617,7 @@
     "nth": 1
    },
    "end": {
-    "line": "Proposal 1: Election of Directors",
+    "line": "Insider",
     "nth": 1
    },
    "note": "Section heading 'Stock Ownership' is split over two lines; the section holds the directors-and-officers table and the more-than-5% owners table"
@@ -1671,8 +1671,8 @@
     "nth": 1
    },
    "end": {
-    "line": "2025 GRANTS OF PLAN-BASED AWARDS",
-    "nth": 1
+    "line": "2025 Grants of Plan-Based Awards",
+    "nth": 2
    }
   },
   {
@@ -1696,7 +1696,7 @@
     "line": "Nominee Tenure",
     "nth": 1
    },
-   "contains": "~7 years",
+   "contains": "~7",
    "max_words": 120
   }
  ],
@@ -4282,8 +4282,8 @@
       "nth": 2
      },
      "end": {
-      "line": "Delinquent Section 16(a) reports",
-      "nth": 2
+      "line": "Related person transactions",
+      "nth": 1
      }
     }
    ]

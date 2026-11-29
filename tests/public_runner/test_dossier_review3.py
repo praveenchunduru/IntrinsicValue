@@ -240,7 +240,8 @@ class SummaryCompensationTests(unittest.TestCase):
         body = '\n'.join(['Compensation tables', 'Summary compensation', 'The following table provides information about the '
                           'compensation paid to each of our named executive officers in 2025, 2024 and 2023.'] + header + rows +
                          ['Plan-based awards', 'The following table provides information about the awards granted in 2025.'] +
-                         ['Grants of plan-based awards'] + rows[:4])
+                         ['Grants of plan-based awards', 'Estimated future payouts under non-equity incentive plan awards',
+                          'Grant date', 'Threshold ($)', 'Target ($)'] + rows[:4])
         lines = list(_heading_lines(body))
         index = next(index for index, (_, _, line) in enumerate(lines) if line.startswith('nonqualified deferred'))
         self.assertTrue(D._continuation(lines, index))
@@ -528,6 +529,217 @@ class EarningsReleaseTests(unittest.TestCase):
         release = next(doc for doc in collector.documents if doc['role'] == 'earnings_release')
         self.assertEqual(release['filing_date'], '2026-11-09')
         self.assertIn('Items 7.01,9.01 (not 2.02)', release['exhibit_located_by'])
+
+
+class MinorTests(unittest.TestCase):
+    """Review 3's MINORs 1 to 8."""
+
+    def test_recall_patterns(self):
+        # MINOR 1: Moderna's unlabelled 10-Q MD&A and revenue note, AT&T's contingent liabilities, Equinix's and
+        # Emerson's ownership headings, Verizon's 2015 MD&A title wrapped after "Management’s".
+        self.assertTrue(D._MDNA_TITLE.match('2. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF '
+                                            'OPERATIONS'))
+        notes = [{'number': n, 'title': title, 'start_char': n * 10, 'end_char': n * 10 + 9}
+                 for n, title in ((3, 'Net Product Sales'), (21, 'CONTINGENT LIABILITIES'), (22, 'Contingent Consideration'))]
+        topics = D.classify_note_topics(notes, ' ' * 400)
+        self.assertEqual(topics['revenue_note'][0]['title'], 'Net Product Sales')
+        self.assertEqual(topics['commitments_note'][0]['title'], 'CONTINGENT LIABILITIES')
+        for line in ('Equinix stock ownership', 'Ownership of Directors and Executive Officers',
+                     'Item 12: Security Ownership of Certain Beneficial Owners and Management'):
+            self.assertTrue(D._OWNERSHIP_HEAD.match(line), line)
+        self.assertFalse(D._OWNERSHIP_HEAD.match('Executive Stock Ownership'))
+        lines = list(_heading_lines('Management’s\nDiscussion and Analysis of Financial Condition and Results of Operations\n'
+                                    + prose(40)))
+        self.assertTrue(D._MDNA_TITLE.match(D._wrapped_heading(lines, 0)))
+        body = '\n'.join(['CHARLES MEYERS, AGE 60', '(Executive Chairman)', 'Since: 2015', 'COMMITTEES:'])
+        self.assertEqual([row['year'] for row in D.proxy_sections(body)[1]], [2015])
+
+    def test_contents_part_lines_set_no_part(self):
+        # MINOR 8: Moderna's contents end at "PART II."; its body's "Item 1. Financial Statements" is Part I's.
+        body = '\n'.join(['PART I.', 'Item 1.', 'Financial Statements', '3', 'Item 2.', 'Management’s Discussion', '20',
+                          'PART II.', 'Item 1.', 'Legal Proceedings', '40', 'Item 1A.', 'Risk Factors', '41',
+                          'Item 1. Financial Statements', prose(200), '2. MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL '
+                          'CONDITION AND RESULTS OF OPERATIONS', prose(300), 'Item 3. Quantitative and Qualitative '
+                          'Disclosures about Market Risk', prose(40), 'PART II', 'Item 1. Legal Proceedings', prose(40)])
+        parts = [(heading['part'], heading['item']) for heading in D.item_headings(body, '10-Q')]
+        self.assertIn(('I', '1'), parts)
+        self.assertEqual(parts.count(('II', '1')), 1)
+
+    def test_table_continues_past_its_running_header(self):
+        # MINOR 2: Mondelez's next page: "86 | 2026 PROXY STATEMENT" / "EXECUTIVE COMPENSATION TABLES" / "2025 Summary
+        # Compensation Table" / footnote 7; Goldman Sachs's page header naming the grants table over the aircraft note.
+        rows = ['EXECUTIVE COMPENSATION TABLES', '2025 Summary Compensation Table', 'Name and Principal Position',
+                'Year', 'Salary', 'Total', 'D. Van de Put', '2025', '1,650,000', '24,000,000', 'L. Zaramella', '2025',
+                '900,000', '8,000,000', prose(60), 'EXECUTIVE COMPENSATION TABLES', '2025 Summary Compensation Table',
+                '(7)The amounts shown in the “All Other Compensation” column for 2025 reflect the following:',
+                'Personal use of company aircraft', '324,248', '2025 GRANTS OF PLAN-BASED AWARDS',
+                'The firm maintains an aircraft program, the primary purpose of which is to facilitate business travel by '
+                'our executives.', '2025 Grants of Plan-Based Awards', 'The following table sets forth the grants made in 2025.',
+                'Grant Date', 'Threshold', '2/1/2025', '1,000']
+        body = '\n'.join(rows)
+        found, _, _, _ = D.proxy_sections(body)
+        start, _, _, stop, _, _ = found['summary_compensation_table']
+        self.assertIn('324,248', body[start:stop])
+        self.assertIn('aircraft program', body[start:stop])
+        self.assertTrue(body[stop:].strip().startswith('2025 Grants of Plan-Based Awards\nThe following'))
+
+    def test_cdna_ends(self):
+        # MINOR 3 and the panel: report headings in every form the panel's proxies set them.
+        for line in ('VI. Compensation Committee Report', 'Section 7: Report of the Compensation and Benefits Committee',
+                     'REPORT OF THE COMPENSATION COMMITTEE OF THE BOARD OF DIRECTORS',
+                     'Compensation & Management Development Committee report',
+                     'Compensation, Management Development and Succession Committee Report', "Trustees' Compensation Report"):
+            self.assertTrue(D._CDNA_END.match(line), line)
+        self.assertTrue(D._CDNA_OTHER.match('Benefits'))  # CNH's long-term incentive ran on into "Benefits"
+        # Booking prints the report's title in a page header over the CD&A's last pages; Citigroup wraps it.
+        lines = list(_heading_lines('\n'.join(['Talent and Compensation Committee Report', 'EXECUTIVE COMPENSATION',
+                                               'Pre-arranged Trading Plans', prose(40), 'The Compensation, Performance '
+                                               'Management and Culture Committee', 'Report', 'The Compensation Committee has '
+                                               'evaluated the performance of and determined the compensation for the CEO.'])))
+        text = '\n'.join(line for _, _, line in lines)
+        self.assertFalse(D._cdna_end(lines, 0, text))
+        index = next(index for index, (_, _, line) in enumerate(lines) if line.startswith('The Compensation, Performance'))
+        self.assertTrue(D._cdna_end(lines, index, text))
+
+    def test_cdna_starts(self):
+        # Deere: a lower-case list title over the whole compensation part is not the CD&A's start; General Electric's
+        # CD&A is titled "Compensation" and names itself in its first sentence.
+        contents = ['compensation discussion and analysis', 'Executive Summary', '35', 'Key Aspects of the 2025 Program', '39',
+                    'Compensation Committee Report', '63', 'Executive Compensation Tables', '64']
+        body = '\n'.join(contents + ['Compensation Discussion and Analysis', 'The following section provides a detailed '
+                                     'description of our compensation program for 2025.', prose(500),
+                                     'Compensation Committee Report', 'The Committee reviewed and discussed the CD&A with '
+                                     'management.'])
+        start, _, _, _ = D._cdna_span(body, list(_heading_lines(body)), D._contents_block(list(_heading_lines(body)),
+                                      D._contents_entries(list(_heading_lines(body)))))
+        self.assertTrue(body[start:].startswith('Compensation Discussion and Analysis\nThe following'))
+        body = '\n'.join(['Compensation', 'This Compensation Discussion & Analysis section provides a description of the '
+                          'actions taken by the Compensation Committee.', prose(500), 'Summary Compensation Table',
+                          'Name and Principal Position', 'Salary', 'Total'])
+        start, _, _, line = D._cdna_span(body, list(_heading_lines(body)), set())
+        self.assertEqual((start, line), (0, 'Compensation'))
+
+    def test_trailing_heading_and_table_cuts(self):
+        # MINOR 4: a heading with nothing after it is not kept at a section's end (CNH's "Additional Information").
+        body = 'Insider Trading Arrangements\n' + PROSE + '\nAdditional Information'
+        self.assertEqual(D._drop_trailing_heading(body, 0, len(body)), body.index('\nAdditional'))
+        # MINOR 6: a bound that falls inside a table finishes it when it ends soon, else stops before it.
+        rows = [PROSE] * 8 + ['Five-Year Summary', 'Net sales', '$ 86,377', '$ 89,597', 'Net earnings', '$ 6,958', '$ 7,726',
+                              'Total assets', '$ 43,102', '$ 45,105', PROSE]
+        body = '\n'.join(rows)
+        cut = D.bounded_end(body, 0, len(body), 8 * len(PROSE.split()) + 6)
+        self.assertIn('$ 45,105', body[:cut])
+        rows = [PROSE] * 8 + ['Five-Year Summary'] + [f'Line {n}\n$ {n},000' for n in range(60)] + [PROSE]
+        body = '\n'.join(rows)
+        cut = D.bounded_end(body, 0, len(body), 8 * len(PROSE.split()) + 10)
+        self.assertNotIn('Line 0', body[:cut])
+
+    def test_earnings_exhibit_furniture(self):
+        # MINOR 7: Goldman Sachs's EX-99.2 opens with its slides' colour palette; Citigroup's EX-99.3 lists its
+        # registered securities.
+        body = 'EX-99.2\n3\na3q26gsearningsresultspr.htm\nEX-99.2\n114:151:197 255:255:255 0:0:0 Brand Colors\n' \
+               'Third Quarter 2026 Earnings Results\n' + PROSE
+        self.assertTrue(body[D._lead_trim(body, 0, len(body)):].startswith('Third Quarter 2026'))
+        self.assertTrue(D._REGISTERED_LIST.search('Citigroup Inc. securities registered pursuant to Section 12(b) of the '
+                                                  'Securities Exchange Act of 1934:'))
+
+    def test_mix_beats_design_changes_and_a_diagram_box_is_no_topic(self):
+        # Mondelez: "2025 Compensation Program Design Changes" before "TOTAL TARGET COMPENSATION MIX"; Citigroup's
+        # pay-elements diagram box "Bonus" / "CEO:" / "15% Other NEOs: 40%".
+        rows = ['2025 Compensation Program Design Changes', 'We did not make material changes to the design of the program in '
+                '2025, though relative TSR became a modifier of the PSU payout of 25%.', prose(150),
+                'TOTAL TARGET COMPENSATION MIX', 'The charts below show that 93% of the CEO’s and 85% of the other NEOs’ '
+                'target pay is at risk: salary 7%, annual incentive 14% and long-term incentives 79%.', prose(150),
+                'Bonus', 'CEO:', '15% Other NEOs: 40%', 'Performance assessment determines the amount of the bonus, and the '
+                'target is set at 15% of variable pay for the CEO against goals.', prose(100)]
+        body = '\n'.join(['Compensation Discussion and Analysis', 'This discussion describes our 2025 program.', prose(300)] +
+                         rows + ['Compensation Committee Report', 'The Committee reviewed the CD&A.'])
+        found, _, reasons, _ = D.proxy_sections(body)
+        self.assertEqual(found['pay_mix'][4], 'TOTAL TARGET COMPENSATION MIX')
+        self.assertNotIn('annual_incentive', found)
+
+    def test_trailing_heading_in_capitals(self):
+        body = 'Pay elements\n' + PROSE + '\nHOW NEOs WERE PAID FOR PERFORMANCE IN 2025'
+        self.assertEqual(D._drop_trailing_heading(body, 0, len(body)), body.index('\nHOW'))
+
+    def test_run_in_notes_and_a_notes_mention_in_the_exhibit_list(self):
+        # MINOR 1 (General Electric): notes titled in their first sentence, no notes heading over them, and "Notes to
+        # consolidated financial statements" in the exhibit list after them, whose rows ("11 Statement re ...") were
+        # taken for the notes.
+        notes = ['NOTE 1. BASIS OF PRESENTATION AND SUMMARY OF SIGNIFICANT ACCOUNTING POLICIES', prose(200),
+                 'NOTE 2. DISCONTINUED OPERATIONS. Our former businesses are reported as discontinued operations in every '
+                 'period shown here. ' + PROSE, prose(200), 'NOTE 3. BORROWINGS', 'Our borrowings and debt mature as follows.',
+                 prose(200), 'NOTE 4. INCOME TAXES. GE Aerospace files a consolidated U.S. federal income tax return each '
+                 'year. ' + PROSE, prose(200)]
+        exhibits = ['Notes to consolidated financial statements', '11 Statement re Computation of Per Share Earnings.**',
+                    '21 Subsidiaries of Registrant.*', '22 List of Subsidiary Guarantors and Issuers', '23 Consent of '
+                    'Independent Registered Public Accounting Firm.*', '24 Power of Attorney.*']
+        body = '\n'.join(notes + exhibits)
+        found = D.find_notes(body, 0, len(body))
+        self.assertEqual([(note['number'], note['title']) for note in found],
+                         [(1, 'BASIS OF PRESENTATION AND SUMMARY OF SIGNIFICANT ACCOUNTING POLICIES'),
+                          (2, 'DISCONTINUED OPERATIONS'), (3, 'BORROWINGS'), (4, 'INCOME TAXES')])
+
+    def test_palette_line_alone_is_trimmed(self):
+        palette = ' '.join(['114:151:197 255:255:255 0:0:0 Brand Colors'] * 10)
+        slide = '1 114:151:197 255:255:255 0:0:0 ' + PROSE * 3
+        body = 'EX-99.2\n' + palette + '\n' + slide
+        self.assertTrue(body[D._lead_trim(body, 0, len(body)):].startswith('1 114:151:197'))
+
+
+class ProxyLayoutTests(unittest.TestCase):
+    """The panel's proxy layouts: tab bars, footnote titles, lower- and sentence-case headings, ownership ends."""
+
+    def test_navigation_tabs_are_furniture(self):
+        tabs = ['Proxy Statement', 'Summary &', 'Highlights', 'Corporate', 'Governance', 'Audit Matters', 'Proposals', 'Q&A',
+                'Appendix']
+        rows = []
+        for page in range(30, 36):
+            rows += [prose(200), f'Alphabet 2026 Proxy Statement {page}'] + tabs
+        body = '\n'.join(rows)
+        furniture = D.page_layout(body)[1]
+        for tab in ('Proposals', 'Q&A', 'Appendix'):
+            self.assertIn(tab, furniture)
+
+    def test_section_headings_in_any_case(self):
+        rows = ['Chevron Corporation 2026 Proxy Statement', '91', 'Table of Contents', 'business conduct and ethics code',
+                'We have adopted a code of business conduct and ethics for directors, officers and employees.',
+                'The holders above own these shares.', 'Responsible business at IBM', 'We believe IBM is a catalyst that '
+                'makes the world work better and we act on it.', 'of equity awarded while serving on the Board',
+                'The Board may revise the terms of the commitment from time to time.']
+        lines = list(_heading_lines('\n'.join(rows)))
+        text = '\n'.join(rows)
+        self.assertTrue(D._section_heading(lines, 3, text=text))
+        self.assertTrue(D._section_heading(lines, 6, text=text))
+        self.assertFalse(D._section_heading(lines, 8, text=text))
+
+    def test_ownership_ends(self):
+        # Allstate: "Section 16(a) Beneficial Ownership Reporting Compliance" ends it; Verizon's "What are total
+        # stock-based holdings?" and U.S. Bancorp's footnote "4." / "Depositary Shares" do not.
+        rows = ['Security Ownership of Directors and Executive Officers', 'The following table shows the shares owned.',
+                'Name', 'Shares', 'Percent', 'Jane Doe', '10,000', '*', 'John Roe', '20,000', '*',
+                'All directors and executive officers as a group', '1,234,567', '1.2%', '4.', 'Depositary Shares',
+                'As of February 2, 2026, Mr. Colberg also held 5,000 depositary shares in a trust for his family.',
+                'What are “total stock-based holdings”?', 'The “Total stock-based holdings” column shows the shares and '
+                'units each person holds.', 'Security Ownership of Certain Beneficial Owners', 'Vanguard', '120,000,000',
+                '8.1%', 'BlackRock', '100,000,000', '7.0%', 'Section 16(a) Beneficial Ownership Reporting Compliance',
+                'Section 16(a) requires our directors to file reports of their holdings, and all were filed on time.']
+        body = '\n'.join(rows)
+        start, _, _, stop, _, _ = D._ownership_span(body, list(_heading_lines(body)), set())
+        self.assertIn('Depositary Shares', body[start:stop])
+        self.assertIn('8.1%', body[start:stop])
+        self.assertTrue(body[stop:].strip().startswith('Section 16(a)'))
+
+    def test_one_officers_heading_loses_to_the_plan(self):
+        rows = ['Annual Cash Incentive Awards', '•The annual cash incentive awards are performance-based bonuses paid on '
+                'adjusted net income against threshold, target and maximum goals.', prose(200)]
+        for name in ('Mr. Wilson', 'Mr. Merten', 'Ms. Lees'):
+            rows += [name, 'Annual Incentive (Cash)', f'{name} received an annual incentive of $2,000,000, 130% of his '
+                     'target, as the corporate pool was funded at 130%.']
+        body = '\n'.join(['Compensation Discussion and Analysis', 'This discussion describes our 2025 program.', prose(300)] +
+                         rows + ['Compensation Committee Report', 'The Committee reviewed the CD&A.'])
+        found, _, _, _ = D.proxy_sections(body)
+        self.assertEqual(found['annual_incentive'][4], 'Annual Cash Incentive Awards')
 
 
 if __name__ == '__main__':
