@@ -384,12 +384,12 @@ def build_checks(b):
     for c in b.cases['cases']:
         if c.get('target') is not None and c['kind'] != 'alias':
             r = b.proof_rows[c['key']]
-            test('Proof, case %d: value at the solved input gives its target' % c['number'], '$', '=Cases!$E$%d' % r, '=Cases!$F$%d' % r,
+            test('Proof, case %d: value at the solved input gives the figure it was solved for' % c['number'], '$', '=Cases!$E$%d' % r, '=Cases!$F$%d' % r,
                  'tol_ps', F_PS, c.get('note'))
     for which in ('implied', 'required'):
         if 'weighted_' + which in b.proof_rows:
             r = b.proof_rows['weighted_' + which]
-            test('Proof: the weighted %s rate gives its target' % ('price' if which == 'implied' else 'house'), '$', '=Cases!$E$%d' % r,
+            test('Proof: the weighted %s rate gives the figure it was solved for' % ('price' if which == 'implied' else 'house'), '$', '=Cases!$E$%d' % r,
                  '=Cases!$F$%d' % r, 'tol_ps', F_PS)
             test('The scenarios left out of that proof carry no weight', '%', Cs.link('omit_' + which), I.link('none'), 'tol_r', F_PCT)
     for key, r in getattr(b, 'irr_rows', {}).items():

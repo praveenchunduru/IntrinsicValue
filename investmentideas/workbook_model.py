@@ -134,7 +134,7 @@ def build_inputs(b):
     # Ramps of sales-to-capital: first-year ratio, target and the year it is reached.
     ramps = {}
     s.sec('Sales-to-capital paths that move in a straight line')
-    hr = s.header_row('Path', ['First year', 'Target', 'Year reached'], height=26)
+    hr = s.header_row('Path', ['First year', 'Ratio reached', 'Year reached'], height=26)
     s.units_row(['x', 'x', 'years'])
     for sk, nm in SCENARIOS:
         spec = plan['scenarios'][sk].get('sales_to_capital')
@@ -1894,8 +1894,8 @@ def proofs(b, s):
     if not out:
         return
     s.gap()
-    s.sec('Proofs: each solved input recalculated in full gives its target')
-    s.header_row('Case', ['Value per share', 'Target', 'Difference'])
+    s.sec('Proofs: each solved input recalculated in full gives the figure it was solved for')
+    s.header_row('Case', ['Value per share', 'Solved for', 'Difference'])
     for c in out:
         r = s.row(None, '%d. %s' % (c['number'], c['label']), '$')
         s.v('E', r, '=E%d' % b.blocks[c['key']]['vps'], F_PS)
