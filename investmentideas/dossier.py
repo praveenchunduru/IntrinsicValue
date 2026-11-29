@@ -1259,15 +1259,15 @@ def _table_aware_cut(text, start, end, position, cut, rows, max_words):
     """``cut``, or the end of the table it falls in, or the start of that table (see ``bounded_end``)."""
     after = text[position:text.find('\n', position) if text.find('\n', position) >= 0 else end]
     before = [text[low:high] for low, high, _ in rows[-2:]]
-    if not (_row(after) and before and all(_cell(line) for line in before)):
-        return cut
+    if not (_row(after) and before and all(_row(line) for line in before) and any(_cell(line) for line in before)):
+        return cut  # (a row label just before the cut counts: Allstate's "Net income applicable to common shareholders")
     # Forward: the table ends at the first line that is no cell, within a quarter more words.
     count, scan = rows[-1][2] + _words(text[rows[-1][0]:rows[-1][1]]), position
     while scan < end and count <= max_words * 1.25:
         line_end = text.find('\n', scan, end)
         line_end = end if line_end < 0 else line_end
         if not _row(text[scan:line_end]):
-            return _trim(text, start, scan - 1)
+            return _drop_dangling_heading(text, start, _trim(text, start, scan - 1))
         count += _words(text[scan:line_end])
         scan = line_end + 1
     # Back: before the table's first cell line, when half the words stay.
@@ -1286,8 +1286,8 @@ def _sentence_end(text, start, end, lookback=12):
     "Average noninterest-bearing deposits for 2015 were".
     """
     last = text[max(start, text.rfind('\n', start, end) + 1):end].strip()
-    if not last or not re.search(r'[a-z,;]$', last):
-        return end
+    if not last or not re.search(r'[a-z,;]$', last) or len(last.split()) <= 6:
+        return end  # a short line is a heading, left to _drop_dangling_heading (Lowe's "Return on Invested Capital")
     position = end
     for _ in range(lookback):
         line_start = max(start, text.rfind('\n', start, position) + 1)
@@ -5140,7 +5140,6 @@ DEFAULT_PRIORITY = (
 _FENCE = '==='
 _READING_NOISE = re.compile(r'(?i)^(?:table of contents|\d{1,3}\.?|page \d{1,3}|[ivx]{1,5})$')
 GAP_BLOCK_SHARE = 0.1
-GAP_BLOCK_MAX_WORDS = 400
 
 
 def _neutral(value, limit=200):
@@ -5218,7 +5217,8 @@ def reading_copy(dossier, word_budget, priority=DEFAULT_PRIORITY, include_gaps=T
             # Room is held for the gaps first (at most a tenth of the budget, and no more than they need); whatever
             # the sections leave unused goes to the gaps too, so every gap is shown when the budget allows.
             need = sum(_words(line) for line in gap_lines) + _words(gap_header) + _words(gap_footer)
-            reserve = min(need, GAP_BLOCK_MAX_WORDS, int(word_budget * GAP_BLOCK_SHARE))
+            # A tenth of the budget at most; the old 400-word cap hid General Electric's gaps at 30,000 words.
+            reserve = min(need, int(word_budget * GAP_BLOCK_SHARE))
             used += reserve
     sections = [(doc, section) for doc in dossier.get('documents', []) for section in doc.get('sections', [])]
     for role, key, cap, nth in priority:
@@ -5324,9 +5324,10 @@ def reading_copy(dossier, word_budget, priority=DEFAULT_PRIORITY, include_gaps=T
         used -= reserve
         room = max(reserve, word_budget - used) - _words(gap_header) - _words(gap_footer)
         kept, count = [], 0
-        for number, line in enumerate(gap_lines):
-            # Room is kept for the closing count of what did not fit.
-            if count + _words(line) > room - (0 if number + 1 == len(gap_lines) else 14):
+        every = sum(_words(line) for line in gap_lines) <= room
+        for line in gap_lines:
+            # Unless every line fits, room is kept for the closing count of what did not.
+            if not every and count + _words(line) > room - 14:
                 break
             kept.append(line)
             count += _words(line)

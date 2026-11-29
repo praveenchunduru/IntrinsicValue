@@ -271,7 +271,9 @@ def compare(expected, out_dir, texts_dir):
             file = texts_dir / ticker / f'{doc_key(doc)}.txt'
             if file.exists():
                 text = file.read_text(encoding='utf-8')
-                if D._sha(text) == doc['cleaned_text_sha256']:
+                # A run made before a cleaning change that maps one character to one (the hyphens of 2026-11-29)
+                # keeps every offset: its text is the same length.
+                if D._sha(text) == doc['cleaned_text_sha256'] or len(text) == doc.get('cleaned_chars'):
                     texts[doc['doc_id']] = text
         for entry in entries:
             verdict, detail = judge(entry, dossier, texts)

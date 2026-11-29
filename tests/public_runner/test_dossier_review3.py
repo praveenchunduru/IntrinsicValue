@@ -449,6 +449,19 @@ class ReadingCopyTests(unittest.TestCase):
         self.assertEqual(sum('Summary of Significant Accounting Policies' in line for line in block), 1)
         self.assertIn('(notes found: as listed above)', copy['text'])
 
+    def test_gaps_that_fit_their_reserve_are_all_shown(self):
+        # AT&T at 30,000 words: two gaps, the sections filling the rest; both are shown, no closing count.
+        dossier = {'issuer': 'X', 'ticker': 'X', 'gaps': [{'doc_id': None, 'role': 'proxy', 'ticker': 'X', 'section': 'pay_mix',
+                                                           'reason': 'no heading for this topic'}] * 2, 'warnings': [],
+                   'documents': [{'doc_id': 'D1', 'role': 'annual_report', 'issuer': 'X', 'ticker': 'X', 'form': '10-K',
+                                  'filing_date': '2026-01-01', 'period': '2025-12-31', 'url': 'https://www.sec.gov/x.htm',
+                                  'sections': [{'key': 'business', 'title': 'Item 1. Business', 'start_char': 0,
+                                                'end_char': 10 ** 6, 'words': 50000, 'text': (PROSE + '\n') * 2000}]}]}
+        copy = D.reading_copy(dossier, 30000)
+        self.assertEqual(copy['gaps_omitted'], 0)
+        self.assertEqual(copy['text'].count('- X proxy pay_mix'), 2)
+        self.assertLessEqual(copy['words'], 30000)
+
     def test_small_budget_still_counts_what_it_leaves_out(self):
         copy = D.reading_copy(self.dossier(), 400)
         self.assertGreater(copy['gaps_omitted'], 0)
@@ -633,6 +646,16 @@ class MinorTests(unittest.TestCase):
         body = '\n'.join(rows)
         cut = D.bounded_end(body, 0, len(body), 8 * len(PROSE.split()) + 10)
         self.assertNotIn('Line 0', body[:cut])
+
+    def test_bound_keeps_a_tables_total_rows(self):
+        # MINOR 6 (Lowe's five-year overview): the bound fell on the prose after the table, and the cut had moved back
+        # past the total rows to the last line ending a "sentence".
+        rows = [PROSE] * 15 + ['Canada restructuring 0.06 — 0.06 0.29 0.02 0.31', 'Mexico adjustments — — — 0.05 (0.11) (0.06)',
+                               'Adjusted diluted earnings per share', '$ 8.86 $ 5.74', 'Return on Invested Capital',
+                               'Return on Invested Capital (ROIC) is calculated using a non-GAAP financial measure. ' * 4]
+        body = '\n'.join(rows)
+        cut = D.bounded_end(body, 0, len(body), 15 * len(PROSE.split()) + 30)
+        self.assertTrue(body[:cut].endswith('$ 8.86 $ 5.74'))
 
     def test_earnings_exhibit_furniture(self):
         # MINOR 7: Goldman Sachs's EX-99.2 opens with its slides' colour palette; Citigroup's EX-99.3 lists its
