@@ -887,5 +887,148 @@ class ReviewThreeTests(unittest.TestCase):
         self.assertIn('<ol start="5">', str(rh.render_report('# T\n\n1. a\n2. b\n\n5) d\n6) e\n')))
 
 
+
+class HeadingKeepTests(unittest.TestCase):
+    """No heading (a section, appendix or sub-heading) ends a page without at least the first piece of what follows it.
+    Pages exist only in print: the desktop and phone copies scroll. The rule is checked in the planner at three page
+    heights, in the print copy it writes, in the PDF read-back, and (test_report_print) on real prints."""
+
+    def layouts(self, seed, n=40):
+        rnd = __import__('random').Random(seed)
+        blocks = []
+        for _ in range(n):
+            r = rnd.random()
+            if r < 0.2:
+                blocks.append(block('h2', rnd.choice([30, 56]), mt=20, mb=10, id='s%d' % len(blocks)))
+                if rnd.random() < 0.3:
+                    blocks.append(block('h3', 22, mt=12, mb=6))
+            elif r < 0.55:
+                blocks.append(para(rnd.randint(1, 14)))
+            elif r < 0.7:
+                blocks.append(block('ul', 0, items=[[k * 24.0, 24.0] for k in range(rnd.randint(1, 6))]))
+                blocks[-1]['h'] = blocks[-1]['items'][-1][0] + 24.0
+            elif r < 0.85:
+                blocks.append(fig(rnd.randint(120, 420), svg=200.0))
+            else:
+                blocks.append(table_block(rnd.randint(2, 40)))
+        return blocks
+
+    def check(self, blocks, sim, order=None, floats=()):
+        order = list(range(len(blocks))) if order is None else order
+        for pos, i in enumerate(order[:-1]):
+            if rh._kind(blocks[i]) != 'h':
+                continue
+            nxt = next((j for j in order[pos + 1:] if j not in floats), None)
+            if nxt is not None:
+                self.assertEqual(sim['page_of'][nxt], sim['page_of'][i], (i, nxt, sim['page_of'][i]))
+
+    def test_the_planner_never_leaves_a_heading_at_a_page_foot(self):
+        checked = 0
+        for page_h in (850.0, 1000.0, 1150.0):
+            for seed in range(60):
+                blocks = self.layouts(seed)
+                flow = {i for i, b in enumerate(blocks) if rh._is_table(b) and len(b['rows']) > 15}
+                self.check(blocks, rh.simulate(blocks, page_h, flow=flow))
+                plan = rh.plan_layout(blocks, page_h)
+                sim = rh.simulate(blocks, page_h, plan['shrink'], plan['floats'], plan['clears'], plan['order'], plan['compact'], plan['flow'])
+                self.check(blocks, sim, plan['order'], set(plan['floats']))
+                self.assertEqual(sorted(sim['head_breaks']), plan['head_breaks'])
+                checked += 1
+        self.assertEqual(checked, 180)
+
+    def test_a_heading_whose_content_moves_goes_with_it(self):
+        blocks = [para(45), block('h2', 30, mt=20, mb=10), block('h3', 20, mt=10, mb=6), para(10)]
+        sim = rh.simulate(blocks, 1000.0)
+        self.assertEqual([sim['page_of'][i] for i in range(4)], [1, 2, 2, 2])
+        self.assertEqual(sim['head_breaks'], [1])
+        # an appendix heading above a short table that does not fit
+        blocks = [para(44), block('h2', 30, 'plain', mt=20, mb=10), table_block(3, appx=True)]
+        sim = rh.simulate(blocks, 1000.0, flow={2})
+        self.assertEqual([sim['page_of'][i] for i in range(3)], [1, 2, 2])
+        self.assertEqual((sim['head_breaks'], sim['flow_breaks']), ([1], []))   # the page break goes before the heading, not the table
+
+    def test_the_print_copy_opens_a_page_with_each_moved_heading(self):
+        page = str(render())
+        _, lines, _ = rh._split_main(page)
+        h = next(i for i, ln in enumerate(lines) if ln.startswith('<h2 id="financial-appendix"'))
+        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'head_breaks': [h]}
+        self.assertIn('[data-pb="%d"]{break-before:page}' % h, rh.print_copy(page, plan))
+
+    def test_the_read_back_finds_a_heading_alone_at_a_page_foot(self):
+        bottom = rh.PAGE['bottom_mm'] / 25.4 * 72
+        text = lambda y, size=10.4, t='Text': {'y': y, 'size': size, 'text': t, 'x': 50.0}
+        alone = [text(700), text(686), text(bottom + 40, 13, 'Financial appendix'), text(bottom - 20, 8, '7')]
+        below = [text(700), text(bottom + 60, 13, 'Financial appendix'), text(bottom + 40), text(bottom - 20, 8, '7')]
+        wrapped = [text(bottom + 60, 13, 'A long section'), text(bottom + 44, 13, 'heading'), text(bottom - 20, 8, '7')]
+        self.assertTrue(rh._stranded(alone, bottom + 54, bottom))
+        self.assertFalse(rh._stranded(below, bottom + 74, bottom))
+        self.assertTrue(rh._stranded(wrapped, bottom + 74, bottom))
+
+        class Fake:
+            def __init__(self, path):
+                pass
+
+            def pages(self):
+                return [1, 2]
+
+            def dests(self):
+                return {'financial-appendix': (1, bottom + 54)}
+
+            def lines(self, page):
+                return alone if page == 1 else [text(700)]
+        real = rh._PrintedPDF
+        rh._PrintedPDF = Fake
+        try:
+            read = rh.read_print('x.pdf')
+        finally:
+            rh._PrintedPDF = real
+        self.assertEqual(read['stranded'], ['financial-appendix'])
+        self.assertEqual(rh._print_score(read)[0], 1)                      # a print with a stranded heading scores worse
+        self.assertEqual(rh._heading_blocks(str(render()), {'financial-appendix'}),
+                         {i for i, ln in enumerate(rh._split_main(str(render()))[1]) if ln.startswith('<h2 id="financial-appendix"')})
+
+
+class ChromeLaunchTests(unittest.TestCase):
+    """Headless Chrome is launched one at a time on a machine (a lock file), and once more when it crashes on its way out."""
+
+    def fake(self, folder, body):
+        exe = Path(folder) / 'chrome'
+        exe.write_text('#!/bin/sh\n' + body)
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        return str(exe)
+
+    def test_one_retry_after_a_teardown_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mark = Path(tmp) / 'ran-once'
+            exe = self.fake(tmp, 'if [ -f "%s" ]; then echo "<pre>ok</pre>"; exit 0; fi\ntouch "%s"\necho "Teardown watchdog expired" >&2\nexit 1\n' % (mark, mark))
+            real = rh.CHROME_LOCK
+            rh.CHROME_LOCK = str(Path(tmp) / 'chrome.lock')               # not the machine's lock, which a real print may hold
+            try:
+                proc = rh._run_chrome([exe, '--user-data-dir=%s/p' % tmp, '--dump-dom', 'x'], 30)
+                self.assertEqual(proc.returncode, 0)
+                self.assertIn('ok', proc.stdout)
+                other = self.fake(tmp, 'echo "some other failure" >&2\nexit 3\n')
+                self.assertEqual(rh._run_chrome([other, '--dump-dom', 'x'], 30).returncode, 3)      # not that crash: no retry
+            finally:
+                rh.CHROME_LOCK = real
+
+    def test_launches_are_serialised(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'log'
+            exe = self.fake(tmp, 'echo start >> "%s"\nsleep 0.4\necho end >> "%s"\necho "<pre>x</pre>"\n' % (log, log))
+            real = rh.CHROME_LOCK
+            rh.CHROME_LOCK = str(Path(tmp) / 'chrome.lock')
+            try:
+                ts = [threading.Thread(target=rh._run_chrome, args=([exe, '--dump-dom', 'x'], 30)) for _ in range(3)]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+            finally:
+                rh.CHROME_LOCK = real
+            self.assertEqual(log.read_text().split(), ['start', 'end'] * 3)
+
+
 if __name__ == '__main__':
     unittest.main()

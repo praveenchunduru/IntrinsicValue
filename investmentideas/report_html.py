@@ -40,7 +40,11 @@ change from its spec (an axis widened to show all the data) is in Report.warning
 
 Printing: headless Chrome or Chromium, when one is found, prints the page with numbered pages,
 a contents list with page numbers, ligatures off (so the PDF's text searches and copies as
-typed) and type no smaller than 7 pt. Charts and short tables are never split. A table taller
+typed) and type no smaller than 7 pt. Charts and short tables are never split, and no heading
+(a section, appendix or sub-heading) ends a page: it opens the next page with what follows it,
+and a print whose PDF shows one left at a page's foot is printed again with that heading moved.
+Chrome is launched one at a time on a machine (a lock file) and once more if it crashes on its
+way out, so prints do not fail when many run at once. A table taller
 than half a page may start where it falls and break between rows, with its header row
 repeated on each page; it is kept whole on one page where moving it would leave less than a
 fifth of a page empty. Before printing, a layout pass measures every block at the printed
@@ -76,6 +80,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlsplit
 import zlib
 
@@ -1532,15 +1537,31 @@ def read_print(pdf_path, page=None):
                 exhibits.setdefault(int(m.group(1)), k)
     ids = re.findall(r'<a href="#([^"]+)"', re.search(r'<nav\b[^>]*class="toc".*?</nav>', page, re.S).group(0)) \
         if page and re.search(r'<nav\b[^>]*class="toc"', page) else list(dests)
-    sections = {}
+    sections, stranded = {}, []
     for sid in ids:
         if sid in dests:
             pg, y = dests[sid]
             sections[sid] = pg + 1 if y < bottom + 4 and pg < len(pages) else pg    # a heading whose box begins in the foot margin prints overleaf
+            if sections[sid] == pg and _stranded(lines[pg - 1], y, bottom):
+                stranded.append(sid)
     empty = [(k, g) for k, g in enumerate(gaps[:-1], 1) if g > MAX_EMPTY and not opens[k]]
     mid = [(k, g) for k, g in enumerate(gaps[:-1], 1) if not opens[k]]
     return {'pages': len(pages), 'sections': sections, 'contents': ids, 'exhibits': exhibits, 'gaps': gaps, 'opens_section': opens,
-            'empty': empty, 'emptiest': max(mid, key=lambda t: t[1]) if mid else None}
+            'empty': empty, 'emptiest': max(mid, key=lambda t: t[1]) if mid else None, 'stranded': stranded}
+
+
+def _stranded(lines, top, bottom):
+    """True when a section heading whose box begins at `top` (PDF points from the foot) is the last thing on its page: no line
+    of smaller type prints below its own lines, above the foot margin."""
+    below = sorted((ln for ln in lines if bottom - 2 < ln['y'] < top), key=lambda ln: -ln['y'])
+    own = [ln for ln in below if ln['size'] >= SECTION_PT]
+    if not own:
+        return False
+    last = own[0]['y']
+    for ln in own[1:]:                       # a heading wrapped over lines: its lines are consecutive at its size
+        if last - ln['y'] < 2.2 * ln['size']:
+            last = ln['y']
+    return not any(ln['y'] < last - 1 for ln in below if ln['size'] < SECTION_PT)
 
 
 # ---------------------------------------------------------------- print layout: measure, paginate, fill gaps
@@ -1625,15 +1646,19 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     the text follows it; a block in `clears` (or any block that is not a paragraph or list) goes
     below a waiting exhibit. `order` is the print order of the blocks (default: as written);
     tables in `compact` have tighter rows.
+    No heading ends a page: when the block after a heading (or after a run of headings) moves to
+    the next page by any rule, the headings move with it.
     Returns {'pages', 'gaps' (space left at the foot of each page), 'pushed' ([(block, gap)]
     for each exhibit that did not fit where it stood), 'page_of', 'flow_breaks' (flowing tables
-    that had to start on a new page), 'flow_pages' ({table: (first page, last page)})}.
+    that had to start on a new page), 'flow_pages' ({table: (first page, last page)}),
+    'head_breaks' (headings that open a page because what follows them did not fit below them)}.
     """
     shrink = shrink or {}
     flow = set(flow)
     st = {'pages': 1, 'y': 0.0, 'mb': 0.0, 'top': True}
     gaps, pushed, page_of, flow_breaks, flow_pages, y_of = [], [], {}, [], {}, {}
     pending = []
+    heads, head_breaks = [], []           # headings placed since the last other block: (block, height, page state before it)
 
     def rows_of(i):
         rows = blocks[i].get('rows') or []
@@ -1654,6 +1679,20 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
             page_of[f] = st['pages']
             st.update(y=blocks[f]['mt'] + height(f) + blocks[f]['mb'], mb=0.0, top=False)
             y_of[f] = st['y']
+
+    def break_before():
+        """A new page for the block about to be placed; headings just above it on this page go with it."""
+        if heads and not heads[0][2]['top'] and not pending and all(page_of.get(j) == st['pages'] for j, _, _ in heads):
+            carried = list(heads)
+            st.update(carried[0][2])             # the page as it stood before the first of them
+            new_page()
+            heads.clear()
+            head_breaks.append(carried[0][0])
+            for j, hh, _ in carried:
+                put(j, hh)
+                heads.append((j, hh, {'top': True}))   # they open this page now: never carried again
+            return
+        new_page()
 
     def put(i, h):
         b = blocks[i]
@@ -1676,9 +1715,11 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
         need = head + sum(r[1] for r in first) + (tail if len(rows) <= FLOW_MIN_ROWS else 0.0)
         if not st['top'] and st['y'] + gap + need > page_h + 0.5:
             pushed.append((i, page_h - st['y']))
-            flow_breaks.append(i)
-            new_page()
-            gap = 0.0
+            n_breaks = len(head_breaks)
+            break_before()
+            if len(head_breaks) == n_breaks:
+                flow_breaks.append(i)            # else the break goes before the headings that came with it
+            gap = 0.0 if st['top'] else max(st['mb'], b['mt'])
         start = st['pages']
         page_of[i] = start
         y = st['y'] + gap + head
@@ -1702,10 +1743,14 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     for pos, i in enumerate(order):
         b = blocks[i]
         k, h = _kind(b), height(i)
+        if k != 'h' and heads and any(page_of.get(j) != st['pages'] for j, _, _ in heads):
+            heads.clear()
         if pending and (i in clears or k not in MOVABLE):
             new_page()
+            heads.clear()
         if i in flow and _is_table(b):
             put_flow(i)
+            heads.clear()
             continue
         gap = 0.0 if st['top'] else max(st['mb'], b['mt'])
         room = page_h - st['y'] - gap
@@ -1718,11 +1763,17 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
                 first = _first_piece(nxt) if nxt else 0.0
             need = h + (max(b['mb'], nxt['mt']) + first if nxt else 0.0)
             if not st['top'] and need > room:
-                new_page()
+                n_breaks = len(head_breaks)
+                break_before()                   # a run of headings moves together
+                if len(head_breaks) == n_breaks:
+                    head_breaks.append(i)        # the print copy opens a page with it, so Chrome cannot leave it at the foot
+            before = dict(st)
             put(i, h)
+            heads.append((i, h, before))
             continue
         if st['top'] or h <= room:
             put(i, h)
+            heads.clear()
             continue
         if k == 'p' and b.get('lh'):
             n = max(int(round(h / b['lh'])), 1)
@@ -1736,6 +1787,7 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
                 new_page()
                 st['y'] += (n - take) * b['lh']
                 st.update(mb=b['mb'], top=False)
+                heads.clear()
                 continue
         elif k == 'list' and b.get('items'):
             done = [j for j, (t, hh) in enumerate(b['items']) if t + hh <= room]
@@ -1745,19 +1797,21 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
                 new_page()
                 st['y'] += h - b['items'][done[-1] + 1][0]
                 st.update(mb=b['mb'], top=False)
+                heads.clear()
                 continue
         if k == 'fig':
             pushed.append((i, page_h - st['y']))
             if i in floats and not pending:
                 pending.append(i)
                 continue
-        new_page()
+        break_before()                           # with the headings above it, when there are any on this page
         put(i, h)
+        heads.clear()
     if pending:
         new_page()
     gaps.append(max(page_h - st['y'], 0.0))
     return {'pages': st['pages'], 'gaps': gaps, 'pushed': pushed, 'page_of': page_of, 'flow_breaks': flow_breaks, 'flow_pages': flow_pages,
-            'y_of': y_of}
+            'y_of': y_of, 'head_breaks': head_breaks}
 
 
 def empty_pages(sim, blocks, page_h, order=None, limit=MAX_EMPTY):
@@ -1940,10 +1994,70 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
         state = new
     return {'order': state['order'], 'floats': sorted(state['floats']), 'clears': sorted(state['clears']), 'shrink': state['shrink'],
             'compact': sorted(state['compact']), 'flow': sorted(state['flow']), 'flow_breaks': sorted(sim['flow_breaks']),
+            'head_breaks': sorted(sim['head_breaks']),
             'page_of': {int(k): v for k, v in sim['page_of'].items()}, 'y_of': {int(k): round(v, 1) for k, v in sim['y_of'].items()}, 'moves': moves, 'shrunk': shrunk, 'swaps': swaps, 'flowed': flowed,
             'before': {'pages': before['pages'], 'gaps': [round(x, 1) for x in before['gaps']]},
             'after': {'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]},
             'empty': empty_pages(sim, blocks, page_h, state['order'])}
+
+
+CHROME_LOCK = os.path.join(tempfile.gettempdir(), 'investmentideas-chrome.lock')
+CHROME_LOCK_WAIT = 1800    # seconds to wait for another process's Chrome before starting anyway
+
+
+def _run_chrome(cmd, timeout):
+    """Run headless Chrome: one launch at a time on this machine (a lock file, so that many test suites or prints at once do not
+    starve each other), and once more when Chrome crashes on its way out ("Teardown watchdog expired", or a signal) without
+    writing what it was asked for. The timeout counts from the launch, not from the wait for the lock."""
+    try:
+        import fcntl
+    except ImportError:                        # not on a POSIX system: no lock
+        fcntl = None
+    handle = None
+    if fcntl is not None:
+        try:
+            handle = open(CHROME_LOCK, 'a')
+            waited = 0.0
+            while True:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if waited >= CHROME_LOCK_WAIT:
+                        break
+                    time.sleep(0.5)
+                    waited += 0.5
+        except OSError:
+            handle = None
+    try:
+        for attempt in (1, 2):
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            if attempt == 1 and _chrome_crashed(proc) and not _chrome_wrote(cmd, proc):
+                # a fresh profile folder: the crashed one may still hold its lock
+                cmd = [a + '-retry' if a.startswith('--user-data-dir=') else a for a in cmd]
+                continue
+            return proc
+        return proc
+    finally:
+        if handle is not None:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                handle.close()
+
+
+def _chrome_crashed(proc):
+    """True when Chrome died rather than failed: a signal, or its teardown watchdog."""
+    return proc.returncode < 0 or 'watchdog' in (proc.stderr or '').lower()
+
+
+def _chrome_wrote(cmd, proc):
+    """True when Chrome produced what the command asked for: the PDF (--print-to-pdf) or the DOM (--dump-dom)."""
+    for a in cmd:
+        if a.startswith('--print-to-pdf='):
+            out = Path(a.split('=', 1)[1])
+            return out.exists() and out.stat().st_size >= 100
+    return bool((proc.stdout or '').strip())
 
 
 def _chrome_cmd(exe, profile, offline, budget_ms):
@@ -1987,7 +2101,7 @@ def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
         path.write_text(probe, encoding='utf-8')
         cmd = _chrome_cmd(chrome, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--window-size=1200,2000', '--dump-dom', path.as_uri()]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            proc = _run_chrome(cmd, timeout)
         except (subprocess.TimeoutExpired, OSError):
             return None
     m = re.search(r'<pre id="__measure">(.*?)</pre>', proc.stdout or '', re.S)
@@ -2042,7 +2156,7 @@ def print_copy(page, plan, pages=None):
     flow = set(plan.get('flow', []))
     # !important: the print style's .exhibit.long{break-inside:auto} is more specific than an attribute selector
     rules += ['[data-pb="%d"]{break-inside:auto!important}[data-pb="%d"] tr{break-inside:avoid}' % (i, i) for i in sorted(flow)]
-    rules += ['[data-pb="%d"]{break-before:page}' % i for i in plan.get('flow_breaks', [])]
+    rules += ['[data-pb="%d"]{break-before:page}' % i for i in sorted(set(plan.get('flow_breaks', [])) | set(plan.get('head_breaks', [])))]
     rules += ['[data-pb="%d"]{break-inside:avoid!important}' % n for n, ln in enumerate(lines)
               if n not in flow and re.match(r'^<figure class="[^"]*\blong\b', ln)]
     if rules:
@@ -2087,9 +2201,20 @@ MAX_PRINTS = 3            # Chrome prints a report at most this many times to se
 
 
 def _print_score(read):
-    """A printed copy's measured result, better when smaller: pages, pages over MAX_EMPTY empty mid-section, then the sum
-    of squared gaps on every page but the last."""
-    return (read['pages'], len(read['empty']), round(sum(g * g for g in read['gaps'][:-1]), 4))
+    """A printed copy's measured result, better when smaller: section headings left at the foot of a page, pages, pages over
+    MAX_EMPTY empty mid-section, then the sum of squared gaps on every page but the last."""
+    return (len(read.get('stranded') or []), read['pages'], len(read['empty']), round(sum(g * g for g in read['gaps'][:-1]), 4))
+
+
+def _heading_blocks(page, ids):
+    """The block index of each section heading named in ids, in the page written by render_report."""
+    _, lines, _ = _split_main(page)
+    out = set()
+    for n, ln in enumerate(lines):
+        m = re.match(r'^<h[1-6] id="([^"]+)"', ln)
+        if m and m.group(1) in ids:
+            out.add(n)
+    return out
 
 
 def _correction(blocks, plan, page, read):
@@ -2170,12 +2295,13 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
             out = Path(tmp) / ('print-%d.pdf' % k)
             cmd = _chrome_cmd(exe, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % out, source.as_uri()]
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+                proc = _run_chrome(cmd, timeout)
             except subprocess.TimeoutExpired:
                 return None, 'PDF skipped: Chrome did not finish within %d seconds' % timeout
             except OSError as exc:
                 return None, 'PDF skipped: Chrome could not start (%s)' % exc.__class__.__name__
-            if proc.returncode != 0 or not out.exists() or out.stat().st_size < 100:
+            # A crash on Chrome's way out after the PDF is written leaves a good PDF: it is kept.
+            if (proc.returncode != 0 and not (_chrome_crashed(proc) and out.exists())) or not out.exists() or out.stat().st_size < 100:
                 tail = ' '.join((proc.stderr or '').strip().splitlines()[-2:])[:300]
                 return None, 'PDF skipped: Chrome exited with %s. %s' % (proc.returncode, tail)
             with open(out, 'rb') as fh:
@@ -2205,6 +2331,12 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
                 final = att
                 break
             left = MAX_PRINTS - (k + 1)
+            if cur_plan is not None and read is not None and read.get('stranded') and left >= 1:
+                fix = _heading_blocks(page, read['stranded']) - set(cur_plan.get('head_breaks', []))
+                if fix:                                   # the PDF shows a heading alone at a page's foot: it opens the next page
+                    cur_plan = dict(cur_plan, head_breaks=sorted(set(cur_plan.get('head_breaks', [])) | fix))
+                    cur_pages = want or cur_pages
+                    continue
             if k == 0 and cur_plan is not None and read is not None and read['empty'] and left >= 2:
                 pads = _correction(blocks, cur_plan, page, read)
                 if pads:
