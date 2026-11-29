@@ -242,6 +242,46 @@ class FaceRuleTests(unittest.TestCase):
         self.assertEqual((preferred['value'], preferred['carrying_value']), (5750 * MILLION, 6 * MILLION))
 
 
+class GeneralizationTests(unittest.TestCase):
+    """Rules the generalization test (companies no review used) added."""
+
+    def test_notes_and_loans_are_debt(self):
+        # Oracle: NotesPayableCurrent 7,199 and LongTermNotesAndLoans 122,342 at 2026-05-31.
+        statement = face([('us-gaap:NotesPayableCurrent', LIABCUR, None), ('us-gaap:LongTermNotesAndLoans', LIAB, None),
+                          ('us-gaap:NotesReceivableNet', ASSETS, None)],
+                         [('us-gaap:NotesPayableCurrent', D, 7199e6, None), ('us-gaap:LongTermNotesAndLoans', D, 122342e6, None),
+                          ('us-gaap:NotesReceivableNet', D, 5e9, None)])
+        self.assertEqual(history.face_debt(statement, D, leases=False)['value'], 129541 * MILLION)
+
+    def test_operating_income_the_face_presents_stands_against_the_identities(self):
+        # Starbucks: operating income includes income from equity investees, which no identity has.
+        gaap = {**_rows('Revenues', [(K16[0], K16[1], *Y[2015], 37910.6e6)]),
+                **_rows('CostsAndExpenses', [(K16[0], K16[1], *Y[2015], 34514.3e6)]),
+                **_rows('OperatingIncomeLoss', [(K16[0], K16[1], *Y[2015], 3691.1e6)])}
+        statement = face([('us-gaap:Revenues', 'us-gaap:IncomeStatementAbstract', None),
+                          ('us-gaap:OperatingIncomeLoss', 'us-gaap:IncomeStatementAbstract', None)], [], kind='income',
+                         accession=K16[0])
+        line = record(gaap, faces={K16[0]: statement})['lines']['operating_income']
+        self.assertEqual(line['values']['2015'], 3691.1e6)
+        self.assertEqual((line['checks']['2015']['status'], line['checks']['2015']['identity_status']), ('consistent', 'not_carried'))
+        self.assertEqual(record(gaap)['lines']['operating_income']['not_carried']['2015']['status'], 'not_carried')
+
+    def test_a_dates_own_balance_sheet_comes_before_a_later_comparative(self):
+        own = dict(face([('us-gaap:Assets', ASSETS, 'totalLabel'), ('us-gaap:Goodwill', ASSETS, None),
+                         ('us-gaap:InventoryNet', ASSETS, None)],
+                        [(concept, D, 1e9, None) for concept in ('us-gaap:Assets', 'us-gaap:Goodwill', 'us-gaap:InventoryNet')],
+                        accession='0000773840-26-000013'), report_date=D, filed='2026-02-17')
+        later = dict(own, accession='0000773840-26-000143', report_date='2026-09-30', filed='2026-10-22')
+        later = {key: value for key, value in later.items() if key != '_dates'}
+        self.assertEqual(peers._face_on({'a': later, 'b': own}, D)['accession'], '0000773840-26-000013')
+
+    def test_a_spin_off_price_factor_is_not_a_split(self):
+        chart = {'chart': {'result': [{'meta': {'exchangeTimezoneName': 'America/New_York'}, 'events': {'splits': {
+            '1': {'date': 1782740400, 'numerator': 0.9535, 'denominator': 1},
+            '2': {'date': 1717479000, 'numerator': 10, 'denominator': 1}}}}]}}
+        self.assertEqual([ratio for _, ratio in peers.splits(chart, '2024-01-01', '2026-11-27')], [10.0])
+
+
 class ShareCountTests(unittest.TestCase):
     """B3 (Boeing), Netflix's opposite case, and M1 (Lilly's trust shares)."""
 
