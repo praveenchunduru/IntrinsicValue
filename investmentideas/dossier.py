@@ -2082,7 +2082,9 @@ _LETTER_HEAD = re.compile(r"(?i)^(?:dear\s+(?:fellow\s+)?(?:share(?:holder|owner
                           r"fellow\s+(?:share(?:holder|owner)s|stockholders)[,:]?)$")
 _OVERVIEW_HEAD = re.compile(r"(?i)^(?:executive\s+|business\s+|company\s+|general\s+|financial\s+)?(?:overview|summary)"
                             r"(?:\s*(?:and|&)\s*(?:outlook|highlights|executive summary|strategy))?"
-                            r"(?:\s+of\s+(?:the\s+)?(?:company|business|results|our business|fiscal\s+\d{4}.*|\d{4}.*))?[:.]?$|"
+                            r"(?:\s+of\s+(?:the\s+)?(?:company|business|results|our business|fiscal\s+\d{4}.*|\d{4}.*|"
+                            # Pfizer's "OVERVIEW OF OUR PERFORMANCE, OPERATING ENVIRONMENT, STRATEGY AND OUTLOOK".
+                            r"our\s+(?:performance|operations|results)\b.{0,80}))?[:.]?$|"
                             r"^executive summary[:.]?$|^introduction[:.]?$|^(?:our|the) business[:.]?$|^business overview[:.]?$")
 _RESULTS_HEAD = re.compile(r"(?i)^(?:(?:consolidated|company|financial|operating|overall)\s+)?"
                            r"(?:results of operations|results|financial results|operating results|financial performance)"
