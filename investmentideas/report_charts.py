@@ -24,11 +24,26 @@ What a chart states is what its data says:
   mark go to a numbered key under the plot, which prints with the chart.
 
 Labels are sized from their text. Text width is estimated from Helvetica's character
-widths with a margin for the system sans-serif faces the page asks for, and each label is
-placed where it overlaps no other label and stays on the canvas: end labels are spread
-vertically, bar values move inside or are thinned when they crowd, period labels on an axis
-are thinned and names are wrapped (or numbered, with a key), and margins grow to fit the
-longest label instead of clipping it.
+widths with a margin for the system sans-serif faces the page asks for. One rule holds for
+every chart at every width it is drawn (the desktop and printed copy, and the phone copy):
+every text element (value labels, totals, tick labels, end labels, names, keys) is clear of
+every other text element, of every mark (bars, columns, dots, data lines, connectors and
+leaders) and of every reference line and divider, and stays on the canvas. Gridlines and the
+zero line are the background. Margins grow to fit the longest label instead of clipping it,
+and stacked bars keep room at the end of each bar for its total. When something cannot fit,
+the chart degrades in this order:
+
+1. tick and period labels are thinned (every k-th, keeping the latest) and kept on the canvas;
+2. a label is wrapped into the room it has (names, totals, reference labels), and a value
+   label that would sit on a neighbouring bar or a line moves inside its own bar, in white;
+3. a label that still has no clear place goes to the key under the plot, numbered at its
+   point or with its series' swatch (value labels that 'auto' mode leaves out are stated by
+   the axis instead);
+4. if a collision is still left, the chart is refused (ChartError) and the report shows the
+   chart's data table in its place on a phone.
+
+Wrapping comes before the key because it keeps a label at its mark. _Canvas.collisions is the
+check; finish() runs it on every chart.
 
 Type size: chart text is set in canvas units. The page prints a full-width chart at the text
 column's width (162 mm, 0.72 pt a unit at the default 640-unit width) and small multiples
@@ -186,17 +201,25 @@ def text_box(x, y, text, size=12, anchor='start', weight=None):
 
 
 def wrap_hard(text, max_width, size=12, weight=None):
-    """Word wrap that also breaks a word wider than max_width, so no label is ever wider than its room."""
-    out = []
-    for line in wrap(text, max_width, size, weight):
-        while text_width(line, size, weight) > max_width and len(line) > 1:
-            k = len(line) - 1
-            while k > 1 and text_width(line[:k], size, weight) > max_width:
+    """Word wrap that also breaks a word wider than max_width, so no label is ever wider than its room. The end of a
+    broken word shares its line with the words after it, so a value is never left alone below a long name."""
+    lines, cur = [], ''
+    for word in str(text).split():
+        trial = (cur + ' ' + word).strip()
+        if cur and text_width(trial, size, weight) > max_width:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+        while text_width(cur, size, weight) > max_width and len(cur) > 1:
+            k = len(cur) - 1
+            while k > 1 and text_width(cur[:k], size, weight) > max_width:
                 k -= 1
-            out.append(line[:k])
-            line = line[k:]
-        out.append(line)
-    return out
+            lines.append(cur[:k])
+            cur = cur[k:]
+    if cur or not lines:
+        lines.append(cur)
+    return lines
 
 
 def wrap(text, max_width, size=12, weight=None):
@@ -477,7 +500,8 @@ def tick_formatter(fmt_spec, values, step=None, default='{:,.0f}'):
 def _legible(f, values):
     """A value-label format that says something: when f prints every nonzero value as zero (bars of 0.0001
     and 0.0003 under a whole-number format), the same format with as many more decimals as it takes for each
-    to print a nonzero figure (up to six). A callable, or a format that already shows a value, is kept."""
+    to print a nonzero figure (up to six). A callable, or a format that already shows a value, is kept: a value
+    rounded to zero beside others the format shows ("0.0 pts" in a bridge) is the format's own statement."""
     sd = getattr(f, 'spec', None)
     nz = [v for v in values if v is not None and v == v and v != 0]
     if sd is None or not nz or any(label_value(f(v)) for v in nz):
@@ -491,6 +515,18 @@ def _legible(f, values):
         if all(label_value(g(v)) for v in nz):
             break
     return g
+
+
+def _as_precise(f, axis):
+    """The value format f with at least the decimals its axis prints, when the axis is f's own format given more decimals
+    to state its ticks (points at 1.00 to 1.19 under '{:,.0f}' then read 1.05, not 1). A callable is kept."""
+    if getattr(f, 'spec', None) is None or getattr(axis, 'spec', None) is None or _unit(axis) >= _unit(f):
+        return f
+    for extra in range(1, 7):
+        g = formatter(_more_decimals(f.spec, extra))
+        if _unit(g) <= _unit(axis) * (1 + 1e-9):
+            return g
+    return f
 
 
 def _auto_scale(lo, hi, max_ticks, include_zero, fmt_spec, default):
@@ -573,8 +609,10 @@ def color_of(item, default=GREY):
     return item.get('color') or ROLES.get(item.get('role') or '', None) or default
 
 
-def _assign_colors(items, palette=AUTO_COLORS, strict=False, what='series'):
-    """Give items without a role or color a color in turn from the palette, when there is more than one of them."""
+def _assign_colors(items, palette=AUTO_COLORS, strict=False, what='series', overflow=None):
+    """Give items without a role or color a color in turn from the palette, when there is more than one of them.
+    Items beyond the palette take `overflow` (context grey for lines, so no second line reads as the subject), or the
+    palette again from its start."""
     bare = [it for it in items if not it.get('color') and not ROLES.get(it.get('role') or '')]
     if len(bare) < 2:
         return
@@ -584,7 +622,7 @@ def _assign_colors(items, palette=AUTO_COLORS, strict=False, what='series'):
         raise ChartError('%d %s have no role or color, and a chart with a legend can tell only %d apart by color; give each a role or color'
                          % (len(bare), what, len(free)))
     for k, it in enumerate(bare):
-        it['color'] = free[k % len(free)]
+        it['color'] = free[k] if k < len(free) else (overflow or free[k % len(free)])
 
 
 _PERIOD = re.compile(r"^(?:(?:FY|CY|Q[1-4]|H[12]|[1-4]Q)\s?(?:FY\s?)?)?'?\d{2}(?:\d{2})?(?:[-/]\d{1,2})?(?:\s?(?:Q[1-4]|H[12]|E|A))?$"
@@ -662,10 +700,50 @@ def _area(a, b):
     return max(w, 0) * max(h, 0)
 
 
+def _segment_hits(seg, box):
+    """True when the segment (x1, y1, x2, y2, half stroke width) crosses the inside of the box (Liang-Barsky, the box grown
+    by the half width)."""
+    x1, y1, x2, y2, hw = seg
+    x0, y0, xa, ya = box[0] - hw, box[1] - hw, box[2] + hw, box[3] + hw
+    if xa <= x0 or ya <= y0:
+        return False
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - x0), (dx, xa - x1), (-dy, y1 - y0), (dy, ya - y1)):
+        if p == 0:
+            if q <= 0:
+                return False
+            continue
+        t = q / p
+        if p < 0:
+            if t > t1:
+                return False
+            t0 = max(t0, t)
+        else:
+            if t < t0:
+                return False
+            t1 = min(t1, t)
+    return t0 < t1
+
+
+def _core(box, inset=0.5):
+    """A text box less a hairline at each edge: a line that only touches a label (a leader to it) does not cross it."""
+    return (box[0] + inset, box[1] + inset, box[2] - inset, box[3] - inset)
+
+
+MARK_TOL = 0.25       # a label may touch a mark by this much (canvas units) before it is on it
+
+
 class _Canvas:
+    """The drawing, and the geometry of everything on it: every label's box (boxes), every mark (obstacles: bars, columns,
+    dots; segs: data lines, connectors, leaders, reference lines and dividers) and reference-line boxes (rules).
+    Gridlines and the zero line are the background. finish() checks every label against every other label, every
+    mark and every line, and against the canvas; a chart with a collision left is refused (ChartError)."""
+
     def __init__(self, width, height, label):
         self.w, self.h, self.label = float(width), float(height), label
         self.parts, self.boxes, self.obstacles, self.soft, self.rules, self.dropped = [], [], [], [], [], []
+        self.segs, self.inside = [], {}     # inside: label index -> the mark box it is drawn in (a white value inside its bar)
         self.key, self.notes, self.thinned = [], [], []    # key entries: (number or None, text, swatch color, or _LEAD for a heading)
         self.bottom = 0.0
         self.min_font = None
@@ -676,9 +754,12 @@ class _Canvas:
         if bottom is not None:
             self.bottom = max(self.bottom, bottom)
 
-    def line(self, x1, y1, x2, y2, col=GRID, w=1, dash=None):
+    def line(self, x1, y1, x2, y2, col=GRID, w=1, dash=None, mark=None):
+        """A line. Any line but a gridline or the zero line is a mark that no label may cross (mark=False: a legend swatch)."""
         self.add('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="%s"%s/>' % (
             x1, y1, x2, y2, _color(col), _len(w), (' stroke-dasharray="%s"' % _dash(dash)) if dash else ''), max(y1, y2))
+        if mark if mark is not None else col not in (GRID, ZERO):
+            self.segs.append((x1, y1, x2, y2, float(w) / 2.0))
 
     def poly(self, pts, col, w=2, dash=None, opacity=None):
         if len(pts) < 2:
@@ -686,6 +767,8 @@ class _Canvas:
         self.add('<polyline points="%s" fill="none" stroke="%s" stroke-width="%s" stroke-linejoin="round" stroke-linecap="round"%s%s/>' % (
             ' '.join('%.1f,%.1f' % p for p in pts), _color(col), _len(w), (' stroke-dasharray="%s"' % _dash(dash)) if dash else '',
             (' opacity="%s"' % _len(opacity, 'an opacity')) if opacity is not None else ''), max(p[1] for p in pts))
+        for a, b in zip(pts, pts[1:]):
+            self.segs.append((a[0], a[1], b[0], b[1], float(w) / 2.0))
 
     def dot(self, x, y, col, r=4.5, tip=None, hollow=False, obstacle=True):
         fill, stroke = ('#fff', _color(col)) if hollow else (_color(col), '#fff')
@@ -719,11 +802,14 @@ class _Canvas:
         self.add('<path d="%s" fill="%s"%s><title>%s</title></path>' % (d, _color(col), (' opacity="%s"' % _len(opacity, 'an opacity')) if opacity is not None else '', _esc(tip)), y + h)
         self.obstacles.append((a, y, a + w, y + h))
 
-    def text(self, x, y, s, size=12, fill=INK, anchor='start', weight=None, register=True):
+    def text(self, x, y, s, size=12, fill=INK, anchor='start', weight=None, register=True, inside=None):
+        """One line of text; `inside` is the box of the mark it is drawn in on purpose (a white value inside its bar)."""
         self.add('<text x="%.1f" y="%.1f" font-size="%s" fill="%s" text-anchor="%s"%s>%s</text>' % (
             x, y, _n(size), _color(fill), anchor, (' font-weight="%s"' % weight) if weight else '', _esc(s)))
         box = text_box(x, y, s, size, anchor, weight)
         if register:
+            if inside is not None:
+                self.inside[len(self.boxes)] = tuple(inside)
             self.boxes.append(box + (str(s),))
         self.bottom = max(self.bottom, box[3])
         self.min_font = size if self.min_font is None else min(self.min_font, size)
@@ -735,8 +821,9 @@ class _Canvas:
         return (min(b[0] for b in boxes), boxes[0][1], max(b[2] for b in boxes), boxes[-1][3])
 
     # placement
-    def score(self, box, avoid_obstacles=True):
-        """0 when the box is on the canvas and clear of every label and mark; larger is worse."""
+    def score(self, box, avoid_obstacles=True, inside=None):
+        """0 when the box is on the canvas and clear of every label, mark and line; larger is worse.
+        avoid_obstacles=False lets the box sit on bars and dots (never on a line); `inside` is a mark it may sit in."""
         s = 0.0
         out = max(0, -box[0]) + max(0, box[2] - self.w) + max(0, -box[1]) + max(0, box[3] - self.h)
         s += out * 1000
@@ -745,8 +832,14 @@ class _Canvas:
                 s += 100 + 10 * _area(box, b)
         if avoid_obstacles:
             for b in self.obstacles:
+                if inside is not None and tuple(b) == tuple(inside):
+                    continue
                 if _overlap(box, b, 0.5):
                     s += 20 + _area(box, b)
+        core = _core(box, 0.0)
+        for g in self.segs:
+            if _segment_hits(g, core):
+                s += 40
         for b in self.rules:
             if _overlap(box, b, 0.5):
                 s += 50
@@ -755,34 +848,89 @@ class _Canvas:
                 s += 1
         return s
 
-    def place(self, lines, candidates, size=12, fill=INK, weight=None, lh=None, avoid_obstacles=True, required=True, key=None, key_color=None):
+    def clear(self, box, inside=None):
+        return self.score(box, True, inside) == 0
+
+    def place(self, lines, candidates, size=12, fill=INK, weight=None, lh=None, avoid_obstacles=True, required=True, key=None, key_color=None,
+              number_at=None, wraps=()):
         """Draw a label at the first candidate (x, y, anchor) where it is clear; else at the least bad one, kept on the canvas.
 
+        wraps: narrower widths to wrap the label to, tried in turn when it finds no clear place on one line or as given;
+        `candidates` may then be a function of the lines (a label above its mark rises by its extra lines).
         With required=False a label with no clear place is not drawn by its mark: it goes to the
         key under the plot (as `key`, or its own text, with a swatch of `key_color`), and None is returned.
+        number_at=(x, y, r): the key entry is numbered, and the number is set beside that point when it finds room there.
         """
         if isinstance(lines, str):
             lines = [lines]
         lh = lh or size * 1.2
+        text = ' '.join(lines)
+        variants = [lines] + [wrap_hard(text, w, size, weight) for w in wraps if w > 0]
         best = None
-        for x, y, anchor in candidates:
-            boxes = [text_box(x, y + i * lh, s, size, anchor, weight) for i, s in enumerate(lines)]
-            box = (min(b[0] for b in boxes), boxes[0][1], max(b[2] for b in boxes), boxes[-1][3])
-            dx = (-box[0] + 1 if box[0] < 0 else 0) or ((self.w - 1 - box[2]) if box[2] > self.w else 0)
-            if dx:
-                x += dx
-                box = (box[0] + dx, box[1], box[2] + dx, box[3])
-            sc = self.score(box, avoid_obstacles)
-            if best is None or sc < best[0]:
-                best = (sc, x, y, anchor)
-            if sc == 0:
+        for ls in variants:
+            for x, y, anchor in (candidates(ls) if callable(candidates) else candidates):
+                boxes = [text_box(x, y + i * lh, s, size, anchor, weight) for i, s in enumerate(ls)]
+                box = (min(b[0] for b in boxes), boxes[0][1], max(b[2] for b in boxes), boxes[-1][3])
+                dx = (-box[0] + 1 if box[0] < 0 else 0) or ((self.w - 1 - box[2]) if box[2] > self.w else 0)
+                if dx:
+                    x += dx
+                    box = (box[0] + dx, box[1], box[2] + dx, box[3])
+                sc = self.score(box, avoid_obstacles)
+                if best is None or sc < best[0]:
+                    best = (sc, x, y, anchor, ls)
+                if sc == 0:
+                    break
+            if best[0] == 0:
                 break
-        sc, x, y, anchor = best
+        sc, x, y, anchor, ls = best
         if sc > 0 and not required:
-            self.dropped.append(' '.join(lines))
-            self.key.append((None, key or ' '.join(lines), key_color))
+            self.to_key(text, key, key_color, number_at)
             return None
-        return self.lines(x, y, lines, size, fill, anchor, weight, lh)
+        return self.lines(x, y, ls, size, fill, anchor, weight, lh)
+
+    def to_key(self, text, key=None, color=None, number_at=None):
+        """A label with no clear place by its mark: listed in the key under the plot, numbered at its point when there is room."""
+        self.dropped.append(text)
+        if number_at is not None:
+            k = 1 + sum(1 for m, _, _ in self.key if isinstance(m, int))
+            if self.marker(number_at[0], number_at[1], number_at[2], k):
+                self.key.append((k, key or text, color))
+                return
+        self.key.append((None, key or text, color))
+
+    def collisions(self):
+        """Every collision left on the canvas: ('overlap', a, b) between two labels, ('on a mark', label) on a bar, column or
+        dot, ('on a line', label) across a data line, connector, leader, reference line or divider, ('off canvas', label)."""
+        out = []
+        boxes = self.boxes
+        for i, b in enumerate(boxes):
+            if b[0] < -0.01 or b[1] < -0.01 or b[2] > self.w + 0.01 or b[3] > self.h + 0.01:
+                out.append(('off canvas', b[4]))
+            for c in boxes[i + 1:]:
+                if b[0] < c[2] and c[0] < b[2] and b[1] < c[3] and c[1] < b[3]:
+                    out.append(('overlap', b[4], c[4]))
+            own = self.inside.get(i)
+            for m in self.obstacles:
+                if min(b[2], m[2]) - max(b[0], m[0]) > MARK_TOL and min(b[3], m[3]) - max(b[1], m[1]) > MARK_TOL:
+                    if own is not None and tuple(m) == own:
+                        continue
+                    out.append(('on a mark', b[4]))
+                    break
+            core = _core(b)
+            if any(_segment_hits(g, core) for g in self.segs) or any(_overlap(core, r, 0) for r in self.rules):
+                out.append(('on a line', b[4]))
+        return out
+
+    def shift(self, dy):
+        """Move everything drawn by dy (a crop): the markup in a group, and every recorded box and line."""
+        body = ''.join(self.parts)
+        self.parts = ['<g transform="translate(0,%.1f)">' % dy, body, '</g>']
+        self.boxes = [(b[0], b[1] + dy, b[2], b[3] + dy, b[4]) for b in self.boxes]
+        self.obstacles = [(b[0], b[1] + dy, b[2], b[3] + dy) for b in self.obstacles]
+        self.rules = [(b[0], b[1] + dy, b[2], b[3] + dy) for b in self.rules]
+        self.segs = [(a, b + dy, c, d + dy, w) for a, b, c, d, w in self.segs]
+        self.inside = {i: (b[0], b[1] + dy, b[2], b[3] + dy) for i, b in self.inside.items()}
+        self.bottom += dy
 
     def marker(self, px, py, r, number):
         """A small number beside a point whose name did not fit; returns True when it found a clear place."""
@@ -838,7 +986,12 @@ class _Canvas:
         if self.key:
             h = math.ceil(self.draw_key(h))
             self.h = h
-        uid = 'ch-' + hashlib.sha1((self.label + repr(rows) + repr(self.w)).encode('utf-8')).hexdigest()[:10]
+        problems = self.collisions()
+        if problems:
+            raise ChartError('at width %s the labels cannot all be placed clear of each other and of the marks (%s); draw the chart '
+                             'wider, with fewer or shorter labels, or show its table' % (_n(self.w), '; '.join(
+                                 '%s: %s' % (p[0], ' / '.join(str(t)[:40] for t in p[1:])) for p in problems[:3])))
+        uid ='ch-' + hashlib.sha1((self.label + repr(rows) + repr(self.w)).encode('utf-8')).hexdigest()[:10]
         desc = describe(columns, rows, note)
         head = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %s %s" role="img" aria-labelledby="%s-t" aria-describedby="%s-d" '
                 'style="width:100%%;height:auto;font-family:%s"><title id="%s-t">%s</title><desc id="%s-d">%s</desc>') % (
@@ -896,13 +1049,13 @@ def spread(items, top, bottom, gap):
     return out
 
 
-def _bar_value(cv, x_end, x_start, y, text, size, weight, rule_x=None):
+def _bar_value(cv, x_end, x_start, y, text, size, weight, rule_x=None, bar_box=None):
     """A value at the end of a horizontal bar; if it would cross a reference line it goes inside the bar's end, in white, or past the line."""
     box = text_box(x_end + 6, y, text, size, 'start', weight)
     if rule_x is None or not (box[0] - 2 <= rule_x <= box[2] + 2):
         return cv.text(x_end + 6, y, text, size, INK, 'start', weight)
     if text_width(text, size, weight) + 12 <= abs(x_end - x_start):
-        return cv.text(x_end - 6, y, text, size, '#fff', 'end', weight)
+        return cv.text(x_end - 6, y, text, size, '#fff', 'end', weight, inside=bar_box)
     return cv.text(rule_x + 6, y, text, size, INK, 'start', weight)
 
 
@@ -938,6 +1091,13 @@ def _legend(cv, items, x0, y, max_x, swatch='line'):
 
 def _legend_rows(items, width):
     return _legend_layout(items, width)[1]
+
+
+def _ring(px, py, d):
+    """Eight label spots (x, baseline, anchor) at distance d around a point."""
+    e = 0.7 * d
+    return [(px + d, py + 4, 'start'), (px - d, py + 4, 'end'), (px, py - d, 'middle'), (px, py + d + 8, 'middle'),
+            (px + e, py - e, 'start'), (px - e, py - e, 'end'), (px + e, py + e + 8, 'start'), (px - e, py + e + 8, 'end')]
 
 
 def _xlabels(cv, positions, labels, y, slot, size=11, min_gap=8, every=None):
@@ -1024,10 +1184,8 @@ def line_chart(x_labels, series, spec=None):
     ff = spec.get('forecast_from')
     if ff is not None and not (isinstance(ff, int) and 1 <= ff <= n - 1):
         raise ChartError('forecast_from must be an index from 1 to %d (the first forecast point), not %r' % (n - 1, ff))
-    _assign_colors(series, LINE_COLORS)
+    _assign_colors(series, LINE_COLORS, strict=bool(spec.get('legend')), overflow=GREY)
     W, H = spec.get('width', 640), spec.get('height', 270)
-    vfmt = formatter(spec.get('value_fmt')) if spec.get('value_fmt') else formatter(spec.get('fmt'), '{:,.0f}')
-    vfmt = _legible(vfmt, [v for s in series for v in s['values']])
     refs = [dict(r, value=_num(r.get('value'), 'reference line %r' % r.get('label'), False)) for r in spec.get('refs') or []]
     vals = [v for s in series for v in s['values'] if v is not None] + [r['value'] for r in refs] + \
         [_num(a.get('y'), 'annotation %r' % a.get('text'), False) for a in spec.get('annotations') or []]
@@ -1035,9 +1193,23 @@ def line_chart(x_labels, series, spec=None):
     lo, hi, step, tks, tstep = _value_axis(spec, min(vals), max(vals), cv.notes, fmt_spec=spec.get('tick_fmt') or spec.get('fmt'),
                                            include_zero=spec.get('include_zero', True))
     tf = tick_formatter(spec.get('tick_fmt') or spec.get('fmt'), tks, tstep)
+    vfmt = formatter(spec.get('value_fmt')) if spec.get('value_fmt') else _as_precise(formatter(spec.get('fmt'), '{:,.0f}'), tf)
+    vfmt = _legible(vfmt, [v for s in series for v in s['values']])
     tick_text = [tf(t) for t in tks]
     L = spec.get('left') or max(30.0, max(text_width(t, 11) for t in tick_text) + 12)
-    xlo, xhi = spec.get('x_min', min(xs)), spec.get('x_max', max(xs))
+    # x limits: honoured when every position lies inside them, else widened with a note (as the value axis is).
+    xlo, xhi = min(xs), max(xs)
+    for k, want, cut in (('x_min', lambda v: v > xlo, 'lowest'), ('x_max', lambda v: v < xhi, 'highest')):
+        v = spec.get(k)
+        if v is None:
+            continue
+        v = _num(v, k, False)
+        if want(v) and abs(v - (xlo if k == 'x_min' else xhi)) > 1e-9 * (abs(xhi - xlo) or 1):
+            cv.notes.append('%s %s would cut off the %s x position, %s; the axis reaches it' % (k, _n(v), cut, _n(float(xlo if k == 'x_min' else xhi))))
+        elif k == 'x_min':
+            xlo = v
+        else:
+            xhi = v
     if xhi == xlo:
         xhi = xlo + 1
     # End labels: series that reach the last x, and refs without an inline position, share the right-hand column.
@@ -1086,15 +1258,24 @@ def line_chart(x_labels, series, spec=None):
         cv.line(L, Y(t), W - R, Y(t), ZERO if (base is not None and abs(t - base) < 1e-9) or (t == 0 and lo < 0) else GRID)
         cv.text(L - 6, Y(t) + 4, s, 11, MUTED, 'end')
     if spec.get('x_ticks'):
-        for xv, lab in spec['x_ticks']:
-            cv.text(X(xv), H - 8, lab, 11, MUTED, 'middle')
+        # Explicit ticks are thinned like period labels when they would touch, and kept on the canvas.
+        given = [(float(_num(xv, 'x tick', False)), str(lab)) for xv, lab in spec['x_ticks']]
+        given = [(xv, lab) for xv, lab in given if xlo - 1e-9 * (xhi - xlo) <= xv <= xhi + 1e-9 * (xhi - xlo)]
+        _xlabels(cv, [X(xv) for xv, _ in given], [lab for _, lab in given], H - 8, 9999, every=spec.get('tick_every'))
     else:
         slot = (W - L - R) / float(max(n - 1, 1)) if not spec.get('x_values') else 9999
         _xlabels(cv, [X(x) for x in xs], list(x_labels), H - 8, slot, every=spec.get('tick_every'))
     if ff is not None:
-        fx = X((xs[ff - 1] + xs[ff]) / 2.0)
+        # The divider sits half a step before the first forecast point (half the usual step when the years have a gap).
+        steps = sorted(b - a for a, b in zip(xs, xs[1:]) if b > a)
+        usual = steps[len(steps) // 2] if steps else 1.0
+        fx = X(xs[ff - 1] + min(xs[ff] - xs[ff - 1], usual) / 2.0)
         cv.line(fx, T, fx, H - B, '#bdbdbd', 1, '3 3')
-        cv.place(spec.get('forecast_label', 'Forecast'), [(fx + 5, T + 10, 'start'), (fx - 5, T + 10, 'end')], 11, MUTED)
+        flab = spec.get('forecast_label', 'Forecast')
+        fc = [(fx + 5, T + 10 + d, 'start') for d in (0, 14, 28)] + [(fx - 5, T + 10 + d, 'end') for d in (0, 14, 28)]
+        forecast_label = (flab, fc)
+    else:
+        forecast_label = None
     sh = spec.get('shade')
     if sh:
         by = {s.get('name'): s['values'] for s in series}
@@ -1141,18 +1322,8 @@ def line_chart(x_labels, series, spec=None):
         for i in s.get('dots_at', []):
             if 0 <= i < len(v) and v[i] is not None:
                 cv.dot(X(xs[i]), Y(v[i]), col, 4)
-    # Tick labels and marks are in; now the shade's labels, then the end column, then inline labels and annotations.
-    if sh and (sh.get('gap_fmt') or sh.get('label')):
-        by = {s.get('name'): s['values'] for s in series}
-        a, b = by[sh['between'][0]], by[sh['between'][1]]
-        idx = [i for i in range(min(len(a), len(b))) if a[i] is not None and b[i] is not None]
-        if sh.get('gap_fmt') and idx:
-            gf = formatter(sh['gap_fmt'])
-            for i, anchor, dx in ((idx[0], 'start', 8), (idx[-1], 'end', -8)):
-                cv.place(gf(a[i] - b[i]), [(X(xs[i]) + dx, Y((a[i] + b[i]) / 2.0) + 4, anchor)], 12, INK, 600, avoid_obstacles=False)
-        if sh.get('label') and idx:
-            m = idx[len(idx) // 2]
-            cv.place(sh['label'], [(X(xs[m]), Y((a[m] + b[m]) / 2.0) + 4, 'middle')], 11, MUTED, avoid_obstacles=False)
+    # Tick labels and marks are in. The end column first (it sits right of every line), then the labels inside the plot,
+    # each where it is clear of every label, mark and line; one with no clear place goes to the key under the chart.
     if end_items:
         lh = size * 1.2
         want = []
@@ -1161,29 +1332,56 @@ def line_chart(x_labels, series, spec=None):
             want.append([Y(yv) + 4, lh * len(e['lines'])])
         ys = spread(want, end_top, H - end_floor, lh)
         for e, yy in zip(end_items, ys):
-            xx = (X(xs[e['i']]) + 10) if 's' in e else (W - R + 10)
-            cv.lines(xx, yy, e['lines'], size, INK, 'start', 600 if e['bold'] else None)
+            cv.lines(W - R + 10, yy, e['lines'], size, INK, 'start', 600 if e['bold'] else None)
+    notes_at = []
+    for a in spec.get('annotations') or []:
+        xv = a['x'] if spec.get('x_values') else xs[a['x']]
+        px, py = X(xv), Y(a['y'])
+        if a.get('dot'):
+            cv.dot(px, py, a.get('color', BLUE), a.get('r', 4.5))
+        notes_at.append((a, px, py))
+    if sh and (sh.get('gap_fmt') or sh.get('label')):
+        by = {s.get('name'): s['values'] for s in series}
+        a, b = by[sh['between'][0]], by[sh['between'][1]]
+        idx = [i for i in range(min(len(a), len(b))) if a[i] is not None and b[i] is not None]
+        if sh.get('gap_fmt') and idx:
+            gf = formatter(sh['gap_fmt'])
+            for i, anchor, dx in ((idx[0], 'start', 8), (idx[-1], 'end', -8)):
+                gy = Y((a[i] + b[i]) / 2.0) + 4
+                cv.place(gf(a[i] - b[i]), [(X(xs[i]) + dx, gy + d, anchor) for d in (0, -4, 4, -8, 8)], 12, INK, 600, required=False,
+                         key='Gap at %s: %s' % (x_labels[i] or _n(float(xs[i])), gf(a[i] - b[i])))
+        if sh.get('label') and idx:
+            m = idx[len(idx) // 2]
+            cands = [(X(xs[q]), Y((a[q] + b[q]) / 2.0) + 4, 'middle') for q in sorted(idx, key=lambda q: abs(q - m))]
+            cv.place(sh['label'], cands, 11, MUTED, required=False, key='Shaded: %s' % sh['label'], key_color=_color(sh.get('color', BLUE)))
     for e in inline_items:
         s, i = e['s'], e['s'].get('label_at', e['i'])
         if not (0 <= i < len(s['values'])) or s['values'][i] is None:
             raise ChartError('series %r: label_at %r is not a position with a value' % (s.get('name'), i))
         text = s.get('inline_text', s.get('name', '')) if s.get('label_at') is not None else e['text']
         px, py = X(xs[i]), Y(s['values'][i])
-        cands = [(px + 8, py - 9, 'start'), (px - 8, py - 9, 'end'), (px + 8, py + 16, 'start'), (px - 8, py + 16, 'end'), (px, py - 10, 'middle'), (px, py + 18, 'middle')]
-        cv.place(text, cands, size, INK, 600 if e['bold'] else None)
+        cands = [(px + 8, py - 9, 'start'), (px - 8, py - 9, 'end'), (px + 8, py + 16, 'start'), (px - 8, py + 16, 'end'), (px, py - 10, 'middle'),
+                 (px, py + 18, 'middle')] + _ring(px, py, 22) + _ring(px, py, 36)
+        cv.place(text, cands, size, INK, 600 if e['bold'] else None, required=False, key_color=color_of(s))
     for r in refs:
         if r.get('label') and r.get('at') is not None:
             px, py = X(xs[r['at']] if r['at'] < len(xs) else r['at']), Y(r['value'])
-            cv.place(wrap_hard(r['label'], max(W - R - 4 - px, px - L - 4, 40), 11), [(px, py - 6, 'start'), (px, py + 14, 'start'), (px, py - 6, 'end')], 11, r.get('color', DARK), avoid_obstacles=False)
-    for a in spec.get('annotations') or []:
-        xv = a['x'] if spec.get('x_values') else xs[a['x']]
-        px, py = X(xv), Y(a['y'])
-        if a.get('dot'):
-            cv.dot(px, py, a.get('color', BLUE), a.get('r', 4.5))
-        cands = [(px + 9, py + 14, 'start'), (px + 9, py - 8, 'start'), (px - 9, py - 8, 'end'), (px - 9, py + 14, 'end'), (px, py - 11, 'middle'), (px, py + 19, 'middle')]
+            room = max(W - R - 4 - px, px - L - 4, 40)
+            lines = wrap_hard(r['label'], room, 11)
+
+            def cands(ls, px=px, py=py):
+                up = py - 6 - 13.2 * (len(ls) - 1)
+                return [(x0, y0, anc) for y0 in (up, py + 14) for x0, anc in ((px, 'start'), (px, 'end'), (L + 4, 'start'), (W - R - 4, 'end'))]
+            cv.place(lines, cands, 11, r.get('color', DARK), required=False, key='Dashed line: %s' % r['label'], wraps=(room / 2.0, room / 3.0, 40))
+    for a, px, py in notes_at:
+        cands = [(px + 9, py + 14, 'start'), (px + 9, py - 8, 'start'), (px - 9, py - 8, 'end'), (px - 9, py + 14, 'end'), (px, py - 11, 'middle'),
+                 (px, py + 19, 'middle')] + _ring(px, py, 24) + _ring(px, py, 40)
         if a.get('position') == 'above':
             cands = cands[1:2] + cands
-        cv.place(a['text'], cands, a.get('size', 11.5), INK, 600 if a.get('bold') else None)
+        cv.place(a['text'], cands, a.get('size', 11.5), INK, 600 if a.get('bold') else None, required=False,
+                 number_at=(px, py, a.get('r', 4.5) if a.get('dot') else 2))
+    if forecast_label:
+        cv.place(forecast_label[0], forecast_label[1], 11, MUTED, required=False, key='%s: right of the dashed divider' % forecast_label[0])
     if legend_items:
         _legend(cv, legend_items, L, 12, W - R)
     columns = [spec.get('x_name', '')] + [s.get('name', '') for s in series]
@@ -1242,7 +1440,8 @@ def column_chart(categories, series, spec=None):
     lfmt = formatter(spec.get('label_fmt')) if spec.get('label_fmt') else formatter(spec.get('fmt'), '{:,.0f}')
     tfmt = formatter(spec.get('total_fmt')) if spec.get('total_fmt') else lfmt
     pfmt = formatter(spec.get('tip_fmt')) if spec.get('tip_fmt') else lfmt
-    totals = spec.get('totals') or ('positive' if spec.get('net_total') is False else 'net')
+    # A 100% stack's totals would all read 100: none unless asked for.
+    totals = spec.get('totals') or ('positive' if spec.get('net_total') is False else ('none' if spec.get('percent') else 'net'))
     if totals not in ('net', 'positive', 'none'):
         raise ChartError("totals must be 'net', 'positive' or 'none'")
     refs = [dict(r, value=_num(r.get('value'), 'reference line %r' % r.get('label'), False)) for r in spec.get('refs') or []]
@@ -1286,13 +1485,14 @@ def column_chart(categories, series, spec=None):
     B = 16 + 13 * nl
     lsize = 10.5
     labels_mode = spec.get('labels', 'auto')
+    top_labels = labels_mode not in ('none', False) and not (stacked and totals == 'none')
     # Headroom: a value label must sit inside the plot, above the tallest column and below the lowest.
     for _ in range(4):
         Y = lambda v: T + (hi - v) * (H - T - B) / float(hi - lo)
-        if Y(dmax) - 5 - ASCENT * lsize < T - 4 and labels_mode not in ('none', False) and auto_hi and not spec.get('y_ticks'):
+        if Y(dmax) - 5 - ASCENT * lsize < T - 4 and top_labels and auto_hi and not spec.get('y_ticks'):
             hi += step
             continue
-        if dmin < 0 and Y(dmin) + 13 + DESCENT * lsize > H - B and auto_lo and not spec.get('y_ticks'):
+        if dmin < 0 and Y(dmin) + 13 + DESCENT * lsize > H - B and top_labels and auto_lo and not spec.get('y_ticks'):
             lo -= step
             continue
         break
@@ -1315,7 +1515,7 @@ def column_chart(categories, series, spec=None):
     if ff is not None and not (isinstance(ff, int) and 1 <= ff <= n - 1):
         raise ChartError('forecast_from must be an index from 1 to %d (the first forecast category), not %r' % (n - 1, ff))
     centers = [L + slot * (i + 0.5) for i in range(n)]
-    value_labels = []   # (x, y, text, bold, series index, category index)
+    value_labels = []   # (x, y, text, bold, series index, category index, the bar's box)
     y0 = Y(0)
     for i in range(n):
         base_p, base_n = 0.0, 0.0
@@ -1347,34 +1547,60 @@ def column_chart(categories, series, spec=None):
                 yv = Y(v)
                 if v > 0:
                     hh = y0 - yv
+                    bar_box = (x0, yv if hh >= 1 else y0 - 1, x0 + bw, (yv if hh >= 1 else y0 - 1) + max(hh, 1))
                     cv.rect(x0, yv if hh >= 1 else y0 - 1, bw, max(hh, 1), col, tip, opacity=op)
                 elif v < 0:
                     hh = yv - y0
+                    bar_box = (x0, y0, x0 + bw, y0 + max(hh, 1))
                     cv.rect(x0, y0, bw, max(hh, 1), col, tip, opacity=op)
-                value_labels.append((x0 + bw / 2.0, (yv - 5) if v >= 0 else (yv + 13), lfmt(v), i in hl, j, i))
+                else:
+                    bar_box = None
+                value_labels.append((x0 + bw / 2.0, (yv - 5) if v >= 0 else (yv + 13), lfmt(v), i in hl, j, i, bar_box))
         if stacked and totals != 'none' and any(m[i] is not None for m in mat):
             t = net[i] if totals == 'net' else pos[i]
             yy = (Y(base_p) - 5) if t >= 0 else (Y(base_n) + 13)
-            value_labels.append((centers[i], yy, tfmt(t), True, -1, i))
-    # A value label stays on the canvas: one that would cross an edge (a wide label on the last column)
-    # moves inward, as period labels do.
-    for q, (x, y, t, bold, j, i) in enumerate(value_labels):
-        half = text_width(t, lsize, 600 if (bold or stacked or spec.get('label_bold')) else None) / 2.0
-        value_labels[q] = (min(max(x, 1 + half), W - 1 - half), y, t, bold, j, i)
-    chosen, left_out = _choose_value_labels(value_labels, labels_mode, k, n, lsize, stacked)
-    for x, y, t, bold, j, i in chosen:
-        cv.text(x, y, t, lsize, INK, 'middle', 600 if (bold or stacked or spec.get('label_bold')) else None)
-    if left_out:
-        if labels_mode == 'all':
-            cv.key.append((None, 'Values not labelled above:', _LEAD))
-            for x, y, t, bold, j, i in left_out:
-                cv.key.append((None, '%s%s %s' % (categories[i], (', ' + series[j].get('name', '')) if (k > 1 and j >= 0) else '', t), None))
-        else:
-            cv.thinned.extend(t for x, y, t, bold, j, i in left_out)
+            value_labels.append((centers[i], yy, tfmt(t), True, -1, i, None))
+            if totals == 'net' and pos[i] > 0 and neg[i] < 0:
+                # A mixed stack: a dark tick across the column marks the net level its total states.
+                cv.line(centers[i] - bw / 2.0 - 2, Y(net[i]), centers[i] + bw / 2.0 + 2, Y(net[i]), INK, 2)
+    # Reference lines and the forecast divider are marks too: drawn before the value labels, which must clear them.
+    for r in refs:
+        cv.line(L, Y(r['value']), W - R, Y(r['value']), r.get('color', DARK), 1, r.get('dash', '5 4'))
     if ff is not None:
         fx = L + slot * ff
         cv.line(fx, T - 6, fx, H - B, '#bdbdbd', 1, '3 3')
-        cv.place(spec.get('forecast_label', 'Forecast'), [(fx + 5, T + 4, 'start'), (fx - 5, T + 4, 'end')], 11, MUTED, avoid_obstacles=False)
+    # A value label stays on the canvas: one that would cross an edge (a wide label on the last column) moves inward, as
+    # period labels do. One that would sit on a neighbouring bar, a reference line or the divider goes inside the top of
+    # its own bar, in white, when it fits there; else it is left out (to the axis in 'auto' mode, to the key otherwise).
+    weight_of = lambda bold: 600 if (bold or stacked or spec.get('label_bold')) else None
+    placed = []
+    for x, y, t, bold, j, i, bar_box in value_labels:
+        wt = weight_of(bold)
+        half = text_width(t, lsize, wt) / 2.0
+        x = min(max(x, 1 + half), W - 1 - half)
+        fill, inside, blocked = INK, None, False
+        if not cv.clear(text_box(x, y, t, lsize, 'middle', wt)):
+            blocked = True
+            if bar_box is not None and 2 * half + 4 <= bar_box[2] - bar_box[0] and bar_box[3] - bar_box[1] >= lsize + 6:
+                iy = bar_box[1] + ASCENT * lsize + 3 if mat[j][i] >= 0 else bar_box[3] - DESCENT * lsize - 3
+                xi = (bar_box[0] + bar_box[2]) / 2.0
+                if cv.clear(text_box(xi, iy, t, lsize, 'middle', wt), inside=bar_box):
+                    x, y, fill, inside, blocked = xi, iy, '#fff', bar_box, False
+        placed.append((x, y, t, bold, j, i, fill, inside, blocked))
+    chosen, left_out = _choose_value_labels(placed, labels_mode, k, n, lsize, stacked)
+    for x, y, t, bold, j, i, fill, inside, _ in chosen:
+        cv.text(x, y, t, lsize, fill, 'middle', weight_of(bold), inside=inside)
+    if left_out:
+        if labels_mode == 'auto' or labels_mode == 'last':
+            cv.thinned.extend(c[2] for c in left_out)
+        else:
+            cv.key.append((None, 'Values not labelled above:', _LEAD))
+            for c in left_out:
+                t, j, i = c[2], c[4], c[5]
+                cv.key.append((None, '%s%s %s' % (categories[i], (', ' + series[j].get('name', '')) if (k > 1 and j >= 0) else '', t), None))
+    if ff is not None:
+        cv.place(spec.get('forecast_label', 'Forecast'), [(fx + 5, T + 4, 'start'), (fx - 5, T + 4, 'end'), (fx + 5, T + 16, 'start'), (fx - 5, T + 16, 'end')],
+                 11, MUTED, required=False, key='%s: right of the dashed divider' % spec.get('forecast_label', 'Forecast'))
     if cat_mode == 'thin':
         _xlabels(cv, centers, list(categories), H - 8, slot)
     elif cat_mode == 'key':
@@ -1386,7 +1612,6 @@ def column_chart(categories, series, spec=None):
                 cv.text(centers[i], H - B + 16 + 13 * li, s, 11, MUTED, 'middle')
     ref_items = []
     for r in refs:
-        cv.line(L, Y(r['value']), W - R, Y(r['value']), r.get('color', DARK), 1, r.get('dash', '5 4'))
         ref_items.append([Y(r['value']) + 4, 11.5 * 1.2 * len(ref_lines[len(ref_items)])])
     for r, ls, yy in zip(refs, ref_lines, spread(ref_items, 10, H - B, 14)):
         cv.lines(W - R + 8, yy, ls, 11.5, INK, 'start', 600 if r.get('bold') else None)
@@ -1404,24 +1629,29 @@ def column_chart(categories, series, spec=None):
 
 
 def _choose_value_labels(cands, mode, k, n, size, stacked):
-    """Value labels to draw, as asked, thinned until no two touch; returns (chosen, left out)."""
+    """Value labels to draw, as asked, thinned until no two touch; returns (chosen, left out). A candidate whose last
+    field is True is blocked (it would sit on a bar or a line): it is never drawn, and is left out when it was asked for."""
     if mode == 'none' or mode is False:
         return [], []
+    is_blocked = lambda c: len(c) > 6 and c[-1]
     if isinstance(mode, (list, tuple, set)):
-        return [c for c in cands if c[5] in mode], []
+        asked = [c for c in cands if c[5] in mode]
+        return [c for c in asked if not is_blocked(c)], [c for c in asked if is_blocked(c)]
     pool = cands
     if mode == 'last':
         pool = [c for c in cands if c[4] in (k - 1, -1)]
     elif mode == 'auto' and not stacked and k > 2:
         pool = [c for c in cands if c[4] == k - 1]
+    asked = cands if mode == 'all' else pool
+    pool = [c for c in pool if not is_blocked(c)]
 
     def clear(cs):
-        boxes = [text_box(x, y, t, size, 'middle', 600) for x, y, t, _, _, _ in cs]
+        boxes = [text_box(c[0], c[1], c[2], size, 'middle', 600) for c in cs]
         return not any(_overlap(boxes[a], boxes[b], 1.0) for a in range(len(boxes)) for b in range(a + 1, len(boxes)))
 
     def rest(chosen):
         ids = set(id(c) for c in chosen)
-        return [c for c in (cands if mode == 'all' else pool) if id(c) not in ids]
+        return [c for c in asked if id(c) not in ids]
     if clear(pool):
         return pool, rest(pool)
     if not stacked and k > 1:
@@ -1502,10 +1732,11 @@ def hbar_chart(rows, spec=None):
         col = r.get('color') or ROLES.get(r.get('role') or '') or (BLUE if r.get('highlight') else GREY)
         if r['value'] != 0:
             cv.hbar(X(0), X(r['value']), yy, bar, col, '%s: %s' % (r['label'], tip), 0.45 if r.get('muted') else None)
+        own = cv.obstacles[-1] if r['value'] != 0 else None
         ly = yy + bar / 2.0 + 4 - (len(ls) - 1) * 7.5
         cv.lines(left - 10, ly, ls, 12, INK, 'end', 600 if b else None, 15)
         if r['value'] >= 0:
-            _bar_value(cv, X(r['value']) + 2, X(0), yy + bar / 2.0 + 4, t, 12, 600 if b else None, X(ref['value']) if ref else None)
+            _bar_value(cv, X(r['value']) + 2, X(0), yy + bar / 2.0 + 4, t, 12, 600 if b else None, X(ref['value']) if ref else None, own)
         else:
             cv.text(X(r['value']) - 8, yy + bar / 2.0 + 4, t, 12, INK, 'end', 600 if b else None)
         y += hh
@@ -1514,13 +1745,29 @@ def hbar_chart(rows, spec=None):
         cv.rules.append((X(ref['value']) - 0.75, T - 10, X(ref['value']) + 0.75, H - 6))
         if ref.get('label'):
             cv.place(ref_lines, [(X(ref['value']) - 6, T - 6 - 15 * (len(ref_lines) - 1), 'end'), (X(ref['value']) + 6, T - 6 - 15 * (len(ref_lines) - 1), 'start')],
-                     12, INK, 600, lh=15, avoid_obstacles=False)
+                     12, INK, 600, lh=15)
     columns = ['', spec.get('value_name', 'Value')]
     return cv.finish(columns, [[r['label'], t] for r, t in zip(rows, tips)], 'hbar',
                      note=('%s: %s' % (ref.get('label') or 'Reference', fmt(ref['value']))) if ref else None)
 
 
 # ---------------------------------------------------------------- horizontal stacked bars and 100% bars
+def _total_mismatch(text, fmt, value):
+    """For a stack's total text: None when it states the parts' signed sum, or is not a figure in the parts' own unit
+    ("5.2% margin; 68% of sales" beside parts in dollars); else what the parts add up to, as the parts' format prints it."""
+    t = str(text).strip()
+    if label_value(t) is None or len(_LABEL_NUM.findall(t)) != 1:
+        return None
+    unit = lambda s: re.sub(r'[-+()−\s]', '', _LABEL_NUM.sub('#', s))
+    if unit(t) != unit(fmt(value if value else 1.0)):
+        return None
+    m = _LABEL_NUM.search(t.replace('−', '-'))
+    dec = len(m.group(1).split('.')[1]) if '.' in m.group(1) else 0
+    if abs(label_value(t) - value) <= 0.5 * 10 ** -dec * (1 + 1e-9) + 1e-9 * abs(value):
+        return None
+    return fmt(value)
+
+
 @_redrawable
 def stacked_bars(rows, spec=None):
     """Horizontal stacked bars; with spec percent=True each row is scaled to 100.
@@ -1529,10 +1776,14 @@ def stacked_bars(rows, spec=None):
             'color', 'text' (label in place of "name value"), 'label': False}], 'total': text}]
     spec: fmt (segment values), tip_fmt, x_max (a shared scale; default the largest row; widened with
           a note when below the data), percent (parts must not be negative), width (640), bar (24),
-          label_once (label a part name only the first time it appears).
+          label_once (a part's name is printed only the first time it appears; later rows keep its value).
     Positive parts stack to the right of zero and negative parts to the left, as in stacked
     columns. Segment labels go below or above their segment, wherever they are clear; a label
     with no clear place goes to the key under the chart, with its segment's color.
+    A row's total prints at the end of its bar, in room kept for it: the bars keep at least a
+    third of the canvas, a total too wide for what is left wraps, and totals that still cannot
+    fit go to the key. A total that states a figure in the parts' own unit ("$333B" beside parts
+    in '${:.0f}B') must be the signed sum of the parts, within half a unit of its last decimal.
     """
     spec = dict(spec or {})
     if not rows:
@@ -1551,6 +1802,12 @@ def stacked_bars(rows, spec=None):
                 p['value'] = 100.0 * p['value'] / tot if tot else 0.0
     fmt = _legible(formatter(spec.get('fmt'), '{:,.0f}'), [p['value'] for r in rows for p in r['parts']])
     pfmt = formatter(spec.get('tip_fmt')) if spec.get('tip_fmt') else fmt
+    for r in rows:
+        if r.get('total'):
+            wrong = _total_mismatch(r['total'], fmt, sum(p['value'] for p in r['parts']))
+            if wrong is not None:
+                raise ChartError('stacked bars: the total "%s" of row %r is not the sum of its parts, which add up to %s'
+                                 % (r['total'], r.get('label') or '', wrong))
     # One color for each part name across the rows; names without a role or color get one in turn.
     names = list(dict.fromkeys(p.get('name') for r in rows for p in r['parts']))
     proto = {}
@@ -1568,7 +1825,6 @@ def stacked_bars(rows, spec=None):
     # Row labels wrap in their column (a word wider than the column is broken), and rows grow to hold them.
     lab_lines = [wrap_hard(r['label'], left - 14, 12, 600) if r.get('label') else [] for r in rows]
     nlab = max([len(ls) for ls in lab_lines] + [1])
-    tot_w = max([text_width(r['total'], 12, 600) + 10 for r in rows if r.get('total')] or [0])
     pos = [sum(p['value'] for p in r['parts'] if p['value'] > 0) for r in rows]
     neg = [sum(p['value'] for p in r['parts'] if p['value'] < 0) for r in rows]
     cv = _Canvas(W, 1, spec.get('label', ''))
@@ -1580,13 +1836,31 @@ def stacked_bars(rows, spec=None):
     hi = max(pos + [0.0]) if hi is None else float(hi)
     if hi <= lo:
         hi = lo + 1.0
+    # Room for the totals at the bars' ends: the plot keeps at least a third of the canvas (90 units at the least). A total
+    # wider than the room left wraps, in up to three lines; totals that still do not fit go to the key, one entry a row.
+    totals = [str(r['total']) if r.get('total') else '' for r in rows]
+    p_min = max(90.0, W / 3.0)
+    tot_lines = [[t] if t else [] for t in totals]
+    widest = max([text_width(t, 12, 600) for t in totals if t] or [0])
+    if widest and widest + 10 > W - left - p_min:
+        room = W - left - p_min - 10
+        tot_lines = [wrap_hard(t, room, 12, 600) if t else [] for t in totals] if room >= 40 else None
+        if tot_lines is None or max(len(ls) for ls in tot_lines) > 3:
+            for r, t in zip(rows, totals):
+                if t:
+                    cv.key.append((None, ('%s, total: %s' % (r['label'], t)) if r.get('label') else 'Total: %s' % t, None))
+            tot_lines = [[] for _ in rows]
+    ntot = max([len(ls) for ls in tot_lines] + [1])
+    tot_w = max([max(text_width(ln, 12, 600) for ln in ls) + 10 for ls in tot_lines if ls] or [0])
     R = tot_w + 2
+    if W - left - R < 40:
+        raise ChartError('stacked bars: the row labels and totals leave no room for the bars at width %s' % _n(float(W)))
     X = lambda v: left + (v - lo) * (W - left - R) / float(hi - lo)
     lane = 17
     # Lanes above and below each bar hold the segment labels; the canvas is cropped to what is used.
     nl = 2 + max(len(r['parts']) for r in rows) // 4
-    rowh = max(nl * lane + bar + nl * lane + 6, 15 * nlab + 8)
-    pad = max(0.0, 7.5 * (nlab - 1) + ASCENT * 12 + 2 - (nl * lane + bar / 2.0 + 4))   # room above the first row's label
+    rowh = max(nl * lane + bar + nl * lane + 6, 15 * nlab + 8, 15 * ntot + 8)
+    pad = max(0.0, 7.5 * (max(nlab, ntot) - 1) + ASCENT * 12 + 2 - (nl * lane + bar / 2.0 + 4))   # room above the first row's label
     H = pad + rowh * len(rows) + 6
     cv.h = float(H)
     if lo < 0:
@@ -1611,12 +1885,17 @@ def stacked_bars(rows, spec=None):
             col = color_of(p, GREY)
             if v != 0:
                 cv.rect(draw[0], yy, draw[1], bar, col, '%s: %s' % (p.get('name'), pfmt(v)), rx=3)
-            show = p.get('label', True) and not (spec.get('label_once') and p.get('name') in seen)
-            if show:
-                pending.append((p.get('text') or ('%s %s' % (p.get('name'), fmt(v))), x0, x1, yy, p.get('bold', False), col))
+            if p.get('label', True):
+                if p.get('text'):
+                    text = p['text']
+                elif spec.get('label_once') and p.get('name') in seen:
+                    text = fmt(v)                    # the name was given above; the value is this row's own
+                else:
+                    text = '%s %s' % (p.get('name'), fmt(v))
+                pending.append((text, x0, x1, yy, p.get('bold', False), col))
             seen.add(p.get('name'))
-        if r.get('total'):
-            cv.text(X(run_p) + 6, yy + bar / 2.0 + 4, r['total'], 12, INK, 'start', 600)
+        if tot_lines[i]:
+            cv.lines(X(run_p) + 6, yy + bar / 2.0 + 4 - 7.5 * (len(tot_lines[i]) - 1), tot_lines[i], 12, INK, 'start', 600, 15)
     # Larger segments are labelled first, so they get the lane next to the bar.
     pending.sort(key=lambda q: -(q[2] - q[1]))
     for text, x0, x1, yy, b, col in pending:
@@ -1630,11 +1909,7 @@ def stacked_bars(rows, spec=None):
     top_used = min([b[1] for b in cv.boxes] + [pad + nl * lane])
     shift = max(top_used - 4, 0)
     if shift:
-        body = ''.join(cv.parts)
-        cv.parts = ['<g transform="translate(0,-%.1f)">' % shift, body, '</g>']
-        cv.boxes = [(b[0], b[1] - shift, b[2], b[3] - shift, b[4]) for b in cv.boxes]
-        cv.obstacles = [(b[0], b[1] - shift, b[2], b[3] - shift) for b in cv.obstacles]
-        cv.bottom -= shift
+        cv.shift(-shift)
     columns = [''] + [str(nm) for nm in names]
     data = []
     for r in rows:
@@ -1807,7 +2082,8 @@ def dot_pair_chart(rows, spec=None):
     X = lambda v: left + (v - lo) * (W - left - R) / float(hi - lo)
     for g in tks:
         cv.line(X(g), T - 6, X(g), H - 22)
-        cv.text(X(g), H - 6, tf(g), 11, MUTED, 'middle')
+    # Tick labels are thinned, keeping the last, when they would touch (a phone), and kept on the canvas.
+    _xlabels(cv, [X(g) for g in tks], [tf(g) for g in tks], H - 6, 9999)
     cv.add('<circle cx="%.1f" cy="10" r="4.5" fill="#fff" stroke="%s" stroke-width="2"/>' % (kx, DARK))
     cv.lines(kx + 10, 14, sn_lines, 12, lh=15)
     cv.add('<circle cx="%.1f" cy="%.1f" r="5" fill="%s"/>' % (kx2, ky2 - 4, DARK))
@@ -1819,6 +2095,7 @@ def dot_pair_chart(rows, spec=None):
         cv.line(X(r['start']), yy, X(r['end']), yy, col, 2)
         cv.add('<circle cx="%.1f" cy="%.1f" r="4.5" fill="#fff" stroke="%s" stroke-width="2"><title>%s, %s: %s</title></circle>' % (X(r['start']), yy, col, _esc(r['label']), _esc(sn.lower()), _esc(vfmt(r['start']))))
         cv.add('<circle cx="%.1f" cy="%.1f" r="5.5" fill="%s" stroke="#fff" stroke-width="1.5"><title>%s, %s: %s</title></circle>' % (X(r['end']), yy, col, _esc(r['label']), _esc(en.lower()), _esc(vfmt(r['end']))))
+        cv.obstacles += [(X(r['start']) - 4.5, yy - 4.5, X(r['start']) + 4.5, yy + 4.5), (X(r['end']) - 5.5, yy - 5.5, X(r['end']) + 5.5, yy + 5.5)]
         ls = lab_lines[i]
         cv.lines(left - 12, yy + 4 - (len(ls) - 1) * 7.5, ls, 12, INK, 'end', 600 if b else None, 15)
         if cfmt:
@@ -1855,10 +2132,11 @@ def scatter(points, spec=None):
     xlo, xhi, xstep, xtk, xts = _value_axis(spec, min(xs), max(xs), cv.notes, keys=('x_min', 'x_max', 'x_step', 'x_ticks'),
                                             fmt_spec=spec.get('x_fmt'), include_zero=False)
     ylo, yhi, ystep, ytk, yts = _value_axis(spec, min(ys), max(ys), cv.notes, keys=('y_min', 'y_max', 'y_step', 'y_ticks'),
-                                            fmt_spec=spec.get('y_fmt'), include_zero=True)
-    xf = formatter(spec.get('x_fmt'), '{:,.0f}')
-    yf = formatter(spec.get('y_fmt'), '{:,.0f}')
+                                            fmt_spec=spec.get('y_fmt'), include_zero=spec.get('y_include_zero', True))
     xtf, ytf = tick_formatter(spec.get('x_fmt'), xtk, xts), tick_formatter(spec.get('y_fmt'), ytk, yts)
+    # A point's values (key, tooltip, data table) carry at least the decimals its axis needed to state its ticks.
+    xf = _as_precise(formatter(spec.get('x_fmt'), '{:,.0f}'), xtf)
+    yf = _as_precise(formatter(spec.get('y_fmt'), '{:,.0f}'), ytf)
     ytxt = [ytf(t) for t in ytk]
     L = spec.get('left') or max(36.0, max(text_width(t, 11) for t in ytxt) + 12)
     R = spec.get('right', 20)
@@ -1871,8 +2149,7 @@ def scatter(points, spec=None):
     for t, s in zip(ytk, ytxt):
         cv.line(L, Y(t), W - R, Y(t))
         cv.text(L - 6, Y(t) + 4, s, 11, MUTED, 'end')
-    for t in xtk:
-        cv.text(X(t), H - B + 20, xtf(t), 11, MUTED, 'middle')
+    _xlabels(cv, [X(t) for t in xtk], [xtf(t) for t in xtk], H - B + 20, 9999)
     if xt_lines:
         half = max(text_width(ln, 11) for ln in xt_lines) / 2.0
         cv.lines(min(max((L + W - R) / 2.0, half + 2), W - 2 - half), H - 6 - 13 * (len(xt_lines) - 1), xt_lines, 11, MUTED, 'middle', lh=13)
@@ -1881,8 +2158,6 @@ def scatter(points, spec=None):
     for c in spec.get('curves') or []:
         pts = [(X(a), Y(b)) for a, b in c['points'] if xlo <= a <= xhi and ylo <= b <= yhi]
         cv.poly(pts, '#c9caca', 1, '4 4')
-        for k in range(0, len(pts), 2):
-            cv.soft.append((pts[k][0] - 1, pts[k][1] - 1, pts[k][0] + 1, pts[k][1] + 1))
     for pth in paths:
         cv.poly([(X(a), Y(b)) for a, b in pth['points']], pth.get('color', BLUE), pth.get('width', 1.5))
     order = sorted(range(len(points)), key=lambda i: not points[i].get('highlight'))
@@ -1893,9 +2168,15 @@ def scatter(points, spec=None):
         cv.dot(X(p['x']), Y(p['y']), col, r, p.get('tip') or '%s: %s, %s' % (p.get('label'), xf(p['x']), yf(p['y'])))
     for c in spec.get('curves') or []:
         if c.get('label'):
+            # Beside the curve at label_x if clear there, else at the next clear spot along it, above or below.
             lx = c.get('label_x', (xlo + xhi) / 2.0)
-            near = min(c['points'], key=lambda q: abs(q[0] - lx))
-            cv.place(c['label'], [(X(near[0]), Y(near[1]) - 5, 'middle'), (X(near[0]), Y(near[1]) + 13, 'middle')], 10.5, MUTED, avoid_obstacles=True)
+            inside = [q for q in c['points'] if xlo <= q[0] <= xhi and ylo <= q[1] <= yhi] or c['points']
+            cands = []
+            for q in sorted(inside, key=lambda q: abs(q[0] - lx)):
+                cands += [(X(q[0]), Y(q[1]) - 5, 'middle'), (X(q[0]), Y(q[1]) + 13, 'middle'), (X(q[0]) + 4, Y(q[1]) - 5, 'start'),
+                          (X(q[0]) - 4, Y(q[1]) + 13, 'end')]
+            near = min(inside, key=lambda q: abs(q[0] - lx))
+            cv.place(c['label'], cands, 10.5, MUTED, required=False, key='Dashed curve: %s' % c['label'], number_at=(X(near[0]), Y(near[1]), 1))
     unplaced = []
     for i in order:
         p = points[i]
@@ -1913,7 +2194,7 @@ def scatter(points, spec=None):
                 cands = [cands[['right', 'left', 'above', 'below', 'upper-right', 'lower-right', 'upper-left', 'lower-left'].index(p['label_pos'])]] + cands
             for c in cands:
                 box = text_box(c[0], c[1], text, 12, c[2], weight)
-                if cv.score(box) == 0:
+                if cv.score(box) == 0 and (ring == 0 or _leader_clear(cv, px, py, box)):
                     placed = (c, ring, box)
                     break
             if placed:
@@ -1923,10 +2204,11 @@ def scatter(points, spec=None):
             continue
         (x0, y0, anchor), ring, box = placed
         if ring:
-            tx_, ty_ = min(max(px, box[0]), box[2]), (box[3] if box[3] < py else box[1])
+            tx_, ty_ = _leader_end(px, py, box)
             cv.line(px, py, tx_, ty_, '#bdbdbd', 0.75)
         cv.text(x0, y0, text, 12, INK, anchor, weight)
-    for k, (p, text, px, py, r) in enumerate(unplaced, 1):
+    k0 = sum(1 for m, _, _ in cv.key if isinstance(m, int))
+    for k, (p, text, px, py, r) in enumerate(unplaced, k0 + 1):
         cv.dropped.append(text)
         values = '%s, %s' % (xf(p['x']), yf(p['y']))
         if cv.marker(px, py, r, k):
@@ -1935,6 +2217,18 @@ def scatter(points, spec=None):
             cv.key.append((None, '%s (%s)' % (text, values), None))
     columns = ['', spec.get('x_name', 'x'), spec.get('y_name', 'y')]
     return cv.finish(columns, [[p.get('label'), xf(p['x']), yf(p['y'])] for p in points], 'scatter')
+
+
+def _leader_end(px, py, box):
+    """Where a hairline from a point meets the label set away from it: the nearest point of the box's top or bottom edge."""
+    return min(max(px, box[0]), box[2]), (box[3] if box[3] < py else box[1])
+
+
+def _leader_clear(cv, px, py, box):
+    """True when the hairline from a point to a label set away from it would cross no other label."""
+    tx, ty = _leader_end(px, py, box)
+    seg = (px, py, tx, ty, 0.375)
+    return not any(_segment_hits(seg, _core(b)) for b in cv.boxes)
 
 
 # ---------------------------------------------------------------- small multiples
@@ -2114,15 +2408,16 @@ def mini_bars(rows, spec=None):
         yy = y + (hh - bar) / 2.0
         if r['value'] != 0:
             cv.hbar(X(0), X(r['value']), yy, bar, color_of(r, BLUE), '%s: %s' % (r['label'], t))
+        own = cv.obstacles[-1] if r['value'] != 0 else None
         cv.lines(left - 6, yy + bar / 2.0 + 4 - (len(ls) - 1) * 7, ls, lsize, INK, 'end', None, 14)
         if r['value'] >= 0:
-            _bar_value(cv, X(r['value']) - 1, X(0), yy + bar / 2.0 + 4, t, vsize, 600, rx)
+            _bar_value(cv, X(r['value']) - 1, X(0), yy + bar / 2.0 + 4, t, vsize, 600, rx, own)
         else:
             cv.text(X(r['value']) - 5, yy + bar / 2.0 + 4, t, vsize, INK, 'end', 600)
         y += hh
     if ref and ref.get('label'):
         ry = top - 8 - 14 * (len(ref_lines) - 1)
-        cv.place(ref_lines, [(rx - 4, ry, 'end'), (rx + 4, ry, 'start')], 12, INK, 600, lh=14, avoid_obstacles=False)
+        cv.place(ref_lines, [(rx - 4, ry, 'end'), (rx + 4, ry, 'start')], 12, INK, 600, lh=14)
     return cv.finish(['', 'Value'], [[r['label'], t] for r, t in zip(rows, texts)], 'mini-bars',
                      note=('%s: %s' % (ref.get('label') or 'Reference', fmt(ref['value']))) if ref else None)
 

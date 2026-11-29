@@ -190,8 +190,8 @@ class PrimitiveTests(AccessibleSvgMixin, unittest.TestCase):
                                                        {'name': 'Operating expenses', 'value': 20.7, 'role': 'context'},
                                                        {'name': 'Operating profit', 'value': 4.2, 'role': 'subject'}]}], {'fmt': '${:.1f}', 'percent': True})
         self.check(one, 1)
-        rows = rc.stacked_bars([{'label': 'Base case', 'parts': [{'name': 'Cash flows', 'value': 119}, {'name': 'Terminal', 'value': 215}], 'total': '$333B'},
-                                {'label': 'At the price', 'parts': [{'name': 'Cash flows', 'value': 119}, {'name': 'Terminal', 'value': 215},
+        rows = rc.stacked_bars([{'label': 'Base case', 'parts': [{'name': 'Cash flows', 'value': 118.6}, {'name': 'Terminal', 'value': 214.6}], 'total': '$333B'},
+                                {'label': 'At the price', 'parts': [{'name': 'Cash flows', 'value': 118.6}, {'name': 'Terminal', 'value': 214.6},
                                                                    {'name': 'Beyond', 'value': 771, 'role': 'contrast'}], 'total': '$1,104B'}],
                                {'fmt': '${:.0f}B', 'label_once': True})
         self.check(rows, 2)
@@ -402,8 +402,8 @@ def corpus():
         ('hbar-long-words', lambda: rc.hbar_chart([{'label': long_word, 'value': 2}, {'label': 'B', 'value': 3}], {'ref': {'value': 1, 'label': long_word}})),
         ('sb-100', lambda: rc.stacked_bars([{'label': '', 'parts': [{'name': 'Cost of goods sold', 'value': 75.1, 'role': 'light'}, {'name': 'Operating expenses', 'value': 20.7, 'role': 'context'},
                                                                     {'name': 'Operating profit', 'value': 4.2, 'role': 'subject'}]}], {'fmt': '${:.1f}', 'percent': True})),
-        ('sb-rows', lambda: rc.stacked_bars([{'label': 'Base case', 'parts': [{'name': 'Cash flows', 'value': 119}, {'name': 'Terminal', 'value': 215}], 'total': '$333B'},
-                                             {'label': 'At the price', 'parts': [{'name': 'Cash flows', 'value': 119}, {'name': 'Terminal', 'value': 215},
+        ('sb-rows', lambda: rc.stacked_bars([{'label': 'Base case', 'parts': [{'name': 'Cash flows', 'value': 118.6}, {'name': 'Terminal', 'value': 214.6}], 'total': '$333B'},
+                                             {'label': 'At the price', 'parts': [{'name': 'Cash flows', 'value': 118.6}, {'name': 'Terminal', 'value': 214.6},
                                                                                  {'name': 'Beyond', 'value': 771, 'role': 'contrast'}], 'total': '$1,104B'}], {'fmt': '${:.0f}B', 'label_once': True})),
         ('sb-thin', lambda: rc.stacked_bars([{'label': '', 'parts': [{'name': 'Part number %d' % i, 'value': v} for i, v in enumerate([60, 20, 8, 5, 3, 2, 1, 0.5, 0.3, 0.2])]}],
                                             {'fmt': '{:.1f}%', 'percent': True})),
