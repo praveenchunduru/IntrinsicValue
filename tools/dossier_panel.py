@@ -75,7 +75,32 @@ PANEL = (
     ('GOOGL', 'operating'),
     ('IBM', 'exhibit 13 filer'), ('MS', 'bank, cross-reference index'), ('MET', 'insurer'), ('PSA', 'REIT'),
     ('CRWV', 'recent filer'), ('SONY', '20-F'), ('CNI', '40-F refusal'), ('MSB', 'trust, plain-text history'),
+    # Review 4's 26 companies (fix 4), boundaries from that review: its hand-checked rows and the true boundaries of the
+    # rows it found wrong.
+    ('HBAN', 'bank, loans-and-leases note'), ('KEY', 'bank, 10-Q MD&A before Item 1'), ('TRV', 'insurer'),
+    ('L', 'insurance conglomerate'), ('WELL', 'REIT'), ('SO', 'combined utility 10-K, 7A pointer before the MD&A'),
+    ('AEP', 'combined utility 10-K, MD&A under a banner'), ('ED', 'utility, lettered notes'), ('NEE', 'utility'),
+    ('NVS', '20-F, table header "items4"'), ('SAP', '20-F, (A.1) notes'), ('SHEL', 'annual-report 20-F, cross-reference'),
+    ('ASML', '20-F over the size limit'), ('SU', '40-F refusal'), ('TD', '40-F refusal'), ('LWAY', 'small cap'),
+    ('CHYM', 'recent IPO, financial'), ('CRCL', 'recent IPO, financial'), ('HON', 'topical 10-K, MD&A in two page ranges'),
+    ('PFE', 'exhibit 13 history'), ('EPD', 'MLP, special-meeting proxy, Part III'), ('SBR', 'royalty trust'),
+    ('COP', 'Items 1 and 2 combined'), ('NTRS', 'trust bank, 10-Q MD&A first'), ('BAC', 'bank'), ('PG', 'misspelt SCT column'),
+    # Fix 4's hold-out set, recorded blind before the code changed (fixes-dossier-4-work/holdout.json).
+    ('ADBE', 'hold-out: fiscal November'), ('DAL', 'hold-out: airline'), ('ESP', 'hold-out: small cap, no 1A or 7A'),
+    ('GEHC', 'hold-out: GE spin-off'), ('GEV', 'hold-out: run-in item and note headings'), ('HNGE', 'hold-out: 2025 IPO'),
+    ('LLY', 'hold-out: 7A points into Item 7'), ('MMM', 'hold-out: conglomerate, stacked tenure figures'),
+    ('RSKIA', 'hold-out: small cap, split item labels, Part III in the 10-K'), ('TGT', 'hold-out: wrapped CD&A heading'),
+    ('AMT', 'hold-out: REIT'), ('BMO', 'hold-out: 40-F'), ('CB', 'hold-out: insurer'), ('EXC', 'hold-out: combined utility'),
+    ('FITB', 'hold-out: bank'), ('MPLX', 'hold-out: MLP, Part III'), ('PBT', 'hold-out: royalty trust'),
+    ('STT', 'hold-out: trust bank'), ('TM', 'hold-out: 20-F'), ('UL', 'hold-out: annual-report 20-F'),
 )
+# Out of version 1's scope (owner decision, 29 November 2026: US domestic 10-K filers only; no banks, insurers, other
+# financials, REITs, utilities, partnerships, trusts or foreign filers). Recorded and judged, reported apart.
+OUT_OF_SCOPE = frozenset({
+    'ALL', 'AXP', 'BRK-B', 'C', 'CNI', 'CNQ', 'DUK', 'EQIX', 'GS', 'JPM', 'MET', 'MS', 'MSB', 'NRT', 'O', 'PGR', 'PLD',
+    'PSA', 'RY', 'SCHW', 'SONY', 'SPG', 'TSM', 'UNH', 'USB', 'WFC',
+    'AEP', 'ASML', 'BAC', 'CHYM', 'CRCL', 'ED', 'EPD', 'HBAN', 'KEY', 'L', 'NEE', 'NTRS', 'NVS', 'SAP', 'SBR', 'SHEL', 'SO',
+    'SU', 'TD', 'TRV', 'WELL', 'AMT', 'BMO', 'CB', 'EXC', 'FITB', 'MPLX', 'PBT', 'STT', 'TM', 'UL'})
 ANNUAL_TRUTH = ('business', 'risk_factors', 'mdna')
 PROXY_TRUTH = ('compensation_discussion', 'summary_compensation_table', 'beneficial_ownership', 'board_tenure')
 TEXT_ROLES = ('annual_report', 'proxy')
@@ -320,6 +345,8 @@ def compare(expected, out_dir, texts_dir):
             file = texts_dir / ticker / f'{doc_key(doc)}.txt'
             if not file.exists() or doc['role'] in ('quarterly_report', 'earlier_annual_report'):
                 file = texts_dir / ticker / f'{doc_name(doc)}.txt'
+            if not file.exists() and doc.get('part_iii'):
+                file = texts_dir / ticker / 'annual_report.txt'  # the 10-K's Part III, read as the proxy
             if file.exists():
                 text = file.read_text(encoding='utf-8')
                 # A run made before a cleaning change that maps one character to one (the hyphens of 2026-11-29)
@@ -358,11 +385,19 @@ def command_run(args):
     summary = {}
     for row in rows:
         summary[row['verdict']] = summary.get(row['verdict'], 0) + 1
-    report = {'run': out_dir.name, 'companies': results, 'boundaries': rows, 'summary': summary}
+    five = {}
+    for row in rows:
+        scope = 'out of v1 scope' if row['ticker'] in OUT_OF_SCOPE else 'in v1 scope'
+        five.setdefault(scope, {})
+        five[scope][FIVE.get(row['verdict'], row['verdict'])] = five[scope].get(FIVE.get(row['verdict'], row['verdict']), 0) + 1
+    report = {'run': out_dir.name, 'companies': results, 'boundaries': rows, 'summary': summary, 'five': five}
     name = 'panel.json' if not args.tickers else 'panel-partial.json'
     (out_dir / name).write_text(json.dumps(report, indent=1), encoding='utf-8')
     lines = [f'# Dossier panel, run {out_dir.name}', '', 'Verdicts: ' + ', '.join(f'{key} {value}' for key, value in
                                                                                  sorted(summary.items())), '']
+    for scope, table in sorted(five.items()):
+        lines.append(f'{scope}: ' + ', '.join(f'{key} {value}' for key, value in sorted(table.items())))
+    lines.append('')
     for row in rows:
         if row['verdict'] not in ('at boundary', 'expected gap'):
             lines.append(f"- {row['ticker']} {row['role']} {row['key']}: **{row['verdict']}** {row['detail']}")

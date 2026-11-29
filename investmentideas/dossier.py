@@ -915,12 +915,23 @@ def _run_in_item(line, form):
     if not match:
         return None
     item = match.group('num') + (match.group('sfx') or '').upper()
-    title = _CANONICAL_TITLES.get(item) if form == '10-K' else None
+    title = _CANONICAL_TITLES.get(item if form != '10-Q' else {'2': '7', '3': '7A'}.get(item, '')) \
+        if form in ('10-K', '10-Q') else None
     rest = match.group('rest') if match else ''
     lead = re.match(title, rest) if title else None
     if lead and re.match(r'\s*[.:]\s+[A-Z“"(]', line[match.start('rest') + lead.end():match.start('rest') + lead.end() + 6]):
         return match.group('part'), item, [], False
     return None
+
+
+def _item_heading_at(lines, index, form):
+    """``_item_heading`` of the line at ``index``, reading a label set apart from its number ("Item" / "1 Business") and
+    a heading run in before its first sentence on a long line."""
+    line = lines[index][2]
+    following = [other for _, _, other in lines[index + 1:index + 3]]
+    if re.fullmatch(r'(?:Items?|ITEMS?)\.?', line) and following and re.match(r'\d{1,2}[A-Ca-c]?\b', following[0]):
+        line, following = f'{line} {following[0]}', following[1:]
+    return _item_heading(line, form, following) or _run_in_item(line, form)
 
 
 def _followed_by_page(lines, index, titled=True):
@@ -3424,10 +3435,19 @@ def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), g
         if lines[index - 1][0] > position and len(label.split()) <= 4 and _heading_like(label, 40) and \
                 not _FIGURE.search(label) and (_TOC_LINK.match(above) or _PAGE_ONLY.match(above) or _is_furniture(above, text)):
             return lines[index - 1][0]
-        if lines[index - 1][0] > position and len(label.split()) <= 2 and _heading_like(label, 30) and \
-                (_title_case(label) or label.isupper()) and not re.search(r'[.:;,]$', label) and not _FIGURE.search(label) and \
-                _case_style(label) == _case_style(lines[index][2]) and len(lines[index][2].split()) <= 4:
-            return lines[index - 1][0]  # the heading wrapped over two short lines
+        # A heading block over the boundary: up to two short lines in title case or capitals after the section's last
+        # sentence (Adobe: "Management" / "Proposals" over "Proposal 1: Election of Directors").
+        top = index
+        while top - 1 >= 0 and index - top < 2 and lines[top - 1][0] > position:
+            above_line = lines[top - 1][2]
+            if len(above_line.split()) > 3 or not _heading_like(above_line, 40) or not (_title_case(above_line) or
+                                                                                         above_line.isupper()) or \
+                    re.search(r'[.:;,]$', above_line) or _FIGURE.search(above_line) or _is_furniture(above_line, text) or \
+                    _PAGE_ONLY.match(above_line):
+                break
+            top -= 1
+        if top < index and top >= 1 and re.search(r'[.!?:)”"]$', lines[top - 1][2]):
+            return lines[top][0]
         return lines[index][0]
 
     for index, (start, _, line) in enumerate(lines):
@@ -3835,6 +3855,9 @@ def proxy_sections(text):
                 rival = next((entry for entry in sorted(scored, reverse=True)
                               if entry[1] != best[1] and entry[0][0] >= best[0][0] - 1 and not entry[4] and
                               not (entry[1] < best_end and best[1] < entry[2]) and
+                              # (a heading of the same topic within the section's next 2,500 words is its own part)
+                              not (best[1] < entry[1] and _words(text[best[1]:entry[1]]) < 2500) and
+                              not (entry[1] < best[1] and _words(text[entry[1]:best[1]]) < 1000) and
                               _words(text[entry[1]:entry[2]]) >= 150 and _words(text[best[1]:best_end]) >= 150), None)
             if best and rival:
                 reasons[key] = (f'two headings head a discussion of this topic with nearly equal weight, "{best[3][:60]}" '
@@ -4466,7 +4489,7 @@ def _structural(lines, index, text, form):
     line = lines[index][2]
     if len(line) > 200:
         return None
-    if _item_heading(line, form) and not _followed_by_page(list(lines[index:index + 3]), 0):
+    if _item_heading_at(lines, index, form) and not _followed_by_page(list(lines[index:index + 3]), 0):
         return 'item heading'
     if len(line) <= 60 and _PART_LINE.match(line):
         return 'part heading'
@@ -4551,7 +4574,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                 failures.append(f'it starts at a contents entry ({_quote(head)})')
         names = False
         if family == 'item':
-            parsed = _item_heading(head, form, [line for _, _, line in lines[first + 1:first + 3]])
+            parsed = _item_heading_at(lines, first, form)
             items = set(context.get('items') or ())
             names = bool(parsed and (parsed[1] in items or set(parsed[2]) & items or not items))
             if not names and named and head.lower().startswith(named.lower()) and _run_in_head(head):
@@ -4600,7 +4623,7 @@ def boundary_guard(text, key, start, end, full_end, context):
     last = bisect.bisect_left(starts, full_end)
     own_items = set(context.get('items') or ())
     if family == 'item' and begins_line:
-        parsed = _item_heading(head, form)
+        parsed = _item_heading_at(lines, first, form)
         if parsed:
             own_items |= {parsed[1]} | set(parsed[2])
     if family == 'note':
@@ -4717,7 +4740,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                 len(lines[after + 1][2]) <= 120:
             following = f'{following} {lines[after + 1][2]}'  # TSM: "Critical Accounting Policies," / "Judgments and ..."
         kind = _structural(lines, after, text, form)
-        started_at_item = family == 'overview' or bool(family == 'item' and begins_line and _item_heading(head, form))
+        started_at_item = family == 'overview' or bool(family == 'item' and begins_line and _item_heading_at(lines, first, form))
         if kind in ('part heading', 'item heading') and own_items and family != 'note' and started_at_item:
             # A running header of the section's own part or item ("PART II" / "Item 7" atop the pages of an
             # MD&A) is not where it ends; a part line over the next item's heading (Microsoft: "PART I" /
@@ -4728,7 +4751,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                 if nxt is None or nxt[1] in own_items:
                     kind = None
             else:
-                parsed = _item_heading(lines[after][2], form)
+                parsed = _item_heading_at(lines, after, form)
                 if parsed and parsed[1] in own_items:
                     kind = None
         ok = bool(kind)
@@ -5002,6 +5025,11 @@ class _Collector:
             # over its committee report).
             trimmed = _drop_trailing_heading(text, start, full_end)
             if start < trimmed < full_end:
+                # A heading wrapped over two short lines goes whole (Adobe: "Management" / "Proposals").
+                again = _drop_trailing_heading(text, start, trimmed)
+                last = ' '.join(text[trimmed:full_end].split())
+                if start < again < trimmed and len(last.split()) <= 3 and len(' '.join(text[again:trimmed].split()).split()) <= 3:
+                    trimmed = again
                 end, full_end = min(end, trimmed), trimmed
         verdict, notes = check_section(key, text[start:full_end], doc.get('_profile')) if check_kind else ('ok', [])
         words = _words(text[start:full_end])
@@ -5437,6 +5465,12 @@ class _Collector:
                 # The item is a row of a cross-reference index ("Item 1A. Risk Factors" / "Pages 37-51") and no topic
                 # of the filing's own contents was found for it (or the form has no topical reading, a 20-F): a gap.
                 start, end, title, heading_end = keyed[key]
+                body = ' '.join(text[heading_end:end].split())
+                if re.match(r'(?i)^[\[(]?\s*(?:not\s+applicable|none|omitted|reserved)\b', body) and _words(body) <= 40:
+                    # Lifeway's "Not applicable." Item 7A: the filer says so; it is no cross-reference row.
+                    self.gap(role, ticker, f'the filing states item {ITEM_KEYS[form][key]} does not apply ("{body[:120]}")',
+                             section=key, doc=doc)
+                    continue
                 self.gap(role, ticker, f'item {ITEM_KEYS[form][key]} is a row of a cross-reference index ("'
                                        f'{" ".join(text[start:end].split())[:160]}"), and no heading for this topic was '
                                        'found in the filing\'s own contents', section=key, doc=doc)
