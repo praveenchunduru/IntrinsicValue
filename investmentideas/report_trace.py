@@ -72,7 +72,7 @@ _METRIC = (
     ('lease', r'leases?'), ('capex', r'capex|expenditures?'), ('eps', r'eps'), ('tax', r'tax|taxes'),
     ('premium', r'premium'), ('beta', r'beta'), ('inventory', r'inventor(?:y|ies)'), ('advertising', r'advertising'),
     ('membership', r'membership|members'), ('price', r'price|prices'), ('value', r'value|values|worth'),
-    ('multiple', r'multiples?|p/e'), ('rate', r'treasury|wacc|discount(?:ed|ing)?|yields?|rates'),
+    ('multiple', r'multiples?|p/e'), ('rate', r'treasury|wacc|discount(?:ed|ing)?|yields?|rates|cost\s+of\s+(?:capital|equity|debt)'),
 )
 _METRIC_RE = [(name, re.compile(r'\b(?:%s)\b' % pattern, re.I)) for name, pattern in _METRIC]
 _STOP = {'the', 'a', 'an', 'of', 'in', 'on', 'for', 'and', 'to', 'its', 'our', 'by', 'as', 'at', 'from', 'with', 's', 'is',
@@ -532,6 +532,8 @@ class Context:
         self.years = years_of(sentence)
         self.subjects = named_subjects(pool, sentence)
         self.previous_subjects = named_subjects(pool, previous) if previous else set()
+        self.previous_metrics = metric_words(previous) if previous else frozenset()
+        self.words = content_words(sentence + ' ' + (previous or ''))
         if not self.subjects and _PRONOUN.search(sentence):
             self.subjects = self.previous_subjects or {pool.company}
         self.metrics = metric_words(sentence)
@@ -544,6 +546,11 @@ class Context:
         self.group = bool(_SCENARIO_GROUP.search(sentence))
         self.company = pool.company
         self.content = content_words(sentence) - content_words(pool.company)
+
+    def _names(self, entry):
+        """The sentence (or the one before) names the entry's own line in words: "a noise band of 0.5%"."""
+        noun = distinct_words(entry.noun or '')
+        return bool(noun) and noun <= self.words
 
     def for_figure(self, figure):
         clause = clause_at(self.sentence, figure.start, figure.end)
@@ -583,9 +590,50 @@ class Context:
         # The line the figure's own clause names, read with the rest of the sentence ("to 25.9% before corporate costs"
         # is still the operating margin the sentence is about); a clause that names no line takes the sentence's.
         lines = (metrics | self.metrics) if metrics else self.metrics
+        if not lines and figure is not None and entry.unit in ('pct', 'pts', 'bp', 'x'):
+            # A rate, ratio or change names its line in its sentence, or in the one before ("It was 4.2%" after a
+            # sentence on the operating margin); a figure of no line cannot be told from the run's many such figures.
+            lines = self.previous_metrics
+            if not lines and not self._names(entry):
+                return 'the sentence names no line, nor does the one before it'
         if entry.metrics and lines and not (entry.metrics & lines):
             return 'for another line (' + str(entry.noun)[:60] + ')'
+        if figure is None:
+            return None
+        clause = clause_at(self.sentence, figure.start, figure.end)
+        # A rate, ratio or multiple of no named line (a noise band, a tolerance, a cost of capital) is not the figure of a
+        # clause that names its line ("Walmart's operating margin was 0.5%").
+        if entry.unit in ('pct', 'pts', 'bp', 'x') and not entry.metrics and metrics and not self._names(entry):
+            return 'for a figure of no line (' + str(entry.noun)[:60] + '), where the clause names one'
+        kinds = margin_kinds(clause) or margin_kinds(self.sentence)
+        theirs = margin_kinds(entry.noun)
+        if kinds and theirs and not (kinds & theirs):
+            return 'for another margin (' + str(entry.noun)[:60] + ')'
+        if is_change(entry) and not (_CHANGE_WORDS.search(clause) or _CHANGE_WORDS.search(self.sentence)):
+            return 'a change or a difference (' + str(entry.noun)[:60] + '), where the sentence states a level'
         return None
+
+
+# A figure that is a change or a difference (a fact in points, a change, an effect) prints only where the words say so.
+_CHANGE_WORDS = re.compile(
+    r'\b(?:rose|rises?|risen|rising|fell|falls?|fallen|falling|up|down|by|gain(?:ed|s)?|lost|los(?:e|es|ing)|add(?:ed|s|ing)?|'
+    r'lift(?:ed|s|ing)?|cut|widen(?:ed|s|ing)?|narrow(?:ed|s|ing)?|increas(?:e|ed|es|ing)|decreas(?:e|ed|es|ing)|'
+    r'declin(?:e|ed|es|ing)|chang(?:e|ed|es|ing)|improv(?:e|ed|es|ing)|expand(?:ed|s|ing)?|shr[aiu]nk|shrinks?|higher|lower|'
+    r'points?|swing|swung|moved?|moves|took|gave|drop(?:ped|s)?|climb(?:ed|s)?|slipped|grew|gap|apart|difference|spread|'
+    r'above|below|ahead|behind|than|effect|contribut(?:ed|es|ion)|bridge|step)\b', re.I)
+_CHANGE_ENTRY = re.compile(r'_change|\bchange\b|\beffect\b|\bbridge\b|\bmove\b|\bgap\b|\bspread\b|\bdifference\b', re.I)
+_MARGIN_KIND = re.compile(r'\b(gross|operating|net|after-tax|after tax|ebitda|ebit|pretax|pre-tax|segment)\s+(?:profit\s+)?margins?\b',
+                          re.I)
+
+
+def margin_kinds(text):
+    """Which margins a text names: gross, operating, net, after-tax, EBITDA ("operating margin" is not "gross margin")."""
+    return {re.sub(r'[\s-]', '', m.group(1).lower()) for m in _MARGIN_KIND.finditer(text or '')}
+
+
+def is_change(entry):
+    """An entry that is a change or a difference of a line, not its level."""
+    return entry.unit == 'pts' or bool(_CHANGE_ENTRY.search(f'{entry.origin} {entry.noun or ""}'))
 
 
 def named_subjects(pool, sentence):

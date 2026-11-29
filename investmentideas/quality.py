@@ -2529,12 +2529,13 @@ def _key_variable_issues(material, draft):
     plain = strip_citations(draft).replace('**', '')
     position = plain.find(strip_citations(definition).replace('**', '')) if definition else -1
     if position < 0:
-        return [_report_issue('key-variable', 'major', f'The definition of the key variable "{term}" is not in the body.',
-                              'Define the key variable once, where it is first used.', [definition[:200]])]
-    start = plain.rfind('\n\n', 0, position)
+        # The definition named is not in the body: say so, and still read the body for a second definition or measure.
+        out.append(_report_issue('key-variable', 'major', f'The definition of the key variable "{term}" is not in the body.',
+                                 'Define the key variable once, where it is first used.', [definition[:200]]))
+    start = plain.rfind('\n\n', 0, position) if position >= 0 else -1
     start = 0 if start < 0 else start
     pattern = re.compile(r'\b%s\b' % re.escape(term), re.I)
-    before = [m.start() for m in pattern.finditer(plain, 0, start)]
+    before = [m.start() for m in pattern.finditer(plain, 0, start)] if position >= 0 else []
     title_end = plain.find('\n')
     before = [p for p in before if p > title_end]
     if before:

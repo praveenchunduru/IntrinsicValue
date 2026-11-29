@@ -195,6 +195,24 @@ class ReportChecksTests(unittest.TestCase):
         body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** Our value is $36 a share.')
         self.assertIsNone(issue(quality.report_checks(material(body, pool=pool)), 'value-untraced'))
 
+    def test_a_figure_is_the_level_or_change_of_its_own_line(self):
+        """A change prints only where the words say so; a gross margin is not an operating margin; a figure of no line
+        (a noise band) is not the figure of a clause that names one; a rate names its line here or in the sentence before."""
+        pool = acme_pool((0.009, 'pts', {'subject': 'Acme', 'years': {2025}, 'noun': 'operating margin',
+                                         'origin': 'fact margin_bridge.acme_operating_margin_change_2025'}),
+                         (0.251, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'gross margin', 'origin': 'fact gross'}),
+                         (0.005, 'pct', {'subject': None, 'noun': 'noise band', 'origin': 'fact signposts.noise_band'}),
+                         (0.042, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'operating margin', 'origin': 'fact margin'}))
+        status = lambda text: [r['status'] for r in RT.trace_text(pool, text)]
+        self.assertEqual(status("Acme's operating margin was 0.9% in 2025."), ['untraced'])
+        self.assertEqual(status("Acme's operating margin rose 0.9 points in 2025."), ['traced'])
+        self.assertEqual(status("Acme's operating margin was 25.1% in 2025."), ['untraced'])
+        self.assertEqual(status("Acme's gross margin was 25.1% in 2025."), ['traced'])
+        self.assertEqual(status("Acme's operating margin was 0.5% in 2025."), ['untraced'])
+        self.assertEqual(status('The signposts use a noise band of 0.5%.'), ['traced'])
+        self.assertEqual(status('It was 4.2%.'), ['untraced'])
+        self.assertEqual(status("Acme's operating margin is the measure. It was 4.2% in 2025."), ['traced'])
+
     def test_rates_quoted_as_the_model_has_them(self):
         pool = acme_pool((0.085, 'pct', {'subject': None, 'noun': 'discount rate', 'rate': 'wacc', 'origin': 'w'}),
                          (0.049, 'pct', {'subject': None, 'noun': 'Treasury rate', 'rate': 'rf', 'origin': 't'}),
@@ -333,6 +351,12 @@ class ReportChecksTests(unittest.TestCase):
                          'We use added margin here.')
         self.assertIsNone(issue(quality.report_checks(material(body)), 'key-variable'))
         self.assertIsNotNone(issue(quality.report_checks(material(body, key_variable={})), 'key-variable'))
+        # A declared definition missing from the body does not hide a second definition written there.
+        body = self.body('## 1. B {#business}\n\n**Claim sentence with enough words.** Added margin is the gain kept. '
+                         'The stores carry the company, and the fee lines are small. Later, added margin is the share of fees kept.')
+        issues = quality.report_checks(material(body, key_variable={'term': 'added margin', 'definition': 'Not in the body.'}))
+        self.assertIsNotNone(issue(issues, 'key-variable'))
+        self.assertIsNotNone(issue(issues, 'key-variable-twice'))
 
     def test_empty_sections(self):
         body = self.body('## 1. B {#business}\n\n**Claim sentence with enough words.**\n\n## Appendix A. Timeline\n\n'
