@@ -456,16 +456,17 @@ _STAND_IN = ('the company describes its business and results in this paragraph o
 # Long lines a fixture keeps word for word: what the locators read inside prose (pointers, tenure statements, a CD&A
 # titled by its first sentence, run-in headings).
 _VERBATIM = re.compile(r'(?i)incorporated|refer\s+to|\bsee\b|appears?\s+on|pages?\s+\d|tenure|director\s+since|'
-                       r'compensation\s+discussion|^[A-Z][A-Z’\'&,\- ]{3,150}\.\s|^[A-Z][\w’\'&\- ]{2,60}\.\s')
+                       r'compensation\s+discussion|as\s+a\s+group|beneficial|more\s+than\s+(?:5|five)|'
+                       r'^[A-Z][A-Z’\'&,\-() ]{3,150}\.\s|^[A-Z][\w’\'&\- ]{2,60}\.\s')
 
 
-def trim(text):
-    """Lines of ``text``: every line of 25 words or fewer and every line ``_VERBATIM`` names kept whole, other prose as
-    {"w": words, "p": its first twelve words, "e": its last character}."""
+def trim(text, anchors=frozenset()):
+    """Lines of ``text``: every line of 25 words or fewer, every line ``_VERBATIM`` names and every anchor line kept
+    whole, other prose as {"w": words, "p": its first twelve words, "e": its last character}."""
     out = []
     for _, _, line in _heading_lines(text):
         words = line.split()
-        if len(words) <= 25 or _VERBATIM.search(line):
+        if len(words) <= 25 or _VERBATIM.search(line) or norm(line) in anchors:
             out.append(line)
         else:
             out.append({'w': len(words), 'p': ' '.join(words[:12]), 'e': line[-1:]})
@@ -540,8 +541,10 @@ def command_fixtures(args):
             if doc['role'] not in TEXT_ROLES or not path.exists():
                 continue
             text = path.read_text(encoding='utf-8')
+            anchors = {norm(part[side]['line']) for entry in expected.get(ticker, []) for part in entry.get('parts') or [entry]
+                       for side in ('start', 'end') if isinstance(part.get(side), dict)}
             docs[doc_key(doc)] = {'form': doc['form'], 'exhibit': doc.get('exhibit'), 'url': doc['url'],
-                                  'lines': trim(text)}
+                                  'lines': trim(text, anchors)}
         payload = {'ticker': ticker, 'issuer': dossier['issuer'], 'filer': dossier.get('filer'),
                    'expected': expected.get(ticker, []), 'documents': docs}
         verdicts = slice_verdicts(payload)
