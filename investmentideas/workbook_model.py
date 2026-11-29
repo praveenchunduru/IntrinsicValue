@@ -1549,13 +1549,17 @@ def params_out(b, s):
 
 def case_figures(b, s):
     """The figures that define the engine's own cases (a case's rate move, return, tax or ratio, a rate column's move,
-    premium or beta), each against its value when built: a what-if moves one by less than the bound factor, a slipped
-    decimal moves it tenfold, also where the figure lands inside its level bound (review 2, M1)."""
+    premium or beta) and the company's own readings the extras type on Inputs, each against its value when built: a
+    what-if moves one by less than the bound factor, a slipped decimal moves it tenfold, also where the figure lands
+    inside its level bound (review 2, M1)."""
     k, ws = s.k, s.ws
     cells = []
     for c in [c for c in b.cases['cases'] if c['kind'] != 'alias']:
         r = b.case_rows[c['key']]
         cells += [(r, x, c['label'], x) for x in _typed_numbers(ws, r, 'FHILM')]
+        # The years of a case that sets its own horizon (a competitive advantage period): 20 typed as 2 is still a
+        # whole number below the model years, which the level bound allows.
+        cells += [(r, x, c['label'], x) for x in _typed_numbers(ws, r, 'NO') if ws['%s%d' % (x, r)].value != b.run.explicit]
         rb = b.case_rows['b:' + c['key']]
         cells += [(rb, x, c['label'], x) for x in _typed_numbers(ws, rb, 'GHJLM')]
     for v in b.cases['variants']:
@@ -1564,6 +1568,11 @@ def case_figures(b, s):
     for x in sorted(k):
         if x.startswith('flat_') or (x.startswith('ramp_') and x[5:] not in SCN):
             cells += [(k[x], c_, ws['B%d' % k[x]].value, c_) for c_ in _typed_numbers(ws, k[x], 'EF')]
+    # The company's own readings and case figures the extras type on Inputs (Walmart's fee grid, shares kept,
+    # ceilings, readings by period): the same bound, so a slipped decimal in one reads ERROR (review 2, M1).
+    for r in sorted(set(getattr(b, 'extras_input_rows', []))):
+        cells += [(r, c_, ws['B%d' % r].value, c_) for c_ in _typed_numbers(ws, r, [L(i) for i in range(5, 18)])
+                  if ws['%s%d' % (c_, r)].number_format not in (F_DATE, F_MON)]
     cells = [x for x in cells if ws['%s%d' % (x[1], x[0])].value]
     if not cells:
         s.one('case_fac', 'Figures of the engine\'s cases moved by the bound factor or more', 'count', None, '=0', F_CNT)

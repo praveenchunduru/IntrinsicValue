@@ -516,6 +516,14 @@ class FiveRunsTest(unittest.TestCase):
             flat = sorted(x for x in I if x.startswith('flat_capital'))
             if flat:
                 edits.append([('Inputs', 'E%d' % I[flat[0]], lambda v: v * 10)])
+            # A company's own reading typed on Inputs by the extras (Walmart's share of fee income kept, say).
+            ws = b.s['Inputs'].ws
+            for r in sorted(set(getattr(b, 'extras_input_rows', []))):
+                typed = [c for c in 'EFGHIJKLMNOP' if ws._cells.get((r, W.col(c))) is not None
+                         and ws['%s%d' % (c, r)].data_type != 'f' and isinstance(ws['%s%d' % (c, r)].value, float) and ws['%s%d' % (c, r)].value]
+                if typed:
+                    edits += [[('Inputs', '%s%d' % (typed[0], r), lambda v: v * 10)], [('Inputs', '%s%d' % (typed[0], r), lambda v: v * 0.1)]]
+                    break
             for e in edits:
                 with self.subTest(t, edit=e[0][1]):
                     self.assertIn('ERROR', cover_after(b, values, e)[:4])

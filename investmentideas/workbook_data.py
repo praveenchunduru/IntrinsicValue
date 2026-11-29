@@ -942,6 +942,9 @@ def extras_rows(b, s, years, signs, blocks=None, cols=None):
                 unit = '$'
             r = s.row(row['key'], row['label'], unit, row.get('source'), row.get('note'), bold=row.get('bold', False),
                       italic=row.get('italic', False))
+            if s.name == 'Inputs':
+                # A company's own readings typed on Inputs: each takes the bound on the figures that define a case.
+                b.extras_input_rows = getattr(b, 'extras_input_rows', []) + [r]
             if row.get('formula'):
                 for c in row.get('columns', cols):
                     s.v(c, r, template(b, s, row['formula'], c, cols), fmt, italic=row.get('italic', False),
