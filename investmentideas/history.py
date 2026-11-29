@@ -2467,15 +2467,26 @@ def face_noncontrolling(face, day):
         return record
     if not record['lines']:
         tagged = _tagged_elsewhere(face, day, re.compile(r'^MinorityInterest$|^RedeemableNoncontrollingInterestEquityCarryingAmount$'))
-        plain = [(concept, value) for concept, value in tagged if (concept, (None, day)) in face['_index'].plain]
+        index = face['_index']
+        plain = [(concept, value, None) for concept, value in tagged if (concept, (None, day)) in index.plain]
+        if not plain and len(tagged) == 1:
+            # One fact only, on one member of one axis that is not another entity's (Cisco's 365m of noncontrolling
+            # interests in consolidated venture funds, 2026-10-24, on srt:ConsolidatedEntitiesAxis): that fact is the
+            # filing's whole noncontrolling interest.
+            cells = index.dimensioned.get((tagged[0][0], (None, day))) or {}
+            if len(cells) == 1:
+                (dims, (value, _)), = cells.items()
+                if len(dims) == 1 and _local(next(iter(dims))[0]) != 'LegalEntityAxis' and value:
+                    plain = [(tagged[0][0], value, _local(next(iter(dims))[1]))]
         if plain and len(plain) == len(tagged):
-            # Presented inside another line, and tagged without dimensions in a note (Cisco's 365m of noncontrolling
-            # interests in consolidated venture funds, 2026-10-24): the tagged amount, with where it was read.
-            total = sum((Decimal(str(value)) for _, value in plain), Decimal(0))
+            # Presented inside another line and tagged in a note: the tagged amount, with where it was read.
+            total = sum((Decimal(str(value)) for _, value, _ in plain), Decimal(0))
             return dict(record, value=_plain(total), lines=[], tagged_not_presented=[
-                {'concept': concept, 'value': _plain(value)} for concept, value in plain],
+                {'concept': concept, 'value': _plain(value), **({'member': member} if member else {})}
+                for concept, value, member in plain],
                 basis=('The balance sheet presents no noncontrolling-interest line; the filing tags ' +
-                       ', '.join(f'{concept} {_plain(value):,}' for concept, value in plain) +
+                       ', '.join(f'{concept} {_plain(value):,}' + (f' (on {member})' if member else '')
+                                 for concept, value, member in plain) +
                        ' on the date in its notes, and that amount is used.'))
         if tagged:
             return {'status': 'gap', 'value': None, 'filing': face['accession'], 'date': day,

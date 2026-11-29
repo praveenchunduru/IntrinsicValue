@@ -536,9 +536,19 @@ class PeersAbsentIsNeverZero(unittest.TestCase):
         found = history.face_noncontrolling(statement, D)
         self.assertEqual((found['status'], found['value']), ('read', 365e6))
         self.assertIn('notes', found['basis'])
-        # Tagged only on an axis (an equity statement's column): not read, a gap.
-        statement = balance([], [('us-gaap:MinorityInterest', D, 365e6, {'us-gaap:StatementEquityComponentsAxis': 'x:FundMember'})])
+        # Cisco tags it on one member of srt:ConsolidatedEntitiesAxis: that one fact is read, with the member named.
+        axis = 'srt:ConsolidatedEntitiesAxis'
+        statement = balance([], [('us-gaap:MinorityInterest', D, 365e6, {axis: 'us-gaap:VariableInterestEntityNotPrimaryBeneficiaryMember'})])
+        found = history.face_noncontrolling(statement, D)
+        self.assertEqual((found['status'], found['value']), ('read', 365e6))
+        self.assertIn('VariableInterestEntityNotPrimaryBeneficiaryMember', found['basis'])
+        # Two facts on an axis (parts that may overlap), or another entity's: not read, a gap.
+        statement = balance([], [('us-gaap:MinorityInterest', D, 365e6, {axis: 'x:FundAMember'}),
+                                 ('us-gaap:MinorityInterest', D, 120e6, {axis: 'x:FundBMember'})])
         self.assertEqual(history.face_noncontrolling(statement, D)['status'], 'gap')
+        # A co-registrant's figure on the legal-entity axis is not the filer's: not taken as its noncontrolling interest.
+        statement = balance([], [('us-gaap:MinorityInterest', D, 365e6, {'dei:LegalEntityAxis': 'x:SubsidiaryMember'})])
+        self.assertNotEqual(history.face_noncontrolling(statement, D).get('value'), 365e6)
 
     def test_fiscal_years_without_a_revenue_concept_are_anchored_on_net_income(self):
         # Truist: net income tagged, no revenue concept.
