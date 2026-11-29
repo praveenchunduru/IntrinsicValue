@@ -4488,7 +4488,9 @@ def _structural(lines, index, text, form):
     signatures, the exhibits, a glossary, a cross-reference index), or None."""
     line = lines[index][2]
     if len(line) > 200:
-        return None
+        # A heading run in before its first sentence on a long line (GE Vernova's "ITEM 7A. QUANTITATIVE ... RISK. We
+        # are exposed ...") is the next item all the same.
+        return 'item heading' if _run_in_item(line, form) else None
     if _item_heading_at(lines, index, form) and not _followed_by_page(list(lines[index:index + 3]), 0):
         return 'item heading'
     if len(line) <= 60 and _PART_LINE.match(line):
@@ -4608,7 +4610,10 @@ def boundary_guard(text, key, start, end, full_end, context):
         wanted = ' '.join(head.split()).lower()
         repeats = [index for index in range(len(lines)) if index not in contents and
                    ' '.join(lines[index][2].split()).lower() == wanted]
-        if family in ('item', 'proxy', 'overview') and names and (len(repeats) >= 3 or _is_furniture(head, text)):
+        split_label = bool(re.fullmatch(r'(?:Items?|ITEMS?)\.?', head)) and first + 1 < len(lines) and \
+            bool(re.match(r'\d', lines[first + 1][2]))  # "Item" / "2 Management's ...": the pair is the heading
+        if family in ('item', 'proxy', 'overview') and names and not split_label and \
+                (len(repeats) >= 3 or _is_furniture(head, text)):
             earlier = max((index for index in repeats if index < first), default=None)
             if earlier is not None:
                 between = [index for index in range(earlier + 1, first) if index not in contents and
@@ -5028,7 +5033,8 @@ class _Collector:
                 # A heading wrapped over two short lines goes whole (Adobe: "Management" / "Proposals").
                 again = _drop_trailing_heading(text, start, trimmed)
                 last = ' '.join(text[trimmed:full_end].split())
-                if start < again < trimmed and len(last.split()) <= 3 and len(' '.join(text[again:trimmed].split()).split()) <= 3:
+                dropped = _line_at(text, text.rfind('\n', again, max(again, trimmed - 1)) + 1) if again < trimmed else ''
+                if start < again < trimmed and len(last.split()) <= 3 and len(dropped.split()) <= 3:
                     trimmed = again
                 end, full_end = min(end, trimmed), trimmed
         verdict, notes = check_section(key, text[start:full_end], doc.get('_profile')) if check_kind else ('ok', [])
@@ -5998,12 +6004,34 @@ class _Collector:
         self.warnings.append(f'{named}; the proxy sections are read from Part III of the 10-K filed '
                              f"{annual_row['filingDate']}")
         masked = ''.join(char if start <= position < end or char == '\n' else ' ' for position, char in enumerate(text))
-        self.proxy_document(doc, text, ticker, scope=masked)
+        items = [(candidate['item'], candidate['start']) for candidate in candidates if start <= candidate['start'] <= end]
+        self.proxy_document(doc, text, ticker, scope=masked, items=items + [('15', end)])
         return True
 
-    def proxy_document(self, doc, text, ticker, scope=None):
+    def proxy_document(self, doc, text, ticker, scope=None, items=None):
         """Register the sections of one proxy statement (or Part III 10-K/A): every key of ``PROXY_KEYS``, or its gap."""
         found, since, reasons, _ = proxy_sections(scope if scope is not None else text)
+        if items:
+            # Part III of a 10-K: each section also ends at the next item heading (George Risk's ownership tables end at
+            # "Item 13"), and a summary compensation table with no title of its own is Item 11 when Item 11 holds its
+            # columns (the item heading and the table are the two signals).
+            starts = sorted(position for _, position in items)
+            for key, value in list(found.items()):
+                parts = value if isinstance(value, list) else [value]
+                clipped = []
+                for start, heading_end, end, full_end, title, located in parts:
+                    stop = next((position for position in starts if position > start + 40), full_end)
+                    full_end = min(full_end, stop)
+                    clipped.append((start, heading_end, min(end, full_end), full_end, title, located))
+                found[key] = clipped if isinstance(value, list) else clipped[0]
+            eleven = next((position for item, position in items if item == '11'), None)
+            if 'summary_compensation_table' not in found and eleven is not None:
+                stop = next((position for position in starts if position > eleven + 40), len(text))
+                line_end = text.find('\n', eleven)
+                if _sct_columns(text[line_end:stop][:4000]) and len(_AMOUNT.findall(text[line_end:stop])) >= 6:
+                    found['summary_compensation_table'] = (eleven, line_end, stop, stop, _line_at(text, eleven),
+                                                           'item 11 heading over the summary compensation table\'s columns')
+                    reasons.pop('summary_compensation_table', None)
         for key in PROXY_KEYS:
             if key in found:
                 parts = found[key] if isinstance(found[key], list) else [found[key]]
