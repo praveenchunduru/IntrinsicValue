@@ -565,7 +565,7 @@ def _equals_strings(docs, extra=()):
 
     def walk(x):
         if isinstance(x, dict):
-            for k, v in x.items():
+            for k, v in dict.items(x):      # the plain dict view: a scan of every string reads no field as used
                 walk(k)
                 walk(v)
         elif isinstance(x, (list, tuple)):

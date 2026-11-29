@@ -351,6 +351,12 @@ def returns_block(b, s, years, signs):
                   years.opening['fiscal_year'] if years.opening else 'n/a'))
     if opening is not None:
         s.v('E', r, mm(opening), F_M)
+    r = s.row('ic_mean', 'Average invested capital, opening and closing', '$m', None)
+    for i, c in enumerate(HC):
+        prev = ('$E$%d' % k['ic_open']) if i == 0 else '%s%d' % (HC[i - 1], k['ic'])
+        if i == 0 and opening is None:
+            continue
+        s.v(c, r, '=AVERAGE(%s,%s%d)' % (prev, c, k['ic']), F_M)
     for key, label, fmt, num in (('turn', 'Sales per $1 of invested capital', F_S2C, 'rev'),
                                  ('roic', 'Return on invested capital', F_PCT, 'nopat')):
         r = s.row(key, label, 'x' if key == 'turn' else '%', None,
@@ -359,7 +365,7 @@ def returns_block(b, s, years, signs):
             prev = ('$E$%d' % k['ic_open']) if i == 0 else '%s%d' % (HC[i - 1], k['ic'])
             if i == 0 and opening is None:
                 continue
-            s.v(c, r, '=%s%d/AVERAGE(%s,%s%d)' % (c, k[num], prev, c, k['ic']), fmt, italic=(key == 'roic'))
+            s.v(c, r, '=%s%d/%s%d' % (c, k[num], c, k['ic_mean']), fmt, italic=(key == 'roic'))
     s.one('roic_med', 'Median return, last five fiscal years', '%', None, '=MEDIAN(O%d:S%d)' % (k['roic'], k['roic']),
           F_PCT, column='S')
     s.one('roic_avg5', 'Average return, last five fiscal years', '%', None, '=AVERAGE(O%d:S%d)' % (k['roic'], k['roic']),
@@ -975,8 +981,8 @@ def build_peers(b):
               lambda rec: mm(rec['history']['rows'][-1].get('nopat')) if rec['history']['rows'][-1].get('nopat') is not None else None,
               src='PP')
     rival_row('ic_avg', 'Average invested capital', '$m', F_M, None, fig('average_invested_capital'), src='PP', cls='pos')
-    s.put('E%d' % k['ic_avg'], '=' + HIST + '!$S$%d' % H.k['ic'], fmt=F_M)
-    s.ws['B%d' % k['ic_avg']].value = 'Invested capital (subject: year end; rivals: average)'
+    # The subject on the same basis as its rivals: the average of the last two year ends on Historicals.
+    s.put('E%d' % k['ic_avg'], '=%s!$S$%d' % (HIST, H.k['ic_mean']), fmt=F_M)
     r = s.row('turn', 'Sales per $1 of invested capital', 'x', None)
     s.v('E', r, H.link('turn', 'S'), F_S2C)
     for c in pc[1:]:

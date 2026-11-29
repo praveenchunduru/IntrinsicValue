@@ -60,7 +60,7 @@ def run_folder(ticker, root):
     return folder
 
 
-def build(ticker, root, history=None, peers=None, latest=None, strict=True, run_class=None):
+def build(ticker, root, history=None, peers=None, latest=None, strict=True, run_class=None, extras=None):
     """Build one workbook; return (summary, builder, evaluated values, path)."""
     captured = {}
     original = R.summarize
@@ -77,7 +77,7 @@ def build(ticker, root, history=None, peers=None, latest=None, strict=True, run_
     try:
         summary = W.build_workbook(run_folder(ticker, root), history or load(ticker, 'history'),
                                    peers or load(ticker, 'peers'), out, peers_latest=latest or load(ticker, 'peers-latest'),
-                                   built=INDEX['built'], strict=strict)
+                                   extras=extras, built=INDEX['built'], strict=strict)
     finally:
         for p in reversed(patches):
             p.stop()
@@ -98,7 +98,8 @@ class FiveRunsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        cls.built = {t: build(t, cls.tmp) for t in TICKERS}
+        # Walmart is built with its company extras, as the report uses it; the other four are generic runs.
+        cls.built = {t: build(t, cls.tmp, extras=load(t, 'extras') if t == 'WMT' else None) for t in TICKERS}
 
     @classmethod
     def tearDownClass(cls):
@@ -213,6 +214,68 @@ class FiveRunsTest(unittest.TestCase):
                 ws = b.s['Sources'].ws
                 listed = {cell.value for (r, c), cell in cells(ws) if c == 2 and isinstance(cell.value, str)}
                 self.assertTrue(b.cited <= listed, sorted(b.cited - listed))
+
+
+class WalmartExtrasTest(unittest.TestCase):
+    """Walmart's company extras: the filings-pack rows, the cases report v3.8 cites and the Advantage grid."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.extras = load('WMT', 'extras')
+        cls.summary, cls.b, cls.values, cls.out = build('WMT', cls.tmp, extras=cls.extras)
+        cls.keys = json.load(open(cls.out + '.keys.json', encoding='utf-8'))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def vps(self, key):
+        return self.values[('Cases', self.b.blocks[key]['vps'], 5)]
+
+    def test_checks_pass(self):
+        self.assertEqual((self.summary['master'], self.summary['master2'], self.summary['engine']), ('OK', 'OK', 'OK'))
+        self.assertEqual(self.summary['error_values'], [])
+
+    def test_every_key_the_renderer_reads(self):
+        reads = json.load(open(os.path.join(FIX, 'renderer-keys.json'), encoding='utf-8'))['keys']
+        missing = []
+        for item in reads:
+            key, section = item['key'], item['section']
+            if section == 'CK':
+                i, sub = re.match(r'CK\[(\d+)\]\.(\w+)', key).groups()
+                ok = int(i) < len(self.keys['CK']) and sub in self.keys['CK'][int(i)]
+            else:
+                sub = key.split('.', 1)[1] if '.' in key else key
+                ok = sub in (self.keys.get(section) or {})
+            if not ok:
+                missing.append(key)
+        self.assertEqual(missing, [])
+
+    def test_the_report_numbering_reproduces_the_prototype(self):
+        # The 21 numbered cases of the hand-built workbook, to the cent (22 to 25 are proofs at the price).
+        for key, value in self.extras['old_case_values'].items():
+            if value is not None:
+                self.assertAlmostEqual(self.vps(key), value, delta=0.005, msg=key)
+        self.assertEqual(self.keys['case_keys'][:3], ['scenario_base', 'scenario_bear', 'scenario_bull'])
+
+    def test_cases_report_v38_cites(self):
+        # Base case at other shares kept ($35, $32, $29) and the fee paths ($52, about $130, $36), section 8 of v3.8.
+        for key, value in (('fee_kept_half', 35), ('fee_kept_us', 32), ('fee_kept_rep', 29), ('fee_hold_half', 52),
+                           ('fee_hold_half_aug15', 130), ('fee_fade_half', 36)):
+            self.assertEqual(round(self.vps(key)), value, key)
+
+    def test_advantage_asks_the_two_fee_questions(self):
+        ws = self.b.s['Advantage'].ws
+        labels = [cell.value for (r, c), cell in cells(ws) if c == 2 and isinstance(cell.value, str)]
+        self.assertIn('Fee income: can a rival copy it?', labels)
+        self.assertIn('Fee income: will Walmart keep it?', labels)
+
+    def test_signs_follow_round_10(self):
+        H = self.b.s['Historicals']
+        self.assertLess(H.ws['S%d' % H.k['st_ap']].value, 0)
+        self.assertLess(self.values[('Historicals', H.k['buy_cash'], W.col('S'))], 0)
+        self.assertGreater(self.values[('Historicals', H.k['buy_px'], W.col('S'))], 0)
 
 
 class LabeledGapsTest(unittest.TestCase):
