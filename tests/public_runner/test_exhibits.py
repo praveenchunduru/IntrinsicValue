@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sys
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -98,7 +99,9 @@ class Structure(unittest.TestCase):
                 ids = [fact['id'] for fact in d['facts']]
                 self.assertEqual(len(ids), len(set(ids)), f'{ticker} {r.key}: fact ids repeat')
                 for fact in d['facts']:
-                    self.assertIn(fact['kind'], ('level', 'change', 'extreme', 'only', 'since', 'all', 'term'))
+                    self.assertIn(fact['kind'], ('level', 'change', 'extreme', 'only', 'since', 'all', 'rank', 'crossing'))
+                    if fact['kind'] in ('level', 'change'):
+                        self.assertIn(fact['measure'], exhibits.MEASURES + ('change',), (r.key, fact['id']))
                     if fact['kind'] in ('level', 'change', 'extreme', 'since'):
                         self.assertIn(fact['unit'], exhibits.UNITS)
                         self.assertTrue(math.isfinite(fact['value']))
@@ -112,7 +115,7 @@ class Structure(unittest.TestCase):
                 json.dumps(d)
 
     def test_coverage_of_the_five_companies(self):
-        self.assertEqual(len(walmart().available()), len(walmart().records))
+        self.assertEqual([r.key for r in walmart().skipped()], ['price_against_index'])   # no index prices in the fixture
         counts = {t: len(build(t).available()) for t in TICKERS[1:]}
         self.assertTrue(all(n >= 24 for n in counts.values()), counts)
 
@@ -247,8 +250,9 @@ class WalmartAgainstReport37(unittest.TestCase):
         self.assertEqual([[round(v, 2) for v in row] for row in level], [[13.79, 10.66, 7.64], [10.86, 8.69, 6.65], [9.68, 8.16, 6.48]])
 
     def test_steps_growth_grid_and_value_by_margin(self):
-        steps = [round(float(i['value'])) for i in walmart()['value_steps'].args['items']]
-        self.assertEqual(steps, [36, 14, 16, 24, 20, 22, 132])
+        steps = [float(i['value']) for i in walmart()['value_steps'].args['items']]
+        # Review 2 (m11): the optimistic forecast is split into its revenue path and its margins (20 = the two steps).
+        self.assertEqual([round(v) for v in steps[:4] + [steps[4] + steps[5]] + steps[6:]], [36, 14, 16, 24, 20, 22, 132])
         self.assertEqual([r[1:] for r in self.rows('growth_grid')][0], ['$28.18', '$39.81', '$52.98', '$73.16'])
         self.assertEqual(self.rows('value_by_margin')[1], ['4%', '$27.36', '$51.11', '$70.46'])
 
@@ -261,106 +265,150 @@ class WalmartAgainstReport37(unittest.TestCase):
         self.assertEqual(scen['Walmart U.S. gross margin'], ['n.a.', '27.6%', '29.0%', '29.5%'])
 
 
-class Titles(unittest.TestCase):
-    """Bound titles: the writer names facts; Python fills the figures and checks each claim word."""
-    TRUE = [('summary', 'The base case [lifts:walmart_operating_margin_change_fy2036] the operating margin from '
-                        '{walmart_operating_margin_change_fy2036.start} to {walmart_operating_margin_change_fy2036.end} by {walmart_operating_margin_change_fy2036.to}',
-             'The base case lifts the operating margin from 4.2% to 5.0% by FY2036'),
-            ('revenue_profit_indexed', 'Revenue [grew:walmart_revenue_growth_a_year_fy2026] {walmart_revenue_growth_a_year_fy2026} a year from '
-                                       '{walmart_revenue_growth_a_year_fy2026.from} to {walmart_revenue_growth_a_year_fy2026.to}, operating profit '
-                                       '{walmart_operating_profit_growth_a_year_fy2026}',
-             'Revenue grew 3.4% a year from FY2012 to FY2026, operating profit 0.9%'),
-            ('cost_per_100', '{walmart_u_s_operating_margin_fy2026.entity} earns {walmart_u_s_operating_profit_per_100_of_sales_fy2026:usd0} on {per_100} of its sales',
-             'Walmart U.S. earns $5 on $100 of its sales'),
-            ('cost_per_100', 'Cost of revenue takes {walmart_cost_of_revenue_as_a_share_of_revenue_fy2026} of Walmart revenue', 'Cost of revenue takes 75.1% of Walmart revenue'),
-            ('margin_structure', "Walmart's operating margin [fell:walmart_operating_margin_change_fy2026] {walmart_operating_margin_change_fy2026.size} "
-                                 'while gross margin [fell:walmart_gross_margin_change_fy2026] {walmart_gross_margin_change_fy2026.size:bp}',
-             "Walmart's operating margin fell 1.8 points while gross margin fell 5 bp"),
-            ('margin_structure', 'Gross margin was [highest:highest_gross_margin_years] in {highest_gross_margin_years.entity}, at {highest_gross_margin_years}',
-             'Gross margin was highest in FY2017, at 25.6%'),
-            ('peer_economics', '{highest_roic_companies.entity} earns the [highest:highest_roic_companies] ROIC in the group',
-             'Costco Wholesale earns the highest ROIC in the group'),
-            ('peer_economics', "Walmart's operating margin is [lower than:walmart_operating_margin_latest_fiscal_year,target_operating_margin_latest_fiscal_year] Target's",
-             "Walmart's operating margin is lower than Target's"),
-            ('equity_bridge', 'Our base case values Walmart at {base_value_per_share} a share, {base_value_as_a_share_of_the_price:pct0} of the price',
-             'Our base case values Walmart at $36 a share, 27% of the price'),
-            ('equity_bridge', 'The optimistic case is [below:optimistic_value_per_share,walmart_share_price] the share price',
-             'The optimistic case is below the share price'),
-            ('value_steps', 'A {return15} on new capital after the forecast [adds:walmart_value_per_share_step_new_capital_earns_15_after_the_forecast] '
-                            '{walmart_value_per_share_step_new_capital_earns_15_after_the_forecast} a share',
-             'A 15% return on new capital after the forecast adds $14 a share'),
-            ('required_margin_steps', 'On the {standard_method} at {rates_plan} the price requires a '
-                                      '{return_on_new_capital_equals_the_cost_of_capital_standard_method_operating_margin_the_price_requires_november_2026_rates} '
-                                      'operating margin in {last_forecast_year}',
-             'On the standard method at November 2026 rates the price requires a 17.0% operating margin in FY2036'),
-            ('scenarios', 'The optimistic case reaches a {optimistic_operating_margin_fy2036} operating margin in {optimistic_operating_margin_fy2036.period}',
-             'The optimistic case reaches a 5.7% operating margin in FY2036'),
-            ('signposts', "Paths within {noise_band} of margin cannot be told apart in a year's results", None),
-            ('signposts', 'The paths are told apart from {first_year_told_apart.period}', None)]
-    FALSE = [('revenue_profit_indexed', 'Revenue [grew:walmart_operating_profit_growth_a_year_fy2026] {walmart_operating_profit_growth_a_year_fy2026} a year',
-              'named beside a figure of operating profit growth a year'),
-             ('revenue_profit_indexed', 'Revenue [grew:walmart_revenue_growth_a_year_fy2026] {walmart_revenue_growth_a_year_fy2026} a year, and '
-                                        '{walmart_operating_profit_growth_a_year_fy2026}', 'reads as revenue'),
-             ('margin_structure', "Walmart's operating margin jumped {walmart_operating_margin_change_fy2026.size}", 'makes a claim in free text'),
-             ('margin_structure', 'Operating margin [rose:walmart_operating_margin_change_fy2026] {walmart_operating_margin_change_fy2026.size}', 'operating margin fell'),
-             ('margin_structure', 'Operating margin change: +{walmart_operating_margin_change_fy2026.size}', 'a sign written beside a figure'),
-             ('margin_structure', 'Operating margin change: {walmart_operating_margin_change_fy2026.size}', 'needs a direction word'),
-             ('margin_structure', 'Gross margin was [highest:highest_gross_margin_years] in {walmart_gross_margin_change_fy2026.from}', 'name it'),
-             ('margin_structure', 'Gross margin [rose every year:walmart_gross_margin_change_fy2026]', 'does not establish a claim about every year'),
-             ('cost_per_100', 'Walmart U.S. earns a {walmart_operating_margin_fy2026} operating margin', 'is named beside'),
-             ('cost_per_100', 'Operating margin is below 4% of revenue', 'a number outside a placeholder'),
-             ('cost_per_100', 'Operating profit is a quarter of revenue', 'a number in words'),
-             ('scenarios', 'The bull case reaches a {base_operating_margin_fy2036} operating margin', 'is named beside'),
-             ('scenarios', 'Operating margin reaches {optimistic_operating_margin_fy2036}', 'name Optimistic'),
-             ('equity_bridge', 'Our base case value per share is [above:base_value_per_share,walmart_share_price] the share price', 'is not above'),
-             ('peer_economics', 'Amazon has the [highest:highest_capital_turnover_companies] capital turnover', 'is named beside'),
-             ('peer_economics', '{highest_roic_companies.entity} has the [highest:highest_roic_companies] revenue', 'named beside a figure of roic'),
-             ('peer_margins_ten_years', '[Only:walmart_operating_margin_change_latest_fiscal_year] {walmart_operating_margin_change_latest_fiscal_year.entity}', 'does not establish'),
-             ('required_margin_steps', 'On the {standard_method} the price requires {15_after_the_forecast_operating_margin_the_price_requires_november_2026_rates}', 'is named beside'),
-             ('revenue_profit_indexed', 'Revenue has [grew every year:walmart_revenue_change_fy2026] since 2001', 'a number outside a placeholder'),
-             ('revenue_profit_indexed', 'Operating profit [doubled:walmart_operating_profit_change_fy2026]', 'not doubled'),
-             ('summary', '{no_such_fact}', 'no fact'),
-             ('summary', 'Margins [soared:walmart_operating_margin_change_fy2036]', 'not in the claim vocabulary'),
-             ('summary', 'Margins never [rose:walmart_operating_margin_change_fy2036]', 'makes a claim in free text'),
-             ('signposts', 'The paths are told apart from {first_year_told_apart.period} by {noise_band}', 'named beside')]
+def fact(record, **match):
+    found = [f for f in record.facts if all(f.get(k) == v for k, v in match.items())]
+    if not found:
+        raise AssertionError(f'no fact {match} in {record.key}')
+    return found[0]
 
-    def test_true_titles_bind(self):
-        for key, template, text in self.TRUE:
-            title = walmart()[key].bind_title(template)
-            self.assertTrue(title.ok, f'{key}: {template}: {title.problems}')
-            if text:
-                self.assertEqual(title.text, text)
 
-    def test_false_titles_are_refused_with_the_reason(self):
-        for key, template, words in self.FALSE:
-            title = walmart()[key].bind_title(template)
-            self.assertFalse(title.ok, f'{key}: {template} gave {title.text}')
-            self.assertTrue(any(words in p for p in title.problems), f'{key}: {title.problems}')
+def compose(record, kind, *ids, **extra):
+    return exhibits.compose_title(record, dict({'type': kind, 'facts': list(ids)}, **extra))
 
-    def test_figures_come_from_the_facts(self):
-        record = walmart()['margin_structure']
-        fact = next(f for f in record.facts if f['id'] == 'walmart_gross_margin_change_fy2026')
-        for form, shown in (('bp', f'{abs(fact["value"]) * 1e4:.0f} bp'), ('pts2', f'{abs(fact["value"]) * 100:.2f} points')):
-            title = record.bind_title(f'Gross margin [fell:{fact["id"]}] {{{fact["id"]}.size:{form}}}')
-            self.assertEqual(title.text, f'Gross margin fell {shown}')
-        self.assertFalse(record.bind_title(f'Gross margin [fell:{fact["id"]}] {{{fact["id"]}.size:pts0}}').ok)   # rounds to zero
-        signed = record.bind_title('Operating margin change: {walmart_operating_margin_change_fy2026}')
-        self.assertEqual(signed.text, 'Operating margin change: -1.8 points')
 
-    def test_the_reviewers_titles_in_the_bound_form(self):
-        """The 271 probe titles of review 1, rewritten bound (fixture made by exhibits-fix/bound_titles.py), for Walmart."""
-        with open(FIXTURES / 'bound_titles_wmt.json', encoding='utf-8') as handle:
+class ComposedTitles(unittest.TestCase):
+    """Titles are composed from claims: the writer names a claim type and facts; Python writes every word."""
+
+    def test_each_claim_type_writes_a_true_sentence(self):
+        cat = walmart()
+        rpi, ms, pe = cat['revenue_profit_indexed'], cat['margin_structure'], cat['peer_economics']
+        rev = fact(rpi, kind='change', metric='revenue')['id']
+        cagr = fact(rpi, metric='revenue growth a year')['id']
+        cases = [
+            (rpi, 'change', [rev], 0, "Walmart's revenue rose $266.7B from FY2012 to FY2026, to $713.2B"),
+            (rpi, 'change', [rev], 2, "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"),
+            (rpi, 'growth_rate', [cagr], 0, "Walmart's revenue grew 3.4% a year from FY2012 to FY2026"),
+            (ms, 'extreme', [fact(ms, kind='extreme', metric='operating margin', which='highest')['id']], 0,
+             "Walmart's operating margin was highest in FY2012, at 5.93%, of the 15 fiscal years from FY2012 to FY2026"),   # 5.9% ties FY2013, so two decimals
+            (cat['cost_per_100'], 'level', [fact(cat['cost_per_100'], metric='operating margin', entity='Walmart')['id']], 0,
+             "Walmart's operating margin was 4.2% in FY2026"),
+            (pe, 'rank', [fact(pe, kind='extreme', metric='roic', which='highest')['id']], 0,
+             "Costco Wholesale had the highest ROIC of the 6 companies in its latest fiscal year, 29.4%, ahead of Amazon's 18.5%"),
+            (cat['cash_uses'], 'share', [fact(cat['cash_uses'], metric='dividends as a share of operating cash flow')['id']], 0,
+             "Dividends accounted for 20.7% of Walmart's operating cash flow from FY2012 to FY2026"),
+            (cat['scenarios'], 'values', [fact(cat['scenarios'], metric='value per share', entity=e)['id'] for e in ('Pessimistic', 'Base', 'Optimistic')], 0,
+             "Walmart's value per share is $21 in our pessimistic case, $36 in our base case and $44 in our optimistic case on the standard method at November 2026 rates"),
+        ]
+        for record, kind, ids, variant, text in cases:
+            title = compose(record, kind, *ids, variant=variant)
+            self.assertTrue(title.ok, (kind, ids, title.problems))
+            self.assertEqual(title.text, text)
+
+    def test_wrong_claims_are_refused_with_the_reason(self):
+        cat = walmart()
+        rpi, pe, seg = cat['revenue_profit_indexed'], cat['peer_economics'], cat['segment_shares']
+        rev = fact(rpi, kind='change', metric='revenue')['id']
+        cagr = fact(rpi, metric='revenue growth a year')['id']
+        sales = fact(seg, metric='share of sales', entity='Walmart U.S.')['id']
+        profit = fact(seg, metric='share of operating profit', entity='Walmart International')['id']
+        om = fact(pe, kind='level', metric='operating margin', entity='Walmart')['id']
+        roic5 = fact(pe, kind='level', metric='roic, five-year average', entity='Walmart')['id']
+        revenue = fact(pe, kind='level', metric='revenue', entity='Walmart')['id']
+        history = records('WMT')['history']
+        del history['annual']['lines']['revenue']['values']['2019']
+        gap = build('WMT', history=history)['revenue_profit_indexed']
+        cases = [
+            (rpi, {'type': 'level', 'facts': [cagr]}, 'compound growth rate over a window'),
+            (rpi, {'type': 'growth_rate', 'facts': [rev]}, 'a change over a period'),
+            (rpi, {'type': 'change', 'facts': [rev], 'text': 'Revenue did not rise'}, 'a claim holds only'),
+            (rpi, {'type': 'boast', 'facts': [rev]}, 'is not a claim type'),
+            (rpi, {'type': 'change', 'facts': ['revenue_change_fy2025']}, 'no fact'),
+            (rpi, {'type': 'change', 'facts': [rev], 'precision': 5}, 'precision'),
+            (pe, {'type': 'level', 'facts': [roic5]}, 'an average over a window'),
+            (pe, {'type': 'compare', 'facts': [om, revenue]}, 'different units'),
+            (seg, {'type': 'share', 'facts': [sales, profit]}, 'share neither the part nor the total'),
+            (pe, {'type': 'extreme', 'facts': [fact(pe, kind='extreme', metric='roic', which='highest')['id']]}, 'use "rank"'),
+            (gap, {'type': 'extreme', 'facts': [fact(gap, kind='extreme', metric='revenue', which='highest')['id']]}, 'no figure for FY2019'),
+            (cat['peer_margins_ten_years'], {'type': 'streak', 'facts': [fact(cat['peer_margins_ten_years'], kind='change', entity='Walmart')['id']]}, 'a "streak" claim'),
+        ]
+        for record, claim, words in cases:
+            title = exhibits.compose_title(record, claim)
+            self.assertFalse(title.ok, (claim, title.text))
+            self.assertTrue(any(words in p for p in title.problems), (claim, title.problems))
+        self.assertFalse(exhibits.compose_title(build('KO')['buybacks'], {'type': 'level', 'facts': ['x']}).ok)
+
+    def test_phrasings_are_deterministic_and_all_true(self):
+        record = walmart()['revenue_profit_indexed']
+        rev = fact(record, kind='change', metric='revenue')['id']
+        first = compose(record, 'change', rev)
+        self.assertEqual(first.text, compose(record, 'change', rev).text)
+        self.assertGreaterEqual(first.variants, 3)
+        texts = {compose(record, 'change', rev, variant=v).text for v in range(first.variants)}
+        self.assertEqual(len(texts), first.variants)
+        for text in texts:
+            self.assertIn('FY2012', text)
+            self.assertIn('FY2026', text)
+            self.assertIn('rose', text)
+        self.assertFalse(compose(record, 'change', rev, variant=first.variants).ok)
+
+    def test_comparisons_compute_the_relation(self):
+        cat = walmart()
+        pe, pm10, sc = cat['peer_economics'], cat['peer_margins_ten_years'], cat['scenarios']
+        walmart_om = fact(pe, kind='level', metric='operating margin', entity='Walmart')
+        costco_om = fact(pe, kind='level', metric='operating margin', entity='Costco Wholesale')
+        title = compose(pe, 'compare', walmart_om['id'], costco_om['id'], variant=0)
+        self.assertEqual(title.text, "Walmart's operating margin of 4.2% was above Costco Wholesale's 3.9%, each in its latest fiscal year")
+        self.assertIn('above', title.text)
+        self.assertIn('below', compose(pe, 'compare', costco_om['id'], walmart_om['id'], variant=0).text)
+        gap = compose(pe, 'gap', walmart_om['id'], costco_om['id'], variant=0)
+        self.assertIn('points above', gap.text)
+        # Signed changes are told by their direction, never compared as sizes across a rise and a fall.
+        fall = fact(pm10, kind='change', entity='Dollar General')['id']
+        rise = fact(pm10, kind='change', entity='Costco Wholesale')['id']
+        text = compose(pm10, 'compare', fall, rise).text
+        self.assertIn('fell', text)
+        self.assertIn('while', text)
+        self.assertNotIn('less than', text)
+        value, price = fact(sc, metric='value per share', entity='Base')['id'], fact(sc, metric='share price')['id']
+        self.assertIn('below its share price of $132', compose(sc, 'compare', value, price).text)
+
+    def test_every_candidate_claim_composes_without_internal_or_relative_words(self):
+        banned = re.compile(r"\b(today|this year|now|record|ever|engine|saved run|house|the plan|plan's|tenfold|peaked)\b|[^\x00-\u02ff$%’'—–]", re.I)
+        for ticker in TICKERS:
+            cat = walmart() if ticker == 'WMT' else build(ticker)
+            count = 0
+            for record in cat.available():
+                for item in exhibits.candidate_claims(record):
+                    count += 1
+                    self.assertIsNone(banned.search(item['text']), (ticker, record.key, item['text']))
+                    self.assertTrue(item['text'][:1].isupper() or item['text'][:1] == '$', item['text'])
+            self.assertGreater(count, 400, ticker)
+
+    def test_the_reviewers_titles_as_claims(self):
+        """Review 2's Walmart titles as claims (fixture from fix2/titles_claims.py): false ones refused or impossible, true ones composed."""
+        with open(FIXTURES / 'claims_review2_wmt.json', encoding='utf-8') as handle:
             probes = json.load(handle)
         wrong = []
         for probe in probes:
-            title = walmart()[probe['exhibit']].bind_title(probe['template'])
-            if title.ok != probe['truth']:
-                wrong.append((probe['category'], probe['template'], title.problems))
+            if probe['claim'] is None:
+                continue
+            title = walmart()[probe['key']].compose_title(probe['claim'])
+            if probe['result'] == 'refused':
+                if title.ok:
+                    wrong.append((probe['why'], title.text))
+            elif not title.ok or title.text != probe['text']:
+                wrong.append((probe['why'], title.problems or title.text))
         self.assertEqual(wrong, [])
-        self.assertGreater(len(probes), 50)
+        self.assertEqual(sum(1 for p in probes if p['expect'] is False), 59)
+        self.assertEqual(sum(1 for p in probes if p['expect'] is True), 27)
+        self.assertFalse(any(p['result'] in ('ACCEPTED', 'NOT EXPRESSED') for p in probes))
 
-    def test_skipped_record(self):
-        self.assertFalse(build('KO')['buybacks'].bind_title('Anything').ok)
+    def test_bind_title_is_retired(self):
+        record = walmart()['revenue_profit_indexed']
+        rev = fact(record, kind='change', metric='revenue')['id']
+        self.assertFalse(record.bind_title(f'Revenue rose {{{rev}}}').ok)
+        self.assertIn('compose_title', record.bind_title(f'Revenue rose {{{rev}}}').problems[0])
+        self.assertEqual(record.bind_title(f'{{{rev}}}').text, '$266.7B')
 
 
 class ReviewOneFixes(unittest.TestCase):
@@ -379,7 +427,7 @@ class ReviewOneFixes(unittest.TestCase):
         self.assertAlmostEqual(growth, (rev['2026'] / rev['2012']) ** (1 / 14) - 1, places=12)
         ranks = [f for f in record.facts if f['kind'] == 'extreme']
         self.assertTrue(ranks and all(f.get('missing') == 'FY2019' for f in ranks))
-        title = record.bind_title('Revenue was [highest:highest_revenue_years] in {highest_revenue_years.entity}')
+        title = compose(record, 'extreme', 'highest_revenue_years')
         self.assertFalse(title.ok)
         self.assertIn('no figure for FY2019', title.problems[0])
 
@@ -465,7 +513,7 @@ class ReviewOneFixes(unittest.TestCase):
         self.assertNotEqual(record.status, 'failed')                                   # m1
         ko = {r[0].strip('*'): r[1:] for r in build('KO')['debt_leases'].data['rows']}
         self.assertEqual(ko['Debt including finance leases'], ['n.a.', 'n.a.'])        # m2
-        self.assertIn('Financial debt / operating income', ko)
+        self.assertIn('Financial debt / operating profit', ko)
         bridge = walmart()['equity_bridge'].data['rows'][2][0]
         self.assertIn('minority interests', bridge)                                    # m3
         text = json.dumps({k: v for k, v in walmart().to_dict(traces=False).items() if k == 'exhibits'})
@@ -475,6 +523,305 @@ class ReviewOneFixes(unittest.TestCase):
         self.assertIn('as reported', next(f['basis'] for f in walmart()['peer_margins_ten_years'].facts if f['kind'] == 'change'))   # m7
         self.assertIn('split-adjusted', walmart()['buybacks'].source)                  # m8
         self.assertIn('diluted shares', walmart()['peer_multiples'].source)           # m9
+
+
+class ReviewTwoFixes(unittest.TestCase):
+    """The findings of the second exhibit review (review-exhibits-2.md), each held by a test."""
+
+    def test_cost_per_100_cells_sit_under_their_columns(self):   # M1
+        record = walmart()['cost_per_100']
+        columns, rows = record.data['columns'], record.data['rows']
+        self.assertTrue(all(len(r) == len(columns) for r in rows))
+        us = next(r for r in rows if r[0] == 'Walmart U.S.')
+        self.assertEqual(us[columns.index('Segment operating margin')], '5.2%')
+        self.assertEqual(us[columns.index('Share of segment sales')], '68.4%')
+        self.assertEqual(us[columns.index('Operating profit')], '')
+        company = rows[0]
+        self.assertEqual(company[columns.index('Segment operating margin')], '')
+        self.assertEqual(company[columns.index('Operating profit')], '4.2%')
+
+    def test_expense_ratio_rows_keep_their_year_after_a_gap(self):   # M2
+        history = records('WMT')['history']
+        for line in ('cost_of_revenue', 'gross_profit'):
+            history['annual']['lines'][line]['values'].pop('2016', None)
+        record = build('WMT', history=history)['expense_ratio_change']
+        rows = {r[0]: r for r in record.data['rows']}
+        self.assertNotIn('FY2016', rows)
+        lines = history['annual']['lines']
+        ratio = lambda y: (lines['revenue']['values'][y] - lines['cost_of_revenue']['values'][y] - lines['operating_income']['values'][y]) / lines['revenue']['values'][y]
+        self.assertEqual(rows['FY2026'][1], f'{ratio("2026") * 100:.2f}%')
+        self.assertEqual(rows['FY2017'][2], '')            # no change across the gap
+        data = copy.deepcopy(records('WMT'))
+        data['history'] = history
+        self.assertEqual(exhibits.trace_check([record.to_dict()], data)['problems'], [])
+
+    def test_the_tracer_checks_where_a_number_sits(self):   # M9
+        item = copy.deepcopy(walmart()['expense_ratio_change'].to_dict())
+        rows = item['data']['rows']
+        rows[-1][1], rows[-2][1] = rows[-2][1], rows[-1][1]   # two years' ratios swapped
+        problems = exhibits.trace_check([item], records('WMT'))['problems']
+        self.assertTrue(any('computed from' in p or 'belongs' in p for p in problems), problems)
+        item = copy.deepcopy(walmart()['cost_per_100'].to_dict())
+        row = item['data']['rows'][1]
+        row[-3], row[-4] = row[-4], row[-3]                   # a segment margin moved one column left
+        self.assertTrue(exhibits.trace_check([item], records('WMT'))['problems'])
+        item = copy.deepcopy(walmart()['summary'].to_dict())
+        item['data']['rows'][3][3] = '1' + item['data']['rows'][3][3]   # "4.2%" inside "14.2%"
+        self.assertTrue(any('belongs' in p for p in exhibits.trace_check([item], records('WMT'))['problems']))
+
+    def test_uses_of_cash_say_what_was_found(self):   # M3
+        text = build('MSFT')['cash_uses'].source
+        self.assertNotIn('not reported', text)
+        self.assertIn('no figure for them was found', text)
+        labels = [r[0] for r in build('GOOGL')['cash_uses'].data['rows']]
+        self.assertTrue(any(l.startswith('Dividends (figures for') for l in labels), labels)
+
+    def test_bridge_note_names_what_net_debt_nets(self):   # M4, m7
+        apple = build('AAPL')['equity_bridge']
+        self.assertIn('long-term marketable securities', apple.source)
+        self.assertEqual(apple.data['rows'][1][0], 'Net cash')
+        self.assertEqual(walmart()['equity_bridge'].data['rows'][1][0], 'Net debt')
+        self.assertTrue(walmart()['equity_bridge'].data['rows'][1][1].startswith('('))   # a deduction, in parentheses
+        # The debt table carries the bridge's own net debt, so the two exhibits cannot disagree.
+        last = build('AAPL')['debt_leases'].data['rows'][-1]
+        self.assertEqual(last[0], 'Net cash in our bridge to equity')
+        self.assertEqual(last[-1], '56.8')
+        self.assertIn('long-term marketable securities', build('AAPL')['debt_leases'].source)
+
+    def test_signposts_tell_every_path_apart(self):   # M5
+        for ticker in TICKERS:
+            cat = walmart() if ticker == 'WMT' else build(ticker, cases=True) if ticker == 'AAPL' else build(ticker)
+            record = cat['signposts']
+            if not record.available:
+                continue
+            for row in record.data['rows']:
+                if not row[0].startswith('Operating margin,'):
+                    continue
+                values = [float(c.strip('%')) for c in row[1:] if c.endswith('%')]
+                gaps = [abs(a - b) for i, a in enumerate(values) for b in values[i + 1:]]
+                self.assertGreaterEqual(min(gaps), 0.45, (ticker, row))
+
+    def test_cross_basis_segment_changes_carry_the_caveat(self):   # M6, m12
+        record = build('MSFT')['segment_margins']
+        cross = [f for f in record.facts if f['kind'] == 'change' and f.get('caveat', '').startswith('across')]
+        self.assertTrue(cross)
+        self.assertIn('changes of segment basis', compose(record, 'change', cross[0]['id']).text)
+        # The caveat travels into every claim that cites the fact, a comparison too.
+        history = build('MSFT')['segment_history']
+        rates = [f for f in history.facts if f.get('measure') == 'rate' and f.get('caveat')]
+        self.assertIn(rates[0]['caveat'], compose(history, 'compare', rates[0]['id'], rates[1]['id']).text)
+        one = [f for f in record.facts if f['id'].endswith('margin_change_one_basis')]
+        self.assertTrue(one and all(re.fullmatch(r'[a-z0-9_]+', f['id']) for f in one))
+
+    def test_evidence_numbers_belong_to_their_row(self):   # M7, M8
+        inputs = exhibits.Inputs(**records('WMT'))
+        base = {'schema': exhibits.EVIDENCE_SCHEMA, 'source_line': "Walmart's third-quarter fiscal 2027 earnings release"}
+        quote = 'Global advertising business2 up 25%'
+        cases = [  # (cells, words)
+            ([{'value': 'Walmart Connect'}, {'value': 0.25, 'source': 'S6', 'quote': quote}], "does not name the row"),
+            ([{'value': 'Global advertising'}, {'value': 0.25, 'source': 'S6', 'quote': quote}], 'written as a usd figure'),
+        ]
+        for (cells, words), kind in zip(cases, ('percent', 'usd')):
+            spec = dict(base, key='t', name='t', columns=[{'name': '', 'kind': 'label'}, {'name': 'Growth', 'kind': kind}], rows=[{'cells': cells}])
+            record, problems = exhibits.evidence_exhibit(spec, inputs)
+            self.assertEqual(record.status, 'rejected')
+            self.assertTrue(any(words in p for p in problems), problems)
+        self.assertEqual([round(v, 4) for v, _ in exhibits.quote_numbers('filed as EX-99.1 and business2')], [])
+        # The review's swap: both figures are in one quote, each against the other's line.
+        s6 = ' '.join(e['text'] for e in next(x for x in records('WMT')['sources'] if x['id'] == 'S6')['data']['excerpts'])
+        start = s6.index('Revenue growth of 5.2%')
+        passage = s6[start:s6.index('globally', start) + len('globally')]
+        swapped = dict(base, key='swap', name='swap', columns=[{'name': '', 'kind': 'label'}, {'name': 'Q3 FY27', 'kind': 'percent'}],
+                       rows=[{'cells': [{'value': 'eCommerce sales'}, {'value': 0.052, 'source': 'S6', 'quote': passage}]},
+                             {'cells': [{'value': 'Revenue growth'}, {'value': 0.17, 'source': 'S6', 'quote': passage}]}])
+        record, problems = exhibits.evidence_exhibit(swapped, inputs)
+        self.assertEqual(record.status, 'rejected')
+        self.assertEqual(sum('nearest' in p for p in problems), 2, problems)
+        right = dict(swapped, rows=[{'cells': [{'value': 'eCommerce sales'}, {'value': 0.17, 'source': 'S6', 'quote': passage}]},
+                                    {'cells': [{'value': 'Revenue growth'}, {'value': 0.052, 'source': 'S6', 'quote': passage}]}])
+        self.assertEqual(exhibits.evidence_exhibit(right, inputs)[1], [])
+        record, problems = exhibits.evidence_exhibit(dict(base, key='bp', name='bp', columns=[{'name': '', 'kind': 'label'}, {'name': 'Change', 'kind': 'bp'}],
+                                                         rows=[{'cells': [{'value': 'Global advertising'}, {'value': 0.0025, 'source': 'D1', 'quote': 'Global advertising 25 basis points'}]}]),
+                                                    exhibits.Inputs(**records('WMT'), dossier={'documents': [{'doc_id': 'D1', 'sections': [{'text': 'Global advertising 25 basis points'}]}]}))
+        self.assertEqual(problems, [])
+        self.assertEqual(record.data['rows'][0][1], '+25 bp')
+        self.assertEqual(record.facts[0]['value'], 25.0)
+
+    def test_superlatives_state_their_window(self):   # M10
+        for item in exhibits.candidate_claims(walmart()['margin_structure']):
+            if item['claim']['type'] == 'extreme':
+                self.assertIn('FY2012', item['text'])
+                self.assertIn('FY2026', item['text'])
+
+    def test_first_report_exhibits(self):   # M11
+        cat = walmart()
+        cost = cat['cost_of_capital']
+        self.assertTrue(cost.available, cost.reason)
+        rows = {r[0].strip('*'): r[1:] for r in cost.data['rows']}
+        calc = records('WMT')['valuation']['discount_rate_calculation']
+        self.assertEqual(rows['Cost of capital (WACC)'][0], f"{calc['market_wacc'] * 100:.2f}%")
+        self.assertEqual(rows['Cost of capital (WACC)'][1], f"{calc['terminal_wacc'] * 100:.2f}%")
+        history = cat['segment_history']
+        self.assertTrue(history.available)
+        self.assertEqual(len(history.data['columns']), 1 + 15)
+        self.assertTrue(cat['ev_ebitda'].available)
+        self.assertTrue(any(r[0].startswith('EBITDA') for r in cat['summary'].data['rows']))
+        grid = cat['wacc_growth_grid']
+        self.assertTrue(grid.available)
+        self.assertIn('terminal growth does not move the value', grid.source)
+        ytd = cat['year_to_date']
+        self.assertTrue(ytd.available, ytd.reason)
+        self.assertEqual(ytd.data['rows'][0][:3], ['Revenue', '365.7', '343.0'])
+        self.assertIn('no index prices', cat['price_against_index'].reason)
+        self.assertIn('no 10-Q', build('AAPL')['year_to_date'].reason)
+
+    def test_price_against_an_index(self):   # M11
+        data = records('WMT')
+        closes = {y: {'value': 1000.0 * (1.08 ** (int(y) - 2012)), 'close_date': c['close_date']} for y, c in data['prices']['closes'].items()}
+        index = {'schema': exhibits.PRICES_SCHEMA, 'symbol': '^GSPC', 'closes': closes}
+        record = exhibits.catalog(exhibits.Inputs(**data, index_prices=index), cases=False)['price_against_index']
+        self.assertTrue(record.available, record.reason)
+        rate = fact(record, metric='index growth a year')
+        self.assertAlmostEqual(rate['value'], 0.08, places=9)
+        self.assertEqual(exhibits.trace_check([record.to_dict()], dict(data, index_prices=index))['problems'], [])
+
+    def test_reading_copy(self):   # m3, m4, m5, m6, m9, m10, m16
+        text = json.dumps([{k: r.to_dict(traces=False).get(k) for k in ('subtitle', 'source', 'data', 'notes', 'name')} for r in walmart().available()])
+        for words in ('engine', "The plan's", "plan's", 'The plan forecasts', 'house conventions', 'earlier house rule', 'today', 'this year'):
+            self.assertNotIn(words, text)
+        for record in walmart().available():
+            for field in (record.subtitle, record.source, json.dumps(record.data)):
+                self.assertNotIn('operating income', field.replace('Operating income', 'operating income'), record.key)
+        self.assertIn('annual report, FY2026', walmart()['cost_per_100'].source)
+        self.assertIn('FY2024 to FY2026', walmart()['margin_bridge'].source)
+        self.assertIn('2015 to 2025', build('GOOGL')['roic_turnover'].source)
+        self.assertNotIn('trailing', walmart()['pe_history'].subtitle)
+        extremes = [f for f in walmart()['pe_history'].facts if f['kind'] == 'extreme']
+        self.assertTrue(all(f['entity'].startswith('FY') for f in extremes))
+        self.assertIn('no finance lease figure was found', build('KO')['debt_leases'].source)
+        msft = {r[0]: r[1:] for r in build('MSFT')['debt_leases'].data['rows']}
+        net = next(v for k, v in msft.items() if 'less cash' in k)
+        self.assertNotIn('net cash 0.0x', net)
+
+    def test_names(self):   # m8
+        dossier = {'documents': [{'doc_id': 'D1', 'role': 'annual_report', 'sections': [{'text': 'Our competitors include PepsiCo, Inc. and Keurig Dr Pepper.'}]}]}
+        cat = exhibits.catalog(exhibits.Inputs(**records('KO'), dossier=dossier), cases=False)
+        self.assertIn('PepsiCo', [r[0] for r in cat['peer_economics'].data['rows']])
+        self.assertEqual(exhibits._poss('Productivity and Business Processes'), "Productivity and Business Processes'")
+        labels = [r[0] for r in walmart()['scenarios'].data['rows']]
+        self.assertTrue(any(l.startswith('Membership and other income') for l in labels), labels)
+
+    def test_value_steps_split_the_optimistic_forecast(self):   # m11
+        record = walmart()['value_steps']
+        labels = [r[0] for r in record.data['rows']]
+        self.assertIn('Our optimistic forecast, at base-case margins', labels)
+        self.assertIn('Our optimistic margins', labels)
+        step = fact(record, id='optimistic_margin_step')
+        self.assertIn('with our optimistic ones', compose(record, 'effect', step['id']).text)
+
+    def test_expense_ratio_extremes_are_changes(self):   # m13
+        record = walmart()['expense_ratio_change']
+        low = fact(record, kind='extreme', which='lowest')
+        text = compose(record, 'extreme', low['id']).text
+        self.assertIn('fell the most' if low['value'] < 0 else 'rose the least', text)
+
+    def test_financial_company_skips(self):   # m14
+        peers = records('WMT')['peers']
+        peers['companies'][0]['sic'] = '6022'
+        cat = build('WMT', peers=peers)
+        for key in ('ev_by_period', 'equity_bridge', 'debt_leases', 'margin_turnover', 'roic_turnover', 'ev_ebitda'):
+            self.assertFalse(cat[key].available, key)
+        self.assertEqual(cat['peer_multiples'].data['columns'][1:2], ['Market value / net income'])
+        self.assertNotIn('EV / operating profit', cat['peer_multiples'].data['columns'])
+
+    def test_requirement_that_does_not_move(self):   # m15
+        rows = {r[0]: r[2] for r in build('KO', cases=True)['price_requirements'].data['rows']}
+        self.assertTrue(rows['Terminal growth'].startswith('n.m.'), rows['Terminal growth'])
+
+
+class WriterStageItems(unittest.TestCase):
+    """The four exhibit items the writer stage (report/writer) raised."""
+
+    def test_a_unit_before_a_full_stop_is_read(self):
+        self.assertEqual([round(v) for v, _ in exhibits.quote_numbers('revenue was $2,440 million.')], [2_440_000_000])
+        self.assertEqual([round(v, 6) for v, _ in exhibits.quote_numbers('up 5.2%.')], [0.052])
+
+    def test_source_lines_name_the_workbook_sheets(self):
+        for record in walmart().available():
+            self.assertNotIn('History.', record.source, record.key)
+            self.assertNotIn('History and', record.source, record.key)
+            self.assertNotIn('History', record.sheets, record.key)
+            self.assertTrue(set(record.sheets) <= set(exhibits.SHEETS), record.key)
+        self.assertIn('Model sheet: Historicals.', walmart()['revenue_profit_indexed'].source)
+        self.assertEqual(walmart()['cost_of_capital'].sheets, ['WACC', 'Inputs'])
+
+    def test_the_writer_adapter(self):
+        record = walmart()['revenue_profit_indexed']
+        rev = fact(record, kind='change', metric='revenue')['id']
+        self.assertEqual(exhibits.exhibit_title(record, 'change', [rev], 'revenue').text, compose(record, 'change', rev).text)
+        self.assertTrue(exhibits.exhibit_title(record, 'change', [rev]).ok)
+        refused = exhibits.exhibit_title(record, 'change', [rev], 'net sales growth')
+        self.assertFalse(refused.ok)
+        self.assertIn('the noun comes from the facts', refused.problems[0])
+
+    def test_a_table_of_text_is_titled_from_its_count(self):
+        quote = 'Our acquisitions included Vizio in fiscal 2025 and Vibe in fiscal 2026.'
+        dossier = {'documents': [{'doc_id': 'D1', 'sections': [{'text': quote}]}]}
+        inputs = exhibits.Inputs(**records('WMT'), dossier=dossier)
+        spec = {'schema': exhibits.EVIDENCE_SCHEMA, 'key': 'deals', 'name': 'Acquisitions', 'source_line': "Walmart's FY2026 10-K",
+                'columns': [{'name': 'Company', 'kind': 'label'}, {'name': 'When', 'kind': 'text'}],
+                'rows': [{'cells': [{'value': 'Vizio'}, {'text': 'Vizio in fiscal 2025', 'source': 'D1', 'quote': quote}]},
+                         {'cells': [{'value': 'Vibe'}, {'text': 'Vibe in fiscal 2026', 'source': 'D1', 'quote': quote}]}],
+                'rows_are': 'acquisitions', 'row_is': 'acquisition', 'span': ['FY2025', 'FY2026']}
+        record, problems = exhibits.evidence_exhibit(spec, inputs)
+        self.assertEqual(problems, [])
+        count = next(f for f in record.facts if f['measure'] == 'count')
+        self.assertEqual(compose(record, 'count', count['id'], variant=0).text, 'Walmart reported 2 acquisitions from FY2025 to FY2026: Vizio and Vibe')
+        for change, words in ((dict(rows_are='mergers'), 'rows_are'), (dict(span=['last year', 'FY2026']), 'span is'),
+                              (dict(rows=[{'cells': [{'value': 'Vizio'}, {'text': 'bought in 2019', 'source': 'D1', 'quote': quote}]}]), 'is not in its quote'),
+                              (dict(rows=[{'cells': [{'value': 'Flipkart'}, {'text': 'Vizio in fiscal 2025', 'source': 'D1', 'quote': quote}]}]), 'names its label')):
+            _, problems = exhibits.evidence_exhibit(dict(spec, **change), inputs)
+            self.assertTrue(any(words in p for p in problems), (change, problems))
+
+
+class SignConvention(unittest.TestCase):
+    """One sign convention in every printed table: negatives in parentheses, liabilities and uses of cash positive."""
+
+    AMOUNTS = ('B1', 'B0', 'B1_neg', 'usdB1', 'usdB0', 'usd0', 'usd2')
+
+    def test_no_amount_prints_with_a_minus_sign(self):
+        for ticker in TICKERS:
+            cat = walmart() if ticker == 'WMT' else build(ticker)
+            for record in cat.available():
+                for cell in record.cells:
+                    if cell.get('format') in self.AMOUNTS:
+                        self.assertFalse(re.match(r'^\*?\*?-', cell['text']), (ticker, record.key, cell['where'], cell['text']))
+
+    def test_liabilities_and_uses_print_positive(self):
+        lines = ('Short-term borrowings', 'Long-term debt', 'Financial debt', 'Finance lease liabilities', 'Debt including finance leases',
+                 'Operating lease liabilities')
+        for ticker in TICKERS:
+            cat = walmart() if ticker == 'WMT' else build(ticker)
+            for row in cat['debt_leases'].data['rows']:
+                if row[0].strip('*').startswith(lines) and '/' not in row[0]:
+                    self.assertFalse(any(str(c).startswith('(') for c in row[1:]), (ticker, row))
+            for row in cat['cash_uses'].data['rows']:
+                self.assertFalse(any(str(c).startswith('(') for c in row[1:]), (ticker, row))
+        # Liabilities a source stores as negative numbers still print as the filings show them.
+        history = records('WMT')['history']
+        for line in ('total_debt', 'long_term_debt', 'short_term_borrowings', 'finance_lease_liability', 'operating_lease_liability', 'capital_expenditure',
+                     'dividends', 'repurchases'):
+            history['annual']['lines'][line]['values'] = {y: -abs(v) for y, v in history['annual']['lines'][line]['values'].items()}
+        cat = build('WMT', history=history)
+        rows = {r[0].strip('*'): r[1:] for r in cat['debt_leases'].data['rows']}
+        self.assertEqual(rows['Financial debt'][-1], '44.8')
+        self.assertFalse(any(str(c).startswith('(') for r in cat['cash_uses'].data['rows'] for c in r[1:]))
+
+    def test_deductions_say_so(self):
+        cat = walmart()
+        self.assertIn('deductions in parentheses', cat['equity_bridge'].subtitle)
+        self.assertIn('in parentheses', cat['fcff_forecast'].subtitle)
+        self.assertTrue(all(not r[0].startswith(('Less ', 'Plus ')) for r in cat['equity_bridge'].data['rows']))
 
 
 def fee_table(**changes):
@@ -499,11 +846,9 @@ class EvidenceTables(unittest.TestCase):
         self.assertTrue(record.available)
         self.assertEqual(record.kind, 'evidence')
         self.assertEqual(record.args['rows'][1][1], '36%')
-        title = record.bind_title('{highest_growth_rows.entity} [grew:walmart_connect_growth_growth] {walmart_connect_growth_growth:pct0}, '
-                                  'the [fastest:highest_growth_rows] of the lines')
-        self.assertEqual(title.text, 'Walmart Connect grew 36%, the fastest of the lines', title.problems)
-        self.assertFalse(record.bind_title('Membership fees grew 19%').ok)
-        self.assertFalse(record.bind_title('{global_advertising_growth_growth.entity} grew [fastest:highest_growth_rows]').ok)
+        title = compose(record, 'rank', 'highest_growth_rows', variant=0, precision=0)
+        self.assertEqual(title.text, "Walmart Connect had the highest growth of the 3 lines, 36%, ahead of Global advertising's 25%", title.problems)
+        self.assertFalse(compose(record, 'rank', 'walmart_connect_growth_growth').ok)
         result = exhibits.trace_check([record.to_dict()], records('WMT'), [fee_table()])
         self.assertEqual(result['problems'], [])
 
@@ -512,14 +857,19 @@ class EvidenceTables(unittest.TestCase):
                                   {'name': 'Q3 FY2026', 'kind': 'usd', 'scale': 'B'}, {'name': 'Growth', 'kind': 'percent'}],
                          rows=[{'cells': [{'value': 'Membership and other income'},
                                           {'value': 2.078e9, 'source': 'S6', 'quote': 'Membership and other income 2,078 1,727 20', 'quote_unit': 'M'},
-                                          {'value': 1.727e9, 'source': 'S6', 'quote': 'Membership and other income 2,078 1,727 20', 'quote_unit': 'M'},
+                                          {'value': 1.727e9, 'source': 'S6', 'quote': 'Membership and other income 2,078 1,727 20', 'quote_unit': 'M',
+                                           'quote_index': 1},
                                           {'derived': 'r0c1 / r0c2 - 1'}]}], series_columns=[2, 1])
         record, problems = exhibits.evidence_exhibit(spec, self.inputs)
         self.assertEqual(problems, [])
         self.assertEqual(record.args['rows'][0][3], '20.3%')
-        title = record.bind_title('{membership_and_other_income_growth_growth.entity} [rose:membership_and_other_income_growth_growth] '
-                                  '{membership_and_other_income_growth_growth} to {membership_and_other_income_q3_fy2027_q3_fy2027:usdB1}')
-        self.assertEqual(title.text, 'Membership and other income rose 20.3% to $2.1B', title.problems)
+        change_id = next(f['id'] for f in record.facts if f['kind'] == 'change')
+        title = compose(record, 'change', change_id, variant=0)
+        self.assertEqual(title.text, "Walmart's membership and other income rose $351M from Q3 FY2026 to Q3 FY2027, to $2.1B", title.problems)
+        # Without quote_index the second amount of the line is not the one nearest its label, so the cell is refused.
+        spec['rows'][0]['cells'][2].pop('quote_index')
+        _, problems = exhibits.evidence_exhibit(spec, self.inputs)
+        self.assertTrue(any('nearest' in p for p in problems), problems)
 
     def test_problems_reject_the_table(self):
         cases = [
