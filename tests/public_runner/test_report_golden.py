@@ -10,6 +10,7 @@ from investmentideas import report_charts as rc
 from investmentideas import report_html as rh
 
 import report_golden as g
+import svg_marks as sm
 
 
 class GoldenTests(unittest.TestCase):
@@ -93,6 +94,20 @@ class GoldenTests(unittest.TestCase):
                 have |= set(g.numbers([str(c) for r in p.rows for c in r]))
             missing = sorted(set(x for x in g.numbers(self.fix['charts'][key]['titles']) if x not in have))
             self.assertEqual(missing, [], key)
+
+    def test_every_axis_states_its_gridlines(self):
+        checked = 0
+        for key, c in self.exhibits.items():
+            if not isinstance(c, rc.Chart):
+                continue
+            for p in ([c] if c.kind == 'svg' else c.__dict__.get('panels', [])):
+                m = sm.marks(p)
+                for t in (sm.y_ticks(m), sm.x_ticks_vertical(m)):
+                    if len(t) >= 2:
+                        self.assertLess(sm.axis(t)[2], 0.15, (key, [x[0] for x in t]))
+                        self.assertEqual(len(set(x[0] for x in t)), len(t), key)
+                        checked += 1
+        self.assertGreaterEqual(checked, 25)
 
     def test_no_walmart_chart_has_a_collision(self):
         for key, c in self.exhibits.items():
