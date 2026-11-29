@@ -377,11 +377,11 @@ def feature_workbook():
     values["B16"].cached_value = dt.timedelta(hours=6)
     # Text that needs escaping or cleaning on each path: cached text, a carriage return, non-characters.
     values["B17"] = '="A & B <x>"'
-    values["B17"].cached_value = "A & B <x>\r\n￾"
+    values["B17"].cached_value = "A & B <x>\r\n\ufffe"
     values["B18"] = "=A1"
     values["B18"].cached_value = "#SPILL!"
     values["C1"] = "carriage\r\nreturn"
-    values["C2"] = "non￾￿﷐\U0001fffe\ud800-characters"
+    values["C2"] = "non\ufffe\uffff\ufdd0\U0001fffe\ud800-characters"
     cover["D6"].set_text("0000104169")
     values.row_dimensions.group(3, 5, outline_level=2, hidden=True)
     values.row_dimensions[6].collapsed = True
@@ -2434,7 +2434,7 @@ class XlsxReview2Test(CheckedTest):
             self.assertEqual(xlsx._is_date_format(code), is_date, code)
 
     def test_every_text_path_is_escaped_and_cleaned(self):
-        nasty = "A & B <x> \"q\" 'a'\r\n\tz￾￿﷐\U0001fffe\ud800"
+        nasty = "A & B <x> \"q\" 'a'\r\n\tz\ufffe\uffff\ufdd0\U0001fffe\ud800"
         clean = "A & B <x> \"q\" 'a'\r\n\tz"
         name = "A & B <x>"
         wb = Workbook()

@@ -132,7 +132,7 @@ _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 # non-characters (U+FDD0 to U+FDEF and the last two code points of every plane), which are reserved
 # for internal use and never text.
 _NONCHARACTERS = "".join(chr(plane * 0x10000 + 0xFFFE) + chr(plane * 0x10000 + 0xFFFF) for plane in range(1, 17))
-_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff﷐-﷯￾￿%s]" % _NONCHARACTERS)
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufdd0-\ufdef\ufffe\uffff%s]" % _NONCHARACTERS)
 _EXCEL_ESCAPE = re.compile("_(x[0-9A-Fa-f]{4}_)")
 
 
