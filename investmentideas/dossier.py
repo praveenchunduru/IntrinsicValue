@@ -1525,11 +1525,6 @@ def classify_note_topics(notes, text):
             scored = [item for item in scored if item[0]]
             if scored:
                 chosen['revenue_note'] = [max(scored, key=lambda item: item[0])[1]]
-    if 'commitments_note' not in chosen:
-        for note in notes:
-            if re.search(r'(?i)contingenc', note['title']):
-                chosen['commitments_note'] = [note]
-                break
     return chosen
 
 

@@ -147,6 +147,10 @@ class CommitmentsTests(unittest.TestCase):
         self.assertEqual(topics['commitments_note'][0]['number'], 24)
         self.assertGreater(D._commitments_rank('Commitments and Contingencies'), D._commitments_rank('Lease Commitments'))
 
+    def test_contingencies_alone(self):
+        body, notes = self.notes([(7, 'Litigation and Other Contingencies'), (8, 'Equity')])
+        self.assertEqual(D.classify_note_topics(notes, body)['commitments_note'][0]['number'], 7)
+
     def test_lone_lease_commitments_note_is_shared(self):
         body, notes = self.notes([(5, 'Lease Commitments'), (6, 'Income Taxes')])
         topics = D.classify_note_topics(notes, body)
@@ -217,7 +221,8 @@ class ItemOrderTests(unittest.TestCase):
 
     def test_glossary_at_the_end_ends_but_at_the_start_does_not(self):
         start = 'Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations'
-        front = '\n'.join([start, 'GLOSSARY OF TERMS', 'Accounts: brokerage accounts.', prose(600),
+        front = '\n'.join([start, 'FORWARD-LOOKING STATEMENTS', prose(60), 'GLOSSARY OF TERMS', 'Accounts: brokerage accounts.',
+                           prose(600),
                            'Item 7A. Quantitative and Qualitative Disclosures About Market Risk', 'See above.'])
         back = '\n'.join([start, prose(600), 'GLOSSARY OF SELECTED TERMINOLOGY', 'Accounts: card accounts.',
                           'Item 7A. Quantitative and Qualitative Disclosures About Market Risk', 'See above.'])
@@ -278,14 +283,16 @@ class CdnaTests(unittest.TestCase):
         self.assertEqual(body[found['summary_compensation_table'][0]:].split('\n')[0], 'Summary Compensation Table')
 
     def test_older_grant_heading_loses_to_the_latest_year(self):
-        body = '\n'.join(['Compensation Discussion and Analysis', prose(1200),
-                          '2025 PSU Awards', 'The 2025 PSUs vest on relative TSR performance goals over three years.',
-                          prose(200), '2023 PSUs and 2024 PSUs',
-                          'The 2023 PSUs and 2024 PSUs vest on performance goals measured over three years.', prose(200),
+        # Without the penalty the denser 2023/2024 heading, far after the 2025 one, would win (MINOR 1, Intel).
+        dense = 'The PSUs vest on performance goals, performance metrics and performance measures that vest over 3 years.'
+        moderate = 'Performance goals, metrics and vesting terms apply, and the performance measures vest.'
+        body = '\n'.join(['Compensation Discussion and Analysis', prose(600), '2025 PSU Awards',
+                          'The 2025 PSUs vest on performance over three years.', moderate, moderate, prose(1100),
+                          '2023 PSUs and 2024 PSUs', dense, '\n'.join([dense] * 12),
                           'Perquisites', 'We provide limited perquisites to executives under the program.', prose(100),
                           'Compensation Committee Report', prose(40)])
         found, _, _, _ = D.proxy_sections(body)
-        self.assertNotIn('2023 PSUs and 2024 PSUs', found['long_term_incentive'][4])
+        self.assertEqual(found['long_term_incentive'][4], '2025 PSU Awards')
 
 
 class NoteAndPointerTests(unittest.TestCase):
@@ -336,6 +343,16 @@ class NoteAndPointerTests(unittest.TestCase):
         self.assertIsNone(D._item_heading('Part I, Item 1, Business of this Form 10-K and Note 2 provide more detail.', '10-K'))
         self.assertIsNotNone(D._item_heading('Items 1 and 2. Business and Properties', '10-K'))
 
+    def test_first_qualifying_title_not_the_longest(self):
+        title = 'Management’s Discussion and Analysis'
+        body = '\n'.join([title, prose(300), 'Item 7A. Quantitative and Qualitative Disclosures About Market Risk', prose(60),
+                          title, prose(900), 'Report of Independent Registered Public Accounting Firm', prose(40)])
+        self.assertEqual(D.locate_titled_section(body, [title], mdna=True)[0], 0)
+
+    def test_item_heading_needs_its_title(self):
+        self.assertIsNone(D._item_heading('Item 7 describes the results for each segment.', '10-K'))
+        self.assertIsNotNone(D._item_heading('Item 7. Management’s Discussion and Analysis', '10-K'))
+
     def test_wrapped_title(self):
         body = '\n'.join(['MANAGEMENT’S DISCUSSION AND ANALYSIS OF', 'FINANCIAL CONDITION AND RESULTS OF OPERATIONS',
                           'OVERVIEW', prose(300), 'Report of Independent Registered Public Accounting Firm', prose(40)])
@@ -345,6 +362,18 @@ class NoteAndPointerTests(unittest.TestCase):
 
 class TopicalLayoutTests(unittest.TestCase):
     """M5: Intel's 10-K is split by its own contents list; its cross-reference index rows are never item headings."""
+
+    def test_annual_sections_use_the_topics(self):
+        found = D._Collector(None, (), {}, 0, 0)
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'INTC', 'form': '10-K', 'sections': []}
+        found.texts['D1'] = text('intc_layout')
+        found.documents.append(doc)
+        company = {'ticker': 'INTC', 'cik': 50863}
+        row = {'accessionNumber': '0000050863-26-000011'}
+        found.annual_sections(doc, found.texts['D1'], 'annual_report', company, row, ('business', 'risk_factors'))
+        located = {section['key']: section['located_by'] for section in doc['sections']}
+        self.assertEqual(set(located), {'business', 'risk_factors'})
+        self.assertTrue(all(value.startswith('topic heading') for value in located.values()))
 
     def test_topics(self):
         body = text('intc_layout')
@@ -398,7 +427,8 @@ class OwnershipTests(unittest.TestCase):
                                        'owned the indicated shares.', 'Name Shares Percent',
                                        'All directors and executive officers as a group 1,000 1.0%',
                                        '1. Includes shares held in trust.', '2026 Proxy Statement 46', 'Table of Contents',
-                                       'Proposal 1: Election of Directors', '4. As of March 16, 2026, there were 100 shares.',
+                                       'Proposal 1: Election of Directors', '4. As of March 16, 2026, there were three classes of '
+                                       'common stock and units outstanding in the operating partnership.',
                                        'Principal Shareholders', 'The following persons beneficially own more than 5% of '
                                        'the common stock.', 'The Vanguard Group 9,000 9.1%',
                                        'Proposal 2: Advisory Vote to Approve Compensation', prose(60)])
@@ -406,6 +436,19 @@ class OwnershipTests(unittest.TestCase):
         found = D._ownership_span(body, lines, frozenset())
         self.assertIn('Principal Shareholders', body[found[0]:found[3]])
         self.assertTrue(body[found[3]:].strip().startswith('Proposal 2'))
+
+    def test_a_subheading_about_ownership_does_not_end_it(self):
+        body = '\n'.join(['SECURITY OWNERSHIP OF CERTAIN BENEFICIAL OWNERS AND MANAGEMENT', 'The following table indicates '
+                          'the shares beneficially owned by the directors and officers.', 'All directors and executive officers '
+                          'as a group 59,525', 'Supplemental Table — Including Ownership of Units Representing Common Stock',
+                          'The following table shows ownership of both common stock and units by each director in the plan.',
+                          'Derrick Burks 7,621', 'The following persons own more than 5% of the common stock of the company.',
+                          'BlackRock 41,695,621 8.1%', 'Insider Trading Policy and Prohibition on Hedging and Pledging',
+                          'We have adopted an insider trading policy that governs the purchase and sale of our securities.'])
+        found = D._ownership_span(body, list(_heading_lines(body)), frozenset())
+        self.assertNotIsInstance(found, list)
+        self.assertIn('BlackRock', body[found[0]:found[3]])
+        self.assertTrue(body[found[3]:].strip().startswith('Insider Trading Policy'))
 
     def test_holders_above_five_percent_past_another_section(self):
         body = '\n'.join(['Stock Ownership of Directors and Officers', 'The table below reflects the shares beneficially '
