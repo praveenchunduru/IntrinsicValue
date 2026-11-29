@@ -394,6 +394,8 @@ _REF_WORD = re.compile(r'(?:\b(?:sections?|exhibits?|appendix|appendices|tables?
                        r'chapters?|articles?|questions?|steps?|risks?|findings?|signposts?|nos?\.?|number|class|series|'
                        r'phase|tier|level|version|v|round|wave|S&P|Russell|Nasdaq|NASDAQ|FTSE|Stoxx|STOXX|MSCI|Nikkei|DAX|'
                        r'CAC|Dow|Fortune|Top)\s*$)', re.I)
+_REF_LIST = re.compile(r'\b(?:sections?|exhibits?|tables?|appendix|items?|notes?|parts?|steps?|questions?|findings?|signposts?)'
+                       r'\s+[A-Z]?\d+(?:\s*(?:,|and|to|or)\s*[A-Z]?\d+)*\s*(?:,|and|to|or)\s*$', re.I)
 _DATE_BEFORE = re.compile(_MONTH_RE + r'\s+$', re.I)
 _DATE_AFTER = re.compile(r'^\s+' + _MONTH_RE, re.I)
 
@@ -422,7 +424,7 @@ def figures(text):
             continue
         decimals = len(raw.split('.')[1]) if '.' in raw else 0
         cur, scale_word, unit_word, dur = m.group('cur'), (m.group('scale') or '').lower(), (m.group('unit') or '').lower(), m.group('dur')
-        if _REF_WORD.search(before[-24:]) and not (cur or scale_word or unit_word):
+        if (_REF_WORD.search(before[-24:]) or _REF_LIST.search(before[-60:])) and not (cur or scale_word or unit_word):
             continue                                   # section 4, Exhibit 12, table F3, S&P 500, Question 2
         if not (cur or scale_word or unit_word or dur) and decimals == 0 and len(raw) == 4 and 1900 <= number <= 2099:
             continue                                   # a year: read as the period, not as a figure

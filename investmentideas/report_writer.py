@@ -496,7 +496,7 @@ def assemble(draft, records, *, meta_line, disclosure, sources=None):
                 continue
             bound = exhibit_title(record, template)
             titles.append({'key': key, 'template': template, 'ok': bound['ok'], 'text': bound['text'],
-                           'problems': list(bound['problems'])})
+                           'problems': list(bound['problems']), 'facts': list((bound.get('claim') or {}).get('facts') or [])})
             title = bound['text'] if bound['ok'] else record.name
             title = re.sub(r'\s+', ' ', title).strip().rstrip('.')
             body_tag = f'[[table:{key}]]' if record.primitive == 'table' else f'[[chart:{key}]]'

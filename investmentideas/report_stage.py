@@ -45,11 +45,9 @@ KEY = 'report'
 OUTPUT_FILES = ('report.md', 'report.html', 'report.pdf', 'model.xlsx', 'model.xlsx.keys.json', 'report-sources.json',
                 'report-ledger.json', 'report-checks.json', 'exhibits.json', 'report-draft.json')
 # The line at the foot of page 1 (v0.9: "a small line at the foot of page 1"): what wrote the report and which run.
-DISCLOSURE = ('*{company}, run {run} of {date}: written by {writer} from the company\'s filings, its peers\' filings and '
-              'our model, checked by code and reviewed by {reviewer}. It is valuation research and gives no investment '
-              'advice.*')
-NOT_FINAL = ('*Not final: {count} blocking finding{s} remain open ({ids}){model}. This copy is a draft; see '
-             'report-checks.json and the reviews.*')
+DISCLOSURE = ('*{company}, run {run}, {date}. Written by {writer} from the filings and our model, checked by code, '
+              'reviewed by {reviewer}. Valuation research, not investment advice.*')
+NOT_FINAL = ('*Not final: {count} blocking finding{s} open ({ids}){model}; see report-checks.json.*')
 UNDER_REVIEW = '*Draft under review: the checks and the review of this copy have not finished.*'
 # Prices of the configured models, fitted to the cost the provider reported on 74 and 75 calls of
 # the saved runs of 26 to 27 November 2026 (worst residual under $1e-15); US dollars per million tokens.
@@ -57,7 +55,7 @@ PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_
           'openai/gpt-6.2-sol': {'input': 2.0, 'cache_read': 0.1, 'cache_write': 2.5, 'output': 10.0}}
 BYTES_PER_TOKEN = 3.6
 # Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
-CODE_ONLY_CHECKS = frozenset({'model-checks', 'code-text', 'render-problems'})
+CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'render-problems'})
 # The report's own length (WHAT_THE_REPORT_IS: 9,000 to 11,000 words of prose) sets the writer's output: tokens a word
 # of English prose (1.35 on the saved runs' prompts), with the evidence tables and the DATA block on top (0.35 of the
 # body on the offline Walmart conversion), and the writer's reasoning allowance.
@@ -666,10 +664,12 @@ def tiles(inputs, catalog):
     v = inputs.v
     price = v.num('market_price')
     base, bear, bull = (v.num('scenarios', s, 'per_share_value') for s in ('base', 'bear', 'bull'))
-    out = [(_fmt_money(price), 'Share price', f'{exhibits.long_date(inputs.price_date)} close'),
-           (_fmt_money(base), 'Our value', 'standard method, base case')]
+    day = str(inputs.price_date or '')
+    when = f'{exhibits.MONTHS[int(day[5:7]) - 1][:3]} {int(day[8:10])}, {day[:4]} close' if len(day) >= 10 else 'close'
+    out = [(_fmt_money(price), 'Share price', when),
+           (_fmt_money(base), 'Our value', 'standard method')]
     if bear is not None and bull is not None:
-        out.append((f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'standard method, pessimistic to optimistic'))
+        out.append((f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'standard method'))
     last = inputs.cf('base', inputs.horizon, 'ebit_margin') if inputs.horizon else None
     reported = v.num('forecast_continuity', 'reported_operating_margin')
     first = inputs.cf('base', 1, 'ebit_margin') if inputs.horizon else None
@@ -832,6 +832,7 @@ def _case_group(name):
 
 
 _SWEPT = re.compile(r'([+-]?\d+(?:\.\d+)?) points?')
+_RATES_PHRASE = re.compile(r',? (?:(median) rates of the last ten years|([A-Z][a-z]+ \d{4}) rates)(?=,|$)')
 
 
 def case_rows(keys, values, price=None):
@@ -858,10 +859,23 @@ def case_rows(keys, values, price=None):
             moved = [float(x) for x in _SWEPT.findall(label)] or [float(x) for x in re.findall(r'level (\d+)', label)]
             families.setdefault((group, family), []).append((value, moved[0] if moved else None))
             continue
+        if group == 'Cases the exhibits show' and _RATES_PHRASE.search(label):
+            m = _RATES_PHRASE.search(label)
+            rate = m.group(1) or m.group(2)
+            rate = 'the median rates of the last ten years' if 'median' in rate else rate + ' rates'
+            families.setdefault((group, _RATES_PHRASE.sub('', label) + ' @rates'), []).append((value, rate))
+            continue
         groups.setdefault(group, []).append([label, f'{value:,.2f}'])
     for (group, family), found in families.items():
         values_ = [v for v, _ in found]
-        moves = sorted(m for _, m in found if m is not None)
+        if family.endswith(' @rates'):
+            # The same case at other rates: one row, its values in the order of the rates named.
+            name = family[:-len(' @rates')]
+            name = name[:1].upper() + name[1:]
+            groups.setdefault(group, []).append([f'{name}, at ' + ' and at '.join(m for _, m in found),
+                                                 ' and '.join(f'{v:,.2f}' for v in values_)])
+            continue
+        moves = sorted(m for _, m in found if isinstance(m, (int, float)))
         if len(found) == 1:
             text = family.replace('±N points', 'the stated points').replace('level N', 'one level')
             groups.setdefault(group, []).append([text, f'{values_[0]:,.2f}'])
@@ -934,6 +948,7 @@ def financial_appendix(keys, values, inputs):
     for r, label in _sheet_rows(values, 'Inputs', "The run's forecast by component: base", stop="The run's forecast by component:", prefix='Base:'):
         unit = (values.get('Inputs') or {}).get((r, 'C'))
         name = label.split(':', 1)[1].strip()
+        name = re.sub(r'\bEBIT margin\b', 'operating margin', re.sub(r'^EBIT$', 'operating profit', name))   # the body's names
         if unit == '$m':
             seg_rows.append([name[:1].upper() + name[1:]] + [_amount_b(_cell(values, 'Inputs', r, year_cols[i])) for i in show])
         elif unit == '%':
@@ -988,7 +1003,7 @@ def financial_appendix(keys, values, inputs):
                         'the share price.')
         if left:
             note.append('The search steps behind those solves are there too.')
-        add('The cases in the model: value per share ($)', ['Case', 'Value per share'], rows, ' '.join(note), 'narrow')
+        add('The cases in the model: value per share ($)', ['Case', 'Value per share'], rows, ' '.join(note))
     status = keys.get('master')
     note = ('The method\'s conventions: free cash flow to the firm over ten forecast years; after them new capital earns '
             'the terminal discount rate (the standard method), so growth after the forecast adds no value; growth after '
@@ -1247,7 +1262,9 @@ def code_texts(material, info, appendix, tiles_row):
     records = material.records(evidence_records(material.inputs, []))
     for title in info.get('titles') or []:
         if title.get('ok') and title.get('text'):
-            out.append((f'title of Exhibit {{{title["key"]}}}', title['text']))
+            # A composed title prints its facts' figures and what the composer computes from them (a gap between two
+            # facts, a change in points): read it against its own facts, then like any other code text for the rest.
+            out.append((f'title of Exhibit {{{title["key"]}}}', _title_unexplained(records.get(title['key']), title)))
     for key in dict.fromkeys(info.get('placed') or []):
         record = records.get(key)
         if record is not None:
@@ -1263,6 +1280,27 @@ def code_texts(material, info, appendix, tiles_row):
     if (appendix or {}).get('note'):
         out.append(('financial appendix note', appendix['note']))
     return [(where, text) for where, text in out if text]
+
+
+def _title_unexplained(record, title):
+    """The title with each figure its cited facts explain (a value, a start or end, or a difference or ratio of two)
+    blanked out, so the trace reads only what the facts do not explain."""
+    text = title.get('text') or ''
+    facts = {f.get('id'): f for f in getattr(record, 'facts', None) or []}
+    values = []
+    for i in title.get('facts') or []:
+        f = facts.get(i) or {}
+        values += [abs(float(f[k])) for k in ('value', 'start', 'end', 'leader_value', 'runner_up_value', 'gap', 'pct_change', 'multiple')
+                   if isinstance(f.get(k), (int, float)) and not isinstance(f.get(k), bool)]
+    pairs = [abs(a - b) for a in values for b in values] + [a / b for a in values for b in values if b]
+    allowed = values + pairs
+    out = text
+    for figure in sorted(report_trace.figures(text), key=lambda f: -f.start):
+        tol = 0.5 * 10 ** -figure.decimals + 1e-9
+        factors = [100.0 / figure.scale] if figure.units[0] in ('pct', 'pts') else [1e4] if figure.units[0] == 'bp' else [1.0 / figure.scale]
+        if any(abs(v * k - figure.number) <= tol for v in allowed for k in factors):
+            out = out[:figure.start] + ' ' * (figure.end - figure.start) + out[figure.end:]
+    return out
 
 
 def check_material(material, draft, info, evidence, printed=None, body_pages=None, appendix=None, tiles_row=None, placement=None):

@@ -732,7 +732,7 @@ def ko_writer(folder):
     """A small body that uses each construct, its titles composed from the catalog the stage saved."""
     def build():
         catalog = json.loads((Path(folder) / 'exhibits.json').read_text())
-        lines = [GOOD_PAGE_ONE.replace('**Exhibit {summary}. level(fact_one)**', '').replace('(section 2)', '(section 2)')]
+        lines = [GOOD_PAGE_ONE.replace('**Exhibit {summary}. level(fact_one)**', '')]
         placed = []
         for record in catalog['exhibits']:
             if record['status'] != 'available' or record['key'] not in ('summary', 'revenue_profit_indexed', 'signposts'):
@@ -821,9 +821,9 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertIn('anthropic/claude-opus-5.5', md)
             self.assertEqual(record['cost_estimate']['writer_output_tokens'], R.writer_output_tokens())
             self.assertIn('We argue it from the record in section 1.', record['draft']['body'])
-            computed = json.loads((folder / 'report-computed-text-findings.json').read_text())
-            self.assertEqual([f['id'] for f in computed['findings']], ['F2'])
             review0 = json.loads((folder / 'reviews' / 'report-review-0.json').read_text())
+            self.assertIn('F2', [f['id'] for f in review0['computed_text_findings']])   # code text: never a paid edit
+            self.assertNotIn('code-text', ids)                     # every figure code printed traces
             self.assertTrue(any(f.get('origin') == 'free_check' for f in review0['findings']))
             # A free rebuild into another folder reproduces the report without a model call.
             (folder / 'state.json').write_text(json.dumps(state, default=str))

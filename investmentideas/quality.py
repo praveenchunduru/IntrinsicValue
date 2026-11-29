@@ -2323,11 +2323,23 @@ def _code_text_issues(material, pool):
                            ' ', text)
             items += [f'{where}: {row["figure"]}: {row["reason"]}' for row in RT.trace_text(pool, rules, where=where)
                       if row['status'] == 'untraced']
+    out = []
     if items:
-        return [_report_issue('code-text', 'major', 'Text that code writes (a title, subtitle, source line, tile, the '
-                              'meta line or the financial appendix) breaks a rule or prints a figure that traces to '
-                              'nothing.', 'A code fix (the writer cannot answer this).', items)]
-    return []
+        out.append(_report_issue('code-text', 'major', 'Text that code writes (a title, subtitle, source line, tile, the '
+                                 'meta line or the financial appendix) breaks a rule or prints a figure that traces to '
+                                 'nothing.', 'A code fix (the writer cannot answer this).', items))
+    # One name for each line (rule 10), across what code writes and the prose: graded as the prose's own check is.
+    code = '\n'.join(text for _, text in material.get('code_texts') or [])
+    prose = report_prose(material.get('reading') or '')
+    names = []
+    for a, b in REPORT_SYNONYMS + (('operating profit', 'ebit'), ('operating margin', 'ebit margin')):
+        pattern = lambda word: re.compile(r'\b%s\b' % re.escape(word), re.I)
+        if pattern(b).search(code) and (pattern(a).search(prose) or pattern(a).search(code)):
+            names.append(f'code text says "{b}" where the report says "{a}"')
+    if names:
+        out.append(_report_issue('code-text-names', 'minor', 'Text that code writes names a line two ways (rule 10).',
+                                 'A code fix: one name for each line in the exhibits and the appendix.', names))
+    return out
 
 
 def empty_sections(draft):

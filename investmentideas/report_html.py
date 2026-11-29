@@ -1118,8 +1118,9 @@ footer{font-size:8pt}
 REPORT_CSS = (
     '.tiles{grid-template-columns:repeat(var(--tiles,3),minmax(0,1fr))}'
     '@media (max-width:600px){.tiles{grid-template-columns:repeat(2,1fr)}}'
-    '@media print{.tiles{grid-template-columns:repeat(var(--tiles,3),minmax(0,1fr))}.tiles.many .tv{font-size:11.5pt}'
-    '.tiles.many .tl{font-size:7.4pt}.tiles.many .ts{font-size:7pt}.tiles.many .tile{padding:5pt 6pt}nav.toc{break-before:page}}')
+    '@media print{.tiles{grid-template-columns:repeat(var(--tiles,3),minmax(0,1fr))}.tiles.many{gap:4pt;margin:6pt 0 8pt}'
+    '.tiles.many .tile{padding:4pt 5pt}.tiles.many .tv{font-size:10.5pt;white-space:nowrap}.tiles.many .tl{font-size:7.2pt}'
+    '.tiles.many .ts{font-size:7pt;line-height:1.2}nav.toc{break-before:page}}')
 
 
 def page_css():
