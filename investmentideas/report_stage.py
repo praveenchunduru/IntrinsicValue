@@ -117,7 +117,8 @@ class Collector:
 
 
 class SavedCollector:
-    """Collection from saved documents: {'dossier', 'history', 'peers', 'peers_latest', 'chart' or 'prices'} paths or dicts.
+    """Collection from saved documents: {'dossier', 'history', 'peers', 'peers_latest', 'chart' or 'prices',
+    'index_chart' or 'index_prices'} paths or dicts.
 
     For offline runs, replays and tests. A missing document is a collection gap, as a failed fetch is.
     """
@@ -143,12 +144,16 @@ class SavedCollector:
         return self._get('peers_latest' if basis == 'latest' else 'peers')
 
     def chart(self, ticker, price_date, since):
-        if self.documents.get('chart') is None:
-            raise LookupError('no saved chart')
-        return None, self._get('chart')
+        name = 'index_chart' if str(ticker) == INDEX_SYMBOL else 'chart'
+        if self.documents.get(name) is None:
+            raise LookupError(f'no saved {name}')
+        return None, self._get(name)
 
     def saved_prices(self):
         return self._get('prices') if self.documents.get('prices') is not None else None
+
+    def saved_index_prices(self):
+        return self._get('index_prices') if self.documents.get('index_prices') is not None else None
 
     def directory(self):
         if self._directory is not None:
@@ -159,6 +164,7 @@ class SavedCollector:
 
 # Successions the SEC record does not show as a Form 8-K12B on the successor's own filings: a holding-company
 # reorganization in which the successor took a new CIK and the old registrant's annual reports hold the earlier years.
+INDEX_SYMBOL = '^GSPC'       # the index the share price is set against (exhibit price_against_index)
 KNOWN_PREDECESSORS = {1652044: (1288776,)}       # Alphabet Inc. succeeded Google Inc. on October 2, 2015
 
 
@@ -346,16 +352,18 @@ def collect_after_plan(folder, state, ticker, plan, *, collector=None, progress=
             record['inputs']['dossier'] = {'status': 'ok', 'file': f'{INPUTS}/dossier.json', 'sha256': _sha(value),
                                            'peers': chosen}
     history = _load_input(folder, state, 'history')
-    if history and record['inputs'].get('prices', {}).get('status') != 'ok':
-        def prices():
-            saved = getattr(collector, 'saved_prices', lambda: None)()
-            if saved is not None:
-                return saved
-            years = history.get('fiscal_years') or []
-            since = years[0]['start'] if years and years[0].get('start') else (years[0]['end'] if years else None)
-            url, chart = collector.chart(ticker, day, since)
-            return exhibits.fiscal_year_prices(chart, ticker, history, chart_url=url)
-        _collect_one(folder, state, 'prices', prices, progress)
+    years = (history or {}).get('fiscal_years') or []
+    since = years[0]['start'] if years and years[0].get('start') else (years[0]['end'] if years else None)
+    # The company's closes and the index's at each fiscal year end (the index for the price-against-index exhibit).
+    for name, symbol, saved_name in (('prices', ticker, 'saved_prices'), ('index-prices', INDEX_SYMBOL, 'saved_index_prices')):
+        if history and record['inputs'].get(name, {}).get('status') != 'ok':
+            def closes(symbol=symbol, saved_name=saved_name):
+                saved = getattr(collector, saved_name, lambda: None)()
+                if saved is not None:
+                    return saved
+                url, chart = collector.chart(symbol, day, since)
+                return exhibits.fiscal_year_prices(chart, symbol, history, chart_url=url)
+            _collect_one(folder, state, name, closes, progress)
     return state
 
 
@@ -378,7 +386,8 @@ def catalog_inputs(folder, state, evidence=()):
     return exhibits.Inputs(need('valuation.json'), need('assumptions.json'), need('sources.json'),
                            _load_input(folder, state, 'history'), _load_input(folder, state, 'peers-latest') or
                            _load_input(folder, state, 'peers'), _load_input(folder, state, 'prices'),
-                           _load_input(folder, state, 'dossier'), evidence)
+                           _load_input(folder, state, 'dossier'), evidence,
+                           index_prices=_load_input(folder, state, 'index-prices'))
 
 
 def build_catalog(folder, state, progress=lambda m: None):
@@ -1080,6 +1089,9 @@ def source_list(cited, sources, dossier, inputs=None, placed=()):
     prices = (inputs.records.get('prices') if inputs is not None else None) or {}
     if prices.get('chart_url') and str(prices.get('chart_url')).startswith('http'):
         put('other', 'Yahoo Finance daily closes at each fiscal year end', prices['chart_url'])
+    index = (inputs.records.get('index_prices') if inputs is not None else None) or {}
+    if index.get('chart_url') and str(index.get('chart_url')).startswith('http'):
+        put('other', 'Yahoo Finance daily closes of the S&P 500 at each fiscal year end', index['chart_url'])
     out = []
     for key, title in (('company', 'The company'), ('peers', 'Competitors'), ('other', 'Market data, rates and other sources')):
         if groups[key]:

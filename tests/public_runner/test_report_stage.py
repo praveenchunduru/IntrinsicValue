@@ -1016,6 +1016,46 @@ class StageStopsTests(unittest.TestCase):
         self.assertEqual(state['report']['status'], 'writer_format_failed')
 
 
+class IndexPricesTests(unittest.TestCase):
+    """The S&P 500's fiscal-year-end closes are collected beside the company's and reach the catalog, so the exhibit of
+    the share price against the index can be built (exhibits fix 3, note 4)."""
+
+    def test_index_prices_reach_the_catalog(self):
+        history = load('history')
+        ends = {row['fiscal_year']: row['end'] for row in history['fiscal_years']}
+
+        def closes(symbol, start):
+            return {'schema': exhibits.PRICES_SCHEMA, 'symbol': symbol, 'chart_url': f'https://query1.finance.yahoo.com/v8/finance/chart/{symbol}',
+                    'closes': {str(fy): {'value': start * (1.05 ** i), 'close_date': end, 'fiscal_year_end': end}
+                               for i, (fy, end) in enumerate(sorted(ends.items()))}, 'gaps': [], 'splits': []}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'KO'
+            folder.mkdir()
+            for name in ('valuation', 'assumptions', 'sources'):
+                (folder / f'{name}.json').write_text(json.dumps(load(name)))
+            collector = R.SavedCollector({'dossier': load('dossier'), 'history': history, 'peers': load('peers'),
+                                          'peers_latest': load('peers-latest'), 'prices': closes('KO', 40.0),
+                                          'index_prices': closes('^GSPC', 2000.0)}, directory={
+                str(i): {'cik_str': i + 1, 'ticker': t, 'title': t} for i, t in enumerate(('PEP', 'KDP', 'MNST', 'MDLZ', 'KO'))})
+            state = {'ticker': 'KO', 'plan_peers': [{'ticker': t, 'reason': 'beverages'} for t in ('PEP', 'KDP', 'MNST', 'MDLZ')]}
+            R.collect_before_plan(folder, state, 'KO', collector=collector)
+            R.collect_after_plan(folder, state, 'KO', load('assumptions'), collector=collector)
+            self.assertEqual(R.inputs_status(state).get('index-prices'), 'ok')
+            inputs = R.catalog_inputs(folder, state)
+            self.assertEqual(inputs.records['index_prices']['symbol'], '^GSPC')
+            record = exhibits.catalog(inputs, cases=False)['price_against_index']
+            self.assertTrue(record.available, record.reason)
+            listed = [item['text'] for group in R.source_list([], load('sources'), load('dossier'), inputs, ['price_against_index'])
+                      for item in group['items']]
+            self.assertTrue(any('S&P 500' in text for text in listed), listed)
+        # A saved collector hands out the index's chart by its symbol, and a run without one records a gap.
+        saved = R.SavedCollector({'chart': {'a': 1}, 'index_chart': {'b': 2}})
+        self.assertEqual(saved.chart('^GSPC', None, None)[1], {'b': 2})
+        self.assertEqual(saved.chart('KO', None, None)[1], {'a': 1})
+        with self.assertRaises(LookupError):
+            R.SavedCollector({'chart': {'a': 1}}).chart('^GSPC', None, None)
+
+
 class PredecessorTests(unittest.TestCase):
     def test_history_reaches_back_through_predecessors(self):
         seen = []
