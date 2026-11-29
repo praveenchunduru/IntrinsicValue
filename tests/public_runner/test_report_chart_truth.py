@@ -3,6 +3,7 @@ the scale its own tick labels state; tick labels against their gridlines; labels
 negative, zero, sparse, crowded and very long on purpose."""
 import math
 import random
+import re
 import unittest
 
 from investmentideas import report_charts as rc
@@ -22,17 +23,22 @@ class Truth(unittest.TestCase):
         for c in ([chart] if chart.kind == 'svg' else chart.panels):
             self.assertEqual(collisions(c), [], collisions(c)[:4])
 
-    def axis_exact(self, ticks, what=''):
-        """Tick labels are distinct and each states its gridline's value: one straight line through all of them."""
+    def axis_exact(self, ticks, what='', direction=None):
+        """Tick labels are distinct and each states its gridline's value: one straight line through all of them.
+        direction 'up' (a value axis up the page) or 'right' (across it) checks which way the values run."""
         self.assertGreaterEqual(len(ticks), 2, what)
         labels = [t[0] for t in ticks]
         self.assertEqual(len(set(labels)), len(labels), (what, labels))
         a, b, res = sm.axis(ticks)
         self.assertLess(res, TOL, (what, labels))
+        if direction == 'up':
+            self.assertLess(b, 0, ('higher values must sit higher on the page', what, labels))
+        elif direction == 'right':
+            self.assertGreater(b, 0, ('higher values must sit further right', what, labels))
         return a, b
 
     def y_axis(self, m, what=''):
-        return self.axis_exact(sm.y_ticks(m), what)
+        return self.axis_exact(sm.y_ticks(m), what, 'up')
 
     def bar_rect(self, m, tip_prefix):
         found = [r for r in m['rect'] if (r['tip'] or '').startswith(tip_prefix)]
@@ -77,7 +83,7 @@ class TickTests(Truth):
             ln = rc.line_chart(years(6), [{'name': 'V', 'values': vals}], {'fmt': fmt, 'include_zero': bool(k % 2)})
             self.y_axis(sm.marks(ln), ('line', fmt, vals))
             dp = rc.dot_pair_chart([{'label': 'R%d' % i, 'start': vals[i], 'end': vals[i + 1]} for i in range(5)], {'fmt': fmt})
-            self.axis_exact(sm.x_ticks_vertical(sm.marks(dp)), ('dotpair', fmt, vals))
+            self.axis_exact(sm.x_ticks_vertical(sm.marks(dp)), ('dotpair', fmt, vals), 'right')
 
     def test_fraction_data_with_a_percent_format(self):
         c = rc.line_chart(years(5), [{'name': 'Margin', 'values': [0.041, 0.052, 0.047, 0.06, 0.058]}], {'fmt': '{:.0%}', 'value_fmt': '{:.1%}'})
@@ -225,7 +231,7 @@ class ColumnTests(Truth):
                             {'labels': 'all', 'label_fmt': '{:,.0f}'})
         drawn = set(t['s'] for t in sm.marks(c)['text'])
         for i in range(30):
-            v = '{:,.0f}'.format(1000.5 + 37 * i)
+            v = rc.formatter('{:,.0f}')(1000.5 + 37 * i)
             self.assertTrue(v in drawn or any(v in k for k in c.key), v)
         self.clean(c)
 
@@ -392,6 +398,45 @@ class BarTests(Truth):
         with self.assertRaises(rc.ChartError):
             rc.mini_bars([])
 
+    def bar_ends_and_labels(self, c, rows, gap):
+        """Each value label starts `gap` units past its bar's end (ends before it, for a bar left of zero), and the
+        longest bar's label ends at the plot's right edge, W - 4: the scale is the one the canvas was sized for."""
+        m, zero, unit = self.hbars(c, rows)
+        bars = {b['tip'].split(':')[0]: b for b in m['bar']}
+        rights = []
+        for r in rows:
+            if r['value'] == 0:
+                continue
+            b = bars[r['label']]
+            t = [t for t in m['text'] if t['s'] == r['text'] and abs(t['y'] - (b['y'] + 12)) < 3]      # on the bar's row
+            self.assertEqual(len(t), 1, (r['label'], [x['s'] for x in m['text']]))
+            t = t[0]
+            if r['value'] > 0:
+                self.assertEqual(t['anchor'], 'start')
+                self.assertAlmostEqual(t['x'] - b['end'], gap, delta=TOL, msg=r['label'])
+                rights.append(rc.text_box(t['x'], t['y'], t['s'], t['size'], 'start', t['weight'])[2])
+            else:
+                self.assertEqual(t['anchor'], 'end')
+                self.assertAlmostEqual(b['end'] - t['x'], gap, delta=TOL, msg=r['label'])
+        self.assertAlmostEqual(max(rights), m['w'] - 4, delta=0.2)
+        return m, zero, unit
+
+    def test_hbar_bars_end_on_the_scale_their_labels_and_canvas_imply(self):
+        rows = [{'label': 'A', 'value': 10, 'text': '10'}, {'label': 'B', 'value': 25, 'text': '25', 'highlight': True}, {'label': 'C', 'value': -5, 'text': '-5'},
+                {'label': 'D', 'value': 3, 'text': '3'}]
+        self.bar_ends_and_labels(rc.hbar_chart([dict(r) for r in rows], {'fmt': '{:.0f}'}), rows, 8)
+        rows = [r for r in rows if r['value'] > 0]
+        self.bar_ends_and_labels(rc.hbar_chart([dict(r) for r in rows], {'fmt': '{:.0f}'}), rows, 8)
+
+    def test_mini_bars_lengths_from_zero_and_labels_at_their_ends(self):
+        rows = [{'label': 'Walmart', 'value': 12, 'text': '12%'}, {'label': 'Costco', 'value': 4, 'text': '4%'}, {'label': 'Target', 'value': -3, 'text': '-3%'}]
+        self.bar_ends_and_labels(rc.mini_bars([dict(r) for r in rows], {'fmt': '{:.0f}%'}), rows, 5)
+        rows = rows[:2]
+        c = rc.mini_bars([dict(r) for r in rows], {'fmt': '{:.0f}%'})
+        m, zero, unit = self.bar_ends_and_labels(c, rows, 5)
+        bars = sorted(m['bar'], key=lambda b: b['y'])
+        self.assertAlmostEqual((bars[0]['end'] - zero) / (bars[1]['end'] - zero), 12 / 4.0, delta=0.02)
+
     def test_stacked_bars_shared_scale_and_negative_parts(self):
         rows = [{'label': 'Base', 'parts': [{'name': 'Cash flows', 'value': 120}, {'name': 'Dilution', 'value': -30}, {'name': 'Terminal', 'value': 210}], 'total': '$300B'},
                 {'label': 'Other', 'parts': [{'name': 'Cash flows', 'value': 60}, {'name': 'Terminal', 'value': 90}]}]
@@ -469,6 +514,23 @@ class WaterfallTests(Truth):
                           {'fmt': 'bp_signed'})
         self.assertIn('+33 bp', [t['s'] for t in sm.marks(ch)['text']])
 
+    def test_tolerance_at_its_boundary(self):
+        # Half a unit of the total format's last decimal per step: '{:,.1f}' gives 0.05 a step, so two steps allow 0.1.
+        steps = [{'label': 'Start', 'value': 100, 'kind': 'total'}, {'label': 'Up', 'value': 10}, {'label': 'Down', 'value': -5}]
+        for end in (105.09, 104.91):
+            rc.waterfall(steps + [{'label': 'End', 'value': end, 'kind': 'total'}])
+        for end in (105.11, 104.89, 106):
+            with self.assertRaises(rc.ChartError):
+                rc.waterfall(steps + [{'label': 'End', 'value': end, 'kind': 'total'}])
+        # A whole-number format allows half a unit a step: three steps allow 1.5.
+        steps = [{'label': 'Start', 'value': 50, 'kind': 'total'}, {'label': 'A', 'value': 3}, {'label': 'B', 'value': -2}, {'label': 'C', 'value': 4}]
+        fmt = {'fmt': {'fmt': '{:.0f}', 'sign': 'parens'}}
+        rc.waterfall(steps + [{'label': 'End', 'value': 56.4, 'kind': 'total'}], fmt)
+        rc.waterfall(steps + [{'label': 'End', 'value': 53.6, 'kind': 'total'}], fmt)
+        for end in (56.6, 53.4):
+            with self.assertRaises(rc.ChartError):
+                rc.waterfall(steps + [{'label': 'End', 'value': end, 'kind': 'total'}], fmt)
+
     def test_limits_that_cut_off_zero_are_widened_and_zero_data_draws(self):
         c = rc.waterfall([{'label': 'Start', 'value': 100, 'kind': 'total'}, {'label': 'Up', 'value': 10}, {'label': 'End', 'value': 110, 'kind': 'total'}],
                          {'x_min': 80})
@@ -484,7 +546,7 @@ class PointTests(Truth):
         rows = [{'label': 'A', 'start': -4, 'end': 6}, {'label': 'B', 'start': 10, 'end': 10, 'highlight': True}]
         c = rc.dot_pair_chart(rows, {'fmt': '{:.0f}', 'change_fmt': '{:+.0f}'})
         m = sm.marks(c)
-        a, b = self.axis_exact(sm.x_ticks_vertical(m))
+        a, b = self.axis_exact(sm.x_ticks_vertical(m), direction='right')
         for ci in m['circle']:
             if ci['tip']:
                 v = float(ci['tip'].rsplit(': ', 1)[1])
@@ -499,12 +561,29 @@ class PointTests(Truth):
         m = sm.marks(c)
         ay, by = self.y_axis(m)
         xt = [(t['s'], rc.label_value(t['s']), t['x']) for t in m['text'] if t['anchor'] == 'middle' and t['s'].endswith('%') and t['size'] == 11]
-        ax, bx = self.axis_exact(xt)
+        ax, bx = self.axis_exact(xt, direction='right')
         for p in pts:
             ci = [c_ for c_ in m['circle'] if (c_['tip'] or '').startswith(p['label'] + ':')][0]
             self.assertAlmostEqual(ci['cx'], ax + bx * p['x'], delta=TOL)
             self.assertAlmostEqual(ci['cy'], ay + by * p['y'], delta=TOL)
         self.assertEqual([c_['fill'] for c_ in m['circle'] if (c_['tip'] or '').startswith('Walmart')], [rc.BLUE])
+
+    def test_scatter_both_axes_run_the_right_way_and_paths_stay_inside(self):
+        pts = [{'label': 'Low', 'x': 1, 'y': 1}, {'label': 'High', 'x': 4, 'y': 9}]
+        c = rc.scatter(pts, {'paths': [{'points': [(1, 1), (30, 40)]}]})
+        m = sm.marks(c)
+        ay, by = self.y_axis(m)
+        xt = [(t['s'], rc.label_value(t['s']), t['x']) for t in m['text'] if t['anchor'] == 'middle' and t['size'] == 11 and rc.label_value(t['s']) is not None]
+        ax, bx = self.axis_exact(xt, direction='right')
+        lo = [c_ for c_ in m['circle'] if (c_['tip'] or '').startswith('Low:')][0]
+        hi = [c_ for c_ in m['circle'] if (c_['tip'] or '').startswith('High:')][0]
+        self.assertLess(hi['cy'], lo['cy'])                      # the higher value sits higher
+        self.assertGreater(hi['cx'], lo['cx'])
+        path = [p for p in m['poly'] if p['stroke'] == rc.BLUE][0]
+        self.assertTrue(all(0 <= x <= m['w'] and 0 <= y <= m['h'] for x, y in path['pts']), path['pts'])
+        for (x, y), (vx, vy) in zip(path['pts'], [(1, 1), (30, 40)]):
+            self.assertAlmostEqual(x, ax + bx * vx, delta=TOL)
+            self.assertAlmostEqual(y, ay + by * vy, delta=TOL)
 
     def test_crowded_scatter_names_every_point(self):
         pts = [{'label': 'Company %d' % i, 'x': 10 + 0.2 * (i % 4), 'y': 20 + 0.15 * (i // 4)} for i in range(13)]
@@ -523,12 +602,42 @@ class SmallTests(Truth):
         m = sm.marks(c)
         ticks = sm.y_ticks(m)
         self.assertEqual(sorted(t[1] for t in ticks), [0, 5, 10])        # a gridline outside the range is left out
-        a, b = self.axis_exact(ticks)
+        a, b = self.axis_exact(ticks, direction='up')
         ys = [round(y, 1) for pl in m['poly'] for _, y in pl['pts']] + [round(ci['cy'], 1) for ci in m['circle']]
         for v in (4, 6, 7, 2):
             self.assertTrue(any(abs(y - (a + b * v)) < TOL for y in ys), v)
         self.assertEqual(len(m['poly']), 1)
         self.clean(c)
+
+    def test_mini_line_vertices_follow_the_values_from_the_panel_bottom_to_its_top(self):
+        vals = [3, 7, 1, 5, 9, 2]
+        c = rc.mini_line(['FY1', 'FY6'], [{'name': 'S', 'values': vals, 'role': 'subject'}], {'fmt': '{:.0f}'})
+        m = sm.marks(c)
+        pts = m['poly'][0]['pts']
+        self.assertEqual(len(pts), len(vals))
+        base = [ln for ln in m['line'] if ln['stroke'] == rc.ZERO and abs(ln['y1'] - ln['y2']) < 0.01][0]['y1']
+        for i in range(len(vals)):
+            for j in range(len(vals)):
+                if vals[i] > vals[j]:
+                    self.assertLess(pts[i][1], pts[j][1], (vals[i], vals[j]))
+        self.assertAlmostEqual(pts[vals.index(min(vals))][1], base, delta=TOL)     # the lowest value on the panel's floor
+        self.assertAlmostEqual(pts[vals.index(max(vals))][1], 10, delta=TOL)       # the highest at the top of the panel
+        # proportional in between
+        k = (pts[vals.index(min(vals))][1] - pts[vals.index(max(vals))][1]) / float(max(vals) - min(vals))
+        for (x, y), v in zip(pts, vals):
+            self.assertAlmostEqual(y, base - k * (v - min(vals)), delta=TOL)
+
+    def test_heat_grid_tint_deepens_with_the_value(self):
+        vals = [[5, 1, 9], [3, 7, 2]]
+        h = rc.heat_grid(['a', 'b'], ['x', 'y', 'z'], vals, {'fmt': '{:.0f}'})
+        cells = re.findall(r'background:#([0-9a-f]{6})">(?:<strong>)?([^<]+)<', str(h))
+        self.assertEqual(len(cells), 6)
+
+        def lum(hexc):
+            r, g, b = (int(hexc[i:i + 2], 16) for i in (0, 2, 4))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        by_value = sorted((float(v), lum(c)) for c, v in cells)
+        self.assertTrue(all(b[1] < a[1] for a, b in zip(by_value, by_value[1:])), by_value)   # higher values are darker
 
     def test_shared_range_is_widened_for_a_panel_beyond_it(self):
         panels = [{'title': 'P%d' % i, 'x_labels': ['A', 'B'], 'series': [{'name': 'S', 'values': [1, 2 + 10 * i]}]} for i in range(3)]

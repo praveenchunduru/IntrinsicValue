@@ -41,6 +41,7 @@ and Chart.data_table() gives the same data as an HTML table for screen readers.
 from __future__ import annotations
 
 import copy
+import decimal
 import functools
 import hashlib
 import html
@@ -297,6 +298,32 @@ def _more_decimals(spec, extra):
     return spec
 
 
+_ROUNDING = decimal.Context(prec=400, Emax=999999, Emin=-999999, rounding=decimal.ROUND_HALF_UP)
+
+
+def _half_up(v, ftype, prec):
+    """v rounded half away from zero to the digits a format type prints, as Excel rounds (2.5 to 3, 0.125 to 0.13).
+
+    The value is read from its shortest repr, so 2.675 is the decimal 2.675 and rounds to 2.68; the
+    rounded figure is returned as a float that the format then prints without rounding again.
+    """
+    if v == 0 or not math.isfinite(v):
+        return v
+    d = decimal.Decimal(repr(v))
+    if ftype in ('f', 'F', '%'):
+        q = -((6 if prec is None else prec) + (2 if ftype == '%' else 0))
+    elif ftype in ('e', 'E'):
+        q = d.adjusted() - (6 if prec is None else prec)
+    elif ftype in ('g', 'G', 'n') or (ftype == '' and prec is not None):
+        q = d.adjusted() - max(6 if prec is None else prec, 1) + 1
+    else:
+        return v            # repr-style output ('{:,}'), which does not round
+    try:
+        return float(d.quantize(decimal.Decimal(1).scaleb(q), context=_ROUNDING))
+    except (decimal.InvalidOperation, OverflowError):
+        return v
+
+
 def formatter(spec=None, default='{:,.0f}'):
     """A callable number format from a spec.
 
@@ -306,6 +333,7 @@ def formatter(spec=None, default='{:,.0f}'):
     and -12), 'trim' (a whole number drops its decimals: 4.0% becomes 4%),
     'prefix'/'suffix' and 'minus' (the character for a minus sign; '−' for the
     typographic one; the default hyphen keeps numbers searchable and pasteable).
+    Halves round away from zero, as in the Excel model (2.5 prints 3, 12.5% under '{:.0f}%' 13%).
     A value is formatted first; one whose printed digits are all zero prints as zero, with no
     sign ("0.0%", never "-0.0%" or "+0.0 pts"). None and NaN print as ''.
     """
@@ -326,6 +354,8 @@ def formatter(spec=None, default='{:,.0f}'):
         base.format(1.5)
     except (ValueError, IndexError, KeyError) as exc:
         raise ChartError('the number format %r cannot print a number: %s' % (base, exc))
+    fm = _FSPEC.match(fspec)
+    ftype, fprec = (fm.group('type'), (int(fm.group('prec')) if fm.group('prec') is not None else None)) if fm else (None, None)
 
     def f(v):
         if v is None:
@@ -333,6 +363,7 @@ def formatter(spec=None, default='{:,.0f}'):
         v = float(v)
         if v != v:
             return ''
+        raw, v = v, _half_up(v, ftype, fprec)
         digits = format(abs(v), plain) if not math.isinf(v) else '1'
         if not re.search(r'[1-9]', digits):
             v = 0.0
@@ -342,7 +373,7 @@ def formatter(spec=None, default='{:,.0f}'):
             s = '-' + base_plain.format(abs(v))      # -$30B, never $-30B
         else:
             s = base.format(v)
-        scaled = v * (100.0 if pct else 1.0)
+        scaled = raw * (100.0 if pct else 1.0)
         if trim and not math.isinf(v) and round(scaled, 9) == int(round(scaled)):
             s = re.sub(r'\.0+(?=[^\d]*$)', '', s)
         if sign == 'parens':
@@ -441,6 +472,25 @@ def tick_formatter(fmt_spec, values, step=None, default='{:,.0f}'):
                 return g
     raise ChartError('the axis format cannot state its tick values exactly: %s print as %s; give the axis a format '
                      'with more decimals, or ticks it can print' % ([_n(float(v)) for v in values], [f(v) for v in values]))
+
+
+def _legible(f, values):
+    """A value-label format that says something: when f prints every nonzero value as zero (bars of 0.0001
+    and 0.0003 under a whole-number format), the same format with as many more decimals as it takes for each
+    to print a nonzero figure (up to six). A callable, or a format that already shows a value, is kept."""
+    sd = getattr(f, 'spec', None)
+    nz = [v for v in values if v is not None and v == v and v != 0]
+    if sd is None or not nz or any(label_value(f(v)) for v in nz):
+        return f
+    g = f
+    for extra in range(1, 7):
+        try:
+            g = formatter(_more_decimals(sd, extra))
+        except ChartError:
+            return f
+        if all(label_value(g(v)) for v in nz):
+            break
+    return g
 
 
 def _auto_scale(lo, hi, max_ticks, include_zero, fmt_spec, default):
@@ -569,6 +619,31 @@ def _att(s):
     return html.escape(str(s), quote=True)
 
 
+_COLOR = re.compile(r'^(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[A-Za-z]{1,30})$')
+_DASH = re.compile(r'^[\d.,\s]{1,40}$')
+
+
+def _color(c):
+    """A color written into an attribute: #rgb, #rrggbb or a CSS color name; anything else is refused."""
+    if not isinstance(c, str) or not _COLOR.match(c):
+        raise ChartError('a color must be #rgb, #rrggbb or a CSS color name, not %r' % (c,))
+    return c
+
+
+def _dash(d):
+    """A stroke-dasharray: numbers separated by spaces or commas (a list of numbers is joined); anything else is refused."""
+    if isinstance(d, (list, tuple)):
+        d = ' '.join(_n(float(_num(x, 'a dash length', False))) for x in d)
+    if not isinstance(d, str) or not _DASH.match(d) or not re.search(r'\d', d):
+        raise ChartError('a dash pattern must be numbers separated by spaces or commas, such as "4 3", not %r' % (d,))
+    return d
+
+
+def _len(v, what='a stroke width'):
+    """A number written into an attribute."""
+    return _n(float(_num(v, what, False)))
+
+
 def _n(v):
     if isinstance(v, float):
         if v != 0 and abs(v) < 0.05:
@@ -603,17 +678,18 @@ class _Canvas:
 
     def line(self, x1, y1, x2, y2, col=GRID, w=1, dash=None):
         self.add('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="%s"%s/>' % (
-            x1, y1, x2, y2, col, _n(w), (' stroke-dasharray="%s"' % dash) if dash else ''), max(y1, y2))
+            x1, y1, x2, y2, _color(col), _len(w), (' stroke-dasharray="%s"' % _dash(dash)) if dash else ''), max(y1, y2))
 
     def poly(self, pts, col, w=2, dash=None, opacity=None):
         if len(pts) < 2:
             return
         self.add('<polyline points="%s" fill="none" stroke="%s" stroke-width="%s" stroke-linejoin="round" stroke-linecap="round"%s%s/>' % (
-            ' '.join('%.1f,%.1f' % p for p in pts), col, _n(w), (' stroke-dasharray="%s"' % dash) if dash else '',
-            (' opacity="%s"' % _n(opacity)) if opacity is not None else ''), max(p[1] for p in pts))
+            ' '.join('%.1f,%.1f' % p for p in pts), _color(col), _len(w), (' stroke-dasharray="%s"' % _dash(dash)) if dash else '',
+            (' opacity="%s"' % _len(opacity, 'an opacity')) if opacity is not None else ''), max(p[1] for p in pts))
 
     def dot(self, x, y, col, r=4.5, tip=None, hollow=False, obstacle=True):
-        fill, stroke = ('#fff', col) if hollow else (col, '#fff')
+        fill, stroke = ('#fff', _color(col)) if hollow else (_color(col), '#fff')
+        r = float(_num(r, 'a dot size', False))
         self.add('<circle cx="%.1f" cy="%.1f" r="%s" fill="%s" stroke="%s" stroke-width="2">%s</circle>' % (
             x, y, _n(r), fill, stroke, ('<title>%s</title>' % _esc(tip)) if tip else ''), y + r)
         if obstacle:
@@ -626,7 +702,7 @@ class _Canvas:
         w, h = max(w, 1.0), max(h, 1.0)
         rx = min(float(rx), w / 2.0, h / 2.0)
         self.add('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%s" fill="%s"%s>%s</rect>' % (
-            x, y, w, h, _n(rx), col, (' opacity="%s"' % _n(opacity)) if opacity is not None else '',
+            x, y, w, h, _n(rx), _color(col), (' opacity="%s"' % _len(opacity, 'an opacity')) if opacity is not None else '',
             ('<title>%s</title>' % _esc(tip)) if tip else ''), y + h)
         if obstacle:
             self.obstacles.append((x, y, x + w, y + h))
@@ -640,12 +716,12 @@ class _Canvas:
             d = 'M%.1f,%.1f H%.1f a%.1f,%.1f 0 0 1 %.1f,%.1f V%.1f a%.1f,%.1f 0 0 1 -%.1f,%.1f H%.1f Z' % (a, y, a + w - r, r, r, r, r, y + h - r, r, r, r, r, a)
         else:
             d = 'M%.1f,%.1f H%.1f a%.1f,%.1f 0 0 0 -%.1f,%.1f V%.1f a%.1f,%.1f 0 0 0 %.1f,%.1f H%.1f Z' % (b, y, b - w + r, r, r, r, r, y + h - r, r, r, r, r, b)
-        self.add('<path d="%s" fill="%s"%s><title>%s</title></path>' % (d, col, (' opacity="%s"' % _n(opacity)) if opacity is not None else '', _esc(tip)), y + h)
+        self.add('<path d="%s" fill="%s"%s><title>%s</title></path>' % (d, _color(col), (' opacity="%s"' % _len(opacity, 'an opacity')) if opacity is not None else '', _esc(tip)), y + h)
         self.obstacles.append((a, y, a + w, y + h))
 
     def text(self, x, y, s, size=12, fill=INK, anchor='start', weight=None, register=True):
         self.add('<text x="%.1f" y="%.1f" font-size="%s" fill="%s" text-anchor="%s"%s>%s</text>' % (
-            x, y, _n(size), fill, anchor, (' font-weight="%s"' % weight) if weight else '', _esc(s)))
+            x, y, _n(size), _color(fill), anchor, (' font-weight="%s"' % weight) if weight else '', _esc(s)))
         box = text_box(x, y, s, size, anchor, weight)
         if register:
             self.boxes.append(box + (str(s),))
@@ -737,16 +813,16 @@ class _Canvas:
             if w > maxx - 4:          # an entry wider than the canvas wraps on its own
                 if x > 4:
                     x, y = 4.0, y + lh
-                for k, ln in enumerate(wrap(words, maxx - 4 - sw, size)):
+                for k, ln in enumerate(wrap_hard(words, maxx - 4 - sw, size)):
                     if k == 0 and c:
-                        self.add('<rect x="%.1f" y="%.1f" width="9" height="9" rx="1.5" fill="%s"/>' % (x, y - 8, c))
+                        self.add('<rect x="%.1f" y="%.1f" width="9" height="9" rx="1.5" fill="%s"/>' % (x, y - 8, _color(c)))
                     self.text(x + sw, y, ln, size, INK, 'start')
                     y += lh
                 y -= lh
                 x = maxx
                 continue
             if c:
-                self.add('<rect x="%.1f" y="%.1f" width="9" height="9" rx="1.5" fill="%s"/>' % (x, y - 8, c))
+                self.add('<rect x="%.1f" y="%.1f" width="9" height="9" rx="1.5" fill="%s"/>' % (x, y - 8, _color(c)))
             self.text(x + sw, y, words, size, INK, 'start', 600 if lead else None)
             x += w + 14
         return y + DESCENT * size + 4
@@ -830,31 +906,38 @@ def _bar_value(cv, x_end, x_start, y, text, size, weight, rule_x=None):
     return cv.text(rule_x + 6, y, text, size, INK, 'start', weight)
 
 
+def _legend_layout(items, width):
+    """(row, x offset, lines) for each legend entry, left to right and wrapping; a name wider than the
+    legend is broken over rows of its own. Returns (layout, number of rows)."""
+    out, row, x = [], 0, 0.0
+    room = max(width - 36, 20)
+    for name, _ in items:
+        lines = wrap_hard(name, room, 12)
+        w = 20 + max(text_width(ln, 12) for ln in lines) + 16
+        if x and (x + w > width or len(lines) > 1):
+            row, x = row + 1, 0.0
+        out.append((row, x, lines))
+        row += len(lines) - 1
+        x = (x + w) if len(lines) == 1 else width
+    return out, row + 1
+
+
 def _legend(cv, items, x0, y, max_x, swatch='line'):
     """Legend entries left to right, wrapping to a new row; returns the y below the legend."""
-    x, row_y = x0, y
-    for name, col in items:
-        w = 20 + text_width(name, 12) + 16
-        if x > x0 and x + w > max_x:
-            x, row_y = x0, row_y + 18
+    layout, rows = _legend_layout(items, max_x - x0)
+    for (name, col), (row, dx, lines) in zip(items, layout):
+        x, row_y = x0 + dx, y + 18 * row
         if swatch == 'line':
-            cv.add('<rect x="%.1f" y="%.1f" width="14" height="3" rx="1.5" fill="%s"/>' % (x, row_y - 5, col))
-            cv.text(x + 20, row_y, name)
+            cv.add('<rect x="%.1f" y="%.1f" width="14" height="3" rx="1.5" fill="%s"/>' % (x, row_y - 5, _color(col)))
+            cv.lines(x + 20, row_y, lines, 12, lh=18)
         else:
-            cv.add('<rect x="%.1f" y="%.1f" width="10" height="10" rx="2" fill="%s"/>' % (x, row_y - 9, col))
-            cv.text(x + 15, row_y, name)
-        x += w
-    return row_y + 8
+            cv.add('<rect x="%.1f" y="%.1f" width="10" height="10" rx="2" fill="%s"/>' % (x, row_y - 9, _color(col)))
+            cv.lines(x + 15, row_y, lines, 12, lh=18)
+    return y + 18 * (rows - 1) + 8
 
 
 def _legend_rows(items, width):
-    rows, x = 1, 0.0
-    for name, _ in items:
-        w = 20 + text_width(name, 12) + 16
-        if x and x + w > width:
-            rows, x = rows + 1, 0.0
-        x += w
-    return rows
+    return _legend_layout(items, width)[1]
 
 
 def _xlabels(cv, positions, labels, y, slot, size=11, min_gap=8, every=None):
@@ -872,10 +955,12 @@ def _xlabels(cv, positions, labels, y, slot, size=11, min_gap=8, every=None):
             x, anchor = min(positions[i] + 4, cv.w - 0.5), 'end'
         return x, anchor, text_box(x, y, labels[i], size, anchor)
     if len(idx) == len(labels):
-        # Every position labelled (years): keep every k-th, k the smallest step at which the kept labels clear.
+        # Every position labelled (years): keep every k-th counting back from the latest, k the smallest step
+        # at which the kept labels clear.
         k = every or 1
+        last = len(labels) - 1
         while True:
-            keep = [i for i in idx if i % k == 0]
+            keep = [i for i in idx if (last - i) % k == 0]
             boxes = [placed(i)[2] for i in keep]
             if k >= len(labels) or all(b[0] >= a[2] + min_gap for a, b in zip(boxes, boxes[1:])):
                 break
@@ -942,6 +1027,7 @@ def line_chart(x_labels, series, spec=None):
     _assign_colors(series, LINE_COLORS)
     W, H = spec.get('width', 640), spec.get('height', 270)
     vfmt = formatter(spec.get('value_fmt')) if spec.get('value_fmt') else formatter(spec.get('fmt'), '{:,.0f}')
+    vfmt = _legible(vfmt, [v for s in series for v in s['values']])
     refs = [dict(r, value=_num(r.get('value'), 'reference line %r' % r.get('label'), False)) for r in spec.get('refs') or []]
     vals = [v for s in series for v in s['values'] if v is not None] + [r['value'] for r in refs] + \
         [_num(a.get('y'), 'annotation %r' % a.get('text'), False) for a in spec.get('annotations') or []]
@@ -979,9 +1065,14 @@ def line_chart(x_labels, series, spec=None):
     if R is None:
         R = min(widest + 16, max_r) if end_items else 12
     for e in end_items:
-        e['lines'] = wrap(e['text'], R - 14, size, 600 if e['bold'] else None)
-    # Every end label must fit on the canvas: when they need more height than the chart has, the chart grows.
-    need = sum(size * 1.2 * len(e['lines']) for e in end_items) + size + 4
+        e['lines'] = wrap_hard(e['text'], R - 14, size, 600 if e['bold'] else None)
+    # End labels sit above the period labels under the axis (whose tops are at H - 8 - ASCENT * 11), so the
+    # lowest baseline is that less a gap and the label's descent. When the labels need more height than
+    # the chart has, the chart grows.
+    end_top, end_floor = ASCENT * size + 1, 8 + ASCENT * 11 + PAD + DESCENT * size
+    lh_end = size * 1.2
+    need = max(sum(lh_end * len(e['lines']) for e in end_items) + size + 4,
+               sum(lh_end * len(e['lines']) for e in end_items) - lh_end + end_top + end_floor) if end_items else 0
     if need > H:
         H = int(math.ceil(need))
     legend_items = [(s.get('name', ''), color_of(s)) for s in series] if spec.get('legend') else []
@@ -1010,7 +1101,7 @@ def line_chart(x_labels, series, spec=None):
         a, b = by[sh['between'][0]], by[sh['between'][1]]
         idx = [i for i in range(min(len(a), len(b))) if a[i] is not None and b[i] is not None]
         pts = [(X(xs[i]), Y(a[i])) for i in idx] + [(X(xs[i]), Y(b[i])) for i in reversed(idx)]
-        cv.add('<polygon points="%s" fill="%s" opacity="%s"/>' % (' '.join('%.1f,%.1f' % p for p in pts), sh.get('color', BLUE), _n(sh.get('opacity', 0.08))))
+        cv.add('<polygon points="%s" fill="%s" opacity="%s"/>' % (' '.join('%.1f,%.1f' % p for p in pts), _color(sh.get('color', BLUE)), _len(sh.get('opacity', 0.08), 'an opacity')))
     for r in refs:
         cv.line(L, Y(r['value']), W - R, Y(r['value']), r.get('color', DARK), r.get('width', 1), r.get('dash', '5 4'))
     # Lines, drawn context first so the subject sits on top.
@@ -1068,7 +1159,7 @@ def line_chart(x_labels, series, spec=None):
         for e in end_items:
             yv = e['ref']['value'] if 'ref' in e else e['s']['values'][e['i']]
             want.append([Y(yv) + 4, lh * len(e['lines'])])
-        ys = spread(want, ASCENT * size + 1, H - DESCENT * size - 1, lh)
+        ys = spread(want, end_top, H - end_floor, lh)
         for e, yy in zip(end_items, ys):
             xx = (X(xs[e['i']]) + 10) if 's' in e else (W - R + 10)
             cv.lines(xx, yy, e['lines'], size, INK, 'start', 600 if e['bold'] else None)
@@ -1083,7 +1174,7 @@ def line_chart(x_labels, series, spec=None):
     for r in refs:
         if r.get('label') and r.get('at') is not None:
             px, py = X(xs[r['at']] if r['at'] < len(xs) else r['at']), Y(r['value'])
-            cv.place(r['label'], [(px, py - 6, 'start'), (px, py + 14, 'start'), (px, py - 6, 'end')], 11, r.get('color', DARK), avoid_obstacles=False)
+            cv.place(wrap_hard(r['label'], max(W - R - 4 - px, px - L - 4, 40), 11), [(px, py - 6, 'start'), (px, py + 14, 'start'), (px, py - 6, 'end')], 11, r.get('color', DARK), avoid_obstacles=False)
     for a in spec.get('annotations') or []:
         xv = a['x'] if spec.get('x_values') else xs[a['x']]
         px, py = X(xv), Y(a['y'])
@@ -1158,6 +1249,10 @@ def column_chart(categories, series, spec=None):
     pos = [sum(max(m[i] or 0, 0) for m in mat) for i in range(n)]
     neg = [sum(min(m[i] or 0, 0) for m in mat) for i in range(n)]
     net = [p + q for p, q in zip(pos, neg)]
+    # Value labels that would all print as zero (0.0001 and 0.0003 under a whole-number format) gain decimals.
+    lfmt = _legible(lfmt, [v for m in mat for v in m])
+    tfmt = _legible(formatter(spec.get('total_fmt')) if spec.get('total_fmt') else lfmt, net + pos)
+    pfmt = formatter(spec.get('tip_fmt')) if spec.get('tip_fmt') else lfmt
     if stacked:
         dmin, dmax = min(neg + [0]), max(pos + [0])
     else:
@@ -1169,7 +1264,8 @@ def column_chart(categories, series, spec=None):
     auto_hi, auto_lo = spec.get('y_max') is None or any('y_max' in t for t in cv.notes), spec.get('y_min') is None or any('y_min' in t for t in cv.notes)
     legend_items = [(s.get('name', ''), color_of(s)) for s in series] if has_legend else []
     ref_w = max([text_width(r['label'], 11.5, 600 if r.get('bold') else None) for r in refs] or [0])
-    R = spec.get('right') or ((ref_w + 18) if refs else 10)
+    R = spec.get('right') or (min(ref_w + 18, 0.4 * W) if refs else 10)
+    ref_lines = [wrap_hard(r['label'], R - 10, 11.5, 600 if r.get('bold') else None) for r in refs]
     # The axis may gain a step of headroom; size its labels for the widest it could carry.
     wide_ticks = tks0 if spec.get('y_ticks') else ticks(lo - 2 * step, hi + 4 * step, step)
     tf = tick_formatter(spec.get('fmt'), wide_ticks, tstep)
@@ -1260,6 +1356,11 @@ def column_chart(categories, series, spec=None):
             t = net[i] if totals == 'net' else pos[i]
             yy = (Y(base_p) - 5) if t >= 0 else (Y(base_n) + 13)
             value_labels.append((centers[i], yy, tfmt(t), True, -1, i))
+    # A value label stays on the canvas: one that would cross an edge (a wide label on the last column)
+    # moves inward, as period labels do.
+    for q, (x, y, t, bold, j, i) in enumerate(value_labels):
+        half = text_width(t, lsize, 600 if (bold or stacked or spec.get('label_bold')) else None) / 2.0
+        value_labels[q] = (min(max(x, 1 + half), W - 1 - half), y, t, bold, j, i)
     chosen, left_out = _choose_value_labels(value_labels, labels_mode, k, n, lsize, stacked)
     for x, y, t, bold, j, i in chosen:
         cv.text(x, y, t, lsize, INK, 'middle', 600 if (bold or stacked or spec.get('label_bold')) else None)
@@ -1286,9 +1387,9 @@ def column_chart(categories, series, spec=None):
     ref_items = []
     for r in refs:
         cv.line(L, Y(r['value']), W - R, Y(r['value']), r.get('color', DARK), 1, r.get('dash', '5 4'))
-        ref_items.append([Y(r['value']) + 4, 11.5 * 1.2])
-    for r, yy in zip(refs, spread(ref_items, 10, H - B, 14)):
-        cv.text(W - R + 8, yy, r['label'], 11.5, INK, 'start', 600 if r.get('bold') else None)
+        ref_items.append([Y(r['value']) + 4, 11.5 * 1.2 * len(ref_lines[len(ref_items)])])
+    for r, ls, yy in zip(refs, ref_lines, spread(ref_items, 10, H - B, 14)):
+        cv.lines(W - R + 8, yy, ls, 11.5, INK, 'start', 600 if r.get('bold') else None)
     if legend_items:
         _legend(cv, legend_items, L, 15, W - R, 'square')
     columns = [spec.get('x_name', '')] + [s.get('name', '') for s in series] + (['Total'] if stacked and k > 1 else [])
@@ -1356,20 +1457,18 @@ def hbar_chart(rows, spec=None):
     elif spec.get('sort') == 'asc':
         rows.sort(key=lambda r: r['value'])
     W, rowh, bar = spec.get('width', 640), spec.get('row_height', 28), spec.get('bar', 17)
-    fmt = formatter(spec.get('fmt'), '{:,.0f}')
+    fmt = _legible(formatter(spec.get('fmt'), '{:,.0f}'), [r['value'] for r in rows])
     pfmt = formatter(spec.get('tip_fmt')) if spec.get('tip_fmt') else fmt
     texts = [r.get('text') or fmt(r['value']) for r in rows]
     tips = [(t if pfmt(r['value']) == t else '%s (%s)' % (t, pfmt(r['value']))) for r, t in zip(rows, texts)]
     bold = [bool(r.get('bold', r.get('highlight'))) for r in rows]
     left = spec.get('left') or min(max(text_width(r['label'], 12, 600 if b else None) for r, b in zip(rows, bold)) + 22, 0.45 * W)
-    lab_lines = [wrap(r['label'], left - 16, 12, 600 if b else None) for r, b in zip(rows, bold)]
+    lab_lines = [wrap_hard(r['label'], left - 16, 12, 600 if b else None) for r, b in zip(rows, bold)]
     heights = [max(rowh, 15 * len(ls) + 8) for ls in lab_lines]
     ref = spec.get('ref')
     if ref:
         ref = dict(ref, value=_num(ref.get('value'), 'reference line', False))
-    T = 6 + (16 if ref and ref.get('label') else 0)
-    H = T + sum(heights) + 8
-    cv = _Canvas(W, H, spec.get('label', ''))
+    cv = _Canvas(W, 1, spec.get('label', ''))
     vmin = min([0.0] + [r['value'] for r in rows] + ([ref['value']] if ref else []))
     need = max([0.0] + [r['value'] for r in rows] + ([ref['value']] if ref else []))
     vmax = spec.get('x_max')
@@ -1390,6 +1489,11 @@ def hbar_chart(rows, spec=None):
     if P < 20:
         raise ChartError('the bar values leave no room for the bars at width %s' % _n(float(W)))
     X = lambda v: plot0 + (v - vmin) * P / float(vmax - vmin)
+    # The reference label sits above the plot on the wider side of its line, wrapped to fit there.
+    ref_lines = wrap_hard(ref['label'], max(X(ref['value']) - 10, W - X(ref['value']) - 10, 20), 12, 600) if ref and ref.get('label') else []
+    T = 6 + (16 + 15 * (len(ref_lines) - 1) if ref_lines else 0)
+    H = T + sum(heights) + 8
+    cv.h = float(H)
     if vmin < 0:
         cv.line(X(0), T - 2, X(0), H - 6, ZERO)
     y = T
@@ -1409,7 +1513,8 @@ def hbar_chart(rows, spec=None):
         cv.line(X(ref['value']), T - 10 if ref.get('label') else T - 2, X(ref['value']), H - 6, INK, 1.5)
         cv.rules.append((X(ref['value']) - 0.75, T - 10, X(ref['value']) + 0.75, H - 6))
         if ref.get('label'):
-            cv.place(ref['label'], [(X(ref['value']) - 6, T - 6, 'end'), (X(ref['value']) + 6, T - 6, 'start')], 12, INK, 600, avoid_obstacles=False)
+            cv.place(ref_lines, [(X(ref['value']) - 6, T - 6 - 15 * (len(ref_lines) - 1), 'end'), (X(ref['value']) + 6, T - 6 - 15 * (len(ref_lines) - 1), 'start')],
+                     12, INK, 600, lh=15, avoid_obstacles=False)
     columns = ['', spec.get('value_name', 'Value')]
     return cv.finish(columns, [[r['label'], t] for r, t in zip(rows, tips)], 'hbar',
                      note=('%s: %s' % (ref.get('label') or 'Reference', fmt(ref['value']))) if ref else None)
@@ -1433,8 +1538,6 @@ def stacked_bars(rows, spec=None):
     if not rows:
         raise ChartError('stacked bars need rows')
     W, bar = spec.get('width', 640), spec.get('bar', 24)
-    fmt = formatter(spec.get('fmt'), '{:,.0f}')
-    pfmt = formatter(spec.get('tip_fmt')) if spec.get('tip_fmt') else fmt
     rows = [dict(r, parts=[dict(p, value=_num(p.get('value'), 'part %r of row %r' % (p.get('name'), r.get('label')), False))
                            for p in (r.get('parts') or [])]) for r in rows]
     if any(not r['parts'] for r in rows):
@@ -1446,6 +1549,8 @@ def stacked_bars(rows, spec=None):
             tot = sum(p['value'] for p in r['parts'])
             for p in r['parts']:
                 p['value'] = 100.0 * p['value'] / tot if tot else 0.0
+    fmt = _legible(formatter(spec.get('fmt'), '{:,.0f}'), [p['value'] for r in rows for p in r['parts']])
+    pfmt = formatter(spec.get('tip_fmt')) if spec.get('tip_fmt') else fmt
     # One color for each part name across the rows; names without a role or color get one in turn.
     names = list(dict.fromkeys(p.get('name') for r in rows for p in r['parts']))
     proto = {}
@@ -1460,6 +1565,9 @@ def stacked_bars(rows, spec=None):
                 p['color'] = proto[p.get('name')].get('color') or GREY
     has_labels = any(r.get('label') for r in rows)
     left = (min(max(text_width(r.get('label', ''), 12, 600) for r in rows) + 22, 0.4 * W)) if has_labels else 0
+    # Row labels wrap in their column (a word wider than the column is broken), and rows grow to hold them.
+    lab_lines = [wrap_hard(r['label'], left - 14, 12, 600) if r.get('label') else [] for r in rows]
+    nlab = max([len(ls) for ls in lab_lines] + [1])
     tot_w = max([text_width(r['total'], 12, 600) + 10 for r in rows if r.get('total')] or [0])
     pos = [sum(p['value'] for p in r['parts'] if p['value'] > 0) for r in rows]
     neg = [sum(p['value'] for p in r['parts'] if p['value'] < 0) for r in rows]
@@ -1477,17 +1585,18 @@ def stacked_bars(rows, spec=None):
     lane = 17
     # Lanes above and below each bar hold the segment labels; the canvas is cropped to what is used.
     nl = 2 + max(len(r['parts']) for r in rows) // 4
-    rowh = nl * lane + bar + nl * lane + 6
-    H = rowh * len(rows) + 6
+    rowh = max(nl * lane + bar + nl * lane + 6, 15 * nlab + 8)
+    pad = max(0.0, 7.5 * (nlab - 1) + ASCENT * 12 + 2 - (nl * lane + bar / 2.0 + 4))   # room above the first row's label
+    H = pad + rowh * len(rows) + 6
     cv.h = float(H)
     if lo < 0:
-        cv.line(X(0), nl * lane - 4, X(0), nl * lane + (len(rows) - 1) * rowh + bar + 4, ZERO)
+        cv.line(X(0), pad + nl * lane - 4, X(0), pad + nl * lane + (len(rows) - 1) * rowh + bar + 4, ZERO)
     seen = set()
     pending = []
     for i, r in enumerate(rows):
-        yy = nl * lane + i * rowh
+        yy = pad + nl * lane + i * rowh
         if r.get('label'):
-            cv.text(left - 10, yy + bar / 2.0 + 4, r['label'], 12, INK, 'end', 600)
+            cv.lines(left - 10, yy + bar / 2.0 + 4 - 7.5 * (len(lab_lines[i]) - 1), lab_lines[i], 12, INK, 'end', 600, 15)
         run_p, run_n = 0.0, 0.0
         for p in r['parts']:
             v = p['value']
@@ -1518,7 +1627,7 @@ def stacked_bars(rows, spec=None):
                 cands += [(mid, ly, 'middle'), (x0, ly, 'start'), (x1 - 2, ly, 'end')]
         cv.place(text, cands, 12, INK, 600 if b else None, required=False, key_color=col)
     # Crop: shift everything up so the top lanes that hold nothing are dropped.
-    top_used = min([b[1] for b in cv.boxes] + [nl * lane])
+    top_used = min([b[1] for b in cv.boxes] + [pad + nl * lane])
     shift = max(top_used - 4, 0)
     if shift:
         body = ''.join(cv.parts)
@@ -1618,7 +1727,7 @@ def waterfall(items, spec=None):
     if hi <= lo:
         hi = lo + 1.0
     left = spec.get('left') or min(max(text_width(it['label'], 12, 600 if s else None) for it, s in zip(items, strong)) + 22, 0.45 * W)
-    lab_lines = [wrap(it['label'], left - 16, 12, 600 if s else None) for it, s in zip(items, strong)]
+    lab_lines = [wrap_hard(it['label'], left - 16, 12, 600 if s else None) for it, s in zip(items, strong)]
     heights = [max(rowh, 15 * len(ls) + 8) for ls in lab_lines]
     P = W - left - 4
     for (a, b), t, s in zip(spans, texts, strong):
@@ -1679,23 +1788,31 @@ def dot_pair_chart(rows, spec=None):
     ch = [cfmt(r['end'] - r['start']) for r in rows] if cfmt else [''] * len(rows)
     R = max([text_width(c, 12, 600) for c in ch] + [0]) + 26 if cfmt else 16
     R = max(R, text_width(tf(tks[-1]), 11) / 2.0 + 4)
-    T = 26
-    nl = max(len(wrap(r['label'], left - 18, 12, 600 if b else None)) for r, b in zip(rows, bold))
-    rowh = max(rowh, 13 * nl + 6)
+    sn, en = spec.get('start_name', 'Earlier'), spec.get('end_name', 'Latest')
+    # The key: a hollow and a filled dot with their names, side by side when they fit, else one under the other;
+    # a name wider than the room is broken over lines.
+    kx = left + 6
+    room = W - 4 - (kx + 10)
+    sn_lines, en_lines = wrap_hard(sn, room, 12), wrap_hard(en, room, 12)
+    kx2 = kx + 10 + max(text_width(ln, 12) for ln in sn_lines) + 22
+    if len(sn_lines) > 1 or kx2 + 10 + max(text_width(ln, 12) for ln in en_lines) > W - 4:
+        kx2, ky2 = kx, 14 + 15 * len(sn_lines)
+    else:
+        ky2 = 14
+    T = 26 + (ky2 - 14) + 15 * (len(en_lines) - 1)
+    nl = max(len(wrap_hard(r['label'], left - 18, 12, 600 if b else None)) for r, b in zip(rows, bold))
+    rowh = max(rowh, 15 * nl + 6)
     H = T + rowh * len(rows) + 26
     cv.h = float(H)
     X = lambda v: left + (v - lo) * (W - left - R) / float(hi - lo)
     for g in tks:
         cv.line(X(g), T - 6, X(g), H - 22)
         cv.text(X(g), H - 6, tf(g), 11, MUTED, 'middle')
-    sn, en = spec.get('start_name', 'Earlier'), spec.get('end_name', 'Latest')
-    kx = left + 6
     cv.add('<circle cx="%.1f" cy="10" r="4.5" fill="#fff" stroke="%s" stroke-width="2"/>' % (kx, DARK))
-    cv.text(kx + 10, 14, sn)
-    kx2 = kx + 10 + text_width(sn, 12) + 22
-    cv.add('<circle cx="%.1f" cy="10" r="5" fill="%s"/>' % (kx2, DARK))
-    cv.text(kx2 + 10, 14, en)
-    lab_lines = [wrap(r['label'], left - 18, 12, 600 if b else None) for r, b in zip(rows, bold)]
+    cv.lines(kx + 10, 14, sn_lines, 12, lh=15)
+    cv.add('<circle cx="%.1f" cy="%.1f" r="5" fill="%s"/>' % (kx2, ky2 - 4, DARK))
+    cv.lines(kx2 + 10, ky2, en_lines, 12, lh=15)
+    lab_lines = [wrap_hard(r['label'], left - 18, 12, 600 if b else None) for r, b in zip(rows, bold)]
     for i, (r, b, c) in enumerate(zip(rows, bold, ch)):
         yy = T + i * rowh + rowh / 2.0
         col = BLUE if b else DARK
@@ -1703,7 +1820,7 @@ def dot_pair_chart(rows, spec=None):
         cv.add('<circle cx="%.1f" cy="%.1f" r="4.5" fill="#fff" stroke="%s" stroke-width="2"><title>%s, %s: %s</title></circle>' % (X(r['start']), yy, col, _esc(r['label']), _esc(sn.lower()), _esc(vfmt(r['start']))))
         cv.add('<circle cx="%.1f" cy="%.1f" r="5.5" fill="%s" stroke="#fff" stroke-width="1.5"><title>%s, %s: %s</title></circle>' % (X(r['end']), yy, col, _esc(r['label']), _esc(en.lower()), _esc(vfmt(r['end']))))
         ls = lab_lines[i]
-        cv.lines(left - 12, yy + 4 - (len(ls) - 1) * 6.5, ls, 12, INK, 'end', 600 if b else None, 13)
+        cv.lines(left - 12, yy + 4 - (len(ls) - 1) * 7.5, ls, 12, INK, 'end', 600 if b else None, 15)
         if cfmt:
             cv.text(W - R + 14, yy + 4, c, 12, INK, 'start', 600 if b else None)
     columns = ['', sn, en] + (['Change'] if cfmt else [])
@@ -1729,7 +1846,11 @@ def scatter(points, spec=None):
         raise ChartError('a scatter needs points')
     points = [dict(p, x=_num(p.get('x'), 'point %r x' % p.get('label'), False), y=_num(p.get('y'), 'point %r y' % p.get('label'), False)) for p in points]
     W, H = spec.get('width', 640), spec.get('height', 320)
-    xs, ys = [p['x'] for p in points], [p['y'] for p in points]
+    paths = [dict(pth, points=[(_num(a, 'path point x', False), _num(b, 'path point y', False)) for a, b in pth.get('points') or []])
+             for pth in spec.get('paths') or []]
+    # Paths are part of the data, so the axes cover them; reference curves are clipped to the axes instead.
+    xs = [p['x'] for p in points] + [a for pth in paths for a, _ in pth['points']]
+    ys = [p['y'] for p in points] + [b for pth in paths for _, b in pth['points']]
     cv = _Canvas(W, H, spec.get('label', ''))
     xlo, xhi, xstep, xtk, xts = _value_axis(spec, min(xs), max(xs), cv.notes, keys=('x_min', 'x_max', 'x_step', 'x_ticks'),
                                             fmt_spec=spec.get('x_fmt'), include_zero=False)
@@ -1741,8 +1862,10 @@ def scatter(points, spec=None):
     ytxt = [ytf(t) for t in ytk]
     L = spec.get('left') or max(36.0, max(text_width(t, 11) for t in ytxt) + 12)
     R = spec.get('right', 20)
-    T = 28 if spec.get('y_title') else 14
-    B = 44 if spec.get('x_title') else 28
+    yt_lines = wrap_hard(spec['y_title'], W - 4 - max(L - 36, 2), 11) if spec.get('y_title') else []
+    xt_lines = wrap_hard(spec['x_title'], W - 8, 11) if spec.get('x_title') else []
+    T = (28 + 13 * (len(yt_lines) - 1)) if yt_lines else 14
+    B = (44 + 13 * (len(xt_lines) - 1)) if xt_lines else 28
     X = lambda v: L + (v - xlo) * (W - L - R) / float(xhi - xlo)
     Y = lambda v: T + (yhi - v) * (H - T - B) / float(yhi - ylo)
     for t, s in zip(ytk, ytxt):
@@ -1750,16 +1873,17 @@ def scatter(points, spec=None):
         cv.text(L - 6, Y(t) + 4, s, 11, MUTED, 'end')
     for t in xtk:
         cv.text(X(t), H - B + 20, xtf(t), 11, MUTED, 'middle')
-    if spec.get('x_title'):
-        cv.text((L + W - R) / 2.0, H - 6, spec['x_title'], 11, MUTED, 'middle')
-    if spec.get('y_title'):
-        cv.text(max(L - 36, 2), 12, spec['y_title'], 11, MUTED)
+    if xt_lines:
+        half = max(text_width(ln, 11) for ln in xt_lines) / 2.0
+        cv.lines(min(max((L + W - R) / 2.0, half + 2), W - 2 - half), H - 6 - 13 * (len(xt_lines) - 1), xt_lines, 11, MUTED, 'middle', lh=13)
+    if yt_lines:
+        cv.lines(max(L - 36, 2), 12, yt_lines, 11, MUTED, lh=13)
     for c in spec.get('curves') or []:
         pts = [(X(a), Y(b)) for a, b in c['points'] if xlo <= a <= xhi and ylo <= b <= yhi]
         cv.poly(pts, '#c9caca', 1, '4 4')
         for k in range(0, len(pts), 2):
             cv.soft.append((pts[k][0] - 1, pts[k][1] - 1, pts[k][0] + 1, pts[k][1] + 1))
-    for pth in spec.get('paths') or []:
+    for pth in paths:
         cv.poly([(X(a), Y(b)) for a, b in pth['points']], pth.get('color', BLUE), pth.get('width', 1.5))
     order = sorted(range(len(points)), key=lambda i: not points[i].get('highlight'))
     for i in order:
@@ -1834,10 +1958,10 @@ def mini_line(x_labels, series, spec=None):
     series = [dict(s, values=_values(s.get('values'), s.get('name'))) for s in series]
     _assign_colors(series, LINE_COLORS)
     fmt = formatter(spec.get('fmt'), '{:,.0f}')
-    vfmt = formatter(spec['value_fmt']) if spec.get('value_fmt') else fmt
     vals = [v for s in series for v in s['values'] if v is not None]
     if not vals:
         raise ChartError('a mini line chart needs values')
+    vfmt = _legible(formatter(spec['value_fmt']) if spec.get('value_fmt') else fmt, vals)
     cv = _Canvas(W, H, spec.get('label', ''))
     lo, hi = spec.get('y_min'), spec.get('y_max')
     dmin, dmax = min(vals), max(vals)
@@ -1866,8 +1990,12 @@ def mini_line(x_labels, series, spec=None):
     size = 12
     widest = max([text_width(t, size, 600) for _, _, t in ends] or [0])
     R = spec.get('right') or min(widest + 12, 0.45 * W)
-    T, B = 10, 22
-    end_lines = [wrap(t, R - 9, size, 600) for _, _, t in ends]
+    # The first and last x labels share the width under the panel; a long one wraps, and the panel's foot grows.
+    xl = [x_labels[0] if x_labels else '', x_labels[-1] if (x_labels and len(x_labels) > 1) else '']
+    xl_lines = [wrap_hard(t, W / 2.0 - 8, 12) if t else [] for t in xl]
+    nxl = max([len(ls) for ls in xl_lines] + [1])
+    T, B = 10, 22 + 14 * (nxl - 1)
+    end_lines = [wrap_hard(t, R - 9, size, 600) for _, _, t in ends]
     need = sum(size * 1.2 * len(ln) for ln in end_lines) + B + size + 4
     if need > H:
         H = int(math.ceil(need))
@@ -1879,12 +2007,13 @@ def mini_line(x_labels, series, spec=None):
         cv.line(L, Y(g), W - R, Y(g))
         cv.text(L - 4, Y(g) + 4, gf(g), gsize, MUTED, 'end')
     cv.line(L, H - B, W - R, H - B, ZERO)
-    xl = [x_labels[0] if x_labels else '', x_labels[-1] if x_labels else '']
-    if xl[0]:
-        cv.text(X(0), H - 4, xl[0], 12, MUTED, 'start')
-    if xl[1] and len(x_labels) > 1:
+    xy = H - B + 18
+    if xl_lines[0]:
+        cv.lines(X(0), xy, xl_lines[0], 12, MUTED, 'start', lh=14)
+    if xl_lines[1]:
         # The last label ends at the last point if it can; else it centres on it, reaching into the margin.
-        cv.place(xl[1], [(X(npts - 1), H - 4, 'end'), (X(npts - 1), H - 4, 'middle'), (X(npts - 1) - 6, H - 4, 'start')], 12, MUTED, avoid_obstacles=False)
+        cv.place(xl_lines[1], [(X(npts - 1), xy, 'end'), (X(npts - 1), xy, 'middle'), (X(npts - 1) - 6, xy, 'start')], 12, MUTED, lh=14,
+                 avoid_obstacles=False)
     ff = spec.get('forecast_from')
     if ff is not None:
         if not (isinstance(ff, int) and 1 <= ff <= npts - 1):
@@ -1911,7 +2040,7 @@ def mini_line(x_labels, series, spec=None):
                 continue
             if (i == 0 or v[i - 1] is None) and (i == len(v) - 1 or v[i + 1] is None):
                 cv.dot(X(i), Y(v[i]), col, 3, '%s: %s' % (s.get('name') or 'Value', vfmt(v[i])))
-    lines = [wrap(t, R - 9, size, 600) for _, _, t in ends]
+    lines = [wrap_hard(t, R - 9, size, 600) for _, _, t in ends]
     ys = spread([[Y(s['values'][i]) + 4, size * 1.2 * len(ln)] for (s, i, _), ln in zip(ends, lines)], ASCENT * size + 1, H - B - 2, size * 1.2)
     for (s, i, t), ln, yy in zip(ends, lines, ys):
         cv.lines(X(i) + 7, yy, ln, size, INK, 'start', 600)
@@ -1936,7 +2065,7 @@ def mini_bars(rows, spec=None):
         raise ChartError('mini bars need rows')
     rows = [dict(r, value=_num(r.get('value'), 'row %r' % r.get('label'), False), label='' if r.get('label') is None else str(r['label'])) for r in rows]
     W, H0 = spec.get('width', MINI_W), spec.get('height', MINI_H)
-    fmt = formatter(spec.get('fmt'), '{:,.0f}')
+    fmt = _legible(formatter(spec.get('fmt'), '{:,.0f}'), [r['value'] for r in rows])
     texts = [fmt(r['value']) for r in rows]
     lsize, vsize = 12, 12
     ref = spec.get('ref')
@@ -1969,7 +2098,8 @@ def mini_bars(rows, spec=None):
     if P < 12:
         raise ChartError('the mini-bar labels leave no room for the bars at width %s' % _n(float(W)))
     X = lambda v: plot0 + (v - vmin) * P / float(vmax - vmin)
-    top = 10 + (16 if ref and ref.get('label') else 0)
+    ref_lines = wrap_hard(ref['label'], max(X(ref['value']) - 8, W - X(ref['value']) - 8, 20), 12, 600) if ref and ref.get('label') else []
+    top = 10 + (16 + 14 * (len(ref_lines) - 1) if ref_lines else 0)
     H = max(float(H0), top + sum(heights) + 8)
     T = top + max((H - top - 8 - sum(heights)) / 2.0, 0)
     cv.h = H
@@ -1991,7 +2121,8 @@ def mini_bars(rows, spec=None):
             cv.text(X(r['value']) - 5, yy + bar / 2.0 + 4, t, vsize, INK, 'end', 600)
         y += hh
     if ref and ref.get('label'):
-        cv.place(ref['label'], [(rx - 4, top - 8, 'end'), (rx + 4, top - 8, 'start')], 12, INK, 600, avoid_obstacles=False)
+        ry = top - 8 - 14 * (len(ref_lines) - 1)
+        cv.place(ref_lines, [(rx - 4, ry, 'end'), (rx + 4, ry, 'start')], 12, INK, 600, lh=14, avoid_obstacles=False)
     return cv.finish(['', 'Value'], [[r['label'], t] for r, t in zip(rows, texts)], 'mini-bars',
                      note=('%s: %s' % (ref.get('label') or 'Reference', fmt(ref['value']))) if ref else None)
 
@@ -2078,6 +2209,9 @@ def heat_grid(row_labels, col_labels, values, spec=None):
         raise ChartError('a grid needs values')
     lo, hi = min(flat), max(flat)
     c_lo, c_hi = spec.get('low_color', '#f6f8fb'), spec.get('high_color', '#c7dbf3')
+    for c in (c_lo, c_hi):
+        if not (isinstance(c, str) and re.match(r'^#[0-9a-fA-F]{6}$', c)):
+            raise ChartError('a grid tint must be a #rrggbb color, not %r' % (c,))
     thr = spec.get('threshold')
     out = ['<div class="table heat"><table>']
     if spec.get('caption'):
