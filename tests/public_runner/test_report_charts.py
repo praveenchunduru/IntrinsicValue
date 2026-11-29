@@ -32,7 +32,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual((plus(40), plus(-80), plus(0)), ('+40', '-80', '0'))
 
     def test_no_negative_zero(self):
-        self.assertEqual(rc.formatter('{:+.1f} pts')(-0.04), '+0.0 pts')
+        self.assertEqual(rc.formatter('{:+.1f} pts')(-0.04), '0.0 pts')      # zero carries no sign, + or -
         self.assertEqual(rc.formatter('{:.1f}%')(-0.01), '0.0%')
 
     def test_trim_only_whole_numbers(self):

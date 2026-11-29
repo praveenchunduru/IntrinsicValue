@@ -1,0 +1,560 @@
+"""report_charts states what its data says: every mark is read back out of the SVG and checked against the data and
+the scale its own tick labels state; tick labels against their gridlines; labels against the canvas. Inputs are
+negative, zero, sparse, crowded and very long on purpose."""
+import math
+import random
+import unittest
+
+from investmentideas import report_charts as rc
+
+from report_golden import collisions
+import svg_marks as sm
+
+TOL = 0.15          # coordinates are written to a tenth of a unit
+
+
+def years(n, start=2012):
+    return ['FY%d' % (start + i) for i in range(n)]
+
+
+class Truth(unittest.TestCase):
+    def clean(self, chart):
+        for c in ([chart] if chart.kind == 'svg' else chart.panels):
+            self.assertEqual(collisions(c), [], collisions(c)[:4])
+
+    def axis_exact(self, ticks, what=''):
+        """Tick labels are distinct and each states its gridline's value: one straight line through all of them."""
+        self.assertGreaterEqual(len(ticks), 2, what)
+        labels = [t[0] for t in ticks]
+        self.assertEqual(len(set(labels)), len(labels), (what, labels))
+        a, b, res = sm.axis(ticks)
+        self.assertLess(res, TOL, (what, labels))
+        return a, b
+
+    def y_axis(self, m, what=''):
+        return self.axis_exact(sm.y_ticks(m), what)
+
+    def bar_rect(self, m, tip_prefix):
+        found = [r for r in m['rect'] if (r['tip'] or '').startswith(tip_prefix)]
+        self.assertEqual(len(found), 1, (tip_prefix, [r['tip'] for r in m['rect']][:8]))
+        return found[0]
+
+
+class TickTests(Truth):
+    def test_roic_record_has_no_rounded_quarter_steps(self):
+        roic = [4.1, 4.6, 5.2, 5.9, 6.4, 7.6, 9.1, 10.8, 12.0, 9.4, 7.0, 7.5, 8.1, 8.6, 9.2]
+        c = rc.column_chart(years(15), [{'name': 'ROIC', 'values': roic}], {'fmt': '{:.0f}%', 'label_fmt': '{:.1f}%'})
+        m = sm.marks(c)
+        self.y_axis(m, 'roic')
+        self.assertNotIn('2%', [t[0] for t in sm.y_ticks(m)])
+        # an automatic scale takes a step the format prints (0, 5, 10, 15) before it adds decimals
+        self.assertEqual([t[0] for t in sorted(sm.y_ticks(m), key=lambda t: t[1])], ['0%', '5%', '10%', '15%'])
+        self.clean(c)
+
+    def test_a_given_quarter_step_gains_a_decimal(self):
+        c = rc.column_chart(['A', 'B'], [{'name': 'V', 'values': [3, 9]}], {'y_min': 0, 'y_max': 10, 'y_step': 2.5, 'fmt': '{:.0f}%'})
+        labels = [t[0] for t in sm.y_ticks(sm.marks(c))]
+        self.assertIn('2.5%', labels)
+        self.assertIn('7.5%', labels)
+        self.y_axis(sm.marks(c))
+
+    def test_tiny_and_huge_values_get_distinct_exact_ticks(self):
+        for vals in ([0.0004, 0.0012, 0.0021], [1.2e12, 3.4e12, 2.2e12], [-0.003, 0.001]):
+            c = rc.column_chart(['A', 'B', 'C'][:len(vals)], [{'name': 'V', 'values': vals}], {'labels': 'all'})
+            self.y_axis(sm.marks(c), vals)
+
+    def test_random_ranges_and_formats(self):
+        rnd = random.Random(20261129)
+        fmts = ['{:.0f}%', '{:.1f}%', '{:,.0f}', '${:,.1f}B', 'x1', 'bp', {'fmt': '{:.0f}', 'sign': 'plus'}, 'pct1_trim', '${:,.0f}']
+        for k in range(60):
+            mag = 10 ** rnd.randint(-2, 5)
+            lo = rnd.uniform(-1, 1) * mag * rnd.choice([0, 0, 1])
+            hi = lo + rnd.uniform(0.05, 3) * mag
+            vals = [rnd.uniform(lo, hi) for _ in range(6)]
+            fmt = fmts[k % len(fmts)]
+            col = rc.column_chart(['A%d' % i for i in range(6)], [{'name': 'V', 'values': vals}], {'fmt': fmt})
+            self.y_axis(sm.marks(col), ('column', fmt, vals))
+            ln = rc.line_chart(years(6), [{'name': 'V', 'values': vals}], {'fmt': fmt, 'include_zero': bool(k % 2)})
+            self.y_axis(sm.marks(ln), ('line', fmt, vals))
+            dp = rc.dot_pair_chart([{'label': 'R%d' % i, 'start': vals[i], 'end': vals[i + 1]} for i in range(5)], {'fmt': fmt})
+            self.axis_exact(sm.x_ticks_vertical(sm.marks(dp)), ('dotpair', fmt, vals))
+
+    def test_fraction_data_with_a_percent_format(self):
+        c = rc.line_chart(years(5), [{'name': 'Margin', 'values': [0.041, 0.052, 0.047, 0.06, 0.058]}], {'fmt': '{:.0%}', 'value_fmt': '{:.1%}'})
+        m = sm.marks(c)
+        ticks = sm.y_ticks(m)
+        self.axis_exact(ticks)
+        self.assertTrue(all(t[0].endswith('%') and t[1] >= 0 for t in ticks))
+        self.assertIn('Margin 5.8%', [t['s'] for t in m['text']])
+
+    def test_a_callable_format_that_cannot_state_a_tick_is_refused(self):
+        with self.assertRaises(rc.ChartError):
+            rc.column_chart(['A', 'B'], [{'name': 'V', 'values': [1, 9]}], {'fmt': lambda v: '%d' % round(v), 'y_ticks': [0, 2.5, 5, 7.5, 10]})
+
+
+class FormatTests(unittest.TestCase):
+    def test_percent_general_and_exponent_types_keep_their_value(self):
+        self.assertEqual(rc.formatter('{:.0%}')(0.4), '40%')
+        self.assertEqual(rc.formatter('{:.1%}')(0.04), '4.0%')
+        self.assertEqual(rc.formatter('{:.2g}')(0.0031), '0.0031')
+        self.assertEqual(rc.formatter('{:.1e}')(0.00031), '3.1e-04')
+        self.assertEqual(rc.formatter('{:.0%}')(0.004), '0%')
+
+    def test_zero_has_no_sign_and_minus_goes_before_the_currency(self):
+        self.assertEqual(rc.formatter('{:+.1f} pts')(-0.04), '0.0 pts')
+        self.assertEqual(rc.formatter('{:+.1f} pts')(0.0), '0.0 pts')
+        self.assertEqual(rc.formatter('signed_int')(0), '0')
+        self.assertEqual(rc.formatter('bp_signed')(0.2), '0 bp')
+        self.assertEqual(rc.formatter('${:,.0f}B')(-30), '-$30B')
+        self.assertEqual(rc.formatter({'fmt': '${:,.1f}B', 'minus': '−'})(-6.6), '−$6.6B')
+        self.assertEqual(rc.formatter('{:.1f}%')(float('nan')), '')
+
+    def test_label_value_reads_what_a_label_states(self):
+        for s, v in (('$1,234.5B', 1234.5), ('(17 bp)', -17), ('−5%', -5), ('+40', 40), ('-$30B', -30), ('3.1e-04', 0.00031)):
+            self.assertAlmostEqual(rc.label_value(s), v)
+
+
+class ColumnTests(Truth):
+    def check_columns(self, cats, series, spec=None, stacked=False):
+        c = rc.column_chart(cats, series, spec)
+        m = sm.marks(c)
+        a, b = self.y_axis(m, cats)
+        Y = lambda v: a + b * v
+        for s in series:
+            for i, v in enumerate(s['values']):
+                if v is None:
+                    continue
+                prefix = '%s, %s:' % (cats[i], s['name'])
+                if v == 0:
+                    self.assertFalse([r for r in m['rect'] if (r['tip'] or '').startswith(prefix)], 'a zero draws no bar')
+                    continue
+                r = self.bar_rect(m, prefix)
+                top, bot = r['y'], r['y'] + r['h']
+                if not stacked:
+                    want = (Y(v), Y(0)) if v > 0 else (Y(0), Y(v))
+                    if abs(want[1] - want[0]) >= 1:
+                        self.assertAlmostEqual(top, want[0], delta=TOL, msg=prefix)
+                        self.assertAlmostEqual(bot, want[1], delta=TOL, msg=prefix)
+                    else:                                     # a sliver sits on the correct side of zero
+                        self.assertTrue(bot <= Y(0) + TOL if v > 0 else top >= Y(0) - TOL, prefix)
+        return c, m, Y
+
+    def test_grouped_bars_negative_zero_and_tiny(self):
+        self.check_columns(['A', 'B', 'C', 'D', 'E'], [{'name': 'V', 'values': [10, -5, 0, 3.3, 25]}], {'fmt': '{:.0f}', 'label_fmt': '{:.1f}', 'labels': 'all'})
+        self.check_columns(['A', 'B', 'C'], [{'name': 'P', 'values': [100, 0.01, -0.01]}, {'name': 'Q', 'values': [-40, 55, 0]},
+                                             {'name': 'R', 'values': [None, 7, -80]}])
+
+    def test_value_labels_say_the_values(self):
+        c, m, Y = self.check_columns(['A', 'B', 'C'], [{'name': 'V', 'values': [10, -5, 0]}], {'labels': 'all', 'label_fmt': '{:.1f}'})
+        labels = [t['s'] for t in m['text'] if t['size'] == 10.5]
+        self.assertEqual(sorted(labels), sorted(['10.0', '-5.0', '0.0']))
+
+    def test_stacked_parts_net_totals_and_sides(self):
+        cats = ['FY1', 'FY2', 'FY3']
+        series = [{'name': 'Core', 'values': [5, 5, -1]}, {'name': 'Corporate', 'values': [-3, 2, -4]}]
+        c, m, Y = self.check_columns(cats, series, {'stacked': True, 'fmt': '{:.0f}'}, stacked=True)
+        for i in range(3):
+            pos, neg = 0.0, 0.0
+            for s in series:
+                v = s['values'][i]
+                r = self.bar_rect(m, '%s, %s:' % (cats[i], s['name']))
+                if v > 0:
+                    lo_y, hi_y = Y(pos + v), Y(pos)
+                    pos += v
+                else:
+                    lo_y, hi_y = Y(neg), Y(neg + v)
+                    neg += v
+                self.assertAlmostEqual(r['y'], lo_y + 1, delta=TOL)
+                self.assertAlmostEqual(r['y'] + r['h'], hi_y - 1, delta=TOL)
+        totals = sorted((t['x'], t['s'], t['y']) for t in m['text'] if t['size'] == 10.5)
+        self.assertEqual([t[1] for t in totals], ['2', '7', '-5'])
+        self.assertGreater(totals[2][2], Y(0))                     # a negative total sits below the stack
+        self.assertEqual([r[-1] for r in c.rows], ['2', '7', '-5'])
+        self.clean(c)
+
+    def test_all_negative_stack(self):
+        c, m, Y = self.check_columns(['FY1'], [{'name': 'A', 'values': [-5]}, {'name': 'B', 'values': [-2]}], {'stacked': True}, stacked=True)
+        self.assertEqual([t['s'] for t in m['text'] if t['size'] == 10.5], ['-7'])
+
+    def test_percent_stack_refuses_negatives(self):
+        with self.assertRaises(rc.ChartError):
+            rc.column_chart(['A'], [{'name': 'P', 'values': [8]}, {'name': 'N', 'values': [-2]}], {'percent': True})
+
+    def test_series_without_roles_get_different_colors(self):
+        c = rc.column_chart(['A', 'B'], [{'name': 'S%d' % j, 'values': [1 + j, 2]} for j in range(3)])
+        fills = set(r['fill'] for r in sm.marks(c)['rect'] if r['tip'])
+        self.assertEqual(len(fills), 3)
+        with self.assertRaises(rc.ChartError):
+            rc.column_chart(['A'], [{'name': 'S%d' % j, 'values': [1]} for j in range(9)])
+
+    def test_highlight_lands_on_its_category(self):
+        c = rc.column_chart(['A', 'B', 'C'], [{'name': 'V', 'values': [3, 4, 5]}], {'highlight': [1]})
+        fills = [r['fill'] for r in sorted(sm.marks(c)['rect'], key=lambda r: r['x'])]
+        self.assertEqual(fills, [rc.GREY, rc.BLUE, rc.GREY])
+
+    def test_many_columns_never_overlap_and_too_many_are_refused(self):
+        months = ['%d-%02d' % (2021 + i // 12, 1 + i % 12) for i in range(60)]
+        c = rc.column_chart(months, [{'name': 'V', 'values': [1 + i % 7 for i in range(60)]}])
+        rects = sorted([r for r in sm.marks(c)['rect'] if r['tip']], key=lambda r: r['x'])
+        self.assertEqual(len(rects), 60)
+        self.assertTrue(all(b['x'] >= a['x'] + a['w'] - 0.05 for a, b in zip(rects, rects[1:])))
+        with self.assertRaises(rc.ChartError):
+            rc.column_chart(months, [{'name': 'S%d' % j, 'values': [1] * 60, 'role': 'context'} for j in range(3)])
+
+    def test_category_names_are_never_thinned(self):
+        names = ['Walmart', 'Costco', 'Albertsons', 'Kroger', 'Target', 'Dollar General', 'Dollar Tree', "BJ's Wholesale", 'Amazon', 'Aldi', 'Lidl', 'Publix']
+        c = rc.column_chart(names, [{'name': 'Margin', 'values': list(range(1, 13))}], {'fmt': '{:.0f}%'})
+        texts = ' '.join(t['s'] for t in sm.marks(c)['text'])
+        for n in names:
+            self.assertIn(n, texts)
+        self.clean(c)
+        yrs = rc.column_chart(years(30, 1997), [{'name': 'V', 'values': list(range(30))}])
+        shown = [t['s'] for t in sm.marks(yrs)['text'] if t['s'].startswith('FY')]
+        self.assertLess(len(shown), 30)                              # years may thin: the axis is ordered
+
+    def test_explicit_limits_that_cut_off_data_are_widened_with_a_note(self):
+        c, m, Y = self.check_columns(['A', 'B'], [{'name': 'V', 'values': [60, 80]}], {'y_min': 50, 'y_max': 100, 'y_step': 10})
+        self.assertTrue(c.notes)
+        self.assertTrue(all(0 <= r['y'] and r['y'] + r['h'] <= m['h'] for r in m['rect']))
+        c, m, Y = self.check_columns(['A', 'B'], [{'name': 'V', 'values': [60, 180]}], {'y_min': 0, 'y_max': 100, 'y_step': 20})
+        self.assertTrue(c.notes)
+        self.assertGreaterEqual(min(r['y'] for r in m['rect']), 0)
+
+    def test_labels_all_that_cannot_fit_go_to_the_key(self):
+        c = rc.column_chart(['C%d' % i for i in range(30)], [{'name': 'V', 'values': [1000.5 + 37 * i for i in range(30)]}],
+                            {'labels': 'all', 'label_fmt': '{:,.0f}'})
+        drawn = set(t['s'] for t in sm.marks(c)['text'])
+        for i in range(30):
+            v = '{:,.0f}'.format(1000.5 + 37 * i)
+            self.assertTrue(v in drawn or any(v in k for k in c.key), v)
+        self.clean(c)
+
+    def test_forecast_divider_and_lighter_columns(self):
+        c = rc.column_chart(years(6), [{'name': 'V', 'values': [1, 2, 3, 4, 5, 6]}], {'forecast_from': 4})
+        m = sm.marks(c)
+        rects = sorted([r for r in m['rect'] if r['tip']], key=lambda r: r['x'])
+        div = [ln for ln in m['line'] if ln['dash'] == '3 3']
+        self.assertEqual(len(div), 1)
+        self.assertTrue(rects[3]['x'] + rects[3]['w'] < div[0]['x1'] < rects[4]['x'])
+        self.assertEqual([r['opacity'] for r in rects[:4]], [None] * 4)
+        self.assertTrue(all(r['opacity'] for r in rects[4:]))
+
+
+class LineTests(Truth):
+    def points(self, c, series):
+        """Every finite value is drawn: a polyline vertex or a dot at (x, Y(v)) in the series color."""
+        m = sm.marks(c)
+        a, b = self.y_axis(m)
+        hovers = {}
+        for ci in m['circle']:
+            if ci['fill'] == 'transparent':
+                hovers[ci['tip']] = ci['cx']
+        for s in series:
+            col = s.get('color') or rc.ROLES.get(s.get('role') or '')
+            for i, v in enumerate(s['values']):
+                if v is None or v != v:
+                    continue
+                tips = [t for t in hovers if t.startswith('%s, ' % s['name']) and t.split(', ')[1].split(':')[0] == c.rows[i][0]]
+                self.assertTrue(tips, (s['name'], i))
+                x, y = hovers[tips[0]], a + b * v
+                on_line = any(abs(px - x) < TOL and abs(py - y) < TOL for pl in m['poly'] if col is None or pl['stroke'] == col for px, py in pl['pts'])
+                dot = any(abs(ci['cx'] - x) < TOL and abs(ci['cy'] - y) < TOL and ci['fill'] != 'transparent' for ci in m['circle'])
+                self.assertTrue(on_line or dot, (s['name'], i, v))
+        return m, a, b
+
+    def test_negatives_gaps_and_end_label(self):
+        series = [{'name': 'S', 'values': [3.0, -2.0, None, 4.0, 0.0, -1.5], 'role': 'subject'}]
+        c = rc.line_chart(['Y%d' % i for i in range(6)], series, {'fmt': '{:.0f}'})
+        m, a, b = self.points(c, series)
+        self.assertEqual(len(m['poly']), 2)
+        self.assertIn('S -2', [t['s'] for t in m['text']])
+        self.clean(c)
+
+    def test_isolated_values_are_drawn(self):
+        series = [{'name': 'S', 'values': [1, None, 3, None, 5], 'role': 'subject'}]
+        c = rc.line_chart(['A', 'B', 'C', 'D', 'E'], series)
+        self.points(c, series)
+        nan = [{'name': 'N', 'values': [1, float('nan'), 3, 4], 'role': 'subject'}]
+        c = rc.line_chart(['A', 'B', 'C', 'D'], nan)
+        self.assertNotIn('nan', str(c))
+        self.points(c, nan)
+
+    def test_infinite_values_and_bad_shapes_are_refused(self):
+        with self.assertRaises(rc.ChartError):
+            rc.line_chart(['A', 'B'], [{'name': 'S', 'values': [1, float('inf')]}])
+        with self.assertRaises(rc.ChartError):
+            rc.line_chart(['A', 'B'], [{'name': 'S', 'values': [1, 2, 3]}])
+        for ff in (0, 4, 9):
+            with self.assertRaises(rc.ChartError):
+                rc.line_chart(['A', 'B', 'C', 'D'], [{'name': 'S', 'values': [1, 2, 3, 4]}], {'forecast_from': ff})
+
+    def test_forecast_divider_sits_between_the_last_actual_and_first_forecast(self):
+        series = [{'name': 'S', 'values': [1, 2, 3, 4, 5, 6], 'forecast_dash': True, 'role': 'subject'}]
+        c = rc.line_chart(['Y%d' % i for i in range(6)], series, {'forecast_from': 4})
+        m, a, b = self.points(c, series)
+        xs = sorted(ci['cx'] for ci in m['circle'] if ci['fill'] == 'transparent')
+        div = [ln for ln in m['line'] if ln['dash'] == '3 3']
+        self.assertEqual(len(div), 1)
+        self.assertAlmostEqual(div[0]['x1'], (xs[3] + xs[4]) / 2.0, delta=TOL)
+        dashed = [pl for pl in m['poly'] if pl['dash'] == '6 4']
+        self.assertEqual(len(dashed), 1)
+        self.assertAlmostEqual(dashed[0]['pts'][0][0], xs[3], delta=TOL)
+
+    def test_uneven_years_are_placed_by_year(self):
+        c = rc.line_chart(['2010', '2011', '2015', '2025'], [{'name': 'S', 'values': [1, 2, 3, 4]}])
+        pts = sm.marks(c)['poly'][0]['pts']
+        x0, x1 = pts[0][0], pts[-1][0]
+        self.assertEqual([round((p[0] - x0) / (x1 - x0), 3) for p in pts], [0.0, round(1 / 15.0, 3), round(5 / 15.0, 3), 1.0])
+
+    def test_limits_honoured_alone_and_widened_when_they_cut_off_data(self):
+        c = rc.line_chart(years(5), [{'name': 'S', 'values': [45, 50, 61, 70, 90]}], {'y_min': 40})
+        ticks = sorted(t[1] for t in sm.y_ticks(sm.marks(c)))
+        self.assertEqual(ticks[0], 40)
+        c = rc.line_chart(years(5), [{'name': 'S', 'values': [5, 10, 31, 7, 9]}], {'y_min': 0, 'y_max': 14})
+        self.assertTrue(c.notes)
+        self.points(c, [{'name': 'S', 'values': [5, 10, 31, 7, 9]}])
+        m = sm.marks(c)
+        self.assertTrue(all(0 <= y <= m['h'] for pl in m['poly'] for _, y in pl['pts']))
+
+    def test_crowded_and_long(self):
+        series = [{'name': 'Company number %d with a long name' % i, 'values': [5 + 0.01 * i + 0.1 * math.sin(j + i) for j in range(15)],
+                   'role': 'subject' if i == 0 else 'context'} for i in range(18)]
+        c = rc.line_chart(years(15), series, {'fmt': '{:.1f}%'})
+        self.points(c, series)
+        self.clean(c)
+
+
+class BarTests(Truth):
+    def hbars(self, c, rows):
+        m = sm.marks(c)
+        bars = {b['tip'].split(':')[0]: b for b in m['bar']}
+        zero = None
+        lines = [ln for ln in m['line'] if abs(ln['x1'] - ln['x2']) < 0.01 and ln['stroke'] == rc.ZERO]
+        if lines:
+            zero = lines[0]['x1']
+        drawn = [r for r in rows if r['value'] != 0]
+        self.assertEqual(len(bars), len(drawn))
+        if not drawn:
+            return m, None, None
+        if zero is None:
+            zero = min(b['start'] for b in bars.values())
+        unit = None
+        for r in drawn:
+            b = bars[r['label']]
+            self.assertAlmostEqual(b['start'], zero, delta=TOL, msg=r['label'])
+            u = (b['end'] - zero) / r['value']
+            self.assertGreater(u, 0, r['label'])                    # negative values run left of zero
+            unit = unit or u
+            if abs(r['value'] * unit) > 2:
+                self.assertAlmostEqual(u, unit, delta=0.01 * unit + TOL / abs(r['value']), msg=r['label'])
+            self.assertTrue(0 <= b['x0'] and b['x1'] <= m['w'])
+        return m, zero, unit
+
+    def test_hbar_lengths_from_zero(self):
+        rows = [{'label': 'A', 'value': 10}, {'label': 'B', 'value': 20, 'highlight': True}, {'label': 'C', 'value': -5}, {'label': 'D', 'value': 0}]
+        c = rc.hbar_chart(rows, {'fmt': '{:.0f}'})
+        m, zero, unit = self.hbars(c, rows)
+        self.assertEqual([b['fill'] for b in m['bar'] if b['tip'].startswith('B:')], [rc.BLUE])
+        self.assertEqual(sorted(t['s'] for t in m['text'] if t['s'] in ('10', '20', '-5', '0')), ['-5', '0', '10', '20'])
+        self.clean(c)
+
+    def test_hbar_all_zero_all_negative_and_short_x_max(self):
+        c = rc.hbar_chart([{'label': 'Buybacks', 'value': 0}, {'label': 'Dividends', 'value': 0}])
+        self.clean(c)
+        rows = [{'label': 'A', 'value': -5}, {'label': 'B', 'value': -10}]
+        self.hbars(rc.hbar_chart(rows), rows)
+        rows = [{'label': 'A', 'value': 50}, {'label': 'B', 'value': 150}]
+        c = rc.hbar_chart(rows, {'x_max': 100})
+        self.assertTrue(c.notes)
+        self.hbars(c, rows)
+
+    def test_hbar_sort(self):
+        c = rc.hbar_chart([{'label': 'A', 'value': 2}, {'label': 'B', 'value': 5}, {'label': 'C', 'value': 1}, {'label': 'D', 'value': 5}], {'sort': 'desc'})
+        self.assertEqual([r[0] for r in c.rows], ['B', 'D', 'A', 'C'])
+        drawn = [b['tip'].split(':')[0] for b in sorted(sm.marks(c)['bar'], key=lambda b: b['y'])]
+        self.assertEqual(drawn, ['B', 'D', 'A', 'C'])
+
+    def test_mini_bars_negative_all_negative_many_rows_long_names(self):
+        for rows in ([{'label': 'Walmart', 'value': 12}, {'label': 'Peer', 'value': -6}],
+                     [{'label': 'A', 'value': -5}, {'label': 'B', 'value': -10}],
+                     [{'label': n, 'value': v} for n, v in (('Northwind', 9.2), ('Costco Wholesale Corporation', 22.1), ('Target', 14.0), ('Kroger', -2.0),
+                                                            ('Dollar General', 6.1), ("BJ's Wholesale", 17.5), ('Albertsons', 5), ('Aldi', 7), ('Lidl', 8))],
+                     [{'label': 'Zero', 'value': 0}, {'label': 'Also zero', 'value': 0}]):
+            c = rc.mini_bars(rows, {'fmt': '{:.0f}%', 'ref': {'value': 4, 'label': 'Ref 4%'}})
+            m, zero, unit = self.hbars(c, rows)
+            for r in rows:
+                self.assertIn('%.0f%%' % r['value'] if r['value'] else '0%', [t['s'] for t in m['text']])
+            words = ' '.join(t['s'] for t in m['text'])
+            for r in rows:
+                for w in r['label'].split():
+                    self.assertIn(w, words)
+            self.clean(c)
+        with self.assertRaises(rc.ChartError):
+            rc.mini_bars([])
+
+    def test_stacked_bars_shared_scale_and_negative_parts(self):
+        rows = [{'label': 'Base', 'parts': [{'name': 'Cash flows', 'value': 120}, {'name': 'Dilution', 'value': -30}, {'name': 'Terminal', 'value': 210}], 'total': '$300B'},
+                {'label': 'Other', 'parts': [{'name': 'Cash flows', 'value': 60}, {'name': 'Terminal', 'value': 90}]}]
+        c = rc.stacked_bars(rows, {'fmt': '${:.0f}B'})
+        m = sm.marks(c)
+        segs = [r for r in m['rect'] if r['tip']]
+        self.assertEqual(len(segs), 5)
+        unit = None
+        by_row = {}
+        for s in segs:
+            by_row.setdefault(round(s['y']), []).append(s)
+        for (y, ss), r in zip(sorted(by_row.items()), rows):
+            ss.sort(key=lambda s: s['x'])
+            pos = [p for p in r['parts'] if p['value'] > 0]
+            neg = [p for p in r['parts'] if p['value'] < 0]
+            if neg:
+                left = ss[0]
+                self.assertTrue(left['tip'].startswith('Dilution'))
+            for s in ss:
+                p = next(p for p in r['parts'] if s['tip'].startswith(p['name'] + ':'))
+                u = (s['w'] + 2) / abs(p['value'])
+                unit = unit or u
+                self.assertAlmostEqual(u, unit, delta=0.01 * unit)
+            self.assertTrue(all(b['x'] >= a['x'] + a['w'] - 0.05 for a, b in zip(ss, ss[1:])))
+        self.clean(c)
+        with self.assertRaises(rc.ChartError):
+            rc.stacked_bars([{'label': '', 'parts': [{'name': 'a', 'value': 8}, {'name': 'b', 'value': -2}]}], {'percent': True})
+        rc.stacked_bars([{'label': '', 'parts': [{'name': 'a', 'value': 0}, {'name': 'b', 'value': 0}]}])
+
+    def test_stacked_bar_segment_names_are_never_lost(self):
+        parts = [{'name': 'Part number %d' % i, 'value': v} for i, v in enumerate([60, 20, 8, 5, 3, 2, 1, 0.5, 0.3, 0.2, 0.1, 0.1])]
+        c = rc.stacked_bars([{'label': '', 'parts': parts}], {'fmt': '{:.1f}%', 'percent': True})
+        texts = ' '.join(t['s'] for t in sm.marks(c)['text'])
+        for p in parts:
+            self.assertIn(p['name'], texts)
+        self.clean(c)
+
+
+class WaterfallTests(Truth):
+    def test_spans_follow_the_running_total(self):
+        items = [{'label': 'Start', 'value': 100, 'kind': 'total'}, {'label': 'Up', 'value': 30}, {'label': 'Down', 'value': -150},
+                 {'label': 'Gap', 'value': 20, 'kind': 'gap'}, {'label': 'End', 'value': 0, 'kind': 'total'}]
+        c = rc.waterfall(items, {'fmt': {'fmt': '{:.0f}', 'sign': 'parens'}})
+        m = sm.marks(c)
+        bars = {b['tip'].split(':')[0]: b for b in m['bar']}
+        zero = [ln for ln in m['line'] if abs(ln['x1'] - ln['x2']) < 0.01 and ln['stroke'] == rc.ZERO][0]['x1']
+        unit = (bars['Start']['end'] - zero) / 100.0
+        run = 0.0
+        for it in items:
+            a, b = (0.0, it['value']) if it.get('kind') == 'total' else (run, run + it['value'])
+            run = b
+            if a == b:
+                self.assertNotIn(it['label'], bars)
+                continue
+            bar = bars[it['label']]
+            self.assertAlmostEqual(bar['start'], zero + unit * a, delta=TOL, msg=it['label'])
+            self.assertAlmostEqual(bar['end'], zero + unit * b, delta=TOL, msg=it['label'])
+        self.assertIn('100', [t['s'] for t in m['text']])         # a level carries no plus sign
+        self.clean(c)
+
+    def test_totals_must_add_up(self):
+        with self.assertRaises(rc.ChartError):
+            rc.waterfall([{'label': 'Start', 'value': 100, 'kind': 'total'}, {'label': 'Up', 'value': 10}, {'label': 'Down', 'value': -5},
+                          {'label': 'End', 'value': 120, 'kind': 'total'}])
+        rc.waterfall([{'label': 'Start', 'value': 100, 'kind': 'total'}, {'label': 'Up', 'value': 10}, {'label': 'New level', 'value': 120, 'kind': 'reset'}])
+
+    def test_level_totals_unsigned_change_totals_signed(self):
+        lv = rc.waterfall([{'label': 'Debt', 'value': 45, 'kind': 'total'}, {'label': 'Repaid', 'value': -5}, {'label': 'After', 'value': 40, 'kind': 'total'}],
+                          {'fmt': 'usdB1_signed'})
+        texts = [t['s'] for t in sm.marks(lv)['text']]
+        self.assertIn('$45.0B', texts)
+        self.assertIn('$40.0B', texts)
+        self.assertIn('($5.0B)', texts)
+        ch = rc.waterfall([{'label': 'Gross', 'value': 48}, {'label': 'Costs', 'value': -15}, {'label': 'Net change', 'value': 33, 'kind': 'total'}],
+                          {'fmt': 'bp_signed'})
+        self.assertIn('+33 bp', [t['s'] for t in sm.marks(ch)['text']])
+
+    def test_limits_that_cut_off_zero_are_widened_and_zero_data_draws(self):
+        c = rc.waterfall([{'label': 'Start', 'value': 100, 'kind': 'total'}, {'label': 'Up', 'value': 10}, {'label': 'End', 'value': 110, 'kind': 'total'}],
+                         {'x_min': 80})
+        self.assertTrue(c.notes)
+        m = sm.marks(c)
+        self.assertTrue(all(b['x0'] >= 0 for b in m['bar']))
+        self.clean(c)
+        rc.waterfall([{'label': 'A', 'value': 0, 'kind': 'total'}, {'label': 'B', 'value': 0}])
+
+
+class PointTests(Truth):
+    def test_dot_pairs_on_the_axis(self):
+        rows = [{'label': 'A', 'start': -4, 'end': 6}, {'label': 'B', 'start': 10, 'end': 10, 'highlight': True}]
+        c = rc.dot_pair_chart(rows, {'fmt': '{:.0f}', 'change_fmt': '{:+.0f}'})
+        m = sm.marks(c)
+        a, b = self.axis_exact(sm.x_ticks_vertical(m))
+        for ci in m['circle']:
+            if ci['tip']:
+                v = float(ci['tip'].rsplit(': ', 1)[1])
+                self.assertAlmostEqual(ci['cx'], a + b * v, delta=TOL)
+        self.assertIn('+10', [t['s'] for t in m['text']])
+        self.assertIn('0', [t['s'] for t in m['text'] if t['x'] > m['w'] - 60])
+        self.clean(c)
+
+    def test_scatter_positions_on_both_axes(self):
+        pts = [{'label': 'Walmart', 'x': 13, 'y': 37, 'highlight': True}, {'label': 'Costco', 'x': 26, 'y': 40}, {'label': 'Kroger', 'x': -3, 'y': -2}]
+        c = rc.scatter(pts, {'x_fmt': '{:.0f}%', 'y_fmt': '{:.0f}x'})
+        m = sm.marks(c)
+        ay, by = self.y_axis(m)
+        xt = [(t['s'], rc.label_value(t['s']), t['x']) for t in m['text'] if t['anchor'] == 'middle' and t['s'].endswith('%') and t['size'] == 11]
+        ax, bx = self.axis_exact(xt)
+        for p in pts:
+            ci = [c_ for c_ in m['circle'] if (c_['tip'] or '').startswith(p['label'] + ':')][0]
+            self.assertAlmostEqual(ci['cx'], ax + bx * p['x'], delta=TOL)
+            self.assertAlmostEqual(ci['cy'], ay + by * p['y'], delta=TOL)
+        self.assertEqual([c_['fill'] for c_ in m['circle'] if (c_['tip'] or '').startswith('Walmart')], [rc.BLUE])
+
+    def test_crowded_scatter_names_every_point(self):
+        pts = [{'label': 'Company %d' % i, 'x': 10 + 0.2 * (i % 4), 'y': 20 + 0.15 * (i // 4)} for i in range(13)]
+        c = rc.scatter(pts, {'x_fmt': '{:.1f}%', 'y_fmt': '{:.1f}x'})
+        texts = [t['s'] for t in sm.marks(c)['text']]
+        for p in pts:
+            self.assertTrue(p['label'] in texts or any(k.split(' (')[0].endswith(p['label']) for k in c.key), p['label'])
+        self.assertEqual(len(c.dropped), len(c.key))
+        self.clean(c)
+
+
+class SmallTests(Truth):
+    def test_mini_line_points_gaps_isolated_values_and_grid(self):
+        series = [{'name': 'S', 'values': [4, None, 6, 7, None, 2], 'role': 'subject'}]
+        c = rc.mini_line(['FY1', 'FY6'], series, {'grid': [0, 5, 10, 50], 'y_min': 0, 'y_max': 10, 'fmt': '{:.0f}%'})
+        m = sm.marks(c)
+        ticks = sm.y_ticks(m)
+        self.assertEqual(sorted(t[1] for t in ticks), [0, 5, 10])        # a gridline outside the range is left out
+        a, b = self.axis_exact(ticks)
+        ys = [round(y, 1) for pl in m['poly'] for _, y in pl['pts']] + [round(ci['cy'], 1) for ci in m['circle']]
+        for v in (4, 6, 7, 2):
+            self.assertTrue(any(abs(y - (a + b * v)) < TOL for y in ys), v)
+        self.assertEqual(len(m['poly']), 1)
+        self.clean(c)
+
+    def test_shared_range_is_widened_for_a_panel_beyond_it(self):
+        panels = [{'title': 'P%d' % i, 'x_labels': ['A', 'B'], 'series': [{'name': 'S', 'values': [1, 2 + 10 * i]}]} for i in range(3)]
+        g = rc.small_multiples(panels, {'shared_scale': True, 'y_min': 0, 'y_max': 12})
+        self.assertTrue(g.notes)
+        for p in g.panels:
+            m = sm.marks(p)
+            self.assertTrue(all(0 <= y <= m['h'] for pl in m['poly'] for _, y in pl['pts']))
+            self.clean(p)
+
+    def test_heat_grid_shapes(self):
+        with self.assertRaises(rc.ChartError):
+            rc.heat_grid(['r1', 'r2'], ['a', 'b', 'c'], [[1, 2, 3], [4, 5]])
+        with self.assertRaises(rc.ChartError):
+            rc.heat_grid(['r1', 'r2'], ['a', 'b'], [[1, 2], [3, 4], [5, 6]])
+        h = rc.heat_grid(['r1'], ['a', 'b'], [[1, float('nan')]])
+        self.assertEqual(h.rows, [['r1', '1', '']])
+
+    def test_redraw_for_a_phone_keeps_the_data(self):
+        c = rc.line_chart(years(15), [{'name': 'Revenue', 'values': [100 + 4 * i for i in range(15)], 'role': 'subject'}], {'fmt': '{:.0f}'})
+        p = c.redraw(width=rc.PHONE_WIDTH)
+        self.assertEqual(p.width, rc.PHONE_WIDTH)
+        self.assertEqual(p.rows, c.rows)
+        self.assertNotEqual(p.uid, c.uid)
+        self.clean(p)
+
+
+if __name__ == '__main__':
+    unittest.main()
