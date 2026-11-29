@@ -6,7 +6,13 @@ definitions, member names, history-table bases and the ROIC notes.
 """
 import json
 from pathlib import Path
+import sys
 import unittest
+
+# The sibling test module is imported by name: put this folder on the path, so the file runs as a module of the
+# package (python -m unittest tests.public_runner.test_crit_audit_data) as well as from discovery.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from investmentideas import country_risk, evidence_tables as et, roic
 from investmentideas.inputs import PLAN_LEVEL_NOT_READ, canonical_reported_inputs

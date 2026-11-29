@@ -437,6 +437,18 @@ def check_history(ticker, result, faces):
                     _check_income_gap(checks, name, year, entry, read, result)
                 continue
             _check_value(checks, name, year, day, value, source, read, payload_gaap, lines, entry, result.get('_dei'))
+        _check_eps_identity(checks, year, lines, payload_gaap, entry)
+        # A segment tie is exact only where the segments add up to the annual record's figure (Lindsay's contract slice).
+        for seg_line in ('revenue',):
+            tie = (((result.get('segments') or {}).get('tie_out') or {}).get(seg_line) or {}).get(year) or {}
+            stated = tie.get('ties_to_face_top_line') or tie.get('annual_record_note')
+            if tie.get('ties') in ('exact', 'within_rounding') and not stated and tie.get('annual_record_difference') not in (None, 0) and \
+                    tie.get('annual_record') and abs(_dec(tie['annual_record_difference'])) > max(_dec(1e6),
+                                                                                                abs(_dec(tie['annual_record'])) * Decimal('0.001')):
+                checks.fail('independent_check', 'segment_' + seg_line, year,
+                            f'segment tie {tie["ties"]!r} while the segments miss the annual record by {tie["annual_record_difference"]:,}')
+            elif tie:
+                checks.ok()
         # Preferred stock is never below the year's preferred dividends.
         preferred = (lines.get('preferred_stock') or {}).get('values', {}).get(year)
         dividends = (lines.get('preferred_dividends') or {}).get('values', {}).get(year)
@@ -567,6 +579,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
                 checks.fail('absent_is_not_zero', name, year, 'zero with no stated basis')
             else:
                 checks.ok()
+        elif name == 'shares_outstanding':
+            checks.fail('absent_is_not_zero', name, year, 'a share count of zero, whatever its parts say')
         elif not zero_line:
             checks.fail('absent_is_not_zero', name, year, 'zero with no face line reported as zero')
     filing = source.get('filing') or source.get('accession')
@@ -576,6 +590,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
         checks.fail('checked', name, year, f'the face statements of {filing}, which the value cites, could not be read by the panel')
     if name in HEADLINE_BALANCE and source.get('face_lines') is not None and face is not None:
         _check_face_lines(checks, name, year, day, value, source, face, faces)
+        if name == 'total_debt':
+            _check_label_debt(checks, year, day, value, source, face)
     elif name in HEADLINE_BALANCE and status not in (None, 'unavailable', 'restated_later', 'tied', 'replaced', 'face_only'):
         checks.fail('face_value', name, year, f'face check {status!r} without face lines')
     if name in HEADLINE_INCOME and status in ('on_face', 'face_only') and face is not None:
@@ -622,6 +638,7 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
         for row in (((((result_dei or {}).get('EntityCommonStockSharesOutstanding')) or {}).get('units') or {}).get('shares') or []):
             if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100:
                 references.append(float(row['val']))
+        _check_share_bracket(checks, year, day, value, gaap, result_dei, entry)
         ratios = (1, 1.5, 2, 3, 4, 5, 7, 8, 10, 15, 20, 1000)   # 1000: a reference tagged in thousands
         if references and not any(abs(float(value) / (ref * factor) - 1) <= .15 or abs(float(value) * factor / ref - 1) <= .15
                                   for ref in references for factor in ratios):
@@ -659,6 +676,90 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
             checks.ok()
 
 
+def _check_share_bracket(checks, year, day, value, gaap, dei, entry):
+    """independent_check: a carried share count lies between the year's weighted basic shares (the income statement)
+    and the cover count within 100 days after the date (the cover page), within 3%, where both are reported."""
+    weighted = None
+    for concept in ('WeightedAverageNumberOfSharesOutstandingBasic', 'WeightedAverageNumberOfShareOutstandingBasicAndDiluted'):
+        rows = [row for row in (((gaap.get(concept) or {}).get('units') or {}).get('shares') or [])
+                if row.get('end') == day and row.get('start') == entry['start'] and row.get('val')]
+        if rows:
+            weighted = float(max(rows, key=lambda row: row['filed'])['val'])
+            break
+    covers = [row for row in (((((dei or {}).get('EntityCommonStockSharesOutstanding')) or {}).get('units') or {}).get('shares') or [])
+              if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100]
+    if not weighted or not covers:
+        return
+    cover = float(min(covers, key=lambda row: row['end'])['val'])
+    low, high = min(weighted, cover) / 1.03, max(weighted, cover) * 1.03
+    if low <= float(value) <= high or any(low <= float(value) * f <= high for f in (2, 3, 4, 5, 10, .5, 1 / 3, .25, .2, .1)):
+        checks.ok()
+    else:
+        checks.fail('independent_check', 'shares_outstanding', year,
+                    f'{value:,} is outside the year\'s weighted basic shares ({weighted:,.0f}) and the cover count ({cover:,.0f}) '
+                    'by more than 3%')
+
+
+EPS_IDENTITY_SHARE = .02
+
+
+def _check_eps_identity(checks, year, lines, gaap, entry):
+    """independent_check: diluted EPS times diluted shares is net income to common, within 2% (or a cent a share). The
+    EPS and the share count come from other lines of the statement than net income; a consolidated figure handed on
+    as the parent's, or a share count out by a scale, breaks it. Recorded where all three are carried."""
+    eps = (lines.get('diluted_eps') or {}).get('values', {}).get(year)
+    shares = (lines.get('diluted_shares') or {}).get('values', {}).get(year)
+    income = (lines.get('net_income_to_common') or {}).get('values', {}).get(year)
+    parent = (lines.get('net_income') or {}).get('values', {}).get(year)
+    if eps is None or not shares or income is None:
+        return
+    implied = float(eps) * float(shares)
+    allowed = max(EPS_IDENTITY_SHARE * abs(float(income)), .006 * float(shares))
+    # The diluted numerator adds back the dividends of convertible preferred counted in diluted shares (Procter & Gamble):
+    # net income to common or net income attributable to the parent.
+    if any(abs(implied - float(value)) <= max(allowed, EPS_IDENTITY_SHARE * abs(float(value)))
+           for value in (income, parent) if value is not None):
+        checks.ok()
+    elif ((lines.get('diluted_shares') or {}).get('sources', {}).get(year) or {}).get('eps_check', {}).get('status') == 'failed':
+        checks.notes.append(f'eps identity {year}: stated by the collector (diluted EPS {eps} x {shares:,} = {implied:,.0f} '
+                            f'against {income:,})')
+        checks.ok()
+    else:
+        checks.notes.append(f'eps identity {year}: diluted EPS {eps} x {shares:,} diluted shares = {implied:,.0f} against net '
+                            f'income to common {income:,}')
+        checks.fail('independent_check', 'net_income', year, f'diluted EPS {eps} x diluted shares {shares:,} = {implied:,.0f}, '
+                                                             f'not net income to common {income:,} (beyond 2%)')
+
+
+def _check_label_debt(checks, year, day, value, source, face):
+    """independent_check: every liability line the balance sheet's own label calls debt (history.DEBT_LABEL, whatever
+    the concept) is in the debt figure, covered by a total in it, or stated as a mixed line; a debt line by concept or
+    label missing from all three is a violation (T-Mobile's 'Long-term debt to affiliates', us-gaap:DueToAffiliateNoncurrent)."""
+    if face is None or (face.get('labels_status') or '') != 'read':
+        return
+    included = {item['concept'] for item in source.get('face_lines') or []}
+    covered = set(source.get('lines_covered_by_a_total') or [])
+    mixed = {item['concept'] for item in source.get('mixed_lines_left_out') or []}
+    mixed |= set(source.get('segment_details_left_out') or [])
+    over = {item['concept'] for item in source.get('totals_over_lines_left_out') or []}
+    missing = []
+    for line in history._balance_lines(face):
+        if line['section'] != 'liabilities' or history.debt_line_kind(line) != 'debt':
+            continue
+        if history.FACE_LEASE_ONLY.search(history._local(line['concept'])) or line['concept'] in included | covered | mixed | over:
+            continue
+        try:
+            amount, _ = history._face_read(face, 'balance', line['concept'], (None, day))
+        except ValueError:
+            continue
+        if amount:
+            missing.append(f'{line["concept"]} "{line.get("text")}" {amount:,}')
+    if missing:
+        checks.fail('independent_check', 'total_debt', year, 'debt lines by label or concept not in the figure: ' + '; '.join(missing))
+    else:
+        checks.ok()
+
+
 def _check_face_lines(checks, name, year, day, value, source, face, faces):
     items = source.get('face_lines') or []
     total = sum((_dec(item['value']) for item in items), Decimal(0))
@@ -669,12 +770,19 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
     words, rules = {'total_debt': (DEBT_WORDS, DEBT_RULES[:4] + DEBT_RULES[5:]),
                     'cash_and_current_investments': (re.compile(CASH_WORDS.pattern + r'|AvailableForSale|HeldToMaturity|Securities|'
                                                                 r'Investments?$|InvestmentsCurrent'), CASH_RULES[2:])}.get(name, (None, ()))
+    texts = {line['concept']: line.get('text') or '' for line in _face_lines_of(face)} if face else {}
     for item in items:
         local = _identity(item['concept']) if name == 'total_debt' else _local(item['concept'])
         if words is None or _dec(item['value']) <= 0:
             continue
         rule = next((label for label, pattern in rules if pattern is not None and pattern.search(local)), None)
-        if not words.search(local) or rule:
+        # A line the filer's label calls debt is named for it whatever its concept (Netflix's 2011 note held by a related
+        # party, us-gaap:RelatedPartyTransactionDueFromToRelatedParty).
+        labelled = name == 'total_debt' and bool(history.DEBT_LABEL.search(texts.get(item['concept'], ''))) and \
+            not history.LABEL_NOT_DEBT.search(texts.get(item['concept'], ''))
+        if labelled and rule == 'totals of liabilities are not debt':
+            rule = None      # a line the label names as a note or debt ('Note payable to DIRECTV', us-gaap:OtherLiabilitiesCurrent)
+        if not (words.search(local) or labelled) or rule:
             checks.fail('of_its_kind', name, year, f'{item["concept"]} ({item["value"]:,}) is in the figure but is not '
                                                     + (f'of its kind: {rule}' if rule else 'named for it'))
         else:
@@ -973,6 +1081,19 @@ def _same_basis(checks, record, hist):
             checks.ok()
         else:
             checks.fail('same_basis', record['ticker'], mine, f'peers {value} against history {theirs} {other} for fiscal {year} ({day})')
+    # Shares: a count peers dates on the fiscal year end is history's count for that year (Brown-Forman's stale count).
+    shares_figure = figures.get('shares_outstanding') or {}
+    count, when = shares_figure.get('value'), shares_figure.get('as_of')
+    other = (lines.get('shares_outstanding') or {}).get('values_split_adjusted', {}).get(year) or \
+        (lines.get('shares_outstanding') or {}).get('values', {}).get(year)
+    if count and other and when == day:
+        if _near(count, other, Decimal(2)) or abs(_dec(count) / _dec(other) - 1) <= Decimal('0.001'):
+            checks.ok()
+        else:
+            checks.fail('same_basis', record['ticker'], 'shares_outstanding', f'peers {count} on {when} against history {other} '
+                                                                               f'for fiscal {year}')
+    elif count and when and when < day:
+        checks.fail('same_basis', record['ticker'], 'shares_outstanding', f'peers count dated {when}, before the fiscal year end {day}')
 
 
 # --------------------------------------------------------------------------- runs
