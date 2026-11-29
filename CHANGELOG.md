@@ -2,6 +2,14 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
+## Unreleased (report/house-style)
+
+- A full run now writes a long-form research report (`report.html`, `report.md`, `report.pdf` when Chrome is installed) and its Excel model (`model.xlsx`), to the house style: the answer first with the key figures, four findings and the debate, thirteen claim sections from the business to what would change the view, a timeline, a financial appendix drawn from the workbook, and every source linked. `--memo` also writes the earlier memo; `--memo-only` writes it alone.
+- The forecast plan names four to six peers, each with a reason; the SEC directory checks them and their filings and figures are collected free.
+- The writer reads the company's filings by section, its earlier annual reports, its peers' business sections and every exhibit's facts. Every figure the report prints is checked by code against the model, the exhibits or the source it cites; the workbook carries every case the exhibits show.
+- Free checks before and after every paid review: bold on claims, banned and trading words, relative dates, the owner's voice rules, references, titles, sourced evidence, superlatives, signposts, the key variable, page and white-space limits (`report-checks.json`).
+- `tools/rerender.py RUN OUT --report` rebuilds report, model and PDF for free; `tools/replay.py` writes the report.
+
 ## 0.3.0 (2026-11-27)
 
 - `python3 -m intrinsicvalue` and an installed `intrinsicvalue` command, beside the existing `investmentideas`.

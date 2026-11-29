@@ -268,6 +268,8 @@ class WriterDialectTests(unittest.TestCase):
         self.assertEqual([(n, k) for n, k, _ in sections], [(1, 'business'), (2, None), (3, None)])
         self.assertEqual(W.parse_claim('change(a_b; operating margin)'), {'type': 'change', 'facts': ['a_b'], 'noun': 'operating margin'})
         self.assertEqual(W.parse_claim('compare(a, b)')['facts'], ['a', 'b'])
+        self.assertEqual(W.parse_claim('label')['type'], 'label')
+        self.assertEqual(W.parse_claim('label()')['type'], 'label')
         for bad in ('Revenue grew', 'shout(a)', 'level()', ''):
             self.assertIsNone(W.parse_claim(bad))
 
@@ -651,6 +653,10 @@ class PipelineWiringTests(unittest.TestCase):
                 self.assertIn('report_draft', [row['stage'] for row in preflight['stages']])
                 self.assertNotIn('full_draft', [row['stage'] for row in preflight['stages']])
                 self.assertEqual(state['outputs'], {'memo': False, 'report': True})
+                checks = json.loads((Path(folder) / 'report-checks.json').read_text())
+                self.assertIn('model-checks', [c['id'] for c in checks['checks']])        # no history, so no workbook
+                computed = json.loads((Path(folder) / 'report-computed-text-findings.json').read_text())
+                self.assertIn('model-checks', [f['id'] for f in computed['findings']])    # never sent to a paid edit
         finally:
             test.tearDown()
 

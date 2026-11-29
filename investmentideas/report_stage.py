@@ -50,7 +50,9 @@ DISCLOSURE = ('*Written by a model from the company\'s filings, its peers\' fili
 # the saved runs of 26 to 27 November 2026 (worst residual under $1e-15); US dollars per million tokens.
 PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_write': 8.0, 'output': 20.0},
           'openai/gpt-6.2-sol': {'input': 2.0, 'cache_read': 0.1, 'cache_write': 2.5, 'output': 10.0}}
-BYTES_PER_TOKEN = 3.6                # UTF-8 bytes per token on the saved runs' prompts (prompt bytes / prompt tokens)
+BYTES_PER_TOKEN = 3.6
+# Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
+CODE_ONLY_CHECKS = frozenset({'model-checks'})                # UTF-8 bytes per token on the saved runs' prompts (prompt bytes / prompt tokens)
 
 
 class ReportStageError(RuntimeError):
@@ -452,22 +454,30 @@ def build_model(folder, state, catalog, progress=lambda m: None):
     extras, notes = workbook_extras(catalog, valuation, assumptions)
     progress('Report: the workbook')
     out = folder / 'model.xlsx'
-    attempts = [('with every case the exhibits show', extras), ('without the exhibits\' cases', {})]
-    last = None
-    for label, chosen in attempts:
+    # Strict first; a workbook whose own checks fail is still saved last, with its failures named, so the report
+    # has its model and its reader sees on the Cover and in report-checks.json what does not tie.
+    attempts = [('with every case the exhibits show', extras, True), ('without the exhibits\' cases', {}, True),
+                ('with every case the exhibits show, saved with failing checks', extras, False)]
+    failures = []
+    for label, chosen, strict in attempts:
         try:
             summary = build_workbook(str(folder), history, peers_fye or latest, str(out), peers_latest=latest,
-                                     extras=chosen or None, built=str(valuation.get('valuation_date') or '')[:10] or None)
+                                     extras=chosen or None, built=str(valuation.get('valuation_date') or '')[:10] or None,
+                                     strict=strict)
         except (WorkbookError, ValueError, KeyError, TypeError, IndexError, ZeroDivisionError) as error:
-            last = f'{type(error).__name__}: {str(error)[:400]}'
+            failures.append(f'{label}: {type(error).__name__}: {str(error)[:400]}')
             continue
         keys = _read(str(out) + '.keys.json')
         values = read_workbook(out)
-        record['model'] = {'status': 'built', 'cases': summary.get('cases'), 'master': summary.get('master'),
-                           'engine': summary.get('engine'), 'formulas': summary.get('formulas'), 'extras': label,
+        ok = summary.get('master') == 'OK' and summary.get('engine') == 'OK' and not summary.get('error_values')
+        record['model'] = {'status': 'built' if ok else 'built_with_failing_checks', 'cases': summary.get('cases'),
+                           'master': summary.get('master'), 'engine': summary.get('engine'),
+                           'formulas': summary.get('formulas'), 'extras': label,
                            'report_cases': len(chosen.get('cases') or []), 'case_notes': notes,
-                           **({'first_attempt_failed': last} if last else {})}
+                           **({'failing_checks': list(summary.get('failing') or [])[:20]} if not ok else {}),
+                           **({'earlier_attempts': failures} if failures else {})}
         return summary, keys, values
+    last = failures[-1] if failures else None
     record['model'] = {'status': 'failed', 'reason': last}
     return None, None, {}
 
@@ -604,7 +614,7 @@ def financial_appendix(keys, values, inputs):
     def pct(v):
         return 'n.a.' if not isinstance(v, (int, float)) else f'{100 * v:.1f}%'
 
-    lines = [('Revenue', 'rev', money), ('Gross profit', 'gp', money), ('Operating income', 'oi', money),
+    lines = [('Revenue', 'rev', money), ('Gross profit', 'gp', money), ('Operating income', 'opinc', money),
              ('Operating margin', 'opm', pct), ('Net income', 'ni', money), ('Diluted EPS ($)', 'eps', lambda v: 'n.a.'
               if not isinstance(v, (int, float)) else f'{v:,.2f}'), ('Capital expenditure', 'capex', money),
              ('Depreciation and amortization', 'da', money)]
@@ -630,16 +640,13 @@ def financial_appendix(keys, values, inputs):
             tables.append({'title': 'The base case forward, $B unless stated', 'head': [''] + labels, 'rows': frows,
                            'source': 'Source: our model, base scenario, recalculated in full. Model sheet: Cases.'})
         bridge = []
-        for label, key, form in (('Present value of the forecast years', 'pv', money),
+        for label, key, form in (('Present value of the forecast years', 'spv', money),
                                  ('Present value of the continuing value', 'pvtv', money), ('Enterprise value', 'ev', money),
                                  ('Net debt and other claims', 'bridge', money), ('Equity value', 'eq', money),
                                  ('Diluted shares (millions)', 'sh', lambda v: 'n.a.' if not isinstance(v, (int, float)) else f'{v:,.0f}'),
                                  ('Value per share ($)', 'vps', lambda v: 'n.a.' if not isinstance(v, (int, float)) else f'{v:,.2f}')):
             if key in base:
-                value = _cell(values, cases, base[key], 'E')
-                if key in ('pv',) and not isinstance(value, (int, float)):
-                    continue
-                bridge.append([label, form(value)])
+                bridge.append([label, form(_cell(values, cases, base[key], 'E'))])
         if bridge:
             tables.append({'title': 'From enterprise value to value per share, base case', 'head': ['', '$B unless stated'],
                            'rows': bridge, 'cls': 'narrow',
@@ -841,6 +848,14 @@ def render(material, draft, *, pdf=True, progress=lambda m: None):
         elif (folder / 'report.pdf').exists():
             (folder / 'report.pdf').unlink()
     checks = quality.report_checks(check_material(material, draft, info, evidence, printed, body_pages))
+    model = (material.state.get(KEY) or {}).get('model') or {}
+    if model.get('status') != 'built':
+        checks.append({'id': 'model-checks', 'severity': 'major',
+                       'issue': ('The workbook was saved but its own checks fail, so a value printed may not tie to the model.'
+                                 if model.get('status') == 'built_with_failing_checks' else
+                                 'The workbook could not be built, so no value printed can be shown to be a model case.'),
+                       'fix': 'A code fix: the workbook or its inputs (the writer cannot answer this).',
+                       'items': list(model.get('failing_checks') or [model.get('reason') or ''])[:20]})
     if info['render_problems']:
         checks.append({'id': 'render-problems', 'severity': 'major', 'issue': 'The renderer reported problems in the body.',
                        'fix': 'Correct the dialect where the problem is named.', 'items': info['render_problems'][:40]})
@@ -964,7 +979,8 @@ def run(ctx):
         except (ValueError, KeyError, TypeError) as error:
             record.setdefault('gaps', []).append(f'the dossier\'s reading copy failed: {error}')
     gaps = [f'{name}: {entry.get("reason")}' for name, entry in record['inputs'].items() if entry.get('status') != 'ok']
-    gaps += [str(g) for g in (dossier or {}).get('gaps', [])[:10] if g]
+    gaps += [' '.join(str(part) for part in (g.get('ticker'), g.get('role'), g.get('section')) if part) + ': ' + str(g.get('reason'))
+             if isinstance(g, dict) else str(g) for g in (dossier or {}).get('gaps', [])[:10] if g]
     prefix, prompt = W.writer_prompt(company=inputs.name, ticker=ctx['ticker'], reading=reading, catalog=catalog,
                                      keys=keys, valuation_text=valuation_text(ctx['plan'], ctx['result']),
                                      sources=inputs.records.get('sources'), dossier=dossier, gaps=gaps)
@@ -996,7 +1012,7 @@ def run(ctx):
         draft = record['draft']
         checks, info, printed = render(material, draft, pdf=pdf, progress=progress)
         fixable = [c for c in checks if c['severity'] in ('blocker', 'major') and c['id'] not in
-                   ('page-count', 'words-per-page', 'white-space', 'render-problems')]
+                   ('page-count', 'words-per-page', 'white-space', 'render-problems') and c['id'] not in CODE_ONLY_CHECKS]
         fixed = record.setdefault('fixed', [])
         attempted = _sha([[c['id'], c.get('items')] for c in fixable])
         # The same problems an earlier fix call left in place are not sent again: it declined to change them.
@@ -1021,8 +1037,8 @@ def run(ctx):
             'fix': c['fix'], 'source_refs': [], 'origin': 'free_check'} for c in checks]
         review = _review(ctx, material, visible, deterministic, record, prefix_parts=(reading, catalog, keys))
         titles = [t.get('text') for t in info['titles']]
-        computed = [f for f in review['findings'] if f.get('origin') != 'free_check' and
-                    W.computed_text_finding(f, draft['body'], titles)]
+        computed = [f for f in review['findings'] if (f.get('origin') == 'free_check' and f['id'] in CODE_ONLY_CHECKS) or
+                    (f.get('origin') != 'free_check' and W.computed_text_finding(f, draft['body'], titles))]
         prose = [f for f in review['findings'] if f not in computed]
         material_findings = [f for f in prose if f['severity'] in ('blocker', 'major')]
         record_entry = {'iteration': iteration, 'verdict': 'revise' if material_findings or any(

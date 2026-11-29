@@ -357,6 +357,8 @@ _NOUN_STOP = {'the', 'a', 'an', 'of', 'in', 'on', 'for', 'and', 'to', 'its', 'ou
 
 def parse_claim(text):
     """{'type', 'facts', 'noun'} from "type(fact_id[, fact_id]; noun phrase)", or None."""
+    if (text or '').strip().rstrip('.') == 'label':
+        return {'type': 'label', 'facts': [], 'noun': None}
     match = _CLAIM.match((text or '').strip())
     if not match or match.group(1) not in CLAIM_TYPES:
         return None
