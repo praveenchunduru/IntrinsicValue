@@ -612,6 +612,7 @@ class PrintCssTests(unittest.TestCase):
         p = self.print_block()
         self.assertIn('.exhibit{break-inside:avoid', p)
         self.assertIn('.exhibit.long{break-inside:auto}', p)
+        self.assertIn('break-after:avoid;break-inside:avoid}', p)          # a heading is never split, nor left above a break
         self.assertIn('thead{display:table-header-group', p)
         self.assertIn('@bottom-center{content:counter(page)', p)
         self.assertIn('font-variant-ligatures:none', p)

@@ -1093,8 +1093,8 @@ body{font-size:10.4pt;line-height:1.48;font-variant-ligatures:none;font-feature-
 main{max-width:162mm;margin:0 auto;padding:0}
 .mast{font-size:7.4pt;margin-bottom:12pt;padding-bottom:6pt}
 h1{font-size:20pt}
-h2{font-size:13pt;margin-top:20pt;padding-top:13pt;break-after:avoid}
-h3{font-size:10.8pt;margin:13pt 0 5pt;break-after:avoid}
+h2{font-size:13pt;margin-top:20pt;padding-top:13pt;break-after:avoid;break-inside:avoid}
+h3{font-size:10.8pt;margin:13pt 0 5pt;break-after:avoid;break-inside:avoid}
 p{margin-bottom:8pt;orphans:3;widows:3}
 li{margin-bottom:4.5pt;break-inside:avoid}
 blockquote{padding:7pt 10pt;margin-bottom:10pt;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}

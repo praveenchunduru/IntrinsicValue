@@ -196,6 +196,7 @@ class Printed:
             last = min(body, key=lambda ln: ln['y'])
             self.assertLess(last['size'], 10.6, (k + 1, last['text']))
             self.assertNotRegex(last['text'].strip(), r'(?i)^exhibit \d+$', k + 1)
+            self.assertNotRegex(last['text'].strip(), r'(?i)^appendix [a-z]$', k + 1)     # a heading is never split from its label
         self.assertEqual(self.result.printed.get('stranded'), [])
 
     allow_gaps = False
