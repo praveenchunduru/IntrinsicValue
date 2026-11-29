@@ -2353,6 +2353,11 @@ def face_cash(face, day):
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in lines)
     every_cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and
                   FACE_CASH.search(_local(line['concept'])) and not FACE_CASH_EXCLUDE.search(_local(line['concept']))]
+    if not every_cash:
+        # The only cash line is tagged with the concept that includes discontinued operations' cash (Mondelez's 10-Q
+        # for 2026-09-30: 'Cash and cash equivalents', 1,628m): it is the balance sheet's cash.
+        every_cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and
+                      re.fullmatch(r'Cash\w*IncludingDiscontinuedOperations', _local(line['concept']))]
     matched_by_value = None
     if not every_cash:
         index = face['_index']
@@ -2469,6 +2474,34 @@ def face_noncontrolling(face, day):
                                ': noncontrolling interests are not read as zero.')}
         record['zero_basis'] = 'No noncontrolling-interest line is presented on the date and none is tagged on it.'
     return record
+
+
+def face_temporary_claims(face, day, counted=()):
+    """Lines with a value that the balance sheet presents after its total liabilities and before its equity section
+    (temporary equity), other than the ``counted`` concepts already read as debt, preferred stock or noncontrolling
+    interests: claims ahead of common equity whatever their concept or label (Optimum's 528m of redeemable preferred
+    units of a subsidiary, tagged us-gaap:SharesSubjectToMandatoryRedemptionSettlementTermsMaximumAmount at
+    2026-09-30). Returns {'status', 'value', 'lines'}; with no total liabilities line the section cannot be told and the
+    status is 'unknown'."""
+    lines = _balance_lines(face)
+    start = next((index for index, line in enumerate(lines) if line['concept'] == 'us-gaap:Liabilities'), None)
+    if start is None:
+        return {'status': 'unknown', 'value': None, 'lines': [],
+                'reason': 'The balance sheet presents no total liabilities line, so temporary equity cannot be told apart.'}
+    found = []
+    for line in lines[start + 1:]:
+        if line['section'] == 'equity' or FACE_EQUITY_LINE.match(_local(line['concept'])):
+            break
+        if line['concept'] in counted or re.search(r'Commitments|Contingenc', _local(line['concept'])):
+            continue
+        try:
+            value, _ = _face_read(face, 'balance', line['concept'], (None, day))
+        except ValueError:
+            continue
+        if value:
+            found.append({'concept': line['concept'], 'text': line.get('text'), 'value': _plain(value)})
+    total = sum((Decimal(str(item['value'])) for item in found), Decimal(0))
+    return {'status': 'read', 'value': _plain(total), 'lines': found}
 
 
 def _preferred_class_tagged(face, day):
@@ -3938,7 +3971,9 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
             found[name] = (item[0], Decimal(str(item[1])), 'face')
     for name, concepts in (('outstanding', ('CommonStockSharesOutstanding',)), ('issued', ('CommonStockSharesIssued',)),
                            ('treasury', TREASURY_SHARES)):
-        if name in found:
+        if name in found or name in classes:
+            # The record does not fill a part the face presents by class: an undimensioned figure there is one class's
+            # count (Altice USA's record carries 287,413,647 at 2025, its class A, beside 183,019,831 class B on the face).
             continue
         row = _instant_row(gaap, concepts, day, as_of, 'shares')
         if row:
@@ -4908,7 +4943,14 @@ SEGMENT_LINES = {
     'revenue': (('RevenueFromContractWithCustomerExcludingAssessedTax', 'RevenueFromContractWithCustomerIncludingAssessedTax',
                  'Revenues', 'SalesRevenueNet', 'SalesRevenueGoodsNet', 'SalesRevenueServicesNet',
                  'SegmentReportingInformationRevenue', 'RevenuesNetOfInterestExpense',
-                 'SegmentReportingInformationRevenueFromExternalCustomers'),
+                 'SegmentReportingInformationRevenueFromExternalCustomers',
+                 # Health care organizations' revenue elements (HCA tags its segments' 2013-2015 revenue, net of the
+                 # provision for doubtful accounts, under the second); revenue before that provision is not revenue.
+                 'HealthCareOrganizationRevenue', 'HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts') +
+                # Every concept the annual record reads as revenue is segment revenue too.
+                tuple(concept for concept in REVENUE_LINE if concept not in (
+                    'RevenueFromContractWithCustomerExcludingAssessedTax', 'RevenueFromContractWithCustomerIncludingAssessedTax',
+                    'Revenues', 'SalesRevenueNet', 'SalesRevenueGoodsNet', 'SalesRevenueServicesNet', 'RevenuesNetOfInterestExpense')),
                 re.compile(r'(?:SegmentReportingInformation|Segment)?(?:Total|Net)?(?:Operating)?(?:Revenues?|Sales)'
                            r'(?!\w*(?:Cost|Expense|Deferred|Intersegment|Unearned|Receivable|Percent|Growth|Allowance|Reserve|'
                            r'Return|Discount|Unbilled|Proceeds|Recogni|Remaining|Backlog|Gain|Loss|Tax|Margin|PerShare|Ratio))\w*'),
@@ -5574,7 +5616,7 @@ def _options(line, observations, roles, totals, other, annual_line, presented=No
             if not members or frozenset(members) in seen:
                 continue
             seen.add(frozenset(members))
-            members, set_aside = _set_aside_members(line, concept, members, totals)
+            members, set_aside = _set_aside_members(line, concept, members, totals, reconciling)
             if not members:
                 continue
             years = sorted({year for values in members.values() for year in values})
@@ -5603,7 +5645,7 @@ def _options(line, observations, roles, totals, other, annual_line, presented=No
     return options
 
 
-def _set_aside_members(line, concept, members, totals):
+def _set_aside_members(line, concept, members, totals, reconciling=None):
     """(segments, {member: why}) with segment-axis subtotals and all-zero members left out of the segments.
 
     A member equal to the sum of two or more of the others in a year, whose removal
@@ -5613,7 +5655,9 @@ def _set_aside_members(line, concept, members, totals):
     Health and Essential Health' member is the two segments). A member whose every
     value on the line is zero in the filing is a reconciling caption tagged on the
     segment axis (Pfizer's certain significant items, purchase accounting adjustments),
-    not a segment.
+    not a segment. The test of closeness counts the filing's reconciling items for the year (Intel's intersegment
+    eliminations of 17,288m in 2024): without them, a real segment ('Client Computing Group', 33,346m, near DCAI plus
+    Intel Foundry) can look like a subtotal.
     """
     set_aside = {}
     for key, years in members.items():
@@ -5653,6 +5697,7 @@ def _set_aside_members(line, concept, members, totals):
             target = next((totals[name][year][0] for name in [concept] + ['us-gaap:' + local for local in SEGMENT_LINES[line][3]]
                            if year in totals.get(name, {})), None)
             everything = sum(members[other][year]['value'] for other in members if other not in set_aside and year in members[other])
+            everything += sum((items[year]['value'] for items in (reconciling or {}).values() if year in items), Decimal(0))
             if target is not None and abs(everything - value - target) >= abs(everything - target):
                 continue
             set_aside[key] = {'reason': ('The subtotal of ' + ', '.join(_label(other) for other, _ in subset) +

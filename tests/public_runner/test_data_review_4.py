@@ -200,6 +200,18 @@ class ShareCounts(unittest.TestCase):
         counted = history.outstanding_shares({}, D, None, statement, {})
         self.assertEqual(counted['value'], 7620748598 - 583246242)
 
+    def test_the_record_does_not_fill_a_part_the_face_presents_by_class(self):
+        # Altice USA 2025: class A 287,413,647 and class B 183,019,831 on the face; the record carries 287,413,647
+        # undimensioned (class A alone) for the date.
+        members = {'us-gaap:CommonClassAMember': 287413647, 'us-gaap:CommonClassBMember': 183019831}
+        equity = [('us-gaap:CommonStockSharesOutstanding', EQ, None, 'Common stock, shares outstanding')]
+        statement = balance([], [('us-gaap:CommonStockSharesOutstanding', D, value, {CLASS: member})
+                                 for member, value in members.items()], equity_lines=equity, members={CLASS: set(members)})
+        gaap = _rows('CommonStockSharesOutstanding', [(K26[0], K26[1], None, D, 287413647)], unit='shares')
+        references = {'cover': {'value': 470460199, 'date': '2026-02-06'}, 'weighted_basic': {'value': 467782000, 'accession': 'x'}}
+        counted = history.outstanding_shares(gaap, D, None, statement, references)
+        self.assertEqual(counted['value'], 470433478)
+
     def test_a_zero_count_never_ties(self):
         self.assertIn('zero shares', history.share_tie(0, {'cover': {'value': 7e9, 'date': '2026-01-31'}}))
 
@@ -362,6 +374,30 @@ class SegmentTies(unittest.TestCase):
         kept, aside = history._set_aside_members('revenue', 'us-gaap:Revenues', members, {})
         self.assertIn('unh:TotalOptumMember', aside)
         self.assertNotIn('unh:TotalOptumMember', kept)
+
+
+    def test_a_segment_near_two_others_is_kept_where_the_eliminations_close_the_tie(self):
+        # Intel 2024: CCG 33,346 is within 3% of DCAI 16,125 plus Intel Foundry 17,317; with the intersegment eliminations
+        # of 17,288, the four segments add up to revenue of 53,101, so CCG is a segment, not their subtotal.
+        obs = lambda value: {2024: {'value': Decimal(value), 'decimals': -6}}
+        members = {'intc:ClientComputingGroupMember': obs(33346e6), 'intc:DatacenterAndAIMember': obs(16125e6),
+                   'intc:IntelFoundryMember': obs(17317e6), 'us-gaap:AllOtherSegmentsMember': obs(3601e6)}
+        totals = {'us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax': {2024: (Decimal(53101e6), -6)}}
+        concept = 'us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax'
+        kept, aside = history._set_aside_members('revenue', concept, members, totals,
+                                                 {'us-gaap:IntersegmentEliminationMember': obs(-17288e6)})
+        self.assertIn('intc:ClientComputingGroupMember', kept)
+        # Without the eliminations the same member looks like a subtotal: the old reading.
+        kept, aside = history._set_aside_members('revenue', concept, members, totals)
+        self.assertIn('intc:ClientComputingGroupMember', aside)
+
+    def test_health_care_revenue_elements_are_segment_revenue(self):
+        # HCA's FY2015 10-K tags its groups' revenue under HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts.
+        self.assertTrue(history._line_concept('us-gaap:HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts',
+                                              'revenue'))
+        self.assertFalse(history._line_concept('us-gaap:HealthCareOrganizationPatientServiceRevenue', 'revenue'))
+        for concept in history.REVENUE_LINE:
+            self.assertTrue(history._line_concept('us-gaap:' + concept, 'revenue'), concept)
 
 
 class PreferredClaims(unittest.TestCase):

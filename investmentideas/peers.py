@@ -176,7 +176,7 @@ FIGURES = ('revenue', 'operating_income', 'one_time_items', 'operating_income_be
            'invested_capital', 'average_invested_capital', 'capital_turnover', 'invested_capital_per_sales',
            'return_on_invested_capital', 'return_on_invested_capital_five_year_average', 'price',
            'shares_outstanding', 'market_value', 'debt', 'operating_lease_liabilities', 'debt_including_leases',
-           'cash', 'noncontrolling_interests', 'preferred_stock', 'enterprise_value',
+           'cash', 'noncontrolling_interests', 'preferred_stock', 'temporary_equity_claims', 'enterprise_value',
            'enterprise_value_excluding_operating_leases', 'preferred_dividends', 'common_equity', 'goodwill',
            'intangible_assets', 'tangible_common_equity')
 MULTIPLES = {
@@ -207,7 +207,8 @@ EV_FIGURES = ('enterprise_value', 'enterprise_value_excluding_operating_leases',
 FINANCIAL_CLAIMS = ('debt', 'cash', 'operating_lease_liabilities')
 # Medians of these would mean nothing beside the peers' own figures; they are left blank.
 MEDIAN_NOT_MEANINGFUL = ('price', 'shares_outstanding', 'debt', 'operating_lease_liabilities', 'debt_including_leases',
-                         'cash', 'noncontrolling_interests', 'preferred_stock', 'one_time_items', 'preferred_dividends',
+                         'cash', 'noncontrolling_interests', 'preferred_stock', 'temporary_equity_claims', 'one_time_items',
+                         'preferred_dividends',
                          'goodwill', 'intangible_assets')
 RULES = {
     'alignment': ('Each company at its latest completed fiscal year (latest annual period whose 10-K was filed by the '
@@ -218,7 +219,8 @@ RULES = {
                        f'multiple exceeds {NOT_MEANINGFUL_CEILING:.0f}x (denominator under 1% of the numerator: near-zero '
                        'earnings). n.a. when an input is missing.'),
     'enterprise_value': ('market value of equity + debt (financial debt and finance leases) + operating lease '
-                         'liabilities + noncontrolling interests + preferred stock - cash and short-term investments. '
+                         'liabilities + noncontrolling interests + preferred stock + other claims the balance sheet '
+                         'presents between its total liabilities and its equity - cash and short-term investments. '
                          'Debt is the consolidated debt the balance sheet presents, a captive finance arm\'s included '
                          '(Caterpillar, Cummins, Deere, PACCAR); cash and short-term investments are cash and the '
                          'investments presented among current assets, never noncurrent or unsplit securities; preferred '
@@ -1267,6 +1269,13 @@ def latest_bridge(payload, fiscal, *, as_of, cik):
                 said.append(f'{" + ".join("us-gaap:" + item for item, _ in substitute)} stands in for '
                             f'{", ".join("us-gaap:" + item for item in missing)} (the same amount on {anchor})')
                 missing = []
+        if missing and name == 'operating_lease_liabilities':
+            # The total is not tagged on the later date but its current and noncurrent parts are (Hershey's 10-Q for
+            # 2026-09-27: 51,336k and 252,276k): the later date's figure, not the year end's.
+            later, note = _operating_leases(gaap, target, currency, as_of, cik, url)
+            if later.get('value') is not None and note is None:
+                lines[name] = dict(later, basis=line.get('basis'))
+                continue
         if missing and all('Lease' in concept for concept in missing):
             for concept in missing:
                 row = _balance(gaap, concept, anchor, as_of)
@@ -1751,6 +1760,11 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                                f'lines ({newest["form"]} {newest["accession"]}).')
         lines = {key: dict(line, carried_from=sheet_date) for key, line in lines.items()}
         lines['debt'], lines['cash'] = {'value': None}, {'value': None}
+        lease, lease_note = _operating_leases(gaap, later, 'USD', valuation_date, cik, COMPANYFACTS.format(int(cik)))
+        if lease.get('value') is not None and lease_note is None:
+            # The later date's own operating lease liabilities where they are tagged (Hershey's 10-Q for 2026-09-27:
+            # 303,612k against 335,508k at the year end).
+            lines['operating_lease_liabilities'] = dict(lease, basis='reported')
         sheet_date, basis = later, 'latest'
         cover = _latest_cover(faces, valuation_date)
         if cover and cover[1] >= later:
@@ -1782,6 +1796,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                                    if line.get(name)})
                         if line else _figure(None, 'USD', _computed('not available; see notes'), as_of=sheet_date))
     _check_preferred_claim(figures, gaap, sheet_date, valuation_date, cik, record, faces)
+    _temporary_claims(figures, faces, lines, sheet_date, cik, record)
     _equity_figures(figures, gaap, sheet_date, day, valuation_date, cik, url, record)
     if shares is None:
         shares = _face_class_shares(faces, gaap, basis, sheet_date, cik, record)
@@ -1813,10 +1828,10 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                                                _computed('debt (financial and finance leases) + operating lease liabilities'),
                                                as_of=sheet_date)
     parts = [value(name) for name in ('debt', 'cash', 'noncontrolling_interests', 'preferred_stock')]
-    excluding = (market + parts[0] - parts[1] + parts[2] + parts[3]
+    excluding = (market + parts[0] - parts[1] + parts[2] + parts[3] + (value('temporary_equity_claims') or 0)
                  if market is not None and all(part is not None for part in parts) else None)
     figures['enterprise_value_excluding_operating_leases'] = _figure(excluding, 'USD', _computed(
-        'market value + debt + noncontrolling interests + preferred stock - cash'))
+        'market value + debt + noncontrolling interests + preferred stock + other temporary equity claims - cash'))
     figures['enterprise_value'] = _figure(excluding + leases if excluding is not None and leases is not None else None, 'USD',
                                           _computed(RULES['enterprise_value']))
     if excluding is not None and leases is None:
@@ -1980,6 +1995,41 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None, pref
                                    f' ({", ".join(item["concept"] for item in found["lines"]) or "no line"}); the '
                                    f'{(line or {}).get("basis") or "earlier"} reading of {_number(old):,} is replaced.')
     return summary
+
+
+def _temporary_claims(figures, faces, lines, day, cik, record):
+    """Claims the balance sheet presents between its total liabilities and its equity that the debt, preferred stock
+    and noncontrolling interest lines do not already hold (history.face_temporary_claims): added to the enterprise value
+    as their own figure, never left out unseen. Without a face balance sheet on the date the figure is n.a."""
+    face = _face_on(faces or {}, day) if day else None
+    if face is None:
+        figures['temporary_equity_claims'] = _figure(None, 'USD', _computed('no face balance sheet read on the date'),
+                                                     as_of=day, status='n.a.', reason=(
+                                                         'No face balance sheet is read on the date: claims presented '
+                                                         'between liabilities and equity are not checked.'))
+        return
+    counted = {name for key in ('debt', 'preferred_stock', 'noncontrolling_interests')
+               for concept in ((lines.get(key) or {}).get('concepts') or ()) if isinstance(concept, str)
+               for name in (concept.lstrip('?'), 'us-gaap:' + concept.lstrip('?').split(':')[-1])}
+    found = _history.face_temporary_claims(face, day, counted)
+    if found['status'] != 'read':
+        figures['temporary_equity_claims'] = _figure(0, 'USD', _computed(found['reason']), as_of=day,
+                                                     zero_basis=found['reason'])
+        return
+    facts = [{'kind': 'sec_filing', 'concept': item['concept'], 'value': item['value'], 'accession': face['accession'],
+              'form': face['form'], 'filed': face['filed'], 'instant': day, 'label': item['text'],
+              'filing_index': _filing_index(cik, face['accession'])} for item in found['lines']]
+    if not found['lines']:
+        figures['temporary_equity_claims'] = _figure(0, 'USD', _computed(
+            'no other line between total liabilities and equity on the balance sheet'), as_of=day,
+            zero_basis='The balance sheet presents no other line with a value between its total liabilities and its equity.')
+        return
+    figures['temporary_equity_claims'] = _figure(found['value'], 'USD', _computed(
+        'face balance sheet lines between total liabilities and equity not read as debt, preferred stock or '
+        'noncontrolling interests: ' + ' + '.join(item['concept'] for item in found['lines']), facts), as_of=day)
+    record['notes'].append('Claims presented between total liabilities and equity, ' + ', '.join(
+        f'{item["text"] or item["concept"]} {_number(item["value"]):,}' for item in found['lines']) +
+        ', are added to the enterprise value as other temporary equity claims.')
 
 
 def _check_preferred_claim(figures, gaap, day, as_of, cik, record, faces=None):
