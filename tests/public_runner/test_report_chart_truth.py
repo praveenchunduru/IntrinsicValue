@@ -665,5 +665,51 @@ class SmallTests(Truth):
         self.clean(p)
 
 
+
+class ReviewThreeTruth(Truth):
+    """The third review's surviving chart mutations: an end label beside its own line's last value (M03), stacked bars
+    that widen an x_max that would cut a bar (M07), and a scatter key that states each point's own x and y (M10)."""
+
+    def test_each_end_label_sits_at_its_lines_last_value(self):
+        series = [{'name': 'High', 'values': [10, 30, 50], 'role': 'subject'}, {'name': 'Middle', 'values': [5, 20, 30], 'role': 'contrast'},
+                  {'name': 'Low', 'values': [1, 2, 4], 'role': 'context'}]
+        for c in (rc.line_chart(['A', 'B', 'C'], series, {'fmt': '{:.0f}'}), rc.line_chart(['A', 'B', 'C'], series, {'fmt': '{:.0f}'}).redraw(width=rc.PHONE_WIDTH)):
+            m = sm.marks(c)
+            a, b = self.y_axis(m)
+            for s in series:
+                label = [t for t in m['text'] if t['s'] == '%s %d' % (s['name'], s['values'][-1])]
+                self.assertEqual(len(label), 1, s['name'])
+                end = a + b * s['values'][-1]
+                self.assertAlmostEqual(label[0]['y'] - 4, end, delta=1.0)          # the baseline sits 4 units below the point it names
+                line = [pl for pl in m['poly'] if pl['stroke'] == rc.ROLES[s['role']]][0]
+                self.assertAlmostEqual(line['pts'][-1][1], end, delta=TOL)
+                self.assertGreater(label[0]['x'], line['pts'][-1][0])
+
+    def test_stacked_bars_widen_an_x_max_that_cuts_a_bar(self):
+        rows = [{'label': 'A', 'parts': [{'name': 'P', 'value': 30}, {'name': 'Q', 'value': 50}]}, {'label': 'B', 'parts': [{'name': 'P', 'value': 20}]}]
+        c = rc.stacked_bars(rows, {'x_max': 50})
+        self.assertTrue(any('x_max 50' in n for n in c.notes), c.notes)
+        rects = [r for r in sm.marks(c)['rect'] if r['tip']]
+        self.assertTrue(all(0 <= r['x'] and r['x'] + r['w'] <= c.width for r in rects))
+        unit = [(r['w'] + 2) / float(r['tip'].rsplit(': ', 1)[1]) for r in rects]   # each segment drawn 2 units short, for the white gap
+        self.assertLess(max(unit) - min(unit), 0.02 * max(unit), unit)
+        whole = rc.stacked_bars(rows, {'x_max': 100})
+        self.assertEqual(whole.notes, [])
+
+    def test_the_scatter_key_states_each_points_own_values(self):
+        pts = [{'label': 'Company number %d' % i, 'x': 1 + 0.01 * i, 'y': 20 + i, 'tip': 't'} for i in range(12)]
+        c = rc.scatter(pts, {'x_fmt': '{:.2f}x', 'y_fmt': '{:.0f}%'})
+        self.assertTrue(c.key)
+        by = {p['label']: p for p in pts}
+        for entry in c.key:
+            m = re.match(r'^(?:\d+ )?(Company number \d+) \((.*), (.*)\)$', entry)
+            self.assertTrue(m, entry)
+            p = by[m.group(1)]
+            self.assertEqual((m.group(2), m.group(3)), ('%.2fx' % p['x'], '%d%%' % p['y']), entry)
+        for row in c.rows:
+            p = by[row[0]]
+            self.assertEqual(row[1:], ['%.2fx' % p['x'], '%d%%' % p['y']])
+
+
 if __name__ == '__main__':
     unittest.main()
