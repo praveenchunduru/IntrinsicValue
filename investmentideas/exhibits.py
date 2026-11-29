@@ -68,6 +68,7 @@ from __future__ import annotations
 import copy
 from datetime import date
 import decimal
+import functools
 import html
 import json
 import math
@@ -1206,14 +1207,26 @@ BASIS_TERMS = re.compile(r"^(before corporate costs|before one-time items|as rep
                          r'in the years with a figure|in the \d+ of the \d+ (fiscal )?years with a figure|without .+ \(no figure found\)|as one flat rate)$')
 
 
+_VERSION_WORDS = re.compile(r'\b(case|method|rates|return|path|forecast|convention|growth|margin of|margin rising|held|shifted|discount rate)\b')
+
+
+@functools.lru_cache(maxsize=65536)
+def _is_basis(condition):
+    return BASIS_TERMS.match(condition) is not None
+
+
+@functools.lru_cache(maxsize=65536)
+def _is_version(condition):
+    return not _is_basis(str(condition)) and _VERSION_WORDS.search(condition) is not None
+
+
 def _basis(f):
-    return sorted(c for c in f.get('conditions') or () if BASIS_TERMS.match(str(c)))
+    return sorted(c for c in f.get('conditions') or () if _is_basis(str(c)))
 
 
 def _versions(f):
     """The conditions that name a version of the method or a case (not a basis such as "before one-time items")."""
-    return [c for c in f.get('conditions') or () if not BASIS_TERMS.match(str(c))
-            and re.search(r'\b(case|method|rates|return|path|forecast|convention|growth|margin of|margin rising|held|shifted|discount rate)\b', c)]
+    return [c for c in f.get('conditions') or () if _is_version(c)]
 
 
 # What a percent or a multiple is of: two different lines are set against each other only within one family (a
@@ -2016,8 +2029,9 @@ _GARBLED = (('doubled determiner', re.compile(r"\b(the|a|an|our|its|their)\s+(th
             ('repeated time phrase', re.compile(r'\ba year a year\b')))
 
 
+@functools.lru_cache(maxsize=65536)
 def garbled(text):
-    """Why a composed sentence would not read, or None."""
+    """Why a composed sentence would not read, or None. A pure function of the text, so it is remembered."""
     for name, rx in _GARBLED:
         m = rx.search(text)
         if m:
@@ -2454,7 +2468,10 @@ class Cases:
     input of a case is traced too.
     """
 
-    DROP = ('operating_model', 'counterfactuals', 'monitoring', 'repurchase_tests', 'rate_history', 'beta_cross_checks')
+    # market_price is dropped too: with it the engine also solves the reverse DCF, the implied return, the price
+    # requirements and the convention panel on every case (thousands of projections), and no exhibit or trace reads any
+    # of them. A case reads only a scenario's value per share and enterprise value, which the price does not touch.
+    DROP = ('operating_model', 'counterfactuals', 'monitoring', 'repurchase_tests', 'rate_history', 'beta_cross_checks', 'market_price')
 
     def __init__(self, assumptions, valuation):
         from . import valuation as engine
