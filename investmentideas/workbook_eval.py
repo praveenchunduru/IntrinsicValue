@@ -10,7 +10,8 @@ Only the part of the formula language the house standard allows is supported
 (model-style.md rule 5.4): arithmetic, comparison and string literals; cell and
 range references, on the same sheet or another; SUM, SUMPRODUCT, PRODUCT, INDEX,
 MATCH, CHOOSE, IF, IFERROR, AND, OR, ABS, MIN, MAX, ROUND, COUNT, COUNTIF, COUNTA,
-SUMIF, ISERROR, AVERAGE, MEDIAN, DATE, YEAR, MONTH, DAY. Arrays follow Excel: an
+SUMIF, ISERROR, AVERAGE, MEDIAN, DATE, YEAR, MONTH, DAY, and ISFORMULA, which reads a cell's content (a
+formula or not) and never its value. Arrays follow Excel: an
 operator or ABS, ISERROR or a comparison applied to a range works element by
 element, and SUMPRODUCT, SUM, MIN, MAX, AVERAGE and MEDIAN reduce them. Errors
 are values (``XLError``) and propagate as Excel's do. Anything else raises

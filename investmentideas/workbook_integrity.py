@@ -16,7 +16,7 @@ Every sheet but Checks ends with a section the Checks sheet reads:
 
 On Inputs the section also holds the register of inputs changed from the saved run, built from the
 workbook's own dependencies: every typed input, and every link from Historicals, that any figure the engine
-match tests depends on, each row by its sum, sum of squares and a sum weighted by fiscal year (so a value
+match tests depends on, each row by its sum, sum of squares and a sum weighted by forecast year (so a value
 moved from one year to another shows), text by its joined string. The check settings, the engine's figures,
 the engine values of the cases and the register's own saved sums are frozen: any change to them reads ERROR.
 
@@ -426,7 +426,7 @@ def register(b, values, graph):
     def text_row(label, cells):
         r = I.row(None, label + ', text')
         b.integrity_rows['Inputs'].add(r)
-        I.put('F%d' % r, '=' + '&"|"&'.join(cells))
+        I.put('F%d' % r, '=' + '&"|"&'.join(cells), wrap=True, h='left')
         I.put('K%d' % r, '=IF(F%d=E%d,0,1)' % (r, r), fmt=F_CNT)
         b.register.append(('t', r))
 
@@ -444,7 +444,7 @@ def register(b, values, graph):
             ranges, weights = [], []
             for a, z in _runs(num):
                 ranges.append('%s%d:%s%d' % (L(a), r, L(z), r) if z > a else '%s%d' % (L(a), r))
-                weights.append('%s$6:%s$6' % (L(a), L(z)) if z > a else '%s$6' % L(a))
+                weights.append('%s$8:%s$8' % (L(a), L(z)) if z > a else '%s$8' % L(a))
             numeric_row(label, ranges, weights)
         if txt:
             text_row(label, ['%s%d' % (L(c), r) for c in txt])
@@ -518,7 +518,7 @@ def fill_frozen(b, values):
             for src, dst in (('F', 'E'), ('H', 'G'), ('J', 'I')):
                 I.put('%s%d' % (dst, r), values[('Inputs', r, col(src))], fmt=F_TOT)
         else:
-            I.put('E%d' % r, values[('Inputs', r, col('F'))], kind='in')
+            I.put('E%d' % r, values[('Inputs', r, col('F'))], kind='in', wrap=True, h='left')
         I.put('D%d' % r, 'HA', h='center')
     b.cite('HA')
 

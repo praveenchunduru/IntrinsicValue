@@ -14,7 +14,7 @@ import re
 
 from .workbook import (HIST, F_CNT, F_DATE, F_M, F_PCT, F_PS, F_RATE, F_SH, F_TXT, F_X, F_BETA, BLACK, BLUE, GREEN,
                        MED, OK_FILL, ERR_FILL, DIF_FILL, SWITCH_FILL, SHEETS, STD_W, THIN, Sheet, WorkbookError, L, col,
-                       day, mm, status_format)
+                       day, mm, status_format, count_format)
 from .workbook_cases import NAME, SCN
 from .xlsx import Border, Font, Hyperlink
 
@@ -746,6 +746,8 @@ def build_checks(b):
             C.put('D%d' % b.cover_rows[key], '=Summary!$F$%d' % SU.k[key], fmt='0" changed or typed over";-0;"none"', h='left')
     status_format(SU.ws, 'E%d:E%d' % (SU.k['master'], SU.k['engine']))
     status_format(C.ws, 'C%d:C%d' % (b.cover_rows['master'], b.cover_rows['engine']))
+    count_format(SU.ws, 'E%d' % SU.k['changed'])
+    count_format(C.ws, 'C%d' % b.cover_rows['changed'])
     s.error_rows = (self_row,)
     s.k['errors'] = self_row
     b.check_layout = dict(master=mr, master2=m2, engine=er, first=first, last=last, eng=(eng[0], eng[-1]), display=disp,

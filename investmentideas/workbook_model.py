@@ -50,6 +50,11 @@ def build_inputs(b):
     s.put('B7', 'Period length')
     s.put('C7', 'years', h='center')
     s.border(7, 2, col('Q'), bottom=THIN)
+    # Forecast year numbers, nil for the base year: the register's weights by year, which no input moves.
+    s.put('B8', 'Forecast year number')
+    s.put('C8', 'count', h='center')
+    for c in ['F'] + list(YC):
+        s.put('%s8' % c, '=%s$6-$F$6' % c, fmt=F_CNT)
     s.r = 9
     s.sec('Scenario and dates')
     r = s.one('switch', 'Scenario in use', None, 'MC', 'Base', F_TXT, kind='in', note='Choose from the list. Save the file on Base.')
@@ -1166,7 +1171,7 @@ def settings_block(b, s):
               note='Levels the value grid on Sensitivity tests; illustrative' if q == 0 else None)
     # Every bound beside its value when built (round 12, M3): a bound loosened reads ERROR on Checks.
     for key in sorted(k, key=lambda x: k[x]):
-        if k[key] >= b.bound_first and (key.startswith('b_') or key.startswith('bm_')):
+        if k[key] >= b.bound_first and (key.startswith('b_') or key.startswith('bm_') or key.startswith('bml_')):
             r = k[key]
             fmt = s.ws['E%d' % r].number_format
             s.v('G', r, s.ws['E%d' % r].value, fmt)
@@ -1176,9 +1181,12 @@ def settings_block(b, s):
     s.gap()
 
 
-# Paths whose moves from one year to the next are bounded row by row (round 12): its own largest move in the run
-# plus a slack, so a path shifted or scaled as a whole passes and a figure typed out of line with its neighbours trips.
-PATH_SLACK = {'growth': 0.015, 'margin': 0.005, 'ratio': 0.005, 's2c': 0.25}
+# Paths whose moves from one year to the next are bounded row by row (round 12), in two halves: the moves into years
+# 2 to 5 (and from the base year into year 1, where the row holds it) and the moves into years 6 to 10. Each bound is
+# the path's own largest move in that half plus a slack, so a path shifted or scaled as a whole passes, and a figure
+# typed out of line with its neighbours trips, even late in a path whose first years move a lot.
+PATH_SLACK = {'growth': 0.02, 'margin': 0.005, 'ratio': 0.005, 's2c': 0.25}
+HALVES = (('early', 'years 1 to 5', 'F', 'K'), ('late', 'years 6 to 10', 'K', 'P'))
 
 
 def path_rows(b, s):
@@ -1201,22 +1209,24 @@ def path_rows(b, s):
 
 
 def path_bounds(b, s):
-    """One bound per path; its value is set from the evaluated path (workbook_integrity), its own largest move plus the slack."""
+    """Two bounds per path (early and late moves); their values are set from the evaluated path, its own largest move
+    in each half plus the slack (size_path_bounds)."""
     b.path_bound_rows = []
     for key, kind in path_rows(b, s):
         label = s.ws['B%d' % s.k[key]].value
-        r = s.one('bm_' + key, 'Bound: largest move in a year, %s' % label[0].lower() + label[1:], 'x' if kind == 's2c' else '%',
-                  'MC', 0.0, F_S2C if kind == 's2c' else F_PTS,
-                  note=('Its own largest move in the run plus %s' % ('a quarter turn' if kind == 's2c' else
-                                                                     '%.1f points' % (PATH_SLACK[kind] * 100))))
-        b.path_bound_rows.append((r, s.k[key], kind))
+        for half, words, a, z in HALVES:
+            r = s.one('bm%s_%s' % ('' if half == 'early' else 'l', key), 'Bound: largest move, %s, %s' % (
+                words, label[0].lower() + label[1:]), 'x' if kind == 's2c' else '%', 'MC', 0.0, F_S2C if kind == 's2c' else F_PTS,
+                note=('Its own largest move in these years plus %s' % ('a quarter turn' if kind == 's2c' else
+                                                                       '%.1f points' % (PATH_SLACK[kind] * 100))))
+            b.path_bound_rows.append((r, s.k[key], kind, half))
 
 
 def size_path_bounds(b, values):
     """Set each path's move bound from its evaluated figures (called once the workbook has been evaluated)."""
     s = b.s['Inputs']
-    for r, pr, kind in getattr(b, 'path_bound_rows', []):
-        cols = ['F'] + list(YC) if kind != 'growth' else list(YC)
+    for r, pr, kind, half in getattr(b, 'path_bound_rows', []):
+        cols = (['F'] if kind != 'growth' else []) + list(YC[:5]) if half == 'early' else list(YC[4:])
         xs = []
         for c in cols:
             cell = s.ws._cells.get((pr, col(c)))
@@ -1322,13 +1332,16 @@ def bounds_block(b, s):
 
     def moves(kinds):
         out = []
-        for br, pr, kind in b.path_bound_rows:
+        for br, pr, kind, half in b.path_bound_rows:
             if kind not in kinds:
                 continue
-            start = 'F' if kind != 'growth' and s.ws._cells.get((pr, col('F'))) is not None and s.ws['F%d' % pr].value is not None else 'G'
-            nxt = L(col(start) + 1)
-            # A move is tested only where both years hold a figure (a blank year counts no move).
-            out.append('SUMPRODUCT(--(ABS(%s%d:P%d-%s%d:O%d)>$E$%d))' % (nxt, pr, pr, start, pr, pr, br))
+            if half == 'early':
+                start = 'F' if kind != 'growth' and s.ws._cells.get((pr, col('F'))) is not None and s.ws['F%d' % pr].value is not None else 'G'
+                last = 'K'
+            else:
+                start, last = 'K', 'P'
+            nxt, before = L(col(start) + 1), L(col(last) - 1)
+            out.append('SUMPRODUCT(--(ABS(%s%d:%s%d-%s%d:%s%d)>$E$%d))' % (nxt, pr, last, pr, start, pr, before, pr, br))
         return out
     steps = moves(('growth',))
     if steps:

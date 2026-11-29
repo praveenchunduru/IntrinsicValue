@@ -16,7 +16,9 @@ reproduce the engine to within 1e-9 relative.
 The sheet builders live in ``workbook_data`` (History, Peers), ``workbook_model``
 (Inputs, WACC, DCF, Cases, Sensitivity) and ``workbook_report`` (Summary, Cover,
 Advantage, Sources, Checks); ``workbook_cases`` derives the list of alternative
-cases from the run. This module holds the shared layout rules: fonts, colors,
+cases from the run, and ``workbook_integrity`` writes the section every sheet ends
+with (formulas typed over, row tests, links against their sources) and the registers
+on Inputs (model-style 6.7 to 6.9). This module holds the shared layout rules: fonts, colors,
 number formats, the column grid, a row cursor per sheet, the lint that refuses a
 numeric literal or a cross-sheet calculation inside a formula, print setup, the
 keys file and the cached values.
@@ -614,6 +616,14 @@ def status_format(ws, rng):
         ws.conditional_formatting.add(rng, Rule(type='cellIs', operator='equal', formula=['"%s"' % word], dxf=dxf))
 
 
+def count_format(ws, rng):
+    """A count of inputs changed: green at nil, the DIFFERS color above it (it turns with any what-if)."""
+    from .xlsx import DifferentialStyle, Rule
+    for op, fg, bg in (('equal', '006100', 'C6EFCE'), ('greaterThan', '7F6000', 'FFEB9C')):
+        dxf = DifferentialStyle(font=Font(color=fg), fill=PatternFill(bgColor=bg, fill_type='solid'))
+        ws.conditional_formatting.add(rng, Rule(type='cellIs', operator=op, formula=['0'], dxf=dxf))
+
+
 # Printable height of a landscape page with 0.75-inch top and bottom margins, in points, and the
 # height of a default row (Arial 10). Used to place manual breaks before section headers.
 PAGE_HEIGHT_PT = 7.0 * 72
@@ -822,7 +832,11 @@ def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None,
     with open(keys_out or (str(out) + '.keys.json'), 'w', encoding='utf-8') as handle:
         json.dump(keys, handle, indent=1, sort_keys=True)
     summary['out'] = str(out)
-    summary['formulas'] = b.formulas
+    summary['formulas'] = sum(1 for ws in b.wb.worksheets for cell in ws._cells.values() if cell.data_type == 'f')
+    summary['integrity'] = {'typed_over_covered': getattr(b, 'typed_over_cover', {}),
+                            'row_tested_sheets': sorted(getattr(b, 'row_test_cols', {})),
+                            'link_pairs': len(getattr(b, 'link_pairs', {})), 'register_rows': len(getattr(b, 'register', [])),
+                            'settings_frozen': len(getattr(b, 'settings_rows', []))}
     # A gap stops at the analysis sheets: no cell of Inputs, WACC, DCF, Cases or Checks may say n.a.
     reached = sorted('%s!%s%d' % (sh, L(c), r) for (sh, r, c), v in values.items()
                      if v == workbook_gaps.GAP and sh not in workbook_gaps.SHEETS)
