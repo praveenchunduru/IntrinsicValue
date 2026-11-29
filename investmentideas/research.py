@@ -66,12 +66,20 @@ class _PlainText(HTMLParser):
             self.parts.append(data)
 
 
+# Invisible characters filings scatter through headings and table cells: zero-width
+# space, non-joiner and joiner, word joiner, byte-order mark and soft hyphen. Left
+# in, they break heading patterns ("Item 7.​") and count as words (U.S.
+# Bancorp's 2026 proxy, Seaboard's 2025 10-K).
+INVISIBLE_CHARACTERS = '​‌‍⁠﻿\xad'
+_INVISIBLE = str.maketrans('', '', INVISIBLE_CHARACTERS)
+
+
 def html_to_text(document):
     if not isinstance(document, str):
         raise ValueError('Document must be decoded text')
     parser = _PlainText()
     parser.feed(document)
-    text = ''.join(parser.parts).replace('\xa0', ' ')
+    text = ''.join(parser.parts).replace('\xa0', ' ').translate(_INVISIBLE)
     lines = [re.sub(r'[ \t\r\f\v]+', ' ', line).strip() for line in text.split('\n')]
     return '\n'.join(line for line in lines if line)
 
