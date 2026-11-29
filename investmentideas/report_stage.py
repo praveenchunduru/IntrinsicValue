@@ -901,12 +901,36 @@ def review_copy(markdown, records):
 
 
 # ---------------------------------------------------------------- the paid part
+BRIEF_SCENARIO_FIELDS = ('per_share_value', 'value_to_price', 'enterprise_value', 'equity_value', 'net_debt', 'diluted_shares',
+                         'pv_forecast_fcff', 'pv_terminal_value', 'terminal_value_fraction', 'initial_rate', 'terminal_rate',
+                         'terminal_growth', 'terminal_roic_applied', 'explicit_forecast_years')
+
+
 def valuation_text(plan, result):
-    from .prompt_context import valuation_context
-    try:
-        return valuation_context(plan, result, significant=6)
-    except Exception:  # noqa: BLE001
-        return json.dumps({'scenarios': {k: v.get('per_share_value') for k, v in (result or {}).get('scenarios', {}).items()}})
+    """The valuation as the writer and the reviewer read it: values, conventions, requirements and cases, compactly.
+
+    The exhibits' facts and the workbook's cases carry the detail; the full valuation context (about 175 KB on
+    Coca-Cola) would double the cached prefix for no figure the report may print that they lack.
+    """
+    from .prompt_context import rounded
+    result = result or {}
+    brief = {'valuation_date': result.get('valuation_date'), 'currency': result.get('currency'),
+             'market_price': result.get('market_price'),
+             'scenarios': {name: {field: scenario.get(field) for field in BRIEF_SCENARIO_FIELDS if field in scenario}
+                           for name, scenario in (result.get('scenarios') or {}).items()},
+             'conventions': [{k: row.get(k) for k in ('name', 'label', 'per_share_value', 'dollar_delta', 'status')}
+                             for row in (result.get('convention_panel') or {}).get('rows') or []],
+             'counterfactuals': {name: {k: value.get(k) for k in ('per_share_value', 'value_to_price', 'label') if k in value}
+                                 for name, value in (result.get('counterfactuals') or {}).items() if isinstance(value, dict)},
+             'price_requirements': [{k: row.get(k) for k in ('input', 'label', 'house', 'needed', 'status')}
+                                    for row in (result.get('price_requirements') or {}).get('rows') or []],
+             'reverse_dcf': {k: v for k, v in (result.get('reverse_dcf') or {}).items() if k != 'solution_projections'},
+             'implied_return_at_price': result.get('implied_return_at_price'),
+             'index_benchmark': {k: v for k, v in (result.get('index_benchmark') or {}).items() if not isinstance(v, (list, dict))},
+             'monitoring': result.get('monitoring'),
+             'forecast_continuity': result.get('forecast_continuity'),
+             'scenario_rationales': (plan or {}).get('scenario_rationales')}
+    return json.dumps(rounded(brief), separators=(',', ':'), default=str)[:60000]
 
 
 def _draft_from_text(text):

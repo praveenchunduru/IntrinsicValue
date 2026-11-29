@@ -170,7 +170,8 @@ DATA_DOC = ('Evidence tables carry what the catalog does not hold (revenue lines
 TITLE_RULES = (
     'Exhibit titles are claims, and Python writes the words. On the exhibit line write the claim as '
     'type(fact_id[, fact_id]; noun phrase): the type is one of level, change, rank, share, compare or compare_growth; '
-    'the fact ids are the exhibit\'s own facts listed under it; the optional noun phrase names the metric, in words '
+    'the fact ids are the exhibit\'s own facts listed under it (label() alone, for a table of text with no figures, '
+    'titles it with its plain name); the optional noun phrase names the metric, in words '
     'taken from the cited fact\'s own label (its metric, entity or period). Python composes the title from fixed '
     'grammar and its figures from the facts, so a title can claim no more than its data. level(f) states a fact\'s '
     'value; change(f) a change fact\'s move from its start to its end; rank(f) an extreme fact (highest or lowest, '
@@ -179,7 +180,7 @@ TITLE_RULES = (
     'one analytical point. For an evidence table the facts are each cell by row and column, the highest and lowest of '
     'each numeric column, and each row\'s change over its series columns. Example: '
     '"**Exhibit {segment_margins}. change(walmart_us_operating_margin_change_fy2026; operating margin)**".')
-CLAIM_TYPES = ('level', 'change', 'rank', 'share', 'compare', 'compare_growth')
+CLAIM_TYPES = ('level', 'change', 'rank', 'share', 'compare', 'compare_growth', 'label')
 
 
 def outline_text():
@@ -360,7 +361,7 @@ def parse_claim(text):
     if not match or match.group(1) not in CLAIM_TYPES:
         return None
     facts = [part.strip() for part in match.group(2).split(',') if part.strip()]
-    if not facts:
+    if not facts and match.group(1) != 'label':
         return None
     return {'type': match.group(1), 'facts': facts, 'noun': (match.group(3) or '').strip() or None}
 
@@ -434,6 +435,18 @@ def exhibit_title(record, claim_text):
         return {'ok': ok, 'text': getattr(result, 'text', None) if ok else None, 'claim': claim,
                 'problems': list(getattr(result, 'problems', []) or [])}
     facts = {f.get('id'): f for f in record.facts}
+    if claim['type'] == 'label':
+        # A table of text alone (a timeline, a disclosure grid) has no figure to claim: its title is its name, which
+        # may carry no figure and no claim word.
+        numeric = [f for f in record.facts if f.get('kind') != 'term' and isinstance(f.get('value'), (int, float))]
+        name = re.sub(r'\s+', ' ', str(record.name or '')).strip()
+        if numeric:
+            return {'ok': False, 'text': None, 'claim': claim,
+                    'problems': [f'{record.key} has figures: claim one of them (label() is for tables of text alone)']}
+        if not name or re.search(r'\d', name) or exhibits._CLAIM_WORDS.search(name) or exhibits._NUMBER_WORDS.search(name):
+            return {'ok': False, 'text': None, 'claim': claim,
+                    'problems': ['a label title must be a plain name with no figure, number word or claim word']}
+        return {'ok': True, 'text': name[:1].upper() + name[1:], 'claim': claim, 'problems': []}
     unknown = [i for i in claim['facts'] if i not in facts]
     if unknown:
         return {'ok': False, 'text': None, 'claim': claim,

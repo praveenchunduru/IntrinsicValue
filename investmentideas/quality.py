@@ -1978,6 +1978,10 @@ def report_checks(material):
                                     'full record held (rule 10).', 'Check the claim against the history and the earlier '
                                     'annual reports, or state the window it holds in.',
                                     [f'{s["problem"]}: {s["sentence"]}' for s in superlatives]))
+    empty = empty_sections(draft)
+    if empty:
+        issues.append(_report_issue('section-empty', 'blocker', 'A section or appendix with no text and no exhibit (rule B4).',
+                                    'Write the section, place its exhibit, or remove the heading.', empty))
     issues += _outline_issues(material, draft)
     issues += _signpost_issues(material, draft)
     issues += _key_variable_issues(material, draft)
@@ -1990,6 +1994,23 @@ def report_checks(material):
                                     'citation is right; an evidence table makes the figure part of the model.',
                                     [f'{c["figure"]} [{", ".join(c["sources"])}]: {c["sentence"][:120]}' for c in cited]))
     return [{k: v for k, v in issue.items() if v is not None} for issue in issues]
+
+
+def empty_sections(draft):
+    """Level-two headings (numbered sections and appendices) followed by nothing before the next level-two heading."""
+    out, current, filled = [], None, False
+    for line in (draft or '').split('\n') + ['## (end)']:
+        stripped = line.strip()
+        if stripped.startswith('## '):
+            if current is not None and not filled:
+                out.append(current)
+            current = re.sub(r'\s*\{#[a-z_]+\}\s*$', '', stripped[3:])
+            filled = False
+            if current in ('(end)', 'Sources', 'Financial appendix'):
+                current = None
+        elif stripped and current is not None and not stripped.startswith('#'):
+            filled = True
+    return out
 
 
 def _outline_issues(material, draft):

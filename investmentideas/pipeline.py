@@ -7580,6 +7580,15 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             state['complete']=False
             state['quality_status']='needs_review'
     state['outputs']=dict(outputs)
+    if report_draft is not None and _digest(report_draft)!=(state.get('report') or {}).get('provided_digest'):
+        # An edited report supplied for review: the saved draft gives way to it and the run is reviewed again.
+        state.setdefault('report',{'inputs':{},'iteration':0,'reviews':[],'status':'collecting'})
+        for field in ('draft','reviews','fixed','fix_attempts','status'):
+            state['report'].pop(field,None)
+        state['report']['iteration']=0
+        state['report']['provided_digest']=_digest(report_draft)
+        state['complete']=False
+        state['quality_status']='needs_review'
     checkpoint()
     if state.get('complete') and not extra_sources:
         progress(f'Using completed research: {folder / ("report.md" if outputs["report"] else "memo.md")}')
