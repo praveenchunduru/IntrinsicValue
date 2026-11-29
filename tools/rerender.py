@@ -1,7 +1,13 @@
-"""Rebuild a saved run's memo with the current rendering code, at no cost.
+"""Rebuild a saved run's report (or memo) with the current code, at no cost.
 
 Usage:
+  python tools/rerender.py SAVED_RUN_FOLDER OUT_DIR --report [--no-pdf] [--no-model]
   python tools/rerender.py SAVED_RUN_FOLDER OUT.md [METHOD_NOTES.md]
+
+--report rebuilds the research report from the run's saved writer text, valuation and report
+inputs: the exhibit catalog, the workbook (model.xlsx with every case the exhibits show; --no-model
+keeps the saved one), report.md, report.html, report.pdf when Chrome is found (--no-pdf skips it)
+and every free check (report-checks.json), all written to OUT_DIR, which must be outside the run.
 
 The computed parts (first page, appendices, notes, sources and review footer)
 are re-rendered from the saved plan, valuation and sources in state.json. The
@@ -104,8 +110,43 @@ def method_notes(folder):
                                           state.get('plan') or {}, state.get('valuation'), state)
 
 
+def report_main(argv):
+    """The report rebuild: the saved run is only read; OUT_DIR receives every output."""
+    from investmentideas import report_stage
+    folder, out = Path(argv[0]), Path(argv[1])
+    flags = set(argv[2:])
+    try:
+        state = json.loads((folder / 'state.json').read_text(encoding='utf-8')) if (folder / 'state.json').is_file() else None
+        if not isinstance(state, dict) or not (state.get('report') or {}).get('draft'):
+            raise RerenderStopped(f'{folder} has no saved report draft (state.json report.draft) to rebuild')
+        resolved = out.resolve()
+        if folder.resolve() == resolved or folder.resolve() in resolved.parents:
+            raise RerenderStopped(f'{out} is inside the saved run folder {folder}, which this tool only reads')
+        result = report_stage.rerender(folder, out, pdf='--no-pdf' not in flags, model='--no-model' not in flags,
+                                       progress=lambda message: print(message, file=sys.stderr))
+    except RerenderStopped as exc:
+        print(f'rerender stopped: {exc}', file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, report_stage.ReportStageError) as exc:
+        print(f'rerender stopped: {type(exc).__name__}: {str(exc)[:300]}', file=sys.stderr)
+        return 1
+    for check in result['checks']:
+        print(f'check {check["id"]} ({check["severity"]}): {len(check.get("items") or [])} items')
+    print(result['print'])
+    for name, written in result['outputs'].items():
+        if written:
+            print(out / name)
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if '--report' in argv:
+        rest = [a for a in argv if a != '--report']
+        if len(rest) < 2:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+        return report_main(rest)
     if len(argv) not in (2, 3):
         print(__doc__.strip(), file=sys.stderr)
         return 2

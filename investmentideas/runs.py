@@ -120,11 +120,12 @@ def summarize(folder):
     state = _read_json(folder / 'state.json') or {}
     full = str(state.get('version', '')).startswith('full-') or folder.name.startswith('full-')
     code = state.get('quality_status') if full else ('complete' if state.get('complete') else 'in_progress')
-    reviewed = bool(state.get('review_history')) and not state.get('pending_revision')
+    reviewed = (bool(state.get('review_history')) and not state.get('pending_revision')) or \
+        bool((state.get('report') or {}).get('reviews'))
     if not full and state.get('complete'):
         label, detail = 'Quick overview finished', 'A four-call overview; it has no valuation model.'
     elif full and not state.get('complete') and code in (None, 'in_progress', 'needs_review') and \
-            not state.get('current_memo') and not state.get('stages'):
+            not state.get('current_memo') and not (state.get('report') or {}).get('draft') and not state.get('stages'):
         label, detail = 'Evidence collected, no memo yet', ('Run the same command (without --dry-run, with a key) '
                                                              'to write the memo; the evidence is reused.')
     elif full and code in ('needs_review', 'in_progress') and not state.get('complete') and not reviewed:
@@ -142,7 +143,17 @@ def summarize(folder):
             'status': code or 'in_progress', 'label': label, 'detail': detail,
             'complete': bool(state.get('complete')), 'started': when, 'updated': updated,
             'cost': cost_of(folder), **headline(folder),
-            'memo': memo if memo.is_file() else None, 'html': html if html.is_file() else None}
+            'memo': memo if memo.is_file() else None, 'html': html if html.is_file() else None,
+            **_report_files(folder)}
+
+
+def _report_files(folder):
+    """The research report's files in a run folder, where written: the page, the PDF, the Excel model."""
+    out = {}
+    for key, name in (('report', 'report.html'), ('report_md', 'report.md'), ('pdf', 'report.pdf'), ('model', 'model.xlsx')):
+        path = Path(folder) / name
+        out[key] = path if path.is_file() else None
+    return out
 
 
 def _date(stamp):
@@ -170,15 +181,15 @@ def format_list(rows, directory):
         return (f'No saved runs under {Path(directory).resolve()}. Start one with: python3 -m intrinsicvalue MSFT\n'
                 '(Runs saved somewhere else can be listed with --list --output <that folder>.)')
     lines = [f'Saved runs under {Path(directory).resolve()}, newest first:', '']
-    header = f'{"Date":16}  {"Ticker":7} {"Status":31} {"Base value":>11} {"Value/price":>11} {"Cost":>8}  Memo'
+    header = f'{"Date":16}  {"Ticker":7} {"Status":31} {"Base value":>11} {"Value/price":>11} {"Cost":>8}  Report'
     lines += [header, '-' * len(header)]
     for row in rows:
         ratio = f'{row["ratio"]:.2f}' if row.get('ratio') is not None else 'n/a'
         cost = money(row['cost']['total']) if row.get('cost') else 'n/a'
-        memo = row.get('html') or row.get('memo')
+        memo = row.get('report') or row.get('html') or row.get('memo')
         lines.append(f'{_date(row.get("updated")):16}  {row["ticker"][:7]:7} {row["label"][:31]:31} '
                      f'{per_share(row.get("base"), row.get("currency")):>11} {ratio:>11} {cost:>8}  '
-                     f'{memo.resolve() if memo else "(no memo yet)"}')
+                     f'{memo.resolve() if memo else "(no report yet)"}')
     return '\n'.join(lines)
 
 
@@ -198,6 +209,12 @@ def final_summary(folder, *, budget=None, stopped=None):
                     if row.get('bear') is not None and row.get('bull') is not None else '') + '.')
         lines.append(value)
     lines.append(cost_line(row['cost'], budget))
+    if row.get('report') or row.get('report_md'):
+        lines.append(f'Report: {(row.get("report") or row["report_md"]).resolve()}')
+    if row.get('pdf'):
+        lines.append(f'PDF: {row["pdf"].resolve()}')
+    if row.get('model'):
+        lines.append(f'Excel model: {row["model"].resolve()}')
     target = row.get('html') or row.get('memo')
     if target:
         lines.append(f'Memo: {target.resolve()}')
