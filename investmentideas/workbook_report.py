@@ -134,6 +134,17 @@ def finish_cases(b):
         s.v('E', r, '=SUM(%s)+%s' % (','.join(t['cells']), '+'.join('%s*%s' % (c, c) for c in t['cells'])), '0.000000_)')
         b.case_checks.append((t, r))
     for t in b.sens_tables:
+        if t.get('grid'):
+            # The levels come over from Inputs as links; each grid cell is then rebuilt from its block.
+            I = b.s['Inputs']
+            lv = []
+            for q, key in enumerate(t['grid']['levels']):
+                lv.append(s.one('gvl%d' % q, 'Value-grid level %d' % (q + 1), '%', None, I.link(key), F_PCT))
+            terms = ['(E%d+(E%d-E%d)*E%d)' % (vps, lr, m10, slope) for lr in lv for vps, m10, slope in t['grid']['blocks']]
+            r = s.row(None, 'Sensitivity: %s' % t['title'])
+            s.v('E', r, '=' + '+'.join(terms) + '+' + '+'.join('%s*%s' % (x, x) for x in terms), '0.000000_)')
+            b.case_checks.append((dict(t, sheet='Sensitivity'), r))
+            continue
         srcs = []
         for src in t['sources']:
             m = re.match(r'^=Cases!\$([A-Z]+)\$(\d+)$', src)
@@ -365,11 +376,14 @@ def build_checks(b):
     test('Weights of debt and equity each lie between 0 and 1', 'count', W.link('w_ok'), I.link('pass'), 'tol_c', F_CNT)
     test('The terminal rate is reached after the years held', 'count', I.link('glide_ok'), I.link('pass'), 'tol_c', F_CNT)
     test('Terminal rate above growth and growth below the return, every case', 'count', Cs.link('pass_g'), Cs.link('blocks'), 'tol_c', F_CNT,
-         'Cases passing against cases tested; DCF is one of them by the first test')
+         'Cases passing against cases tested; cases on a solved input are tested with the engine match')
     test('Terminal rate above growth on DCF', 'count', '=DCF!$E$%d' % dk['ok_g'], I.link('pass'), 'tol_c', F_CNT)
     test('Equity value above zero in every case', 'count', Cs.link('pass_eq'), Cs.link('blocks'), 'tol_c', F_CNT)
     test('No bridge item larger than the bound share of enterprise value', 'count', Dc.link('br_big'), I.link('none'), 'tol_c', F_CNT,
          'Catches a balance typed in thousands')
+    if 'o_big' in I.k:
+        test('No latest-quarter item larger than the bound share of market value', 'count', I.link('o_big'), I.link('none'),
+             'tol_c', F_CNT)
     test('Year 1 period length is above 0 and at most 1', 'count', I.link('stub_ok'), I.link('pass'), 'tol_c', F_CNT,
          'A valuation date outside the year after the base-year end fails it')
     test('Price date on or before the valuation date and close to it', 'count', I.link('date_ok'), I.link('pass'), 'tol_c', F_CNT)
@@ -413,6 +427,11 @@ def build_checks(b):
         for key, r in getattr(b, 'irr_rows', {}).items():
             test('Proof: %s gives a present value of nil' % I.ws['B%d' % b.engine_rows[key]].value.lower(), '%',
                  '=Cases!$E$%d' % r, I.link('none'), 'tol_rel', '0.0000%_)', word=word)
+        if 'blocks_s' in Cs.k:
+            test('Cases on a solved input: terminal rate above growth', 'count', Cs.link('pass_g_s'), Cs.link('blocks_s'), 'tol_c',
+                 F_CNT, word=word)
+            test('Cases on a solved input: equity value above zero', 'count', Cs.link('pass_eq_s'), Cs.link('blocks_s'), 'tol_c',
+                 F_CNT, word=word)
         if 'scan_low' in Cs.k:
             if 'rate_history_lowest' in blk:
                 test('Lowest-value month: its full block equals the lowest of the month scan', '$',
@@ -425,6 +444,9 @@ def build_checks(b):
     s.sec('Typed figures on History, Peers and Inputs: these feed the master check')
     if b.history_lines_reconcile:
         test('Gross profit less operating expenses equals operating income', '$m', H.link('gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'All fifteen years')
+    if 'seg_rgap_sum' in H.k:
+        test('Segments add to reported revenue', '$m', H.link('seg_rgap_sum', 'S'), I.link('none'), 'tol_m', F_M,
+             'Every year whose segment note reconciles')
     if getattr(b, 'segment_oi_ties', False):
         test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
     if 'eps_gap_max' in H.k:
@@ -450,6 +472,8 @@ def build_checks(b):
     test('Price over earnings on Peers inside the bounds', 'count', P.link('pe_out'), I.link('none'), 'tol_c', F_CNT, 'Catches a price typed in the wrong unit')
     test('Capex over revenue on Peers moving within the bound', 'count', P.link('cx_steps'), I.link('none'), 'tol_c', F_CNT, 'Catches a slipped decimal')
     test('Operating margin on Peers moving within the bound', 'count', P.link('mg_steps'), I.link('none'), 'tol_c', F_CNT)
+    test('Revenue on Peers moving within the bounds', 'count', P.link('rg_steps'), I.link('none'), 'tol_c', F_CNT,
+         'Catches a total typed in the wrong unit')
     for t in b.extras.get('history_tests') or []:
         test(t['label'], t.get('unit', 'count'), H.link(t['a'], t.get('a_col', 'S')),
              H.link(t['b'], t.get('b_col', 'S')) if t.get('b') else I.link(t.get('b_input', 'none')), t.get('tol', 'tol_c'),
@@ -470,6 +494,12 @@ def build_checks(b):
         test('Margin bridge equals the profit the base case needs', '$m', I.link('br_net'), SE.link('f_gap'), 'tol_m', F_M)
     test('Summary: the bridge sums to the equity value', '$m', SU.link('eq_calc'), SU.link('eq'), 'tol_m', F_M)
     test('Summary: equity value over shares equals the value per share', '$', SU.link('vps_b'), SU.link('vps'), 'tol_ps', F_PS)
+    test('Period lengths on DCF equal those on Inputs', 'years', Dc.link('per_sum'), I.link('per_sum'), 'tol_r', '0.000000_)',
+         'A period typed over on DCF leaves the two apart')
+    test('Initial rates on WACC equal their weights times their costs', '%', W.link('wacc_sum'), W.link('wacc_chk_sum'), 'tol_r',
+         '0.000000%_)')
+    test('Every block\'s value per share equals its equity value over its shares', '$', Cs.link('vps_sum'), Cs.link('vps_alt'),
+         'tol_ps', F_PS, 'Summed over the blocks; a value typed over its formula trips it')
     for t, r in b.case_checks:
         sheet = b.s[t['sheet']]
         test('%s table "%s" matches the blocks it reads' % (t['sheet'], t['title']), None, '=%s!$E$%d' % (t['sheet'], t['row']),
@@ -519,9 +549,12 @@ def build_checks(b):
                'From the differences and tolerances themselves, the display tests included; also needs the first master at OK', bold=True)
     rows_all = b.check_rows + disp
     ranges = [(first, last), (disp[0], disp[-1])]
-    fails = '+'.join('SUMPRODUCT(--(ABS(G%d:G%d)>H%d:H%d))+SUMPRODUCT(--ISERROR(G%d:G%d))' % (a, z, a, z, a, z) for a, z in ranges)
+    errors = '+'.join('SUMPRODUCT(--ISERROR(G%d:G%d))+SUMPRODUCT(--ISERROR(H%d:H%d))' % (a, z, a, z) for a, z in ranges)
+    fails = '+'.join('SUMPRODUCT(--(ABS(G%d:G%d)>H%d:H%d))' % (a, z, a, z) for a, z in ranges)
     stated = s.r
-    s.put('I%d' % m2, '=IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d),"OK","ERROR")' % (fails, mr, first, last, stated), bold=True, h='center')
+    # Error values are counted first, so the status reads ERROR rather than the error itself (IF is lazy).
+    s.put('I%d' % m2, '=IF(%s+SUMPRODUCT(--ISERROR(I%d))>0,"ERROR",IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d),"OK","ERROR"))' % (
+        errors, mr, fails, mr, first, last, stated), bold=True, h='center')
     assert s.row(None, 'Status cells the builder wrote, as typed when built', 'count', 'MC') == stated
     s.row(None, 'Status rows after the error count: this test and the tolerance sum', 'count', 'MC')
     s.gap()

@@ -84,6 +84,8 @@ def build_inputs(b):
     s.one('days', 'Days in the first forecast year', 'days', None, '=G%d-F%d' % (r, r), F_CNT,
           note='From the dates, so a leap year counts 366 days as the engine does')
     s.one('stub_ok', 'Year 1 period is above 0 and at most 1 (1 = yes)', 'count', None, '=IF(AND(G7>0,G7<=1),1,0)', F_CNT)
+    s.one('per_sum', 'Period lengths of the ten years, summed', 'years', None, '=SUM(G7:P7)', '0.000000_)',
+          note='Compared on Checks with the same sum on DCF')
     s.gap()
 
     s.sec('From the reported history')
@@ -718,6 +720,7 @@ def bridge_inputs(b, s):
               '=IF(AND(%s),1,0)' % ','.join(('E%d>=0' if cls == 'pos' else 'E%d<=0') % k[key] for key, _, _, cls in b.latest['lines']),
               F_CNT)
         s.row('o_sh_ok', 'Share count near last year\'s average (1 = yes)', 'count', None, 'Within the tolerance in the check settings')
+        s.row('o_big', 'Items above larger than the bound share of market value', 'count', None, 'Catches a balance typed in thousands')
         s.gap()
     s.sec('Shares and market price')
     s.one('dil_w', 'Diluted weighted-average shares, base year', 'm shares', None, H.link('sh_dil_w', 'S'), F_SH)
@@ -1053,6 +1056,10 @@ def settings_block(b, s):
     s.one('b_bridge', 'Bound: largest bridge item as a share of enterprise value', '%', 'MC', 0.5, F_PCT,
           note='Catches a balance typed in thousands')
     s.one('b_px_days', 'Bound: days the price may precede the valuation date', 'days', 'MC', 7, F_CNT)
+    vdate = run.plan.get('valuation_date') or run.val.get('valuation_date')
+    built_days = (b.built - day(vdate)).days if b.built and vdate else 0
+    s.one('b_build_days', 'Bound: days the build may follow the valuation date', 'days', 'MC', max(0, built_days) + 31, F_CNT,
+          note='A month past this build, so a date typed a year out trips it')
     pe = [x for x in (b.peers_pe() or []) if x and x > 0]
     s.one('b_pe_lo', 'Bound: lowest price over earnings on Peers', 'x', 'MC', math.floor(min(pe) / 3) if pe else 3, F_X,
           note='A third of the lowest today: a price in cents or a share count in thousands trips it')
@@ -1062,8 +1069,13 @@ def settings_block(b, s):
     # today, rounded up to a whole point, so today's figures pass and a slipped decimal still trips it.
     s.one('b_cx', 'Bound: largest move in capex over revenue', '%', 'MC', max(0.10, math.ceil(cx_move * 125) / 100), F_PTS,
           note='Wide of every move on Peers today (the largest is %.1f points)' % (cx_move * 100))
-    s.one('b_mg', 'Bound: largest move in operating margin on Peers', '%', 'MC', max(0.25, math.ceil(mg_move * 125) / 100), F_PTS,
+    s.one('b_mg', 'Bound: largest move in operating margin on Peers', '%', 'MC', max(0.05, math.ceil(mg_move * 125) / 100), F_PTS,
           note='Wide of every move on Peers today (the largest is %.1f points)' % (mg_move * 100))
+    lo_r, hi_r = _peer_revenue_ratios(b)
+    s.one('b_rg_lo', 'Bound: lowest revenue over the year before on Peers', 'x', 'MC', math.floor(lo_r * 50) / 100, F_S2C,
+          note='Half the lowest today (%.2fx)' % lo_r)
+    s.one('b_rg_hi', 'Bound: highest revenue over the year before on Peers', 'x', 'MC', math.ceil(hi_r * 200) / 100, F_S2C,
+          note='Twice the highest today (%.2fx)' % hi_r)
     s.one('earlier_cap', 'Ceiling of the earlier house rule for the return on new capital', '%', 'EC', 0.15, F_PCT,
           note='The rule from 15 to 26 November 2026: the median return, at most this')
     s.one('ix_ret', 'Market return on new capital, for the stylized S&P 500', '%', 'EC', valuation.MARKET_RETURN_ON_NEW_CAPITAL, F_PCT)
@@ -1086,6 +1098,19 @@ def bases_tolerance(b):
     """The largest gap between a component base and its reported segment, rounded up to the next $50m."""
     gaps = b.extras.get('component_base_tolerance')
     return gaps if gaps is not None else 150
+
+
+def _peer_revenue_ratios(b):
+    """The lowest and highest revenue over the year before across the Peers sheet's fifteen-year series."""
+    from .workbook_data import _values
+    h = b.history or {}
+    fys = [int(y['fiscal_year']) for y in (h.get('fiscal_years') or [])][-15:]
+    rev, _ = _values(h, 'revenue')
+    series = [[rev.get(fy) for fy in fys]]
+    for rec in [c for c in (b.peers or {}).get('companies') or [] if c.get('role') == 'peer' and c.get('status') == 'included']:
+        series.append([r.get('revenue') for r in ((rec.get('history') or {}).get('rows') or [])][:15])
+    ratios = [s[i] / s[i - 1] for s in series for i in range(1, len(s)) if s[i] and s[i - 1]]
+    return (min(ratios), max(ratios)) if ratios else (0.5, 2.0)
 
 
 def _peer_moves(b):
@@ -1247,9 +1272,13 @@ def bounds_block(b, s):
               rates, rates, s.ref('b_rate_hi'), debt, debt, s.ref('b_rate_hi'), debt, b.variant_first, b.variant_last, s.ref('b_kd'),
               s.ref('mt'), s.ref('b_mt_lo'), s.ref('mt'), s.ref('b_mt_hi')), F_CNT,
           note='Treasury rates, premiums and debt costs from 0 to the bound, debt cost near the Treasury rate, marginal tax in its band')
-    s.one('date_ok', 'Price date on or before the valuation date and close to it (1 = yes)', 'count', None,
-          '=IF(AND(%s<=%s,%s-%s<=%s),1,0)' % (s.ref('px_date'), s.ref('val_date'), s.ref('val_date'), s.ref('px_date'), s.ref('b_px_days')),
-          F_CNT)
+    s.one('date_ok', 'Price date on or before the valuation date and close to it, build date after it (1 = yes)', 'count', None,
+          '=IF(AND(%s<=%s,%s-%s<=%s,%s>=%s,%s-%s<=%s),1,0)' % (
+              s.ref('px_date'), s.ref('val_date'), s.ref('val_date'), s.ref('px_date'), s.ref('b_px_days'),
+              s.ref('built'), s.ref('val_date'), s.ref('built'), s.ref('val_date'), s.ref('b_build_days')), F_CNT)
+    if 'o_big' in k:
+        s.put('E%d' % k['o_big'], '=' + '+'.join('IF(ABS(E%d)>%s*%s,1,0)' % (k[key], s.ref('b_bridge'), s.ref('mve'))
+                                                 for key, _, _, _ in b.latest['lines']), fmt=F_CNT)
     s.put('E%d' % k['sh_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['shares'], k['dil_w'], s.ref('tol_sh')), fmt=F_CNT)
     if 'o_sh_ok' in k:
         s.put('E%d' % k['o_sh_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['o_sh_use'], k['dil_w'], s.ref('tol_sh')), fmt=F_CNT)
@@ -1341,6 +1370,13 @@ def build_wacc(b):
     across('rfe', 'Treasury rate plus the premium', '%', F_RATE, lambda c: '=%s%d+%s%d' % (c, k['rf'], c, k['erp']),
            note='Damodaran\'s default terminal rate, for comparison')
     across('spread', 'Cost of debt less the Treasury rate', '%', F_RATE, lambda c: '=%s%d-%s%d' % (c, k['kd'], c, k['rf']))
+    s.gap()
+    s.sec('For the Checks sheet')
+    across('wacc_chk', 'Initial rate rebuilt: the equity weight at its cost, the rest at the cost of debt', '%', F_RATE,
+           lambda c: '=$E$%d*%s%d+(1-$E$%d)*%s%d' % (k['we'], c, k['coe'], k['we'], c, k['kdat']))
+    s.one('wacc_sum', 'Initial rates, every column', '%', None, '=SUM(E%d:%s%d)' % (k['wacc'], vc[-1], k['wacc']), '0.000000%_)')
+    s.one('wacc_chk_sum', 'The same rebuilt', '%', None, '=SUM(E%d:%s%d)' % (k['wacc_chk'], vc[-1], k['wacc_chk']), '0.000000%_)',
+          note='A rate typed over its formula leaves the two apart')
     s.error_count()
     return s
 
@@ -1900,10 +1936,24 @@ def sections_after_blocks(b, s):
         s.one('prob_' + sk, 'Weight on the %s scenario' % NAME[sk].lower(), '%', None, '=Inputs!$E$%d' % b.engine_rows['e_prob_%s' % sk], F_PCT)
     s.one('weighted', 'Weighted value per share', '$', None, '=%s' % '+'.join(
         'E%d*E%d' % (k['prob_' + sk], blocks['scenario_' + sk]['vps']) for sk in SCN), F_PS)
-    full = [c for c in b.cases['cases'] if c['kind'] != 'alias']
-    s.one('blocks', 'Cases tested', 'count', None, '=COUNTA(%s)' % ','.join('E%d' % blocks[c['key']]['ok_g'] for c in full), F_CNT)
-    s.one('pass_g', 'Cases with the terminal rate above growth', 'count', None, '=SUM(%s)' % ','.join('E%d' % blocks[c['key']]['ok_g'] for c in full), F_CNT)
-    s.one('pass_eq', 'Cases with equity value above zero', 'count', None, '=SUM(%s)' % ','.join('E%d' % blocks[c['key']]['ok_eq'] for c in full), F_CNT)
+    # Cases built on an input the engine solved by search (a rate or growth typed from the run) are tested
+    # apart: their solved input holds only at the inputs as saved, so they belong to the engine match.
+    full = [c for c in b.cases['cases'] if c['kind'] != 'alias' and c.get('group') != 'solve']
+    solved = [c for c in b.cases['cases'] if c['kind'] != 'alias' and c.get('group') == 'solve']
+    distinct = list({id(blk): blk for blk in blocks.values() if 'eq' in blk.k}.values())
+    s.one('vps_sum', 'Value per share, every block, summed', '$', None, '=SUM(%s)' % ','.join('E%d' % blk['vps'] for blk in distinct),
+          F_PS)
+    s.one('vps_alt', 'The same from equity value over shares', '$', None,
+          '=' + '+'.join('E%d/E%d' % (blk['eq'], blk['sh']) for blk in distinct), F_PS,
+          note='A block value typed over its formula leaves the two apart')
+    for suffix, group, what in (('', full, 'Cases tested'), ('_s', solved, 'Cases on a solved input tested')):
+        if not group:
+            continue
+        s.one('blocks' + suffix, what, 'count', None, '=COUNTA(%s)' % ','.join('E%d' % blocks[c['key']]['ok_g'] for c in group), F_CNT)
+        s.one('pass_g' + suffix, 'Of them, with the terminal rate above growth', 'count', None,
+              '=SUM(%s)' % ','.join('E%d' % blocks[c['key']]['ok_g'] for c in group), F_CNT)
+        s.one('pass_eq' + suffix, 'Of them, with equity value above zero', 'count', None,
+              '=SUM(%s)' % ','.join('E%d' % blocks[c['key']]['ok_eq'] for c in group), F_CNT)
     b.case_value_rows = {}
     s.gap()
     s.sec('Every case: number and value per share')
@@ -2209,6 +2259,7 @@ def build_dcf(b):
     s.sec('For the Checks sheet')
     s.one('bridge_calc', 'Equity value less enterprise value', '$m', None, '=E%d-E%d' % (kk['eq'], kk['ev']), F_M,
           note='Compared with the bridge items summed on Inputs')
+    s.one('per_sum', 'Period lengths of the ten years, summed', 'years', None, '=SUM(G7:P7)', '0.000000_)')
     s.one('rate1', 'Discount rate in year 1', '%', None, '=G%d' % kk['rate'], F_RATE)
     s.one('rateh', 'Rate in the last year at the initial rate', '%', None, '=INDEX(G%d:P%d,%s)' % (kk['rate'], kk['rate'], s.ref('hold')), F_RATE)
     s.one('rate10', 'Discount rate in year ten', '%', None, '=P%d' % kk['rate'], F_RATE)
@@ -2345,6 +2396,15 @@ def build_sensitivity(b):
         for i in range(len(methods)):
             c = L(6 + i)
             s.v(c, r, '=%s%d+($E%d-%s%d)*%s%d' % (c, k['gv_v'], r, c, k['gv_m'], c, k['gv_s']), F_PS)
+        b.gv_levels.append(r)
+    # Check total of the grid, built again on Cases from the blocks and the levels on Inputs (rule R2).
+    if methods:
+        rng = 'F%d:%s%d' % (b.gv_levels[0], L(5 + len(methods)), b.gv_levels[-1])
+        r = s.one('chk_gv', 'Check total: sum and sum of squares of the grid', '$', None,
+                  '=SUM(%s)+SUMPRODUCT(%s,%s)' % (rng, rng, rng), F_PS, note='Compared on Checks with the same total built on Cases')
+        b.sens_tables.append({'title': 'Value per share at a given EBIT margin in year ten', 'row': r, 'sources': None,
+                              'grid': {'levels': ['gl%d' % q for q in range(len(levels))],
+                                       'blocks': [(blocks[m]['vps'], blocks[m]['m10'], blocks[m]['slope']) for m in methods]}})
     s.gap()
     # Proofs of the margin the price requires.
     pr = [c for c in b.cases['cases'] if c['group'] == 'proof']

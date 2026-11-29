@@ -673,6 +673,27 @@ def segments_block(b, s, years, signs):
             s.series('mem_inc', 'Revenue outside the segment note', '$m', None, HC,
                      lambda c, i: '=%s%d-%s%d' % (c, k['rev'], c, k['seg_rev_sum']), F_M,
                      note=b.extras.get('outside_segments_note', 'Total revenue less the segment total'))
+            rtie = (seg.get('tie_out') or {}).get('revenue') or {}
+            rties = {fy: (rtie.get(str(fy)) or {}).get('ties') in ('exact', 'within_rounding') for fy in years.fy}
+            # Where the note adds to a narrower total than revenue on this sheet (Walmart's net sales, without
+            # membership income), the filings' own difference is typed, so the test still has a figure to meet.
+            outside = {fy: (rtie.get(str(fy)) or {}).get('annual_record_difference') or 0 for fy in years.fy}
+            if any(rties.values()):
+                s.series('seg_rties', 'Segment note reconciles to revenue (1 = yes)', 'count', 'HG', HC,
+                         lambda c, i: 1 if rties[years.fy[i]] else 0, F_CNT,
+                         note='0 where items outside the note are not all tagged')
+                if any(abs(v) >= 0.5e6 for v in outside.values()):
+                    s.series('seg_rout', 'Revenue the filings report outside the note', '$m', 'HG', HC,
+                             lambda c, i: mm(outside[years.fy[i]]), F_M,
+                             note='Total revenue less the total the segment note adds to, as filed')
+                    s.series('seg_rdiff', 'Revenue outside the note, less the filings\' figure, years that reconcile', '$m', None, HC,
+                             lambda c, i: '=%s%d*(%s%d-%s%d)' % (c, k['seg_rties'], c, k['mem_inc'], c, k['seg_rout']), F_M)
+                else:
+                    s.series('seg_rdiff', 'Revenue outside the note, years that reconcile', '$m', None, HC,
+                             lambda c, i: '=%s%d*%s%d' % (c, k['seg_rties'], c, k['mem_inc']), F_M)
+                s.one('seg_rgap_sum', 'Revenue outside the note, years that reconcile, all years', '$m', None,
+                      '=SUMIF(E%d:S%d,">0")-SUMIF(E%d:S%d,"<0")' % (k['seg_rdiff'], k['seg_rdiff'], k['seg_rdiff'], k['seg_rdiff']),
+                      F_M, column='S', note='Must be nil: each reconciling year adds to revenue')
             out['revenue'] = rows
         else:
             r = s.series('seg_total', 'Operating income built from the segments', '$m', None, HC,
@@ -993,6 +1014,13 @@ def build_peers(b):
                 prev = (HIST + '!$E$%d' % H.k['ic_open']) if j == 0 else None
                 s.v('E', r, '=' + HIST + '!$%s$%d' % (HC[j], H.k['ic']), fmt)
             s.note(k['ic15_0'], 'Subject: year-end capital from History; its returns are on History')
+    # One typed copy of each figure (rule R6): a rival's latest-year revenue and operating income read the latest
+    # row of the fifteen-year block when they are the same number.
+    for latest_key, block_key in (('rev', 'rev15_14'), ('oi', 'oi15_14')):
+        for c in pc[1:]:
+            top, low = s.ws['%s%d' % (c, k[latest_key])], s.ws['%s%d' % (c, k[block_key])]
+            if isinstance(top.value, (int, float)) and isinstance(low.value, (int, float)) and abs(top.value - low.value) < 1e-9:
+                s.put('%s%d' % (c, k[latest_key]), '=%s%d' % (c, k[block_key]), fmt=F_M)
     for title, key, num, den, fmt, scale in (
             ('Operating margin, fifteen fiscal years', 'm15', 'oi15', 'rev15', F_PCT, None),
             ('Return on invested capital, fifteen fiscal years', 'r15', 'np15', 'ic15', F_PCT, None),
@@ -1010,6 +1038,18 @@ def build_peers(b):
                 n, d = '%s%d' % (c, k['%s_%d' % (num, j)]), '%s%d' % (c, k['%s_%d' % (den, j)])
                 s.v(c, r, '=IF(AND(COUNT(%s)=1,COUNT(%s)=1),%s%s/%s,"n.a.")' % (n, d, '-' if scale else '', n, d), fmt, italic=True)
             s.v(med, r, '=MEDIAN(%s%d:%s%d)' % (pc[1], r, pc[-1], r), fmt, italic=True)
+        if key == 'm15':
+            # Revenue over the year before, where both years have a figure: a total typed in the wrong unit is a
+            # thousandfold move that no margin test sees in a low-margin business.
+            s.gap()
+            s.sec('Revenue over the year before')
+            for j in range(1, 15):
+                back = 14 - j
+                lab = 'Latest fiscal year' if back == 0 else ('1 year earlier' if back == 1 else '%d years earlier' % back)
+                r = s.row('rg15_%d' % j, lab, 'x', None, italic=True)
+                for c in pc:
+                    a, z = '%s%d' % (c, k['rev15_%d' % j]), '%s%d' % (c, k['rev15_%d' % (j - 1)])
+                    s.v(c, r, '=IF(AND(COUNT(%s)=1,COUNT(%s)=1),%s/%s,"n.a.")' % (a, z, a, z), F_S2C, italic=True)
         if key in ('m15', 'c15'):
             # Each year's move from the year before, only where both years have both figures, so a rival's
             # missing early year is never read as a move from nil.
@@ -1125,6 +1165,12 @@ def peers_tests(b, s, pc, med, signs):
     s.one('cx_steps', 'Moves in capex over revenue beyond the bound', 'count', None,
           '=COUNTIF(E%d:%s%d,">"&E%d)' % (k['c15_mv1'], last, k['c15_mv14'], k['cx_b']),
           F_CNT, note='Fifteen years for every company; catches a slipped decimal')
+    s.one('rg_lo', 'Bound: lowest revenue over the year before', 'x', None, I.link('b_rg_lo'), F_S2C)
+    s.one('rg_hi', 'Bound: highest revenue over the year before', 'x', None, I.link('b_rg_hi'), F_S2C)
+    s.one('rg_steps', 'Years of revenue outside those bounds', 'count', None,
+          '=COUNTIF(E%d:%s%d,"<"&E%d)+COUNTIF(E%d:%s%d,">"&E%d)' % (k['rg15_1'], last, k['rg15_14'], k['rg_lo'],
+                                                                   k['rg15_1'], last, k['rg15_14'], k['rg_hi']), F_CNT,
+          note='Catches a revenue total typed in the wrong unit')
     s.one('mg_steps', 'Moves in operating margin beyond the bound', 'count', None,
           '=COUNTIF(E%d:%s%d,">"&E%d)' % (k['m15_mv1'], last, k['m15_mv14'], k['mg_b']),
           F_CNT)
