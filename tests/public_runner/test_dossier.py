@@ -300,9 +300,13 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(overview['text'].startswith('Overview\nWal-Mart Stores, Inc.'))
         self.assertIn('Company Performance Metrics', overview['text'])
         self.assertNotIn('Results of Operations', overview['text'])
-        self.assertTrue(D.incorporates_by_reference(html_to_text(fixture('dossier_wmt_10k_2016_trimmed.html'))[125:2000] +
-                                                     ' The information required by this item is incorporated by reference to '
-                                                     'our Annual Report to Shareholders, included in Exhibit 13.'))
+        text = html_to_text(fixture('dossier_wmt_10k_2016_trimmed.html'))
+        headings = {heading['item']: heading for heading in D.item_headings(text, '10-K')}
+        item_7 = text[headings['7']['line_end']:headings['7A']['start']]
+        self.assertTrue(D.incorporates_by_reference(item_7))
+        # A stretch of several items that only mentions the annual report is not a pointer.
+        self.assertFalse(D.incorporates_by_reference(text[125:2000] + ' The information required by this item is '
+                                                     'incorporated by reference to our Annual Report to Shareholders.'))
 
     def test_ten_q_newer_or_not(self):
         # Only a 10-Q for a period after the annual report's is collected.
@@ -335,7 +339,8 @@ class CollectTests(unittest.TestCase):
                          'no market risk item heading was found outside the table of contents')
         self.assertIn('no 8-K reporting results of operations', gaps[('earnings_release', None)])
         self.assertIn('no DEF 14A proxy statement', gaps[('proxy', None)])
-        self.assertRegex(gaps[('earlier_annual_report', '5y')], r'no 10-K for a period near 2021-01-31 .*earliest annual report on file: 2016-01-31')
+        self.assertRegex(gaps[('earlier_annual_report', '5y')],
+                         r'no 10-K for a period within 200 days of 2021-01-31 .*earliest annual report read: 2016-01-31')
 
 
 class CacheTests(unittest.TestCase):
