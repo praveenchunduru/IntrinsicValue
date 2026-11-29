@@ -219,17 +219,21 @@ class ItemOrderTests(unittest.TestCase):
                                                                                      'items': ['2']})
         self.assertTrue(failures)
 
-    def test_glossary_at_the_end_ends_but_at_the_start_does_not(self):
+    def test_a_glossary_inside_the_item_never_ends_it(self):
+        # Review 3: an item ends only at the next item heading (or a report set after its narrative); a glossary at
+        # either end of Item 7 is the MD&A's own (Schwab opens with one, American Express closes with one).
         start = 'Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations'
         front = '\n'.join([start, 'FORWARD-LOOKING STATEMENTS', prose(60), 'GLOSSARY OF TERMS', 'Accounts: brokerage accounts.',
                            prose(600),
                            'Item 7A. Quantitative and Qualitative Disclosures About Market Risk', 'See above.'])
         back = '\n'.join([start, prose(600), 'GLOSSARY OF SELECTED TERMINOLOGY', 'Accounts: card accounts.',
                           'Item 7A. Quantitative and Qualitative Disclosures About Market Risk', 'See above.'])
-        for body, cut in ((front, False), (back, True)):
+        for body in (front, back):
             heading = D.item_headings(body, '10-K')[0]
             stop = D.item_stop(body, '10-K', heading, body.index('Item 7A.'))
-            self.assertEqual(body[stop:].startswith('GLOSSARY'), cut)
+            self.assertEqual(stop, body.index('Item 7A.'))
+            failures, _ = D.boundary_guard(body, 'mdna', 0, stop - 1, stop - 1, {'family': 'item', 'items': ['7']})
+            self.assertEqual(failures, [])
 
 
 class EndOfDocumentTests(unittest.TestCase):
@@ -402,7 +406,8 @@ class PartThreeTests(unittest.TestCase):
                               'Compensation Discussion and Analysis', 'This discussion describes our compensation program '
                               'and the compensation of our named executive officers.', prose(800),
                               'Compensation Committee Report', prose(40), '2025 Summary Compensation Table',
-                              'Name and Principal Position Year Salary ($) Stock Awards ($) Total ($)', 'Tobi Lutke 2025 1 2 3',
+                              'Name and Principal Position Year Salary ($) Stock Awards ($) Total ($)',
+                              'Tobi Lutke 2025 1,000,000 18,500,000 19,500,000', 'Jeff Hoffmeister 2025 650,000 9,250,000 9,900,000',
                               'Grants of Plan-Based Awards', prose(40)])
         folder = lambda row: f"{cik}/{row['accessionNumber'].replace('-', '')}/"  # noqa: E731
         fetch = world({cik: ('SHOPIFY INC.', [amendment, annual, old])}, {'SHOP': cik},
