@@ -14,19 +14,30 @@ consolidated values and all 53 of its recasts from XBRL alone.
 
 Output (JSON-serializable; amounts as reported, in units, not millions)::
 
-    schema, cik, entity, as_of, generated_at, companyfacts_url
-    fiscal_years: [{fiscal_year, start, end, days}]       oldest first; label = issuer's own
+    schema, cik, entity (the submissions index's registrant name), entity_source, companyfacts_entity,
+    sic, sic_description, issuer_kind: {kind: bank|insurer|broker_dealer|operating, financial, basis, sic},
+    as_of, generated_at, companyfacts_url
+    fiscal_years: [{fiscal_year, start, end, days, fifty_three_weeks}]   oldest first; label = issuer's own
+    period_changes: [{between, earlier_end, later_start, later_end, days_between_ends,
+                      days_outside_fiscal_years, transition_period?: {start, end, days, form,
+                      accession, filed, filing_url}, note}]    fiscal-year-end changes
     fiscal_year_label_offset                               issuer label minus calendar year of the end
     available_fiscal_years: {first, last}                  everything company facts hold
     predecessors: [{cik, entity, companyfacts_url}]        only with predecessor_ciks
     annual:
       currency
+      issuer_kind
       lines: {line: {kind: duration|instant, unit, concepts: [preference order],
                      values: {fy: amount}, sources: {fy: {concept, accession, form, filed,
-                     filing_url, registrant_cik?, depreciation_only?, split_factor_to_latest_basis?}
+                     filing_url, registrant_cik?, depreciation_only?, split_factor_to_latest_basis?,
+                     derived_from?, basis?, later_rounded_reading?}
                      | {derived: formula}},
                      concept_changes?: [{from, to, last_year_before, first_year}],
                      values_split_adjusted?: {fy: amount}}}
+         operating_income also carries checks: {fy: {status: consistent|unverified|not_carried|
+         not_meaningful, tests, reason}} and not_carried: {fy: {value, source, status, reason}}:
+         a segment or non-GAAP total tagged OperatingIncomeLoss, or a bank's or insurer's, is
+         never in values.
          lines: revenue, cost_of_revenue, gross_profit, research_and_development,
          selling_general_administrative, selling_and_marketing, general_and_administrative,
          operating_expenses, total_costs_and_expenses, operating_income,
@@ -34,55 +45,70 @@ Output (JSON-serializable; amounts as reported, in units, not millions)::
          interest_income, interest_net, pretax_income, income_tax_expense, deferred_tax_expense,
          net_income_including_noncontrolling, net_income (attributable to the parent),
          diluted_shares, diluted_eps, operating_cash_flow, capital_expenditure,
+         preferred_dividends, net_income_to_common (derived), shares_outstanding,
          stock_compensation, dividends, repurchases, acquisitions, the balance lines
          (current_assets, inventory, property_plant_equipment, liabilities, long_term_debt,
          long_term_debt_noncurrent, finance and operating lease lines, equity,
-         equity_including_noncontrolling, noncontrolling_interest), every roic.INSTANTS
+         equity_including_noncontrolling, noncontrolling_interest, preferred_stock), every roic.INSTANTS
          component (assets, current_liabilities, cash, securities, investments,
          goodwill, intangibles, operating_lease_liability, ...) and total_debt (derived)
-      restatements: [{line, fiscal_year, first_reported: {value, ...source},
-                      latest: {value, ...source}, difference, concept_changed, versions: [...]}]
-      splits: [{first_filed_on_new_basis, factor}]
-      gaps: [{line, fiscal_year, reason}]
+      restatements: [{line, fiscal_year, kind: restatement|split|rounding, first_reported: {value, ...source},
+                      latest: {value, ...source}, value_used, difference, concept_changed,
+                      versions: [{value, ...source, change?}]}]
+      splits: [{first_filed_on_new_basis, factor}]           factors snapped to simple ratios
+      gaps: [{line, fiscal_year, reason}]                    every line-year left blank
     segments:
       filings: [{accession, cik, form, filed, report_date, fiscal_year, status: read|no_xbrl|
                  unavailable, index_url, document_url, document_kind: inline_xbrl|xml_instance|
-                 extracted_instance, fact_count, note?, conflicting_facts?}]
+                 extracted_instance, fact_count, segment_axis: business|geographic, note?,
+                 conflicting_facts?}]
       members: {canonical member: {label, role: segment|reconciling|superseded, aliases,
                 first_year, last_year}}
       member_mappings: [{member, mapped_to, linked_via, evidence: equal_values|same_name|
-                         sole_reconciling_item, detail, last_filing_using_it, last_filed}]
+                         sole_reconciling_item, detail, matching_values?, lines?, last_filing_using_it,
+                         last_filed}]
       lines: {revenue|operating_income|assets|capital_expenditure|depreciation_amortization:
               {unit, basis: {fy: {filing, filed, form, concept, level}},
                members | reconciling | superseded: {canonical: {label, values: {fy: amount},
                  sources: {fy: {accession, form, filed, document_url, concept, member, dimensions}},
-                 versions: {fy: [{value, accession, filed, concept, member}]}}}}}
+                 versions: {fy: [{value, accession, filed, concept, member, decimals}]}}}}}
       tie_out: {line: {fy: {filing, filed, level, concept, segments_sum, segment_count,
                 reconciling_items, total, consolidated, consolidated_concept, difference,
                 ties: exact|within_rounding|explained|false|null, explained_by?,
-                reconciling_items_left_out?, segments_subtotal_reported?,
-                annual_record?, annual_record_difference?}}}
+                unexplained_difference?, reconciling_items_left_out?, segments_subtotal_reported?,
+                annual_record?, annual_record_difference?, consolidated_note?}}}
       tie_failures: [{line, fiscal_year, difference, filing}]
-      restatements: [{line, member, label, role, fiscal_year, first_reported, latest,
-                      difference, versions}]
+      restatements: [{line, member, label, role, fiscal_year, kind: restatement|rounding,
+                      first_reported, latest, difference, versions}]
       breaks: [{line, between: [fy, fy + 1], kind: restatement|reorganization|unverified|gap,
-                earlier_basis, later_basis, restated_values?, segments_added?,
-                segments_removed?, concept_change?, note}]
+                earlier_basis, later_basis, restated_values?, scope?: segments|reconciling_items_only,
+                segments_added?, segments_removed?, concept_change?, concepts?,
+                rounding_only?, reconciling_total_not_compared?, note}]
       gaps: [{line, fiscal_year | fiscal_years, reason} | {filing, reason}]
     retrieval: {network_requests, cache_hits, stale_indexes_reused, offline}
     gaps: [{reason}]
 
 Selection rules. Each fiscal year takes the value of the latest filing that
-reports it; every earlier reading is kept as a version and a change between
-readings is a restatement. Concept lists are the package's own (evidence_tables,
-roic), with retired taxonomy concepts after them. For segments, each filing is
-read on its own: the segment-axis members (plus a neutral operating-segments
-qualifier), reconciling items (corporate, eliminations, unallocated, on either
-axis), and segment groups where a filer reports income only by group
-(Microsoft, fiscal 2014-2015). The concept and level used are the ones that tie
-to the same filing's consolidated total. A series breaks where the filing that
-supplies a year shows the next year differently from the filing that supplies
-that next year: the earlier year was never restated onto the later basis.
+reports it (the most precise reading where later filings only rounded it);
+every earlier reading is kept as a version, and each change is classed as
+rounding, a stock split or a restatement. Concept lists are the package's own
+(evidence_tables, roic), with total revenue net of interest expense (banks)
+after total revenues and retired taxonomy concepts after them; net income falls
+back to ProfitLoss less the noncontrolling share. peers.py reads revenue,
+operating income, net income and preferred dividends through the same rules.
+Tagged operating income is carried only where it is the income statement's
+(check_operating_income), and never for a bank or insurer (issuer_kind). For
+segments, each filing is read on its own: the segment-axis members (plus a
+neutral operating-segments qualifier; the geographic axis where a filing tags
+its segments only there), reconciling items (standard reconciling members, or
+names made only of reconciling words: corporate, eliminations, unallocated),
+and segment groups where a filer reports income only by group (Microsoft,
+fiscal 2014-2015). The concept and level used are the ones that tie to the same
+filing's consolidated total; a remaining difference is explained only by up to
+three reconciling items of that line, else reported as unexplained. A series
+breaks where the filing that supplies a year shows the next year differently
+from the filing that supplies that next year (beyond rounding): the earlier year
+was never restated onto the later basis.
 """
 from __future__ import annotations
 
@@ -141,23 +167,29 @@ def _check_url(url):
     return parts.hostname, segments
 
 
-def fetch_sec(url):
-    """Bytes of one sec.gov document within the package's size limit.
+def _limit_text(limit):
+    return f'{limit // 1_000_000} MB'
+
+
+def fetch_sec(url, max_bytes=MAX_SOURCE_BYTES):
+    """Bytes of one sec.gov document within the size limit (the package's 20 MB unless raised).
 
     The SEC user agent and request pacing come from ``sec_http.open_http``
     (a quarter second between requests). HTTP 429 and 5xx are retried twice
     after a pause; no response body is ever echoed.
     """
     _check_url(url)
+    max_bytes = _max_bytes(max_bytes)
     for attempt in range(len(RETRY_WAITS) + 1):
         try:
             with open_http(Request(url, headers={'Accept': 'application/json, text/html, application/xml, */*'}),
                            timeout=60) as response:
                 if urlsplit(response.geturl()).hostname not in SEC_HOSTS:
                     raise HistoryUnavailable('SEC document redirected outside sec.gov')
-                raw = response.read(MAX_SOURCE_BYTES + 1)
-            if len(raw) > MAX_SOURCE_BYTES:
-                raise HistoryUnavailable(f'SEC document exceeds the {MAX_SOURCE_BYTES // 1_000_000} MB source limit')
+                raw = response.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise HistoryUnavailable(f'SEC document exceeds the {_limit_text(max_bytes)} source limit '
+                                         '(collect_history(max_document_bytes=...) raises it)')
             return raw
         except HTTPError as error:
             if error.code in RETRY_STATUS and attempt < len(RETRY_WAITS):
@@ -172,12 +204,25 @@ def fetch_sec(url):
     raise HistoryUnavailable('SEC document unavailable')
 
 
+# The largest bank 10-Ks (JPMorgan 2011-2019, Bank of America 2011-2018) run past the
+# package's 20 MB source limit; the caller may raise it for sec.gov documents up to this.
+MAX_DOCUMENT_BYTES_CEILING = 250_000_000
+
+
+def _max_bytes(value):
+    if isinstance(value, bool) or not isinstance(value, int) or not 1_000_000 <= value <= MAX_DOCUMENT_BYTES_CEILING:
+        raise ValueError(f'max_document_bytes must be an integer from 1,000,000 to {MAX_DOCUMENT_BYTES_CEILING:,}')
+    return value
+
+
 class _Retriever:
     """Cache-first access to sec.gov documents under a caller-supplied folder."""
 
-    def __init__(self, cache_dir, fetch=None, offline=False, index_max_age_hours=INDEX_MAX_AGE_HOURS):
+    def __init__(self, cache_dir, fetch=None, offline=False, index_max_age_hours=INDEX_MAX_AGE_HOURS,
+                 max_bytes=MAX_SOURCE_BYTES):
         self.root = Path(cache_dir)
-        self.fetch = fetch or fetch_sec
+        self.max_bytes = _max_bytes(max_bytes)
+        self.fetch = fetch or (lambda url: fetch_sec(url, self.max_bytes))
         self.offline = bool(offline)
         self.max_age = float(index_max_age_hours) * 3600
         self.network_requests = 0
@@ -206,8 +251,9 @@ class _Retriever:
                 self.cache_hits += 1
                 return path.read_bytes()
             raise
-        if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_SOURCE_BYTES:
-            raise HistoryUnavailable('SEC document is not bytes within the source limit')
+        if not isinstance(raw, (bytes, bytearray)) or len(raw) > self.max_bytes:
+            raise HistoryUnavailable(f'SEC document is not bytes within the {_limit_text(self.max_bytes)} source limit '
+                                     '(collect_history(max_document_bytes=...) raises it)')
         self.network_requests += 1
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + '.part')
@@ -230,6 +276,24 @@ def _cik(value):
     if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,10}', text) or int(text) <= 0:
         raise ValueError('CIK must be a positive integer of at most ten digits')
     return int(text)
+
+
+def validate_as_of(as_of):
+    """``as_of`` as a YYYY-MM-DD string, or None. Anything else raises ValueError.
+
+    A non-ISO string compared as text would silently disable the filing-date
+    filter (JPMorgan with '31/12/2020' returned fiscal 2025).
+    """
+    if as_of is None:
+        return None
+    if isinstance(as_of, date) and not isinstance(as_of, datetime):
+        return as_of.isoformat()
+    if isinstance(as_of, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', as_of.strip()):
+        try:
+            return date.fromisoformat(as_of.strip()).isoformat()
+        except ValueError:
+            pass
+    raise ValueError('as_of must be a date or a YYYY-MM-DD string')
 
 
 def _day(value):
@@ -288,6 +352,19 @@ def annual_filings(cik, retriever, *, earliest=None, as_of=None):
     selected = [row for row in unique.values() if not as_of or row['filed'] <= as_of]
     selected.sort(key=lambda row: (row['filed'], row['accession']))
     return submissions.get('name'), selected
+
+
+def submissions_identity(cik, retriever):
+    """{'name', 'sic', 'sic_description'} from the SEC submissions index (the registrant's own name)."""
+    cik = _cik(cik)
+    submissions = retriever.json(f'{SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
+    if not isinstance(submissions, dict) or _cik(submissions.get('cik', cik)) != cik:
+        raise HistoryUnavailable('SEC submissions index does not match the requested CIK')
+    name = submissions.get('name')
+    sic = str(submissions.get('sic') or '').strip()
+    return {'name': name.strip() if isinstance(name, str) and name.strip() else None,
+            'sic': sic if re.fullmatch(r'\d{4}', sic) else None,
+            'sic_description': submissions.get('sicDescription') if isinstance(submissions.get('sicDescription'), str) else None}
 
 
 def _folder(cik, accession):
@@ -369,7 +446,7 @@ def _keep(concept, dims):
     return len(dims) <= 1 or any(_local(axis) in SEGMENT_AXES or _local(axis) == CONSOLIDATION_AXIS for axis in dims)
 
 
-def parse_instance(raw):
+def parse_instance(raw, max_bytes=MAX_SOURCE_BYTES):
     """Numeric facts of an XBRL instance document (EX-101.INS or the SEC's extracted instance).
 
     Returns ``[{'concept', 'dims', 'start', 'end', 'instant', 'value', 'decimals', 'unit'}]``
@@ -377,8 +454,8 @@ def parse_instance(raw):
     """
     if not isinstance(raw, (bytes, bytearray)):
         raise ValueError('XBRL instance must be bytes')
-    if len(raw) > MAX_SOURCE_BYTES:
-        raise ValueError('XBRL instance exceeds the source size limit')
+    if len(raw) > max_bytes:
+        raise ValueError(f'XBRL instance exceeds the {_limit_text(max_bytes)} source limit')
     if re.search(rb'<!(?:DOCTYPE|ENTITY)', raw[:200000]) or b'<!ENTITY' in raw:
         raise ValueError('XBRL instance declares a DTD or entities')
     namespaces = {}
@@ -451,7 +528,7 @@ class _AllFacts(_InlineFactParser):
         return isinstance(name, str) and re.fullmatch(r'[A-Za-z_][\w.-]*:[A-Za-z_][\w.-]*', name) is not None
 
 
-def parse_inline(document):
+def parse_inline(document, max_bytes=MAX_SOURCE_BYTES):
     """Numeric facts of an inline XBRL document, in the shape of ``parse_instance``.
 
     The number rules (scale, sign, formats, exclusions) are research.py's.
@@ -460,8 +537,8 @@ def parse_inline(document):
         document = bytes(document).decode('utf-8', errors='replace')
     if not isinstance(document, str):
         raise ValueError('Inline XBRL document must be text')
-    if len(document.encode()) > MAX_SOURCE_BYTES:
-        raise ValueError('Inline XBRL document exceeds the source size limit')
+    if len(document.encode()) > max_bytes:
+        raise ValueError(f'Inline XBRL document exceeds the {_limit_text(max_bytes)} source limit')
     parser = _AllFacts(document)
     parser.feed(document)
     namespaces = dict(parser.namespaces)
@@ -522,14 +599,17 @@ def filing_facts(cik, filing, retriever):
     if filing.get('is_inline') and filing.get('primary_document'):
         url = folder + filing['primary_document']
         try:
-            facts = parse_inline(retriever.get(url))
+            facts = parse_inline(retriever.get(url), getattr(retriever, 'max_bytes', MAX_SOURCE_BYTES))
             if facts:
                 return facts, {'kind': 'inline_xbrl', 'url': url}
             tried.append('the inline primary document held no numeric facts')
         except (HistoryUnavailable, ValueError) as error:
             tried.append(f'the inline primary document was unreadable ({error})')
     index_url = filing_index_url(cik, filing['accession'])
-    documents = _index_documents(retriever.get(index_url).decode('utf-8', errors='replace'))
+    try:
+        documents = _index_documents(retriever.get(index_url).decode('utf-8', errors='replace'))
+    except HistoryUnavailable as error:
+        raise HistoryUnavailable('; '.join(tried + [f'the filing index was unavailable ({error})'])) from None
     choice = next(((name, 'xml_instance') for kind, _, name in documents if kind == 'EX-101.INS'), None)
     if choice is None:
         choice = next(((name, 'extracted_instance') for kind, description, name in documents
@@ -538,7 +618,7 @@ def filing_facts(cik, filing, retriever):
         raise HistoryUnavailable('; '.join(tried + ['the filing index lists no XBRL instance']))
     url = folder + choice[0]
     try:
-        facts = parse_instance(retriever.get(url))
+        facts = parse_instance(retriever.get(url), getattr(retriever, 'max_bytes', MAX_SOURCE_BYTES))
     except ValueError as error:
         raise HistoryUnavailable('; '.join(tried + [f'the XBRL instance was unreadable ({error})'])) from None
     return facts, {'kind': choice[1], 'url': url, 'index_url': index_url}
@@ -576,9 +656,191 @@ def _annual(start, end):
 
 
 # ---------------------------------------------------------------------------
+# Concept lists and rules shared with peers.py. Both modules read revenue, net
+# income, preferred dividends and operating income through these, so one
+# company gives the same figures in each.
+
+def _insert_after(concepts, anchor, extra):
+    items = list(concepts)
+    position = items.index(anchor) + 1 if anchor in items else len(items)
+    return tuple(items[:position] + [name for name in extra if name not in items] + items[position:])
+
+
+# Banks report total net revenue as RevenuesNetOfInterestExpense (Wells Fargo from
+# fiscal 2020, Goldman Sachs throughout); it follows total revenues in the order.
+REVENUE = _insert_after(evidence_tables.REVENUE, 'Revenues', ('RevenuesNetOfInterestExpense',))
+# Totals selected over a narrower revenue concept that is below them (evidence_tables' rule).
+REVENUE_TOTALS = ('Revenues', 'RevenuesNetOfInterestExpense')
+NET_INCOME = tuple(evidence_tables.DURATIONS['net_income'])
+# Net income where NetIncomeLoss is not tagged (Broadcom fiscal 2019-2021 and 2025, Oshkosh
+# fiscal 2016-2025, Travelers 2011-2012, Monster): ProfitLoss less the noncontrolling
+# interests' share, used only where that share is tagged or no noncontrolling interest is.
+NET_INCOME_FALLBACK = ('ProfitLoss', 'NetIncomeLossAttributableToNoncontrollingInterest')
+NONCONTROLLING_BALANCES = ('MinorityInterest', 'RedeemableNoncontrollingInterestEquityCarryingAmount')
+# Preferred dividends that net income to common deducts. JPMorgan and Citigroup tag them as
+# DividendsPreferredStock, Bank of America and Wells Fargo as PreferredStockDividendsAndOtherAdjustments.
+PREFERRED_DIVIDENDS = ('PreferredStockDividendsIncomeStatementImpact', 'PreferredStockDividendsAndOtherAdjustments',
+                       'DividendsPreferredStock', 'DividendsPreferredStockCash')
+# Preferred stock on the balance sheet. JPMorgan and Bank of America tag it with its paid-in capital.
+PREFERRED_BALANCES = ('PreferredStockValue', 'PreferredStockValueOutstanding', 'PreferredStockIncludingAdditionalPaidInCapital',
+                      'PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount')
+
+
+# ---------------------------------------------------------------------------
+# Banks and insurers: the measures that mean something for them.
+
+FINANCIAL_KINDS = frozenset({'bank', 'insurer', 'broker_dealer'})
+INSURANCE_LIABILITIES = ('LiabilityForClaimsAndClaimsAdjustmentExpense', 'LiabilityForFuturePolicyBenefits',
+                         'LiabilityForUnpaidClaimsAndClaimsAdjustmentExpenseNet')
+FINANCIAL_LEVERAGE = 4.0
+STRUCTURE_SHARE = .10
+
+
+def _latest_instant(gaap, concept, as_of=None, end=None):
+    best = None
+    for unit, row in _rows(gaap, concept, as_of=as_of):
+        if 'start' in row or len(unit) != 3 or (end and row['end'] != end):
+            continue
+        if best is None or (row['end'], row['filed']) > (best['end'], best['filed']):
+            best = row
+    return best
+
+
+def issuer_kind(gaap, sic=None, as_of=None):
+    """{'kind': bank | insurer | broker_dealer | operating, 'financial', 'basis', 'sic'} by SIC code and statement structure.
+
+    Deposits and policy liabilities are how banks and insurers fund themselves,
+    so enterprise value, EV multiples, operating income and ROIC do not mean for
+    them what they mean for an operating company. SIC 6000-6199 (depository and
+    credit institutions) is a bank and 6300-6399 (insurance carriers) an insurer;
+    6200-6299 (brokers, dealers, advisers) counts only with a broker-dealer
+    balance sheet (liabilities at least four times equity), so an asset manager
+    keeps its EV multiples. Outside those codes, deposits or insurance reserves of
+    a tenth of liabilities mark a bank or an insurer.
+    """
+    code = int(sic) if isinstance(sic, str) and re.fullmatch(r'\d{4}', sic) else None
+    liabilities = _latest_instant(gaap, 'Liabilities', as_of)
+    total = float(liabilities['val']) if liabilities and liabilities['val'] > 0 else None
+    end = liabilities['end'] if liabilities else None
+
+    def share(concepts):
+        found = [_latest_instant(gaap, concept, as_of, end) for concept in concepts] if end else []
+        amount = sum(float(row['val']) for row in found if row)
+        return amount / total if total else 0.0
+    deposits = share(('Deposits',))
+    reserves = share(INSURANCE_LIABILITIES)
+    equity = _latest_instant(gaap, 'StockholdersEquity', as_of, end) if end else None
+    leverage = total / float(equity['val']) if total and equity and equity['val'] > 0 else None
+    result = {'sic': f'{code:04d}' if code else None}
+    if code is not None and 6000 <= code <= 6199:
+        return dict(result, kind='bank', financial=True, basis=f'SIC {code:04d} (depository and credit institutions, 6000-6199)')
+    if code is not None and 6300 <= code <= 6399:
+        return dict(result, kind='insurer', financial=True, basis=f'SIC {code:04d} (insurance carriers, 6300-6399)')
+    if code is not None and 6200 <= code <= 6299 and leverage is not None and leverage >= FINANCIAL_LEVERAGE:
+        return dict(result, kind='broker_dealer', financial=True,
+                    basis=f'SIC {code:04d} (brokers and dealers) with liabilities {leverage:.1f} times equity on {end}')
+    if deposits >= STRUCTURE_SHARE:
+        return dict(result, kind='bank', financial=True, basis=f'deposits are {deposits:.0%} of liabilities on {end}')
+    if reserves >= STRUCTURE_SHARE:
+        return dict(result, kind='insurer', financial=True,
+                    basis=f'insurance claim and policy reserves are {reserves:.0%} of liabilities on {end}')
+    basis = (f'SIC {code:04d}' if code else 'no SIC code read') + ' and no deposit or insurance-reserve balance sheet'
+    if code is not None and 6200 <= code <= 6299:
+        basis = (f'SIC {code:04d} (brokers, dealers and advisers) with liabilities ' +
+                 (f'{leverage:.1f} times equity' if leverage is not None else 'not comparable to equity') +
+                 ', not a broker-dealer balance sheet')
+    return dict(result, kind='operating', financial=False, basis=basis)
+
+
+def financial_reason(issuer):
+    """The 'not meaningful' reason for a bank or insurer, or None for an operating company."""
+    if not issuer or not issuer.get('financial'):
+        return None
+    noun = {'bank': 'a bank', 'insurer': 'an insurer', 'broker_dealer': 'a broker-dealer'}[issuer['kind']]
+    return (f'Not meaningful for {noun} ({issuer["basis"]}): deposits, policy reserves and trading liabilities are '
+            'operating funding, not capital, so enterprise value, operating income and invested capital do not '
+            'measure what they measure for an operating company.')
+
+
+# ---------------------------------------------------------------------------
+# Operating income: the income statement's line, never a segment or non-GAAP total.
+
+OPERATING_INCOME_TOLERANCE = .005
+
+
+def check_operating_income(values, issuer=None):
+    """Whether one year's us-gaap:OperatingIncomeLoss is the income statement's operating income.
+
+    ``values`` maps annual line names to numbers (None where not tagged). The
+    tagged amount is tested against the statement's own identities: revenue less
+    total costs and expenses, revenue less operating expenses, revenue less cost of
+    revenue and operating expenses, gross profit less operating expenses, and
+    pretax income less net interest. It is consistent when any holds within 0.5% of
+    revenue. It is not carried when at least one income-statement identity can be
+    tested, every one is below the tagged amount by more than that, and pretax
+    income plus net interest does not reach it either: the filer tagged a total
+    that leaves costs out (Disney tags "total segment operating income" $19,728m for
+    fiscal 2026 against revenue less costs and expenses of $16,497m and pretax income
+    of $14,212m). For a bank or insurer operating income is not meaningful.
+    Returns ``{'status': consistent | unverified | not_carried | not_meaningful, 'tests', 'reason'}``.
+    """
+    operating = values.get('operating_income')
+    if operating is None:
+        return None
+    operating = float(operating)
+    reason = financial_reason(issuer)
+    if reason:
+        return {'status': 'not_meaningful', 'tests': {}, 'reason': reason}
+
+    def number(name):
+        value = values.get(name)
+        return None if value is None else float(value)
+    revenue = number('revenue')
+    tolerance = OPERATING_INCOME_TOLERANCE * max(abs(revenue) if revenue else 0.0, abs(operating))
+    statement = {}
+    if revenue is not None and number('total_costs_and_expenses') is not None:
+        statement['revenue - total_costs_and_expenses'] = revenue - number('total_costs_and_expenses')
+    if revenue is not None and number('operating_expenses') is not None:
+        statement['revenue - operating_expenses'] = revenue - number('operating_expenses')
+        if number('cost_of_revenue') is not None:
+            statement['revenue - cost_of_revenue - operating_expenses'] = (revenue - number('cost_of_revenue') -
+                                                                           number('operating_expenses'))
+    if number('gross_profit') is not None and number('operating_expenses') is not None:
+        statement['gross_profit - operating_expenses'] = number('gross_profit') - number('operating_expenses')
+    below = {}
+    pretax = number('pretax_income')
+    if pretax is not None and number('interest_net') is not None:
+        below['pretax_income - interest_net'] = pretax - number('interest_net')
+    elif pretax is not None and number('interest_expense') is not None:
+        below['pretax_income + interest_expense - interest_income'] = (pretax + number('interest_expense') -
+                                                                        (number('interest_income') or 0.0))
+    tests = {name: {'value': _plain(Decimal(str(value))), 'difference': _plain(Decimal(str(operating - value)))}
+             for name, value in {**statement, **below}.items()}
+    if any(abs(operating - value) <= tolerance for value in statement.values()):
+        return {'status': 'consistent', 'tests': tests, 'reason': None}
+    exceeds = bool(statement) and all(operating - value > tolerance for value in statement.values())
+    # Pretax income plus net interest confirms the tagged amount only where the income-statement
+    # identities do not contradict it, or where total costs include interest (revenue less costs is
+    # then pretax income). Disney's fiscal 2019 segment total happens to equal pretax income plus
+    # net interest because a $4.9 billion gain offset its impairments.
+    costs_include_interest = pretax is not None and any(abs(value - pretax) <= tolerance for value in statement.values())
+    if any(abs(operating - value) <= tolerance for value in below.values()) and (not exceeds or costs_include_interest):
+        return {'status': 'consistent', 'tests': tests, 'reason': None}
+    if exceeds:
+        first = next(iter(statement))
+        return {'status': 'not_carried', 'tests': tests,
+                'reason': (f'us-gaap:OperatingIncomeLoss ({_plain(Decimal(str(operating)))}) exceeds {first} '
+                           f'({_plain(Decimal(str(statement[first])))}) by more than 0.5% of revenue: the filer tags a '
+                           'segment or non-GAAP total that leaves costs out, so it is not carried as operating income.')}
+    return {'status': 'unverified', 'tests': tests,
+            'reason': ('No income-statement identity can be tested for this year.' if not tests else
+                       'No identity holds within 0.5% of revenue, and the tagged amount does not exceed them all.')}
+
+
+# ---------------------------------------------------------------------------
 # Fiscal calendar: each fiscal year's end and the issuer's own label for it.
 
-CALENDAR_CONCEPTS = tuple(dict.fromkeys(evidence_tables.REVENUE + ('NetIncomeLoss', 'OperatingIncomeLoss', 'ProfitLoss')))
+CALENDAR_CONCEPTS = tuple(dict.fromkeys(REVENUE + ('NetIncomeLoss', 'OperatingIncomeLoss', 'ProfitLoss')))
 
 
 def _nominal_year(end):
@@ -606,12 +868,13 @@ def _rows(gaap, concept, *, as_of=None, forms=ANNUAL_FORMS):
 def fiscal_calendar(gaap, as_of=None):
     """Fiscal years in the company-facts record, oldest first.
 
-    Each entry is ``{'fiscal_year', 'start', 'end', 'days'}``. The label is the
-    issuer's own fiscal-year number: company facts carry each annual report's
-    DocumentFiscalYearFocus as ``fy``, and the most common difference between
-    that number and the calendar year of the report's own period end is applied
-    to every year (Walmart labels the year to January 2026 fiscal 2026, Home
-    Depot the year to February 2026 fiscal 2025).
+    Each entry is ``{'fiscal_year', 'start', 'end', 'days', 'fifty_three_weeks'}``.
+    The label is the issuer's own fiscal-year number: company facts carry each
+    annual report's DocumentFiscalYearFocus as ``fy``, and the most common
+    difference between that number and the calendar year of the report's own
+    period end is applied to every year (Walmart labels the year to January 2026
+    fiscal 2026, Home Depot the year to February 2026 fiscal 2025). A 52/53-week
+    year of 371 days is marked: its growth over a 364-day year includes a week.
     """
     starts, latest_end = defaultdict(Counter), {}
     for concept in CALENDAR_CONCEPTS:
@@ -636,7 +899,57 @@ def fiscal_calendar(gaap, as_of=None):
     calendar = [by_label[label] for label in sorted(by_label)]
     for entry in calendar:
         entry.pop('observations')
+        entry['fifty_three_weeks'] = entry['days'] is not None and entry['days'] >= 369
     return calendar, offset
+
+
+TRANSITION_CONCEPTS = CALENDAR_CONCEPTS
+
+
+def period_changes(gaap, calendar, as_of=None, cik=None):
+    """Fiscal-year-end changes: consecutive years whose ends are not about twelve months apart.
+
+    Oshkosh moved from a September to a December year end after fiscal 2021,
+    leaving October-December 2021 outside every fiscal year; Mosaic moved from May
+    to December in 2013 and filed the seven months in a 10-KT. A transition period
+    an annual report (10-K or 10-KT) presents is named with its filing.
+    """
+    changes = []
+    for earlier, later in zip(calendar, calendar[1:]):
+        days = _days(earlier['end'], later['end'])
+        if days is None:
+            continue
+        years = max(1, round(days / 365.2425))
+        if abs(days - years * 365.2425) <= 21:
+            # About a whole number of years apart: the same year end, with or without missing years between.
+            continue
+        entry = {'between': [earlier['fiscal_year'], later['fiscal_year']], 'earlier_end': earlier['end'],
+                 'later_start': later['start'], 'later_end': later['end'], 'days_between_ends': days}
+        gap_start, gap_end = _day(earlier['end']), _day(later['start'])
+        uncovered = (gap_end - gap_start).days - 1 if gap_start and gap_end else None
+        transition = None
+        for concept in TRANSITION_CONCEPTS:
+            for _, row in _rows(gaap, concept, as_of=as_of):
+                start, end = _day(row.get('start')), _day(row.get('end'))
+                if not start or not end or not gap_start or not gap_end:
+                    continue
+                if 0 < (start - gap_start).days <= 7 and abs((gap_end - end).days) <= 7 and 20 <= (end - start).days < ANNUAL_DAYS[0]:
+                    if transition is None or (row['form'] in ('10-KT', '10-KT/A') and transition['form'] not in ('10-KT', '10-KT/A')):
+                        transition = {'start': row['start'], 'end': row['end'], 'days': (end - start).days + 1,
+                                      'form': row['form'], 'accession': row['accn'], 'filed': row['filed'],
+                                      **({'filing_url': filing_index_url(cik, row['accn'])} if cik else {})}
+            if transition and transition['form'] in ('10-KT', '10-KT/A'):
+                break
+        if transition:
+            entry['transition_period'] = transition
+        entry['days_outside_fiscal_years'] = uncovered if uncovered and uncovered > 0 else 0
+        entry['note'] = (f'The fiscal year end moved from {earlier["end"]} to {later["end"]}' +
+                         (f'; the {entry["days_outside_fiscal_years"]} days between are in no fiscal year here' +
+                          (f' (the {transition["days"]}-day transition period is in the {transition["form"]} filed '
+                           f'{transition["filed"]})' if transition else '') if entry['days_outside_fiscal_years'] else '') +
+                         '. Growth and averages across the change compare periods of different seasons.')
+        changes.append(entry)
+    return changes
 
 
 # ---------------------------------------------------------------------------
@@ -650,10 +963,11 @@ LEGACY = {
     'operating_cash_flow': ('NetCashProvidedByUsedInOperatingActivitiesContinuingOperations',),
     'long_term_debt_noncurrent': ('LongTermDebtAndCapitalLeaseObligations',),
 }
+REVENUE_LINE = REVENUE + LEGACY['revenue']
 # (line, kind, unit, concepts, rule). Concept lists are the package's own
 # (evidence_tables, roic) where they exist; LEGACY concepts follow them.
 ANNUAL_LINES = (
-    ('revenue', 'duration', 'money', evidence_tables.REVENUE + LEGACY['revenue'], 'revenue'),
+    ('revenue', 'duration', 'money', REVENUE_LINE, 'revenue'),
     ('cost_of_revenue', 'duration', 'money', evidence_tables.DURATIONS['cost_of_revenue'] + LEGACY['cost_of_revenue'], 'first'),
     ('gross_profit', 'duration', 'money', evidence_tables.DURATIONS['gross_profit'], 'first'),
     ('research_and_development', 'duration', 'money', evidence_tables.DURATIONS['research_and_development'], 'max'),
@@ -673,7 +987,8 @@ ANNUAL_LINES = (
     ('income_tax_expense', 'duration', 'money', evidence_tables.DURATIONS['income_tax_expense'], 'first'),
     ('deferred_tax_expense', 'duration', 'money', roic.DURATIONS['deferred_tax_expense'], 'first'),
     ('net_income_including_noncontrolling', 'duration', 'money', ('ProfitLoss',), 'first'),
-    ('net_income', 'duration', 'money', evidence_tables.DURATIONS['net_income'], 'first'),
+    ('net_income', 'duration', 'money', NET_INCOME + NET_INCOME_FALLBACK, 'net_income'),
+    ('preferred_dividends', 'duration', 'money', PREFERRED_DIVIDENDS, 'first'),
     ('diluted_shares', 'duration', 'shares', evidence_tables.DURATIONS['diluted_shares'], 'first'),
     ('diluted_eps', 'duration', 'per_share', evidence_tables.DURATIONS['diluted_eps'] + ('EarningsPerShareBasicAndDiluted',), 'first'),
     ('operating_cash_flow', 'duration', 'money', evidence_tables.DURATIONS['operating_cash_flow'] + LEGACY['operating_cash_flow'], 'first'),
@@ -697,10 +1012,12 @@ ANNUAL_LINES = (
     ('equity_including_noncontrolling', 'instant', 'money',
      ('StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',), 'first'),
     ('noncontrolling_interest', 'instant', 'money', ('MinorityInterest',), 'first'),
+    ('preferred_stock', 'instant', 'money', PREFERRED_BALANCES, 'max'),
+    ('shares_outstanding', 'instant', 'shares', ('CommonStockSharesOutstanding',), 'first'),
 ) + tuple((name, 'instant', 'money', concepts, 'first') for name, concepts in roic.INSTANTS.items()) + tuple(
     # roic.py's operating-lease discount rate (a pure ratio), so a workbook can rebuild lease interest in EBITA.
     (name, 'instant', 'pure', concepts, 'first') for name, concepts in roic.RATES.items())
-SHARE_LINES = frozenset({'diluted_shares', 'diluted_eps'})
+SHARE_LINES = frozenset({'diluted_shares', 'diluted_eps', 'shares_outstanding'})
 
 
 def _unit_matches(unit, unit_kind, currency):
@@ -715,34 +1032,69 @@ def _unit_matches(unit, unit_kind, currency):
 
 def _currency(gaap, as_of=None):
     counts = Counter()
-    for concept in evidence_tables.REVENUE:
+    for concept in REVENUE:
         for unit, _ in _rows(gaap, concept, as_of=as_of):
             if re.fullmatch(r'[A-Z]{3}', unit):
                 counts[unit] += 1
     return counts.most_common(1)[0][0] if counts else 'USD'
 
 
-def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of):
+def _has_noncontrolling_balance(gaap, end, as_of):
+    for concept in NONCONTROLLING_BALANCES:
+        for unit, row in _rows(gaap, concept, as_of=as_of):
+            if 'start' not in row and row['end'] == end and row['val']:
+                return True
+    return False
+
+
+# A filing's reading counts only for periods its statements or its five-year table can
+# present: ending no more than four fiscal years before the filing's own year end.
+# Salesforce's fiscal 2018 10-K carries a fiscal 2013 revenue fact of $6,667m (its fiscal
+# 2016 revenue under a 2012 context); the fiscal 2013 10-K and its successors report $3,050m.
+READING_WINDOW_DAYS = int(4 * 365.2425) + 21
+
+
+def filing_period_ends(gaap, as_of=None):
+    """{accession: the latest period end the filing reports}, from its income and balance-sheet totals."""
+    ends = {}
+    for concept in CALENDAR_CONCEPTS + ('Assets', 'Liabilities', 'StockholdersEquity'):
+        for _, row in _rows(gaap, concept, as_of=as_of):
+            if row['end'] > ends.get(row['accn'], ''):
+                ends[row['accn']] = row['end']
+    return ends
+
+
+def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of, report_ends=None):
     """Each annual filing's reading of one line for one period, oldest filing first.
 
     A filing's reading applies the line's rule to the concepts that filing
     reports: the first concept in order, the largest ('max', for totals that a
-    note can tag partially), for revenue the narrower concepts unless total
-    revenues are reported above all of them (evidence_tables' rule) and the
-    retired goods and services concepts (summed when both are tagged) only
-    when no other revenue concept is, and for depreciation the largest total
-    with depreciation alone only when no total is tagged (marked).
+    note can tag partially), for revenue the narrower concepts unless a total
+    (total revenues, or total revenue net of interest expense) is reported above
+    all of them (evidence_tables' rule), the bank total where a filing tags both
+    totals differently, and the retired goods and services concepts (summed when
+    both are tagged) only when no other revenue concept is; for depreciation the
+    largest total with depreciation alone only when no total is tagged (marked);
+    for net income NetIncomeLoss, else ProfitLoss less the noncontrolling share
+    (marked) where that share is tagged in the filing or no noncontrolling
+    interest is reported.
     """
     start, end = period
     by_filing = defaultdict(dict)
+    if report_ends is None:
+        report_ends = filing_period_ends(gaap, as_of)
     for concept in concepts:
         for unit, row in _rows(gaap, concept, as_of=as_of):
             if not _unit_matches(unit, unit_kind, currency) or row['end'] != end:
                 continue
             if (start is None) != ('start' not in row) or (start is not None and row.get('start') != start):
                 continue
+            own = report_ends.get(row['accn'])
+            if own and _days(end, own) is not None and _days(end, own) > READING_WINDOW_DAYS:
+                continue
             by_filing[row['accn']].setdefault(concept, (Decimal(str(row['val'])), row))
     readings = []
+    noncontrolling = None
     for accession, found in by_filing.items():
         extra = {}
         if rule == 'revenue' and not set(found) - set(LEGACY['revenue']):
@@ -752,7 +1104,33 @@ def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of):
             readings.append({'value': value, 'concept': ' + '.join('us-gaap:' + name for name in parts),
                              'accession': accession, 'filed': row['filed'], 'form': row['form']})
             continue
-        if rule == 'depreciation':
+        if rule == 'net_income':
+            if 'NetIncomeLoss' in found:
+                concept = 'NetIncomeLoss'
+            elif 'ProfitLoss' in found:
+                minority = found.get('NetIncomeLossAttributableToNoncontrollingInterest')
+                if minority is None:
+                    if noncontrolling is None:
+                        noncontrolling = _has_noncontrolling_balance(gaap, end, as_of)
+                    if noncontrolling:
+                        continue
+                profit, row = found['ProfitLoss']
+                parts = [{'concept': 'us-gaap:ProfitLoss', 'value': _plain(profit)}]
+                if minority is not None:
+                    parts.append({'concept': 'us-gaap:NetIncomeLossAttributableToNoncontrollingInterest',
+                                  'value': _plain(minority[0])})
+                readings.append({'value': profit - (minority[0] if minority is not None else 0),
+                                 'concept': 'us-gaap:ProfitLoss' + (' - us-gaap:NetIncomeLossAttributableToNoncontrollingInterest'
+                                                                    if minority is not None else ''),
+                                 'accession': accession, 'filed': row['filed'], 'form': row['form'],
+                                 'derived_from': parts,
+                                 'derived': ('NetIncomeLoss not tagged: ProfitLoss less net income attributable to '
+                                             'noncontrolling interests' + ('' if minority is not None else
+                                                                           ' (no noncontrolling interest is reported)'))})
+                continue
+            else:
+                continue
+        elif rule == 'depreciation':
             totals = [name for name in found if name not in evidence_tables.DEPRECIATION_ONLY]
             if totals:
                 concept = max(totals, key=lambda name: (found[name][0], -concepts.index(name)))
@@ -763,10 +1141,18 @@ def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of):
             concept = max(found, key=lambda name: (found[name][0], -concepts.index(name)))
         else:
             concept = next(name for name in concepts if name in found)
-            if rule == 'revenue' and 'Revenues' in found and concept != 'Revenues':
-                total = found['Revenues'][0]
-                if all(value <= total for value, _ in found.values()) and any(value != total for value, _ in found.values()):
-                    concept = 'Revenues'
+            if rule == 'revenue':
+                totals = [name for name in REVENUE_TOTALS if name in found]
+                if len(totals) == 2 and found[totals[0]][0] != found[totals[1]][0]:
+                    # Total revenues beside total revenue net of interest expense: the bank's own total.
+                    concept = 'RevenuesNetOfInterestExpense'
+                elif concept not in REVENUE_TOTALS:
+                    for name in totals:
+                        total = found[name][0]
+                        if (all(value <= total for value, _ in found.values()) and
+                                any(value != total for value, _ in found.values())):
+                            concept = name
+                            break
         value, row = found[concept]
         readings.append({'value': value, 'concept': 'us-gaap:' + concept, 'accession': accession,
                          'filed': row['filed'], 'form': row['form'], **extra})
@@ -774,8 +1160,29 @@ def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of):
     return readings
 
 
+# Snapped split ratios: n-for-1, 1-for-n and n-for-m with m up to 4 (3-for-2, 5-for-4).
+SPLIT_SNAP = .005
+
+
+def snap_split(factor):
+    """The nearest simple split ratio when within 0.5%, else the factor (Nvidia's 9.9996 is 10)."""
+    if not factor or factor <= 0:
+        return factor
+    best = None
+    for denominator in (1, 2, 3, 4):
+        for numerator in range(1, 201):
+            ratio = numerator / denominator
+            if numerator % denominator == 0 and denominator != 1:
+                continue
+            for candidate in (ratio, 1 / ratio):
+                error = abs(factor / candidate - 1)
+                if best is None or error < best[0]:
+                    best = (error, candidate)
+    return best[1] if best and best[0] <= SPLIT_SNAP else factor
+
+
 def _split_events(gaap, as_of=None):
-    """[(first filing date on the new basis, factor)] for each stock split, oldest first."""
+    """[(first filing date on the new basis, factor)] for each stock split, oldest first, factors snapped."""
     found = defaultdict(list)
     for concept in evidence_tables.SPLIT_SHARE_CONCEPTS:
         for filed, factor in evidence_tables._restatements(gaap, concept, as_of):
@@ -785,7 +1192,7 @@ def _split_events(gaap, as_of=None):
         factors = sorted(found[filed])
         factor = factors[len(factors) // 2]
         if not events or abs(factor - events[-1][1]) > 1e-6 or filed > events[-1][0]:
-            events.append((filed, round(factor, 4)))
+            events.append((filed, snap_split(round(factor, 4))))
     # Several filings restate for the same split (a 10-Q, then the 10-K); keep the first.
     merged = []
     for filed, factor in events:
@@ -803,20 +1210,112 @@ def _source(cik, reading):
         source['registrant_cik'] = owner
     if reading.get('depreciation_only'):
         source['depreciation_only'] = True
+    if reading.get('derived'):
+        source['derived_from'] = reading['derived_from']
+        source['basis'] = reading['derived']
     return source
 
 
-def annual_record(payload, *, cik, calendar, as_of=None, predecessors=()):
+def _trailing_zeros(value):
+    value = Decimal(value)
+    if value != value.to_integral_value() or value == 0:
+        return 0
+    number, count = abs(int(value)), 0
+    while number % 10 == 0 and count < 15:
+        number //= 10
+        count += 1
+    return count
+
+
+def change_kind(old, new, unit_kind, splits):
+    """'rounding', 'split' or 'restatement' for a reading that a later filing replaced.
+
+    Rounding: the two differ by less than one unit of the coarser one's precision
+    (at most a million), and the coarser one has fewer significant digits (Nvidia's
+    fiscal 2014 revenue, $4,130,162 thousand, re-reported as $4,130 million). Split:
+    a share count or per-share amount whose ratio is a stock split filed between the
+    two readings (diluted EPS 4.52 then 1.13 across the 4-for-1 split). Anything
+    else is a restatement.
+    """
+    a, b = Decimal(str(old['value'])), Decimal(str(new['value']))
+    if unit_kind in ('shares', 'per_share'):
+        factor = 1.0
+        for filed, split in splits:
+            if old['filed'] < filed <= new['filed']:
+                factor *= split
+        if factor != 1.0:
+            expected = Decimal(str(float(a) * factor if unit_kind == 'shares' else float(a) / factor))
+            tolerance = max(abs(expected) * Decimal('0.005'), Decimal('0.006') if unit_kind == 'per_share' else Decimal(1))
+            if abs(b - expected) <= tolerance:
+                return 'split'
+    if unit_kind != 'per_share' and a != b:
+        za, zb = _trailing_zeros(a), _trailing_zeros(b)
+        if za != zb:
+            coarse, fine = (a, b) if za > zb else (b, a)
+            unit = Decimal(10) ** min(max(za, zb), 6)
+            # The coarser reading keeps at least two significant digits: 4,130 million is a rounding
+            # of 4,130,162 thousand and 10 million of 10,443 thousand; 1,000 is not a rounding of 970.
+            if abs(coarse - fine) < unit < abs(coarse):
+                return 'rounding'
+    return 'restatement'
+
+
+def select_reading(readings, unit_kind, splits):
+    """(reading used, distinct readings, change kinds, overall kind) for one line-year.
+
+    The latest filing's reading is used, except where every change is rounding:
+    then the most precise reading is kept, so a switch from thousands to millions
+    does not lose digits.
+    """
+    distinct = []
+    for reading in readings:
+        if not distinct or distinct[-1]['value'] != reading['value']:
+            distinct.append(reading)
+    kinds = [change_kind(a, b, unit_kind, splits) for a, b in zip(distinct, distinct[1:])]
+    chosen = readings[-1]
+    if kinds and set(kinds) == {'rounding'}:
+        order = {id(reading): index for index, reading in enumerate(readings)}
+        chosen = min(distinct, key=lambda reading: (_trailing_zeros(reading['value']), -order[id(reading)]))
+    overall = ('restatement' if 'restatement' in kinds else 'split' if 'split' in kinds else
+               'rounding' if kinds else None)
+    return chosen, distinct, kinds, overall
+
+
+def _line_gap_reason(name, kind, concepts, gaap, currency, entry, issuer, as_of):
+    """Why one line has no value for one fiscal year."""
+    searched = ', '.join('us-gaap:' + concept for concept in concepts)
+    period = 'on ' + entry['end'] if kind == 'instant' else f'for {entry["start"]} to {entry["end"]}'
+    others = set()
+    for concept in concepts:
+        for unit, row in _rows(gaap, concept, as_of=as_of):
+            if row['end'] == entry['end'] and re.fullmatch(r'[A-Z]{3}(?:/shares)?', unit) and not unit.startswith(currency):
+                others.add(unit.split('/')[0])
+    if others:
+        return (f'Reported {period} in {", ".join(sorted(others))}, not in the record\'s currency {currency}; '
+                'amounts in another currency are not mixed into the series.')
+    reason = f'No annual report tags {searched} {period}.'
+    if issuer and issuer.get('financial'):
+        noun = {'bank': 'a bank', 'insurer': 'an insurer', 'broker_dealer': 'a broker-dealer'}[issuer['kind']]
+        reason += f' The issuer is {noun} ({issuer["basis"]}); its statements may have no such line.'
+    return reason
+
+
+def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer=None):
     """Annual lines by fiscal year from the company-facts record (see the module docstring).
 
     ``predecessors`` is ``[(cik, payload)]`` for registrants the issuer
     succeeded; their filings count as earlier filings of the same history.
+    ``issuer`` is ``issuer_kind``'s result (read from the record when not given):
+    a bank's or insurer's operating income is not carried.
     """
+    as_of = validate_as_of(as_of)
     records = [(cik, ((payload or {}).get('facts') or {}).get('us-gaap') or {})]
     records += [(other, ((data or {}).get('facts') or {}).get('us-gaap') or {}) for other, data in predecessors]
     gaap = records[0][1]
     currency = _currency(gaap, as_of)
+    issuer = issuer or issuer_kind(gaap, None, as_of)
     splits = sorted({event for _, facts in records for event in _split_events(facts, as_of)})
+    report_ends = {id(facts): filing_period_ends(facts, as_of) for _, facts in records}
     lines, restatements, gaps = {}, [], []
     for name, kind, unit_kind, concepts, rule in ANNUAL_LINES:
         concepts = tuple(concepts)
@@ -826,39 +1325,44 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=()):
         for entry in calendar:
             period = (entry['start'], entry['end']) if kind == 'duration' else (None, entry['end'])
             readings = sorted((dict(reading, cik=owner) for owner, facts in records
-                               for reading in _readings(facts, concepts, rule, unit_kind, currency, period, as_of)),
+                               for reading in _readings(facts, concepts, rule, unit_kind, currency, period, as_of,
+                                                        report_ends[id(facts)])),
                               key=lambda item: (item['filed'], item['accession']))
             if not readings:
                 continue
+            chosen, distinct, kinds, change = select_reading(readings, unit_kind, splits)
             latest = readings[-1]
             year = str(entry['fiscal_year'])
-            line['values'][year] = _plain(latest['value'])
-            line['sources'][year] = _source(cik, latest)
-            distinct = []
-            for reading in readings:
-                if not distinct or distinct[-1]['value'] != reading['value']:
-                    distinct.append(reading)
+            line['values'][year] = _plain(chosen['value'])
+            line['sources'][year] = _source(cik, chosen)
+            if chosen is not latest:
+                line['sources'][year]['later_rounded_reading'] = {'value': _plain(latest['value']), **_source(cik, latest)}
             if len(distinct) > 1:
                 first = readings[0]
                 restatements.append({
-                    'line': name, 'fiscal_year': entry['fiscal_year'],
+                    'line': name, 'fiscal_year': entry['fiscal_year'], 'kind': change,
                     'first_reported': {'value': _plain(first['value']), **_source(cik, first)},
                     'latest': {'value': _plain(latest['value']), **_source(cik, latest)},
+                    'value_used': _plain(chosen['value']),
                     'difference': _plain(latest['value'] - first['value']),
                     'concept_changed': first['concept'] != latest['concept'],
-                    'versions': [{'value': _plain(item['value']), **_source(cik, item)} for item in distinct]})
+                    'versions': [dict({'value': _plain(item['value']), **_source(cik, item)},
+                                      **({'change': kinds[index - 1]} if index else {}))
+                                 for index, item in enumerate(distinct)]})
             if name in SHARE_LINES and splits:
                 factor = 1.0
                 for filed, split in splits:
-                    if latest['filed'] < filed:
+                    if chosen['filed'] < filed:
                         factor *= split
                 if factor != 1.0:
-                    line['sources'][year]['split_factor_to_latest_basis'] = factor
+                    line['sources'][year]['split_factor_to_latest_basis'] = snap_split(factor)
         if name in SHARE_LINES and any('split_factor_to_latest_basis' in source for source in line['sources'].values()):
-            line['values_split_adjusted'] = {
-                year: (value * line['sources'][year].get('split_factor_to_latest_basis', 1.0) if name == 'diluted_shares'
-                       else value / line['sources'][year].get('split_factor_to_latest_basis', 1.0))
-                for year, value in line['values'].items()}
+            adjusted = {}
+            for year, value in line['values'].items():
+                factor = Decimal(str(line['sources'][year].get('split_factor_to_latest_basis', 1.0)))
+                exact = Decimal(str(value)) * factor if unit_kind == 'shares' else Decimal(str(value)) / factor
+                adjusted[year] = _plain(exact.quantize(Decimal(1)) if unit_kind == 'shares' else exact.quantize(Decimal('0.0001')))
+            line['values_split_adjusted'] = adjusted
         changes = []
         previous = None
         for year in sorted(line['sources'], key=int):
@@ -870,13 +1374,49 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=()):
             line['concept_changes'] = changes
         lines[name] = line
     _derive(lines, calendar)
+    _check_operating_income(lines, calendar, issuer, gaps)
+    for name, kind, unit_kind, concepts, rule in ANNUAL_LINES + (('total_debt', 'instant', 'money', (), 'derived'),
+                                                                   ('net_income_to_common', 'duration', 'money', (), 'derived')):
+        for entry in calendar:
+            year = str(entry['fiscal_year'])
+            line = lines[name]
+            if year in line['values'] or year in line.get('not_carried', {}):
+                continue
+            if rule == 'derived':
+                reason = line.get('gap_reasons', {}).get(year) or f'Derived line: its inputs are not reported ({line["basis"]}).'
+            else:
+                reason = _line_gap_reason(name, kind, concepts, gaap, currency, entry, issuer, as_of)
+            gaps.append({'line': name, 'fiscal_year': entry['fiscal_year'], 'reason': reason})
+    for line in lines.values():
+        line.pop('gap_reasons', None)
+    return {'currency': currency, 'issuer_kind': issuer, 'lines': lines, 'restatements': restatements,
+            'splits': [{'first_filed_on_new_basis': filed, 'factor': factor} for filed, factor in splits], 'gaps': gaps}
+
+
+OPERATING_CHECK_LINES = ('revenue', 'operating_income', 'total_costs_and_expenses', 'cost_of_revenue', 'operating_expenses',
+                         'gross_profit', 'pretax_income', 'interest_net', 'interest_expense', 'interest_income')
+
+
+def _check_operating_income(lines, calendar, issuer, gaps):
+    """Test each year's tagged operating income; a segment or non-GAAP total, or a bank's, is not carried."""
+    line = lines['operating_income']
+    checks, kept = {}, {}
     for entry in calendar:
         year = str(entry['fiscal_year'])
-        if year not in lines['revenue']['values']:
-            gaps.append({'line': 'revenue', 'fiscal_year': entry['fiscal_year'],
-                         'reason': 'No annual revenue concept in the package list is reported for this period.'})
-    return {'currency': currency, 'lines': lines, 'restatements': restatements,
-            'splits': [{'first_filed_on_new_basis': filed, 'factor': factor} for filed, factor in splits], 'gaps': gaps}
+        if year not in line['values']:
+            continue
+        values = {name: (lines[name]['values'].get(year) if not (name == 'gross_profit' and 'derived' in
+                                                                   lines[name]['sources'].get(year, {})) else None)
+                  for name in OPERATING_CHECK_LINES}
+        check = check_operating_income(values, issuer)
+        checks[year] = check
+        if check['status'] in ('not_carried', 'not_meaningful'):
+            kept[year] = {'value': line['values'].pop(year), 'source': line['sources'].pop(year), 'status': check['status'],
+                          'reason': check['reason']}
+            gaps.append({'line': 'operating_income', 'fiscal_year': entry['fiscal_year'], 'reason': check['reason']})
+    line['checks'] = checks
+    if kept:
+        line['not_carried'] = kept
 
 
 def _derive(lines, calendar):
@@ -893,6 +1433,24 @@ def _derive(lines, calendar):
             lines['selling_general_administrative']['values'][year] = (value('selling_and_marketing', year) +
                                                                       value('general_and_administrative', year))
             lines['selling_general_administrative']['sources'][year] = {'derived': 'selling_and_marketing + general_and_administrative'}
+    common = {'kind': 'duration', 'unit': lines['net_income']['unit'], 'values': {}, 'sources': {}, 'gap_reasons': {},
+              'basis': ('Derived: net income attributable to the parent less preferred dividends (the numerator of P/E); '
+                        'equal to net income where no preferred stock or preferred dividend is tagged.')}
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        income, preferred = value('net_income', year), value('preferred_dividends', year)
+        if income is None:
+            common['gap_reasons'][year] = 'Net income is not reported for the year.'
+        elif preferred is not None:
+            common['values'][year] = _plain(Decimal(str(income)) - Decimal(str(preferred)))
+            common['sources'][year] = {'derived': 'net_income - preferred_dividends'}
+        elif not value('preferred_stock', year):
+            common['values'][year] = income
+            common['sources'][year] = {'derived': 'net_income (no preferred stock or preferred dividends tagged)'}
+        else:
+            common['gap_reasons'][year] = ('Preferred stock is outstanding at the year end but no preferred dividend concept '
+                                           f'({", ".join("us-gaap:" + concept for concept in PREFERRED_DIVIDENDS)}) is tagged.')
+    lines['net_income_to_common'] = common
     debt = {'kind': 'instant', 'unit': lines['revenue']['unit'], 'values': {}, 'sources': {},
             'basis': ('Derived; leases excluded. Current debt (DebtCurrent, else current long-term debt plus short-term '
                       'borrowings, else commercial paper) plus noncurrent long-term debt, else LongTermDebt plus short-term borrowings.')}
@@ -933,7 +1491,7 @@ SEGMENT_LINES = {
                 re.compile(r'(?:SegmentReportingInformation|Segment)?(?:Total|Net)?(?:Operating)?(?:Revenues?|Sales)'
                            r'(?!\w*(?:Cost|Expense|Deferred|Intersegment|Unearned|Receivable|Percent|Growth|Allowance|Reserve|'
                            r'Return|Discount|Unbilled|Proceeds|Recogni|Remaining|Backlog|Gain|Loss|Tax|Margin|PerShare|Ratio))\w*'),
-                False, evidence_tables.REVENUE + LEGACY['revenue']),
+                False, REVENUE_LINE),
     'operating_income': (('OperatingIncomeLoss', 'SegmentReportingInformationOperatingIncomeLoss'),
                          re.compile(r'(?:Segment\w*)?Operating(?:Income|Profit)(?:Loss)?'), False, ('OperatingIncomeLoss',)),
     'assets': (('Assets', 'SegmentReportingInformationAssets'),
@@ -951,10 +1509,93 @@ SEGMENT_LINES = {
                                   evidence_tables.DEPRECIATION_TOTALS + evidence_tables.DEPRECIATION_ONLY),
 }
 FAMILY_LINES = ('revenue', 'operating_income')
-# Members that reconcile segments to the consolidated total rather than being segments.
-RECONCILING_NAME = re.compile(r'(?i)corporate|eliminat|intersegment|reconcil|nonsegment|unallocated|headquarter')
-EXPLANATION_HINT = re.compile(r'(?i)hedg|derivative|corporate|eliminat|reconcil|unallocated')
+GEOGRAPHIC_AXIS = 'StatementGeographicalAxis'
+# Members that reconcile segments to the consolidated total rather than being segments:
+# the standard reconciling members, or a name made only of reconciling words with at
+# least one strong one. "Corporate" alone is not enough: JPMorgan's Corporate &
+# Investment Bank is a reportable segment of $52 billion of revenue.
+STANDARD_RECONCILING = frozenset({
+    'CorporateNonSegmentMember', 'ConsolidationEliminationsMember', 'IntersegmentEliminationMember',
+    'MaterialReconcilingItemsMember', 'SegmentReconcilingItemsMember', 'CorporateMember', 'CorporateAndOtherMember',
+    'CorporateEliminationMember', 'UnallocatedAmountToSegmentMember', 'ConsolidationItemsMember'})
+RECONCILING_STRONG = frozenset({
+    'corporate', 'elimination', 'eliminations', 'eliminate', 'intersegment', 'intercompany', 'reconciling',
+    'reconciliation', 'reconciliations', 'reconcile', 'nonsegment', 'unallocated', 'unallocable', 'headquarters',
+    'headquarter'})
+RECONCILING_WORDS = RECONCILING_STRONG | frozenset({
+    'and', 'or', 'other', 'others', 'item', 'items', 'segment', 'segments', 'non', 'not', 'cost', 'costs', 'expense',
+    'expenses', 'shared', 'support', 'overhead', 'overheads', 'activity', 'activities', 'function', 'functions', 'center',
+    'centre', 'general', 'administrative', 'consolidation', 'consolidating', 'consolidated', 'amount', 'amounts', 'all',
+    'charge', 'charges', 'unit', 'units', 'office', 'level', 'allocated', 'to', 'total', 'net', 'adjustment',
+    'adjustments', 'reclassification', 'reclassifications', 'member', 'inter', 'company'})
+# Segment-axis members that are the total of the segments, not a segment (Disney's
+# TotalSegmentsMember, Travelers' TotalReportableSegmentsMember).
+SUBTOTAL_WORDS = frozenset({'total', 'all', 'segments', 'segment', 'reportable', 'operating', 'combined', 'and', 'member'})
+# Explanation of a remaining tie-out difference: only facts of the same period type that
+# are reconciling items of the line (on the consolidation axis or a reconciling member),
+# with a concept of the line's family, or facts located on the line itself
+# (IncomeStatementLocationAxis); at most three of them.
+LINE_FAMILY = {
+    'revenue': (re.compile(r'Revenue|Sales'), re.compile(r'Cost|Expense|Tax|Receivable|Deferred|Unearned|Proceeds')),
+    'operating_income': (re.compile(r'Expense|Expenditure|Cost|Charge|Compensation|Amortization|Depreciation|Impairment|'
+                                    r'Restructuring|OperatingIncome|OperatingProfit|OtherOperating|Gain|Loss'),
+                         re.compile(r'Tax|Derivative|FairValue|Collateral|Receivable|Payable|Liabilit|Nonoperating|'
+                                    r'InterestExpense|InterestIncome|InterestPaid|Dividend|PerShare|Reconciliation|Rate|'
+                                    r'Unobservable|Level3|Purchases|Proceeds|Payments|Deferred|Accumulated|Comprehensive')),
+    'assets': (re.compile(r'Assets'), re.compile(r'Derivative|FairValue|Collateral|Tax|Pension|Plan')),
+    'capital_expenditure': (re.compile(r'PaymentsToAcquire(?:PropertyPlantAndEquipment|ProductiveAssets)|CapitalExpenditure|'
+                                       r'AdditionsToLongLivedAssets|PurchasesOfPropertyAndEquipment|CapitalImprovements'),
+                            re.compile(r'Derivative|FairValue|Tax|Unobservable|Level3')),
+    'depreciation_amortization': (re.compile(r'Depreciation|Amortization|Depletion'),
+                                  re.compile(r'Accumulated|Tax|Derivative|FairValue|Unobservable|Level3|Deferred')),
+}
+LOCATION_AXES = frozenset({'IncomeStatementLocationAxis', 'StatementIncomeStatementLocationAxis'})
+LOCATION_MEMBER = {
+    'revenue': re.compile(r'Revenue|Sales'),
+    'operating_income': re.compile(r'OperatingIncome|OperatingExpense|CostOfRevenue|CostOfGoods|CostOfSales|SellingGeneral|'
+                                   r'ResearchAndDevelopment|GeneralAndAdministrative'),
+    'depreciation_amortization': re.compile(r'Depreciation|Amortization'),
+}
+EXPLANATION_LIMIT = 3
 SUBSET_LIMIT = 12
+
+
+def _words(member):
+    local = re.sub(r'Member$', '', _local(member.split(' (', 1)[0]))
+    return [word.lower() for word in re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+', local.replace('.', ' '))]
+
+
+def _reconciling_word(word):
+    if word in RECONCILING_WORDS:
+        return True
+    # A glued connector: "Eliminationsand", "Corporateand".
+    for connector in ('and', 'to', 'or'):
+        if word.endswith(connector) and word[:-len(connector)] in RECONCILING_WORDS:
+            return True
+    return False
+
+
+def reconciling_name(member):
+    """Whether a member names a reconciling item (corporate, eliminations, unallocated), not a segment."""
+    key = member.split(' (', 1)[0]
+    prefix = key.split(':', 1)[0] if ':' in key else ''
+    if prefix in ('us-gaap', 'srt') and _local(key) in STANDARD_RECONCILING:
+        return True
+    words = _words(key)
+    if 'shared' in words and 'services' in words:
+        words = [word for word in words if word != 'services']
+    return bool(words) and any(word in RECONCILING_STRONG or _strong_glued(word) for word in words) and all(
+        _reconciling_word(word) for word in words)
+
+
+def _strong_glued(word):
+    return any(word.endswith(connector) and word[:-len(connector)] in RECONCILING_STRONG for connector in ('and', 'to', 'or'))
+
+
+def subtotal_name(member):
+    """Whether a segment-axis member is the total of the segments ('Total Segments')."""
+    words = _words(member)
+    return bool(words) and ('total' in words or {'all', 'segments'} <= set(words)) and set(words) <= SUBTOTAL_WORDS
 
 
 def _line_concept(concept, line):
@@ -971,29 +1612,39 @@ def _concept_rank(concept, line):
     return standard.index(local) if concept.startswith('us-gaap:') and local in standard else len(standard)
 
 
-def _context_role(dims, groups):
-    """('segment'|'group'|'reconciling'|'subtotal'|'other', key) for one fact's dimensions, or None."""
-    segment = next((member for axis, member in dims.items() if _local(axis) in SEGMENT_AXES), None)
+def _context_role(dims, groups, geographic=False):
+    """('segment'|'group'|'reconciling'|'subtotal'|'other', key) for one fact's dimensions, or None.
+
+    With ``geographic`` (a filing whose reportable segments are tagged on the
+    geographic axis with the operating-segments qualifier and on no business-segment
+    axis, Costco before fiscal 2025), that axis is read as the segment axis; a
+    geographic fact without the qualifier stays an entity-wide disclosure.
+    """
+    axes = SEGMENT_AXES | ({GEOGRAPHIC_AXIS} if geographic else set())
+    segment = next((member for axis, member in dims.items() if _local(axis) in axes), None)
     consolidation = next((member for axis, member in dims.items() if _local(axis) == CONSOLIDATION_AXIS), None)
-    others = [axis for axis in dims if _local(axis) not in SEGMENT_AXES and _local(axis) != CONSOLIDATION_AXIS]
+    others = [axis for axis in dims if _local(axis) not in axes and _local(axis) != CONSOLIDATION_AXIS]
+    if geographic and segment and consolidation is None and any(_local(axis) == GEOGRAPHIC_AXIS for axis in dims):
+        others = list(dims)
     if others:
         if len(dims) == 1:
             (axis, member), = dims.items()
             return 'other', f'{axis}={member}'
         return None
-    if segment and _local(segment) == 'OperatingSegmentsMember' and consolidation is None:
-        # The total of the segments tagged on the segment axis itself (Google Inc., 2012).
+    if segment and (_local(segment) == 'OperatingSegmentsMember' or subtotal_name(segment)) and (
+            consolidation is None or _local(consolidation) == 'OperatingSegmentsMember'):
+        # The total of the segments tagged on the segment axis itself (Google Inc., 2012; Disney's Total Segments).
         return 'subtotal', segment
     if segment and (consolidation is None or _local(consolidation) == 'OperatingSegmentsMember'):
         return 'segment', segment
     if segment and consolidation:
-        if RECONCILING_NAME.search(_local(consolidation)):
+        if reconciling_name(consolidation):
             return 'reconciling', f'{consolidation} ({segment})'
         return 'segment', segment
     if consolidation:
         if _local(consolidation) == 'OperatingSegmentsMember':
             return 'subtotal', consolidation
-        if consolidation in groups and not RECONCILING_NAME.search(_local(consolidation)):
+        if consolidation in groups and not reconciling_name(consolidation):
             return 'group', consolidation
         return 'reconciling', consolidation
     return None
@@ -1008,11 +1659,22 @@ def _fiscal_year_of(fact, ends, offset):
     return year if year is not None else _nominal_year(fact['end']) + offset
 
 
+def _geographic_segments(facts):
+    """Whether a filing tags its segments only on the geographic axis with the operating-segments qualifier."""
+    if any(_local(axis) in SEGMENT_AXES for fact in facts for axis in fact['dims']):
+        return False
+    return any(any(_local(axis) == GEOGRAPHIC_AXIS for axis in fact['dims']) and
+               any(_local(axis) == CONSOLIDATION_AXIS and _local(member) == 'OperatingSegmentsMember'
+                   for axis, member in fact['dims'].items()) for fact in facts)
+
+
 def _filing_observations(facts, ends, offset):
     """Per line and concept, the filing's segment-axis and reconciling observations by fiscal year."""
+    geographic = _geographic_segments(facts)
+    axes = SEGMENT_AXES | ({GEOGRAPHIC_AXIS} if geographic else set())
     groups = set()
     for fact in facts:
-        segment = any(_local(axis) in SEGMENT_AXES for axis in fact['dims'])
+        segment = any(_local(axis) in axes for axis in fact['dims'])
         consolidation = next((member for axis, member in fact['dims'].items() if _local(axis) == CONSOLIDATION_AXIS), None)
         if segment and consolidation and _local(consolidation) != 'OperatingSegmentsMember':
             groups.add(consolidation)
@@ -1029,14 +1691,14 @@ def _filing_observations(facts, ends, offset):
         if not fact['dims']:
             totals[fact['concept']].setdefault(year, (fact['value'], fact['decimals']))
             continue
-        role = _context_role(fact['dims'], groups)
+        role = _context_role(fact['dims'], groups, geographic)
         if role is None:
             continue
         lines = [line for line in SEGMENT_LINES if _line_concept(fact['concept'], line) and
                  SEGMENT_LINES[line][2] == fact['instant']]
         if role[0] == 'other' or not lines:
             if role[0] in ('reconciling', 'other'):
-                other[year].append((fact['concept'], role[0], role[1], fact['value'], fact['decimals']))
+                other[year].append((fact['concept'], role[0], role[1], fact['value'], fact['decimals'], fact['instant']))
             continue
         for line in lines:
             slot = observations[line][fact['concept']][role]
@@ -1051,7 +1713,7 @@ def _filing_observations(facts, ends, offset):
                     slot[year] = entry
                 conflicts.append({'line': line, 'concept': fact['concept'], 'key': role[1], 'fiscal_year': year,
                                   'values': sorted({_plain(current['value']), _plain(fact['value'])})})
-    return observations, totals, other, conflicts
+    return observations, totals, other, conflicts, geographic
 
 
 def _tolerance(decimals_list, count):
@@ -1065,18 +1727,41 @@ def _tolerance(decimals_list, count):
     return Decimal(5).scaleb(-worst - 1) * max(count, 1)
 
 
-def _subset_tie(items, gap, tolerance):
-    """The smallest subset of (key, value) items summing to ``gap`` within tolerance, or None."""
+def _subset_tie(items, gap, tolerance, max_size=None):
+    """The smallest subset of (key, value) items summing to ``gap`` within tolerance, or None.
+
+    The empty subset comes first: segments that already equal the total tie
+    without a stray reconciling fact (Broadcom revenue, fiscal 2017).
+    """
     from itertools import combinations
-    if not items:
-        return [] if abs(gap) <= tolerance else None
-    if len(items) > SUBSET_LIMIT:
+    if abs(gap) <= tolerance:
+        return []
+    if not items or len(items) > SUBSET_LIMIT:
         return None
-    for size in range(1, len(items) + 1):
+    for size in range(1, min(len(items), max_size or len(items)) + 1):
         for combo in combinations(items, size):
             if abs(sum(value for _, value in combo) - gap) <= tolerance:
                 return list(combo)
     return None
+
+
+def _explanation_candidates(line, concept, year, other):
+    """Facts that may explain a remaining difference: reconciling items of this line only (see LINE_FAMILY)."""
+    include, exclude = LINE_FAMILY[line]
+    instant = SEGMENT_LINES[line][2]
+    found = []
+    for name, role, key, value, _, is_instant in other.get(year, []):
+        if value == 0 or is_instant != instant or name == concept:
+            continue
+        local = _local(name)
+        if role == 'reconciling':
+            if include.search(local) and not exclude.search(local):
+                found.append((f'{name} [{role}: {key}]', value * _expense_sign(name)))
+        elif role == 'other' and line in LOCATION_MEMBER:
+            axis, _, member = key.partition('=')
+            if _local(axis) in LOCATION_AXES and LOCATION_MEMBER[line].search(_local(member)):
+                found.append((f'{name} [{role}: {key}]', value * _expense_sign(name)))
+    return found
 
 
 def _expense_sign(concept):
@@ -1088,8 +1773,10 @@ def _expense_sign(concept):
     return 1
 
 
-def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals, other, annual_value):
+def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals, other, annual_line):
     """Tie one year's segment figures to the consolidated total in the same filing."""
+    annual_value = (annual_line or {}).get('values', {}).get(str(year))
+    not_carried = (annual_line or {}).get('not_carried', {}).get(str(year))
     segment_sum = sum(obs['value'] for obs in members.values())
     items = [(key, obs['value']) for key, obs in sorted(reconciling.items())]
     subtotals = [key for key, value in items if value == segment_sum and len(members) > 1]
@@ -1125,42 +1812,59 @@ def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals
     excluded = [key for key, _ in items if key not in {key for key, _ in used}]
     if excluded:
         result['reconciling_items_left_out'] = {key: _plain(value) for key, value in items if key in excluded}
-        result['left_out_reason'] = 'The tie holds without them; they restate parts of the items used.'
+        result['left_out_reason'] = ('The segments equal the consolidated total without them; they are product '
+                                     'breakdowns or restate parts of the total.' if not used else
+                                     'The tie holds without them; they restate parts of the items used.')
     if difference == 0:
         result['ties'] = 'exact'
     elif abs(difference) <= tolerance:
         result['ties'] = 'within_rounding'
     else:
-        # Reconciling items tagged with other concepts (Apple: R&D and corporate expenses on the
-        # consolidation axis), then single-axis facts that name a hedge, derivative or corporate item
-        # (Alphabet: hedging gains in revenue on the income-statement-location axis).
-        candidates = [(f'{name} [{role}: {key}]', value * _expense_sign(name))
-                      for name, role, key, value, _ in other.get(year, [])
-                      if role == 'reconciling' and name != concept and value != 0]
-        candidates += [(f'{name} [{role}: {key}]', value * (_expense_sign(name) if name != concept else 1))
-                       for name, role, key, value, _ in other.get(year, [])
-                       if role == 'other' and value != 0 and EXPLANATION_HINT.search(name + ' ' + key)]
-        explanation = _subset_tie(candidates[:SUBSET_LIMIT], difference, tolerance) if candidates else None
+        # Reconciling items tagged with other concepts of the line's family (Apple: R&D and
+        # corporate expenses on the consolidation axis; Nvidia: stock compensation and
+        # acquisition costs on CorporateNonSegmentMember), or facts located on the line
+        # (Alphabet: hedging gains in revenue on the income-statement-location axis); at most three.
+        candidates = _explanation_candidates(line, concept, year, other)
+        explanation = (_subset_tie(candidates[:SUBSET_LIMIT], difference, tolerance, EXPLANATION_LIMIT)
+                       if candidates else None)
         if explanation:
             result['ties'] = 'explained'
             result['explained_by'] = {key: _plain(value) for key, value in explanation}
-            result['explanation_note'] = ('The remaining difference equals these facts in the same filing; expense concepts '
-                                          'enter with a negative sign.')
+            result['explanation_note'] = ('The remaining difference equals these reconciling items of the line in the same '
+                                          'filing; expense concepts enter with a negative sign.')
         else:
             result['ties'] = False
+            result['unexplained_difference'] = _plain(difference)
+            result['note'] = ('No reconciling item of this line in the filing accounts for the difference; it is '
+                              'reported as unexplained.')
     if annual_value is not None:
         result['annual_record'] = annual_value
         result['annual_record_difference'] = _plain(Decimal(str(annual_value)) - target)
+    if not_carried:
+        result['consolidated_note'] = ('The consolidated total here is the tagged us-gaap:OperatingIncomeLoss, which the '
+                                       'annual record does not carry as operating income: ' + not_carried['reason'])
     return result, [key for key, _ in used]
+
+
+# Lowercase connectors glued to the word before them in issuer member names:
+# Disney's "DirecttoConsumerInternational", JPMorgan's "AssetandWealthManagement".
+_GLUED = ((re.compile(r'(?<=[a-z]{3}t)to(?=[A-Z])'), 'To'), (re.compile(r'(?<=[a-z]et)and(?=[A-Z])'), 'And'))
+
+
+def _member_text(member):
+    prefix, _, local = member.partition(':')
+    for pattern, replacement in _GLUED:
+        local = pattern.sub(replacement, local)
+    return prefix + ':' + local if local else member
 
 
 def _label(member):
     key = member.split(' (', 1)[0]
     prefixes = evidence_tables._issuer_prefixes({key})
-    label = re.sub(r'(?<=\w)(?<!Non) Segment$', '', evidence_tables._member_label(key, prefixes))
+    label = re.sub(r'(?<=\w)(?<!Non) Segment$', '', evidence_tables._member_label(_member_text(key), prefixes))
     if ' (' in member:
-        label += ' (' + evidence_tables._member_label(member.split(' (', 1)[1].rstrip(')'), prefixes) + ')'
-    return label
+        label += ' (' + evidence_tables._member_label(_member_text(member.split(' (', 1)[1].rstrip(')')), prefixes) + ')'
+    return re.sub(r'(?<=\w) To (?=\w)', ' to ', label)
 
 
 def _name_tokens(member):
@@ -1172,32 +1876,51 @@ def _name_tokens(member):
 class _Members:
     """One canonical name per segment across filings: renamed members, moved axes, split corporate tags.
 
-    Two member names are linked when a later filing reports the same nonzero
-    amount for the same line and fiscal year under the other name (Walmart's
-    Sam's Club member became SamsClubUSMember in fiscal 2025 with every prior
-    figure unchanged), when their names differ only in prefix or a
-    'Segment' suffix, or, for reconciling items, when each of two consecutive
-    filings has exactly one for a line. Links are applied strongest first and
-    never join two names that carry the same line in one filing, so two
+    Two member names are linked when later and earlier filings report the same
+    nonzero amounts under the two names in at least two cells (line and fiscal
+    year), or in revenue and operating income together (Walmart's Sam's Club
+    member became SamsClubUSMember in fiscal 2025 with every prior figure
+    unchanged), when their names differ only in prefix or a 'Segment' suffix, or,
+    for reconciling items, when each of two consecutive filings has exactly one
+    for a line. A cell counts only where the amount is at least 1% of the line's
+    segment total in the filing (5% for capital expenditure and depreciation),
+    and two segment names are never linked by equal values when one filing
+    carries both: one coincident figure is not a rename (Disney's Consumer
+    Products & Interactive Media and Direct-to-Consumer & International both
+    show $30m of fiscal 2017 capital expenditure). Links are applied strongest
+    first and never join two names that carry the same line in one filing, so two
     segments are never merged; a corporate item tagged under one name for
     operating income and another for assets (Walmart, fiscal 2025) is.
     """
+
+    MIN_CELLS = 2
+    CELL_SHARE = {'capital_expenditure': .05, 'depreciation_amortization': .05}
 
     def __init__(self, records):
         nodes, index = {}, defaultdict(set)
         for rank, record in enumerate(records):
             for line in SEGMENT_LINES:
+                totals = defaultdict(Decimal)
+                for concept, slots in record['observations'].get(line, {}).items():
+                    for (role, key), years in slots.items():
+                        if role in ('segment', 'group'):
+                            for year, obs in years.items():
+                                totals[(concept, year)] += abs(obs['value'])
                 for concept, slots in record['observations'].get(line, {}).items():
                     for (role, key), years in slots.items():
                         if role not in ('segment', 'group', 'reconciling'):
                             continue
-                        coarse = 'reconciling' if (role == 'reconciling' or record['roles'].get(key) == 'reconciling') else 'segment'
+                        coarse = 'reconciling' if (role == 'reconciling' or record['roles'].get(key) in
+                                                   ('reconciling', 'breakdown')) else 'segment'
                         node = nodes.setdefault(key, {'role': coarse, 'filings': defaultdict(set), 'rank': rank,
                                                       'cells': defaultdict(set)})
                         node['filings'][record['accession']].add(line)
                         for year, obs in years.items():
                             node['cells'][(line, year)].add(obs['value'])
-                            if obs['value'] and abs(obs['value']) >= 1000:
+                            share = self.CELL_SHARE.get(line, .01)
+                            total = totals.get((concept, year)) or Decimal(0)
+                            if obs['value'] and abs(obs['value']) >= 1000 and (
+                                    coarse == 'reconciling' or not total or abs(obs['value']) >= Decimal(str(share)) * total):
                                 index[(line, year, obs['value'])].add((key, record['accession']))
         edges = {}
 
@@ -1211,6 +1934,7 @@ class _Members:
             elif evidence['evidence'] == current[1]['evidence'] == 'equal_values':
                 current[0] += weight
                 current[1]['matching_values'] += 1
+                current[1]['lines'] = sorted(set(current[1]['lines']) | set(evidence['lines']))
         for (line, year, value), holders in sorted(index.items(), key=lambda item: (item[0][0], item[0][1], str(item[0][2]))):
             keys = sorted({key for key, _ in holders})
             for position, a in enumerate(keys):
@@ -1219,8 +1943,15 @@ class _Members:
                     filings_b = {accession for key, accession in holders if key == b}
                     if filings_a == filings_b:
                         continue
-                    add(a, b, 1.0, {'evidence': 'equal_values', 'matching_values': 1,
+                    if nodes[a]['role'] == 'segment' and set(nodes[a]['filings']) & set(nodes[b]['filings']):
+                        # Both names in one filing: two segments, whatever figures coincide.
+                        continue
+                    add(a, b, 1.0, {'evidence': 'equal_values', 'matching_values': 1, 'lines': [line],
                                     'detail': f'{line} for fiscal {year} is {_plain(value)} under both names'})
+        for pair, (weight, evidence) in list(edges.items()):
+            if evidence['evidence'] == 'equal_values' and evidence['matching_values'] < self.MIN_CELLS and not (
+                    set(FAMILY_LINES) <= set(evidence['lines'])):
+                del edges[pair]
         names = sorted(nodes)
         for position, a in enumerate(names):
             for b in names[position + 1:]:
@@ -1299,7 +2030,7 @@ def _member_roles(observations):
                         has[key].add(line + ':zero')
     segments = [key for key, role in roles.items() if role == 'segment']
     for key in segments:
-        if RECONCILING_NAME.search(_local(key)):
+        if reconciling_name(key):
             roles[key] = 'reconciling'
     segments = [key for key in segments if roles[key] == 'segment']
     with_revenue = [key for key in segments if 'revenue' in has[key]]
@@ -1318,12 +2049,12 @@ def _options(line, observations, roles, totals, other, annual_line):
     """Candidate readings of one line in one filing: (concept, level) with per-year members and tie-outs."""
     options = []
     for concept, slots in observations.get(line, {}).items():
+        # A product line or an adjustment tagged on the segment axis is never a segment; it can
+        # only reconcile (Disney's content license adjustment, Apple's iPhone in 2010).
         reconciling = {key: years for (role, key), years in slots.items()
-                       if (role == 'reconciling' or roles.get(key) == 'reconciling') and role != 'subtotal'}
+                       if (role == 'reconciling' or roles.get(key) in ('reconciling', 'breakdown')) and role != 'subtotal'}
         subtotal = next((years for (role, _), years in slots.items() if role == 'subtotal'), {})
         levels = (('segment', {key: years for (role, key), years in slots.items() if role == 'segment' and roles.get(key) == 'segment'}),
-                  ('segment_with_breakdown', {key: years for (role, key), years in slots.items()
-                                              if role == 'segment' and roles.get(key) in ('segment', 'breakdown')}),
                   ('segment_group', {key: years for (role, key), years in slots.items() if role == 'group'}))
         seen = set()
         for level, members in levels:
@@ -1336,9 +2067,8 @@ def _options(line, observations, roles, totals, other, annual_line):
                 present = {key: values[year] for key, values in members.items() if year in values}
                 cells += len(present)
                 recon = {key: values[year] for key, values in reconciling.items() if year in values}
-                annual_value = (annual_line or {}).get('values', {}).get(str(year))
                 ties[year] = _tie_year(line, concept, level, year, present, recon, subtotal.get(year, {}).get('value'),
-                                       totals, other, annual_value)
+                                       totals, other, annual_line)
             tie_count = sum(1 for result, _ in ties.values() if result.get('ties'))
             if len(members) < 2 and not tie_count:
                 # One segment's figure is not a breakdown (Apple tags capital expenditure for Retail only).
@@ -1390,11 +2120,11 @@ def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, 
             records.append(dict(base, status='unavailable', note=str(error)))
             gaps.append({'filing': filing['accession'], 'reason': f'XBRL could not be read: {error}'})
             continue
-        observations, totals, other, conflicts = _filing_observations(facts, ends, offset)
+        observations, totals, other, conflicts, geographic = _filing_observations(facts, ends, offset)
         roles = _member_roles(observations)
         records.append(dict(base, status='read', document_url=document['url'], document_kind=document['kind'],
                             fact_count=len(facts), observations=observations, totals=totals, other=other,
-                            roles=roles, conflicts=conflicts))
+                            roles=roles, conflicts=conflicts, segment_axis='geographic' if geographic else 'business'))
     readable = [record for record in records if record['status'] == 'read']
     newest_first = sorted(readable, key=lambda record: (record['filed'], record['accession']), reverse=True)
 
@@ -1457,7 +2187,8 @@ def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, 
                             continue
                         versions = group[canonical]['versions'].setdefault(str(year), [])
                         versions.append({'value': _plain(obs['value']), 'accession': record['accession'],
-                                         'filed': record['filed'], 'concept': option['concept'], 'member': key})
+                                         'filed': record['filed'], 'concept': option['concept'], 'member': key,
+                                         'decimals': obs['decimals']})
         for group_name, group in (('segment', line_members), ('reconciling', line_reconciling)):
             for canonical, entry in group.items():
                 for year, versions in entry['versions'].items():
@@ -1466,12 +2197,15 @@ def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, 
                         if not distinct or distinct[-1]['value'] != version['value']:
                             distinct.append(version)
                     if len(distinct) > 1:
+                        kinds = ['rounding' if _within_rounding(a, b) else 'restatement' for a, b in zip(distinct, distinct[1:])]
                         restatements.append({'line': line, 'member': canonical, 'label': entry['label'], 'role': group_name,
                                              'fiscal_year': int(year), 'first_reported': versions[0],
                                              'latest': versions[-1],
+                                             'kind': 'restatement' if 'restatement' in kinds else 'rounding',
                                              'difference': _plain(Decimal(str(versions[-1]['value'])) -
                                                                   Decimal(str(versions[0]['value']))),
-                                             'versions': distinct})
+                                             'versions': [dict(version, **({'change': kinds[index - 1]} if index else {}))
+                                                          for index, version in enumerate(distinct)]})
         # Figures of an earlier structure that a later filing replaced (Apple's Retail segment for
         # fiscal 2013-2014, Microsoft's five segments before fiscal 2014): kept beside the series.
         superseded = {}
@@ -1519,7 +2253,7 @@ def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, 
     failures = [{'line': line, 'fiscal_year': int(year), 'difference': result.get('difference'), 'filing': result['filing']}
                 for line, years in tie_out.items() for year, result in years.items() if result.get('ties') is False]
     filings_out = [{key: record[key] for key in ('accession', 'cik', 'form', 'filed', 'report_date', 'fiscal_year', 'status',
-                                                  'index_url', 'document_url', 'document_kind', 'fact_count', 'note')
+                                                  'index_url', 'document_url', 'document_kind', 'fact_count', 'segment_axis', 'note')
                     if key in record} for record in records]
     for item, record in zip(filings_out, records):
         if record.get('conflicts'):
@@ -1537,15 +2271,33 @@ def _line_unit(basis, chosen, line):
 
 
 def _option_view(option, year, members):
-    """One option's segments, reconciling items and reconciling total (items plus facts that explained the rest) for one year."""
+    """One option's segments, reconciling items, reconciling total and decimals for one year.
+
+    The total is the reconciling items plus facts that explained the rest.
+    """
     segments = {members.canonical(key): years[year]['value'] for key, years in option['members'].items() if year in years}
+    decimals = {members.canonical(key): years[year]['decimals'] for key, years in option['members'].items() if year in years}
     reconciling, total = {}, Decimal(0)
     if year in option['ties']:
         result, used = option['ties'][year]
         reconciling = {members.canonical(key): option['reconciling'][key][year]['value'] for key in used}
+        decimals.update({members.canonical(key): option['reconciling'][key][year]['decimals'] for key in used})
         total = sum(reconciling.values(), Decimal(0)) + sum((Decimal(str(value)) for value in
                                                             (result.get('explained_by') or {}).values()), Decimal(0))
-    return segments, reconciling, total
+    return segments, reconciling, total, decimals
+
+
+def _precision_unit(decimals):
+    known = [value for value in decimals if value is not None]
+    return Decimal(10) ** (-min(known)) if known else Decimal(0)
+
+
+def _within_rounding(old, new):
+    """Two readings that differ by less than one unit of the coarser one's precision (thousands then millions)."""
+    a, b = old.get('decimals'), new.get('decimals')
+    if a is None or b is None or a == b:
+        return False
+    return abs(Decimal(str(old['value'])) - Decimal(str(new['value']))) < _precision_unit([a, b])
 
 
 def _breaks(line, basis, chosen, members, line_members, line_reconciling):
@@ -1566,8 +2318,8 @@ def _breaks(line, basis, chosen, members, line_members, line_reconciling):
                           'earlier_basis': earlier_record['accession'], 'later_basis': later_record['accession'],
                           'note': f'The filing supplying fiscal {earlier} does not present fiscal {later}, so comparability is unknown.'})
             continue
-        old_segments, old_reconciling, old_total = _option_view(earlier_option, later, members)
-        new_segments, new_reconciling, new_total = _option_view(later_option, later, members)
+        old_segments, old_reconciling, old_total, old_decimals = _option_view(earlier_option, later, members)
+        new_segments, new_reconciling, new_total, new_decimals = _option_view(later_option, later, members)
         record = {'line': line, 'between': [earlier, later],
                   'earlier_basis': {'filing': earlier_record['accession'], 'filed': earlier_record['filed']},
                   'later_basis': {'filing': later_record['accession'], 'filed': later_record['filed']}}
@@ -1577,6 +2329,14 @@ def _breaks(line, basis, chosen, members, line_members, line_reconciling):
                           note=(f'Fiscal {earlier} is shown in the earlier segment structure and fiscal {later} onward in the '
                                 f'structure the later filing introduced; the earlier filing\'s fiscal {later} figures are kept '
                                 'as versions.'))
+            if earlier_option['concept'] != later_option['concept']:
+                # The segment list changed with the concept read, not necessarily with the business
+                # (Disney tags Experiences' depreciation only under the broader concept from fiscal 2023).
+                record.update(concept_change=True, concepts={'from': earlier_option['concept'], 'to': later_option['concept']},
+                              note=(f'The filing supplying fiscal {later} reads this line under {later_option["concept"]}, '
+                                    f'the earlier one under {earlier_option["concept"]}; the segments each concept covers '
+                                    'differ, so fiscal ' f'{earlier} and {later} are not comparable. The earlier filing\'s '
+                                    f'fiscal {later} figures are kept as versions.'))
             found.append(record)
             continue
         changed = {}
@@ -1584,21 +2344,43 @@ def _breaks(line, basis, chosen, members, line_members, line_reconciling):
         # as a total: Apple moved its corporate costs from expense tags to one operating-income tag.
         same_items = set(old_reconciling) == set(new_reconciling)
         names = set(old_segments) | (set(old_reconciling) | set(new_reconciling) if same_items else set())
+        rounded = []
         for name in sorted(names):
             old = old_segments.get(name, old_reconciling.get(name))
             new = new_segments.get(name, new_reconciling.get(name))
             # A reconciling item reported as zero and later left out is not a restatement.
             if old != new and {old, new} - {None, 0}:
+                unit = _precision_unit([old_decimals.get(name), new_decimals.get(name)])
+                if (old is not None and new is not None and old_decimals.get(name) != new_decimals.get(name) and
+                        abs(new - old) < unit):
+                    # Thousands re-reported in millions (Nvidia, fiscal 2014): rounding, not a restatement.
+                    rounded.append(name)
+                    continue
                 changed[name] = {'earlier_basis': _plain(old), 'restated': _plain(new),
                                  'difference': _plain(new - old) if old is not None and new is not None else None}
+        failed = [option['ties'].get(later, ({},))[0].get('ties') is False for option in (earlier_option, later_option)]
         if not same_items and old_total != new_total:
-            changed['reconciling_total'] = {'earlier_basis': _plain(old_total), 'restated': _plain(new_total),
-                                            'difference': _plain(new_total - old_total)}
+            unit = _precision_unit(list(old_decimals.values()) + list(new_decimals.values())) * max(
+                1, len(old_reconciling) + len(new_reconciling))
+            if any(failed):
+                # A tie that failed leaves its reconciling total incomplete (Broadcom, fiscal 2023-2025).
+                record['reconciling_total_not_compared'] = (f'The tie-out for fiscal {later} failed in '
+                                                            f'{"the earlier" if failed[0] else "the later"} filing, so '
+                                                            'its reconciling total is not a basis for comparison.')
+            elif abs(new_total - old_total) >= unit:
+                changed['reconciling_total'] = {'earlier_basis': _plain(old_total), 'restated': _plain(new_total),
+                                                'difference': _plain(new_total - old_total)}
         concept_change = earlier_option['concept'] != later_option['concept']
+        if rounded:
+            record['rounding_only'] = rounded
         if changed:
-            record.update(kind='restatement', restated_values=changed, concept_change=concept_change,
+            segment_changes = [name for name in changed if name in old_segments or name in new_segments]
+            scope = 'segments' if segment_changes else 'reconciling_items_only'
+            record.update(kind='restatement', restated_values=changed, concept_change=concept_change, scope=scope,
                           note=(f'The filing supplying fiscal {later} restated it; fiscal {earlier} was never shown on the '
-                                'restated basis, so the two years are not comparable.'))
+                                'restated basis, so the two years are not comparable.' if scope == 'segments' else
+                                f'The filing supplying fiscal {later} restated only reconciling items for it; the segment '
+                                f'figures of fiscal {earlier} and {later} are on one basis, the consolidated bridge is not.'))
             found.append(record)
     return found
 
@@ -1619,27 +2401,46 @@ def _missing_reason(year, records, line):
 
 
 def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, as_of=None, fetch=None, offline=False,
-                    segments=True, predecessor_ciks=(), index_max_age_hours=INDEX_MAX_AGE_HOURS):
+                    segments=True, predecessor_ciks=(), index_max_age_hours=INDEX_MAX_AGE_HOURS,
+                    max_document_bytes=MAX_SOURCE_BYTES):
     """Annual record and segment history for one SEC filer, every value traced to its filing.
 
     ``companyfacts`` is the SEC company-facts payload when the caller already
     holds it (the pipeline fetches it once per company); otherwise it is
     fetched. ``years`` caps the history at the latest fiscal years (None for
-    every year the record holds). Every sec.gov response is cached under
-    ``cache_dir``; with ``offline=True`` nothing is fetched. ``fetch`` replaces
-    the network call (tests). ``predecessor_ciks`` names registrants the
-    issuer succeeded (Alphabet succeeded Google Inc., CIK 1288776, in 2015);
-    their annual filings extend the history back, each value keeping its own
-    registrant's filing.
+    every year the record holds; otherwise a positive integer). ``as_of`` (a
+    date or YYYY-MM-DD) keeps only filings made by that date. Every sec.gov
+    response is cached under ``cache_dir``; with ``offline=True`` nothing is
+    fetched. ``fetch`` replaces the network call (tests). ``predecessor_ciks``
+    names registrants the issuer succeeded (Alphabet succeeded Google Inc., CIK
+    1288776, in 2015); their annual filings extend the history back, each value
+    keeping its own registrant's filing. ``max_document_bytes`` raises the 20 MB
+    limit on one sec.gov document (the largest bank 10-Ks are 25-60 MB).
     """
     cik = _cik(cik)
+    as_of = validate_as_of(as_of)
+    if years is not None and (isinstance(years, bool) or not isinstance(years, int) or years < 1):
+        raise ValueError('years must be a positive integer, or None for every year the record holds')
     predecessor_ciks = [_cik(other) for other in predecessor_ciks or () if _cik(other) != cik]
-    retriever = _Retriever(cache_dir, fetch=fetch, offline=offline, index_max_age_hours=index_max_age_hours)
+    retriever = _Retriever(cache_dir, fetch=fetch, offline=offline, index_max_age_hours=index_max_age_hours,
+                           max_bytes=max_document_bytes)
     url = f'{COMPANYFACTS}/CIK{cik:010d}.json'
-    payload = companyfacts if companyfacts is not None else retriever.json(url, mutable=True)
+    try:
+        payload = companyfacts if companyfacts is not None else retriever.json(url, mutable=True)
+    except HistoryUnavailable as error:
+        if 'HTTP 404' in str(error):
+            raise HistoryUnavailable(f'SEC company facts not found for CIK {cik} (HTTP 404): no such registrant, or it '
+                                     'files no XBRL financial statements') from None
+        raise
     if not isinstance(payload, dict) or _cik(payload.get('cik', cik)) != cik:
         raise HistoryUnavailable('SEC company facts do not match the requested CIK')
     gaap = (payload.get('facts') or {}).get('us-gaap') or {}
+    gaps = []
+    try:
+        identity = submissions_identity(cik, retriever)
+    except HistoryUnavailable as error:
+        identity = {'name': None, 'sic': None, 'sic_description': None}
+        gaps.append({'reason': f'Registrant name and SIC code unavailable from the SEC submissions index: {error}'})
     full_calendar, offset = fiscal_calendar(gaap, as_of)
     predecessors = []
     for other in predecessor_ciks:
@@ -1652,25 +2453,38 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
         full_calendar = sorted(full_calendar + [entry for entry in earlier if entry['fiscal_year'] not in known],
                                key=lambda entry: entry['fiscal_year'])
     calendar = full_calendar[-years:] if years else full_calendar
-    result = {'schema': SCHEMA, 'cik': cik, 'entity': payload.get('entityName'), 'as_of': as_of,
+    issuer = issuer_kind(gaap, identity['sic'], as_of)
+    # The registrant's own name: company facts can carry a subsidiary's (Bank of America's
+    # record is labelled "BofA Finance LLC").
+    result = {'schema': SCHEMA, 'cik': cik, 'entity': identity['name'] or payload.get('entityName'),
+              'entity_source': 'submissions' if identity['name'] else 'companyfacts',
+              'companyfacts_entity': payload.get('entityName'), 'sic': identity['sic'],
+              'sic_description': identity['sic_description'], 'issuer_kind': issuer, 'as_of': as_of,
               'generated_at': datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
               'companyfacts_url': url, 'fiscal_years': calendar, 'fiscal_year_label_offset': offset,
               'available_fiscal_years': ({'first': full_calendar[0]['fiscal_year'], 'last': full_calendar[-1]['fiscal_year']}
                                          if full_calendar else None),
-              'gaps': []}
+              'period_changes': period_changes(gaap, calendar, as_of, cik),
+              'gaps': gaps}
     if predecessors:
         result['predecessors'] = [{'cik': other, 'entity': data.get('entityName'),
                                    'companyfacts_url': f'{COMPANYFACTS}/CIK{other:010d}.json'} for other, data in predecessors]
+    if years and full_calendar and len(full_calendar) < years and not predecessor_ciks:
+        gaps.append({'reason': (f'The company-facts record starts at fiscal {full_calendar[0]["fiscal_year"]}, '
+                                f'{len(full_calendar)} of the {years} years asked for. If the issuer succeeded another '
+                                'registrant (a holding-company reorganization or redomicile: Broadcom Inc. succeeded '
+                                'Broadcom Limited, CIK 1649338, in 2018), pass that CIK in predecessor_ciks.')})
     if not calendar:
-        result['gaps'].append({'reason': 'The company-facts record holds no annual revenue or income period.'})
+        gaps.append({'reason': 'The company-facts record holds no annual revenue or income period.'})
         result['annual'] = None
         result['segments'] = None
         result['retrieval'] = _retrieval(retriever)
         return result
     if not gaap:
-        result['gaps'].append({'reason': 'The company-facts record holds no us-gaap facts (an IFRS filer); '
-                                         'the package concept lists are us-gaap.'})
-    result['annual'] = annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, predecessors=predecessors)
+        gaps.append({'reason': 'The company-facts record holds no us-gaap facts (an IFRS filer); '
+                               'the package concept lists are us-gaap.'})
+    result['annual'] = annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, predecessors=predecessors,
+                                     issuer=issuer)
     if segments:
         first_end = calendar[0]['end']
         try:
@@ -1687,7 +2501,7 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
                                                  first_year=calendar[0]['fiscal_year'], last_year=calendar[-1]['fiscal_year'])
         except HistoryUnavailable as error:
             result['segments'] = None
-            result['gaps'].append({'reason': f'Segment history unavailable: {error}'})
+            gaps.append({'reason': f'Segment history unavailable: {error}'})
     result['retrieval'] = _retrieval(retriever)
     return result
 

@@ -1,0 +1,32 @@
+{
+"cik": "0000909832",
+"name": "COSTCO WHOLESALE CORP /NEW",
+"sic": "5331",
+"sicDescription": "Retail-Variety Stores",
+"filings": {
+"recent": {
+"accessionNumber": [
+"0000909832-22-000021"
+],
+"filingDate": [
+"2022-10-05"
+],
+"reportDate": [
+"2022-08-28"
+],
+"form": [
+"10-K"
+],
+"primaryDocument": [
+"cost-20220828.htm"
+],
+"isXBRL": [
+1
+],
+"isInlineXBRL": [
+1
+]
+},
+"files": []
+}
+}

@@ -2,7 +2,10 @@
 
 Synthetic issuers (fixtures/peers_synthetic.json) are expanded into SEC companyfacts
 rows, one 10-K per fiscal year; SAP SE and Monster Beverage are trimmed from live
-SEC records (2026-11-28). Prices are synthetic Yahoo daily charts.
+SEC records (2026-11-28). Prices are synthetic Yahoo daily charts. The data-fix tests
+(review-data-1) add fixtures/peers/recorded_*.json: the reviewer's recorded SEC and
+Yahoo responses for JPMorgan, Bank of America, Goldman Sachs, Wells Fargo and Tractor
+Supply at 2026-11-25 and Nvidia and Broadcom at 2024-05-31, trimmed.
 """
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -449,6 +452,277 @@ class PeerSetTests(unittest.TestCase):
             peers.collect_peers('AAA', ['BBB'], valuation_date='2026/11/25', fetch_json=Fake().json)
         with self.assertRaises(ValueError):
             peers.collect_peers('AAA', ['BBB'], valuation_date=DATE, balance_sheet='quarterly', fetch_json=Fake().json)
+
+
+class Recorded:
+    """The reviewer's recorded SEC and Yahoo responses (fixtures/peers/recorded_*.json), trimmed; served by URL."""
+
+    def __init__(self, name):
+        self.data = json.loads((FIXTURES / 'peers' / name).read_text())
+        self.urls = []
+
+    def json(self, url):
+        self.urls.append(url)
+        companies = self.data['companies']
+        if url == DIRECTORY_URL:
+            return {str(index): {'cik_str': item['cik'], 'ticker': ticker, 'title': item['submissions']['name']}
+                    for index, (ticker, item) in enumerate(companies.items())}
+        for ticker, item in companies.items():
+            if url == peers.SUBMISSIONS.format(item['cik']):
+                return item['submissions']
+            if url == peers.COMPANYFACTS.format(item['cik']):
+                return item['companyfacts']
+            if url.startswith(peers.CHART + ticker + '?'):
+                return item['chart']
+        raise RuntimeError('not recorded')
+
+
+def recorded(name, subject, others, valuation_date, **options):
+    fake = Recorded(name)
+    result = peers.collect_peers(subject, others, valuation_date=valuation_date, fetch_json=fake.json, fetch_text=lambda url: '',
+                                 now=NOW, years=options.pop('years', 3), **options)
+    return result, {record['ticker']: record for record in result['companies']}, fake
+
+
+B = 1e9
+
+
+class FinancialIssuerTests(unittest.TestCase):
+    """JPMorgan, Bank of America, Goldman Sachs and Wells Fargo at 2026-11-25 (review B4, B5, B6, M3)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result, cls.by, _ = recorded('recorded_2026-11-25.json', 'JPM', ['BAC', 'GS', 'WFC'], '2026-11-25')
+
+    def value(self, ticker, name):
+        return self.by[ticker]['figures'][name]['value']
+
+    def test_pe_numerator_deducts_preferred_dividends_under_every_concept(self):
+        self.assertEqual(self.value('JPM', 'net_income'), 55949e6)    # DividendsPreferredStock
+        self.assertEqual(self.value('BAC', 'net_income'), 29055e6)    # PreferredStockDividendsAndOtherAdjustments
+        self.assertEqual(self.value('WFC', 'net_income'), 20285e6)
+        self.assertEqual(self.value('GS', 'net_income'), 16300e6)     # PreferredStockDividendsIncomeStatementImpact
+        concepts = {ticker: self.by[ticker]['figures']['net_income']['source']['facts'][1]['concept']
+                    for ticker in ('JPM', 'BAC', 'GS')}
+        self.assertEqual(concepts, {'JPM': 'us-gaap:DividendsPreferredStock',
+                                    'BAC': 'us-gaap:PreferredStockDividendsAndOtherAdjustments',
+                                    'GS': 'us-gaap:PreferredStockDividendsIncomeStatementImpact'})
+        pe = self.by['JPM']['multiples']['price_to_earnings']
+        self.assertAlmostEqual(pe['value'], 316.74 * 2655609509 / 55949e6)
+
+    def test_preferred_stock_tagged_with_paid_in_capital_is_a_claim_not_zero(self):
+        self.assertEqual(self.value('JPM', 'preferred_stock'), 21040e6)
+        self.assertEqual(self.by['JPM']['figures']['preferred_stock']['source']['facts'][0]['concept'],
+                         'us-gaap:PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount')
+        self.assertEqual(self.value('BAC', 'preferred_stock'), 25992e6)
+        self.assertEqual(self.value('JPM', 'common_equity'), 372368e6 - 21040e6)
+
+    def test_ev_measures_are_not_meaningful_for_banks_and_book_multiples_are_given(self):
+        kinds = {ticker: record['issuer_kind']['kind'] for ticker, record in self.by.items()}
+        self.assertEqual(kinds, {'JPM': 'bank', 'BAC': 'bank', 'GS': 'broker_dealer', 'WFC': 'bank'})
+        for ticker, record in self.by.items():
+            for name in peers.EV_MULTIPLES:
+                self.assertEqual(record['multiples'][name]['status'], 'n.m.', (ticker, name))
+                self.assertIn('Not meaningful for', record['multiples'][name]['reason'])
+            for name in ('enterprise_value', 'return_on_invested_capital', 'operating_income'):
+                self.assertEqual((record['figures'][name]['value'], record['figures'][name]['status']), (None, 'n.m.'))
+            self.assertEqual(record['multiples']['price_to_book']['status'], 'ok')
+            self.assertEqual(record['multiples']['price_to_tangible_book']['status'], 'ok')
+        self.assertEqual(self.result['median']['multiples']['ev_to_sales']['count'], 0)
+        self.assertEqual(self.result['median']['multiples']['price_to_book']['count'], 3)
+        self.assertFalse(self.result['gaps'])
+
+    def test_bank_revenue_concept_and_latest_year(self):
+        self.assertEqual(self.by['GS']['status'], 'included')
+        self.assertEqual((self.value('GS', 'revenue'), self.by['GS']['fiscal_year']['revenue_concept']),
+                         (58283e6, 'RevenuesNetOfInterestExpense'))
+        self.assertEqual((self.by['WFC']['fiscal_year']['end'], self.value('WFC', 'revenue')), ('2025-12-31', 83699e6))
+        self.assertEqual(self.value('WFC', 'shares_outstanding'), 3001850317)
+
+    def test_both_modules_agree(self):
+        for ticker, record in self.by.items():
+            self.assertEqual(record['history_agreement']['differences'], [], ticker)
+            self.assertGreater(record['history_agreement']['compared'], 4)
+
+
+class DebtReadingTests(unittest.TestCase):
+    def test_a_long_term_debt_note_tag_below_the_balance_sheet_line_is_refused(self):
+        _, by, fake = recorded('recorded_2026-11-25.json', 'TSCO', [], '2026-11-25', balance_sheet='fiscal_year_end')
+        record = by['TSCO']
+        self.assertEqual(record['figures']['debt']['value'], 1764974e3 + 5426e3 + 30722e3)
+        self.assertEqual([fact['concept'] for fact in record['figures']['debt']['source']['facts']],
+                         ['us-gaap:LongTermDebtNoncurrent', 'us-gaap:FinanceLeaseLiability'])
+        self.assertIn('note tag', ' '.join(record['notes']))
+        self.assertAlmostEqual(record['multiples']['ev_to_operating_income']['value'], 18.42, places=2)
+        _, by, _ = recorded('recorded_2026-11-25.json', 'TSCO', [], '2026-11-25')
+        # The quarter tags the finance lease parts, not the total: read through them.
+        self.assertEqual((by['TSCO']['balance_sheet']['date'], by['TSCO']['figures']['debt']['value']),
+                         ('2026-09-26', 2230324e3 + 10643e3 + 47350e3))
+        gaap = fake.data['companies']['TSCO']['companyfacts']['facts']['us-gaap']
+        reading = peers.peer_reading(gaap, '2025-12-27', as_of='2026-11-25', cik=916365)
+        self.assertIn('LongTermDebt (150000000) is below', reading['debt_refused'])
+
+    def test_preferred_balance_concepts(self):
+        for concept in peers.PREFERRED_BALANCES:
+            gaap = {concept: {'units': {'USD': [{'end': '2025-12-31', 'val': 7e9, 'accn': '0000000001-26-000001',
+                                                 'form': '10-K', 'filed': '2026-02-01'}]}}}
+            line = peers.preferred_reading(gaap, '2025-12-31', as_of='2026-11-25', cik=1)
+            self.assertEqual((line['value'], line['concepts']), (7e9, ['us-gaap:' + concept]), concept)
+        self.assertIsNone(peers.preferred_reading({}, '2025-12-31', as_of='2026-11-25', cik=1))
+
+
+class SplitBasisTests(unittest.TestCase):
+    def test_a_split_after_the_valuation_date_restates_the_close_not_the_count(self):
+        result, by, _ = recorded('recorded_2024-05-31.json', 'NVDA', ['AVGO'], '2024-05-31')
+        nvda = by['NVDA']
+        self.assertEqual(nvda['figures']['price']['value'], 1096.33)
+        self.assertEqual(nvda['figures']['price']['source']['yahoo_close'], 109.63)
+        self.assertEqual(nvda['figures']['price']['source']['splits_after_valuation_date'], [['2024-06-10', 10.0]]
+                         if isinstance(nvda['figures']['price']['source']['splits_after_valuation_date'][0], list)
+                         else [('2024-06-10', 10.0)])
+        self.assertEqual(nvda['figures']['shares_outstanding']['value'], 2460e6)
+        self.assertAlmostEqual(nvda['figures']['market_value']['value'], 2460e6 * 1096.33, delta=1)
+        self.assertAlmostEqual(by['AVGO']['figures']['price']['value'], 1328.55)
+        self.assertLess(nvda['multiples']['price_to_earnings']['computed_ratio'] if nvda['multiples']['price_to_earnings']['value']
+                        is None else nvda['multiples']['price_to_earnings']['value'], 100)
+        self.assertGreater(nvda['multiples']['price_to_earnings']['value'], 80)
+
+    def test_a_count_on_another_split_basis_than_the_price_is_refused(self):
+        fake = Fake()
+        spec = SPEC['companies']['BBB']
+        # The latest diluted share count is ten times the reported count: a split the chart does not
+        # date after the count, so the two cannot be put on one basis.
+        payload = fake.facts[spec['cik']]
+        payload['facts']['us-gaap']['WeightedAverageNumberOfDilutedSharesOutstanding'] = {'units': {'shares': [
+            {'start': '2025-09-01', 'end': '2026-08-31', 'val': 20e9, 'accn': '0009000002-26-000016', 'form': '10-K',
+             'fp': 'FY', 'fy': 2026, 'filed': '2026-10-30'}]}}
+        stamp = int(datetime.fromisoformat('2016-06-15T13:30:00+00:00').timestamp())
+        fake.charts['BBB']['chart']['result'][0]['events'] = {'splits': {str(stamp): {'date': stamp, 'numerator': 10,
+                                                                                      'denominator': 1}}}
+        _, by, _ = run(('BBB',), fake=fake)
+        market = by['BBB']['figures']['market_value']
+        self.assertEqual((market['value'], market['status']), (None, 'n.a.'))
+        self.assertIn('different split bases', market['reason'])
+        self.assertEqual(by['BBB']['multiples']['price_to_earnings']['status'], 'n.a.')
+
+
+class StaleFiscalYearTests(unittest.TestCase):
+    def test_a_stale_peer_is_excluded_from_the_median_with_the_reason(self):
+        result, by, _ = run(('BBB', 'FFF'))
+        record = by['FFF']
+        self.assertEqual((record['status'], record['fiscal_year']['end']), ('excluded', '2024-06-30'))
+        self.assertIn('days before it', record['reason'])
+        self.assertIsNotNone(record['figures']['revenue']['value'])
+        self.assertEqual(result['median']['tickers'], ['BBB'])
+        self.assertEqual([item['ticker'] for item in result['median']['excluded_from_median']], ['FFF'])
+        self.assertIn({'ticker': 'FFF', 'reason': record['reason']}, result['peer_set']['excluded'])
+
+    def test_no_revenue_names_the_concepts_searched(self):
+        fake = Fake()
+        payload = fake.facts[SPEC['companies']['BBB']['cik']]
+        for concept in list(payload['facts']['us-gaap']):
+            if 'Revenue' in concept:
+                payload['facts']['us-gaap'].pop(concept)
+        _, by, _ = run(('BBB',), fake=fake)
+        self.assertEqual(by['BBB']['status'], 'excluded')
+        self.assertIn('us-gaap:RevenuesNetOfInterestExpense', by['BBB']['reason'])
+
+
+class AgreementTests(unittest.TestCase):
+    """history.py and peers.py on the same payloads: the same revenue, operating income and net income."""
+
+    def compare(self, record, payload, as_of):
+        import tempfile
+        from investmentideas import history
+        with tempfile.TemporaryDirectory() as cache:
+            result = history.collect_history(record['cik'], cache_dir=cache, companyfacts=payload, segments=False,
+                                             as_of=as_of, years=None, fetch=lambda url: (_ for _ in ()).throw(
+                                                 history.HistoryUnavailable('SEC HTTP 404')))
+        by_end = {entry['end']: str(entry['fiscal_year']) for entry in result['fiscal_years']}
+        lines, compared = result['annual']['lines'], 0
+        for row in record['history']['rows']:
+            if row.get('status') != 'reported':
+                continue
+            year = by_end[row['fiscal_year_end']]
+            for name in ('revenue', 'operating_income', 'net_income', 'capital_expenditure'):
+                self.assertEqual(row[name], lines[name]['values'].get(year), (record['ticker'], year, name))
+                compared += 1
+        latest = by_end[record['history']['rows'][-1]['fiscal_year_end']]
+        common = lines['net_income_to_common']['values'].get(latest)
+        if common is None:
+            # Preferred stock without a tagged dividend: the difference is recorded with its reason.
+            difference, = record['history_agreement']['differences']
+            self.assertTrue(difference['explained'])
+            self.assertIn('no preferred dividend is tagged', difference['reason'])
+        else:
+            self.assertEqual(record['figures']['net_income']['value'], common)
+            self.assertEqual(record['history_agreement']['differences'], [])
+        self.assertEqual(record['history_agreement']['unexplained'], [])
+        return compared
+
+    def test_synthetic_issuers(self):
+        result, by, fake = run()
+        compared = sum(self.compare(by[ticker], fake.facts[SPEC['companies'][ticker]['cik']], DATE)
+                       for ticker in ('AAA', 'BBB', 'CCC', 'DDD', 'EEE'))
+        self.assertGreater(compared, 250)
+
+    def test_recorded_issuers_including_banks_and_profit_loss(self):
+        for name, subject, others, as_of in (('recorded_2026-11-25.json', 'JPM', ['BAC', 'GS', 'WFC'], '2026-11-25'),
+                                             ('recorded_2024-05-31.json', 'NVDA', ['AVGO'], '2024-05-31')):
+            _, by, fake = recorded(name, subject, others, as_of)
+            for ticker, record in by.items():
+                self.compare(record, fake.data['companies'][ticker]['companyfacts'], as_of)
+        # Broadcom's net income is ProfitLoss less the noncontrolling share in both modules.
+        self.assertIn('ProfitLoss', by['AVGO']['figures']['net_income']['source']['formula'])
+
+    def test_monster_profit_loss(self):
+        _, by, fake = run(('MNST',))
+        self.compare(by['MNST'], fake.facts[865752], DATE)
+
+
+class CalendarAndPriceTests(unittest.TestCase):
+    def test_a_fifty_three_week_year_is_marked_in_growth(self):
+        def year(start, end, value, filed):
+            return {'start': start, 'end': end, 'val': value, 'accn': f'0000000001-{filed[2:4]}-000001', 'fy': int(end[:4]),
+                    'fp': 'FY', 'form': '10-K', 'filed': filed}
+        rows = [year('2022-01-31', '2023-01-29', 100e9, '2023-03-20'), year('2023-01-30', '2024-02-04', 108e9, '2024-03-20'),
+                year('2024-02-05', '2025-02-02', 110e9, '2025-03-20')]
+        payload = {'cik': 1, 'facts': {'us-gaap': {'Revenues': {'units': {'USD': rows}}}}}
+        result = peers.history(payload, as_of='2025-06-01', years=3, cik=1)
+        by_end = {row['fiscal_year_end']: row for row in result['rows']}
+        self.assertTrue(by_end['2024-02-04']['fifty_three_weeks'])
+        self.assertIn('53rd week', by_end['2024-02-04']['revenue_growth_note'])
+        self.assertIn('53rd week', by_end['2025-02-02']['revenue_growth_note'])
+        self.assertNotIn('revenue_growth_note', by_end['2023-01-29'])
+
+    def test_without_timezone_data_the_charts_gmt_offset_dates_the_bar(self):
+        import zoneinfo
+        from unittest import mock
+        payload = chart('AAA', 100.0)
+        payload['chart']['result'][0]['meta']['gmtoffset'] = -18000
+        with mock.patch('zoneinfo.ZoneInfo', side_effect=zoneinfo.ZoneInfoNotFoundError('no tzdata')):
+            price, reason = peers.closing_price(payload, 'AAA', '2026-11-25', now=NOW)
+            self.assertEqual((price['value'], price['close_date'], reason), (100.0, '2026-11-25', None))
+            del payload['chart']['result'][0]['meta']['gmtoffset']
+            self.assertIsNone(peers.closing_price(payload, 'AAA', '2026-11-25', now=NOW)[0])
+
+    def test_medians_of_size_lines_are_not_given(self):
+        result, _, _ = run()
+        for name in ('price', 'shares_outstanding', 'debt', 'cash'):
+            entry = result['median']['figures'][name]
+            self.assertEqual((entry['value'], entry['not_meaningful']), (None, True), name)
+        self.assertIsNotNone(result['median']['figures']['revenue']['value'])
+
+    def test_sec_responses_are_cached_when_asked(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as cache:
+            first = Fake()
+            run(('BBB',), fake=first, cache_dir=cache)
+            second = Fake()
+            result, _, _ = run(('BBB',), fake=second, cache_dir=cache)
+        self.assertTrue(any('sec.gov' in url for url in first.urls))
+        self.assertFalse(any('sec.gov' in url for url in second.urls))
+        self.assertGreater(result['cache']['cache_hits'], 0)
 
 
 if __name__ == '__main__':
