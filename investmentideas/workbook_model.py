@@ -2578,6 +2578,10 @@ def build_sensitivity(b):
         s.one('proof_px', 'Market price', '$', None, '=Cases!$E$%d' % C.k['price'], F_PS)
         s.gap()
     illustration(b, s)
+    if b.extras.get('sensitivity_blocks'):
+        # Company rows that read the case blocks (signposts by year, say): one row a period, a column a path.
+        from .workbook_data import extras_rows
+        extras_rows(b, s, None, None, blocks=b.extras['sensitivity_blocks'], cols=list('EFGHIJ'))
     s.error_count()
     return s
 
