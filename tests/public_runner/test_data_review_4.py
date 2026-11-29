@@ -392,6 +392,24 @@ class SegmentTies(unittest.TestCase):
         self.assertIs(result['ties_to_annual_record'], False)
         self.assertIn('presents', result['annual_record_note'])
 
+    def test_an_option_whose_segments_miss_the_annual_record_does_not_rank_first(self):
+        # Walmart fiscal 2026: segment Revenues add up to 713,127 against total revenues of 713,163 (36 short); segment net
+        # sales add up exactly to the net sales line the income statement presents (706,000 here). Net sales come first.
+        rev, rfc = 'us-gaap:Revenues', 'us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax'
+        obs = lambda value: {2026: {'value': Decimal(value), 'decimals': -6, 'dims': {}, 'unit': 'USD'}}
+        members = ('wmt:WalmartUSMember', 'wmt:WalmartInternationalMember', 'wmt:SamsClubMember')
+        observations = {'revenue': {rev: {('segment', m): obs(v) for m, v in zip(members, (470000e6, 123127e6, 120000e6))},
+                                    rfc: {('segment', m): obs(v) for m, v in zip(members, (466000e6, 121000e6, 119000e6))}}}
+        roles = {m: 'segment' for m in members}
+        totals = {rev: {2026: (Decimal(713163e6), -6)}, rfc: {2026: (Decimal(706000e6), -6)}}
+        presented = {'concepts': {rev, rfc}, 'revenue': {2026: Decimal(713163e6)}}
+        options = {option['concept']: option for option in history._options('revenue', observations, roles, totals, {},
+                                                                              {'values': {'2026': 713163e6}}, presented)}
+        self.assertEqual((options[rev]['annual_ties'], options[rev]['tie_count'], options[rev]['annual_totals']), (0, 0, 1))
+        self.assertEqual(options[rfc]['tie_count'], 1)
+        key = lambda option: (option['annual_ties'], option['tie_count'], option['annual_totals'])
+        self.assertEqual(max(options.values(), key=key)['concept'], rfc)
+
     def test_a_member_named_total_is_set_aside(self):
         # UnitedHealth 2018: 'Total Optum' 101,280 beside OptumHealth, OptumInsight and OptumRx (with Optum eliminations).
         obs = lambda value: {'2018': {'value': Decimal(value), 'decimals': -6}}

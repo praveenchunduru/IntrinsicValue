@@ -5682,12 +5682,19 @@ def _options(line, observations, roles, totals, other, annual_line, presented=No
             tie_count = sum(1 for result, _ in ties.values() if result.get('ties'))
             # Options whose consolidated total is the annual record's figure come first (Lindsay's segment operating
             # revenues over its contract-revenue slice; Occidental's segment net sales over its ASC 606 table).
-            annual_ties = sum(1 for result, _ in ties.values() if result.get('ties_to_annual_record'))
+            # Only where the segments tie as well: a consolidated total equal to the annual record does not rank an option
+            # whose segments miss it (Walmart's segment Revenues, 36m short of total revenues in fiscal 2026, against its
+            # segment net sales, exact to the net sales line its income statement presents).
+            annual_ties = sum(1 for result, _ in ties.values() if result.get('ties') and result.get('ties_to_annual_record'))
+            # Where no option's segments tie, the one whose consolidated total is the annual record's figure still comes
+            # first (Occidental 2022 to 2025: segment net sales over the ASC 606 table, both short of revenue).
+            annual_totals = sum(1 for result, _ in ties.values() if result.get('ties_to_annual_record'))
             if len(members) < 2 and not tie_count:
                 # One segment's figure is not a breakdown (Apple tags capital expenditure for Retail only).
                 continue
             options.append({'concept': concept, 'level': level, 'members': members, 'reconciling': reconciling,
                             'years': years, 'ties': ties, 'cells': cells, 'tie_count': tie_count, 'annual_ties': annual_ties,
+                            'annual_totals': annual_totals,
                             'rank': _concept_rank(concept, line),
                             'level_rank': ('segment', 'segment_with_breakdown', 'segment_group').index(level)})
     return options
@@ -5867,7 +5874,8 @@ def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, 
                                (face_income or {}).get(record['accession']))
             if not options:
                 continue
-            option = max(options, key=lambda item: (item['annual_ties'], item['tie_count'], _continuity(item, members, series),
+            option = max(options, key=lambda item: (item['annual_ties'], item['tie_count'], item['annual_totals'],
+                                                    _continuity(item, members, series),
                                                      item['cells'], -item['level_rank'], -item['rank']))
             chosen[record['accession']] = option
             for year in option['years']:
