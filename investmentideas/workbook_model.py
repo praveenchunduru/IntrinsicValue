@@ -15,6 +15,7 @@ years adds a second band of ten years under the first.
 from __future__ import annotations
 
 import math
+import re
 
 from . import valuation
 from .workbook import (HIST, F_CNT, F_DATE, F_DF, F_FYA, F_FYE, F_M, F_MON, F_PCT, F_PER, F_PS, F_PTS, F_RATE,
@@ -49,6 +50,11 @@ def build_inputs(b):
     s.put('B7', 'Period length')
     s.put('C7', 'years', h='center')
     s.border(7, 2, col('Q'), bottom=THIN)
+    # Forecast year numbers, nil for the base year: the register's weights by year, which no input moves.
+    s.put('B8', 'Forecast year number')
+    s.put('C8', 'count', h='center')
+    for c in ['F'] + list(YC):
+        s.put('%s8' % c, '=%s$6-$F$6' % c, fmt=F_CNT)
     s.r = 9
     s.sec('Scenario and dates')
     r = s.one('switch', 'Scenario in use', None, 'MC', 'Base', F_TXT, kind='in', note='Choose from the list. Save the file on Base.')
@@ -224,7 +230,6 @@ def build_inputs(b):
         # Rows that read the case table (engine values of the extras cases, arranged as the report shows them).
         from .workbook_data import extras_rows
         extras_rows(b, s, None, None, blocks=b.extras['input_blocks_late'], cols=YC)
-    register_block(b, s)
     bounds_block(b, s)
     s.error_count()
     return s
@@ -271,9 +276,8 @@ def build_operating(b, s):
             s.v('E', k['d%d' % j], 0.0, F_PCT)
             for c in YC:
                 s.v(c, k['d%d' % j], '=$E$%d' % k['d%d' % j], F_PCT)
-            s.ws['D%d' % k['d%d' % j]].value = None
+            put_src(s, k['d%d' % j], 'HA')
         s.note(k['d0'], 'The run has no R&D line, so nothing is added back')
-        put_src(s, k['d0'], 'HA')
         b.components = None
         return
     model = plan['operating_model']
@@ -741,8 +745,11 @@ def bridge_inputs(b, s):
         s.one('o_sign_ok', 'Cash not negative, no claim positive (1 = yes)', 'count', None,
               '=IF(AND(%s),1,0)' % ','.join(('E%d>=0' if cls == 'pos' else 'E%d<=0') % k[key] for key, _, _, cls in b.latest['lines']),
               F_CNT)
-        s.row('o_sh_ok', 'Share count near last year\'s average (1 = yes)', 'count', None, 'Within the tolerance in the check settings')
+        s.row('o_sh_ok', 'Share count near the base year\'s shares outstanding (1 = yes)', 'count', None,
+              'Within the tolerance for share counts in the check settings')
         s.row('o_big', 'Items above larger than the bound share of market value', 'count', None, 'Catches a balance typed in thousands')
+        s.row('q_out', 'Base-year balances outside their bounds against the latest quarter, by kind', 'count', None,
+              'Cash, debt, other claims and investments; catches a balance typed ten times over')
         s.gap()
     s.sec('Shares and market price')
     s.one('dil_w', 'Diluted weighted-average shares, base year', 'm shares', None, H.link('sh_dil_w', 'S'), F_SH)
@@ -752,7 +759,14 @@ def bridge_inputs(b, s):
           '=E%d-E%d' % (k['dil_w'], k['bas_w']), F_SH)
     r = s.one('shares', 'Diluted shares', 'm shares', None, '=SUM(E%d:E%d)' % (k['sh_out'], k['sh_dil']), F_SH, bold=True)
     s.total_border(r, 'E', 'E')
-    s.row('sh_ok', 'Diluted shares near last year\'s average (1 = yes)', 'count', None, 'Within the tolerance in the check settings')
+    s.row('dil_ok', 'Dilutive shares between nil and the bound share of shares outstanding (1 = yes)', 'count', None,
+          'Each count typed once on Historicals; a count in the wrong unit trips this or the next')
+    s.row('bas_ok', 'Basic weighted-average shares near shares outstanding (1 = yes)', 'count', None,
+          'Two typed counts from different statements, within the tolerance for share counts')
+    if not getattr(b, 'dil_w_linked', True):
+        s.one('dil_hist', 'Diluted shares on the income statement, base year', 'm shares', None, H.link('sh', 'S'), F_SH)
+        s.row('dil_rep_ok', 'The run\'s diluted average near the income statement\'s (1 = yes)', 'count', None,
+              'Two readings of the same filing, within the tolerance for a run figure against History')
     s.one('price', 'Market price', '$', 'S1', b.run.market, F_PS, note='Regular-session close on the price date')
     s.one('mve', 'Market value of equity', '$m', None, '=E%d*E%d' % (k['price'], k['sh_out']), F_M,
           note='Price times shares outstanding, as the engine weights capital')
@@ -898,11 +912,24 @@ def engine_figures(b, s):
         elif row.get('status') == 'not_reachable':
             fig('price_requirement_' + row['input'], 'End of the search: %s' % row['label'].lower(), 'x' if row['input'] == 'sales_to_capital' else '%',
                 row['at'], 'price_requirements.rows[%d].at' % i, F_S2C if row['input'] == 'sales_to_capital' else F_RATE)
+    # The engine's initial and terminal rate for each rate variant with a row on its convention panel.
+    for v in b.cases['variants']:
+        row = next((x for x in (val.get('convention_panel') or {}).get('rows', []) if x['name'] == v['key']), None)
+        if row and row.get('initial_rate') is not None:
+            fig(v['key'] + '_r0', 'Initial rate, rates %s' % v['label'].lower(), '%', row['initial_rate'],
+                'convention_panel row of the same name, initial_rate', F_RATE)
+            fig(v['key'] + '_rT', 'Terminal rate, rates %s' % v['label'].lower(), '%', row['terminal_rate'],
+                'convention_panel row of the same name, terminal_rate', F_RATE)
     s.page_break_before(s.r)
-    s.sec('Figures the engine publishes for the saved run')
+    s.sec('Figures the engine publishes for the saved run, each beside its value when built')
+    s.header_row('Figure', ['Value', None, 'Value as built', None, 'Changed'])
     for key, label, unit, value, path, fmt, note in figs:
-        s.one('ef_' + key, label, unit, 'HA', value, fmt, note=path)
+        r = s.one('ef_' + key, label, unit, 'HA', value, fmt, note=path)
+        # Frozen, cell by cell (round 12, M3): a figure the engine published is never an input.
+        s.v('G', r, value, fmt)
+        s.v('I', r, '=IF(E%d=G%d,0,1)' % (r, r), F_CNT)
     b.engine_rows = {key: k['ef_' + key] for key, *_ in figs}
+    b.engine_span = (min(b.engine_rows.values()), max(b.engine_rows.values()))
     for r, key in getattr(b, 'pending_engine_links', []):
         target = b.engine_rows[key]
         if s.ws['G%d' % r].value is None:          # a constant-growth path: years link the solution
@@ -963,7 +990,8 @@ def case_tables(b, s):
     s.units_row([None, None, '%', '%', None, '%', None, '%', '%'])
     variants = {v['key']: v['label'] for v in b.cases['variants']}
     for c in cases:
-        r = s.row('cb_' + c['key'], '%d. %s' % (c['number'], c['label']))
+        # Every typed number carries a source ID (round 12, m3): the run's own, as on the first table.
+        r = s.row('cb_' + c['key'], '%d. %s' % (c['number'], c['label']), None, c.get('source', 'HA'))
         b.case_rows['b:' + c['key']] = r
         tset = k['set%d' % SCN_ROW[c['scenario']]]
         s.v('E', r, variants[c['variant']], F_TXT, kind='in')
@@ -1012,8 +1040,8 @@ def settings_block(b, s):
     run, plan = b.run, b.run.plan
     k = s.k
     s.page_break_before(s.r)
-    s.sec('Check settings')
-    s.header_row('Setting', ['Value', 'Bound'])
+    s.sec('Check settings: each beside its value when built; any change reads ERROR on Checks')
+    s.header_row('Setting', ['Value', 'Bound', 'Value as built', 'Bound as built', 'Changed'], height=26)
     tol = [('tol_ps', 'Tolerance for values per share', '$', 0.01, 0.05, F_PS, 'The standard\'s tolerance for a value per share'),
            ('tol_m', 'Tolerance for dollar amounts', '$m', 0.5, 1, F_M, 'Half a million: the filings round to the million'),
            ('tol_r', 'Tolerance for rates and ratios', '%', 1e-6, 1e-4, '0.0000%_)', 'A ten-thousandth of a point'),
@@ -1022,22 +1050,45 @@ def settings_block(b, s):
            ('none', 'Error values and failures allowed', 'count', 0, 0, F_CNT, None),
            ('tol_rel', 'Tolerance relative to the market price, for solved returns', '%', 1e-6, 1e-4, '0.0000%_)',
             'A return solved by search must give a present value within this share of the price'),
-           ('tol_sh', 'Tolerance for shares against the average', '%', 0.05, 0.10, F_PCT, 'Buybacks and issuance move the count'),
+           ('tol_sh', 'Tolerance for share counts against each other', '%', 0.05, 0.10, F_PCT,
+            'Buybacks and issuance move the count over a year'),
            ('tol_hist', 'Tolerance for a run figure against History', '%', 0.002, 0.01, F_RATE,
             'Two tenths of a point: two readings of the same filings'),
            ('tol_round', 'Tolerance for component bases against the segments', '$m', bases_tolerance(b), 2 * bases_tolerance(b), F_M,
-            'The run rounds its component bases')]
+            'The run rounds its component bases'),
+           ('tol_f', 'Tolerance for a formula against its recomputation, relative', '%', 1e-6, 1e-4, '0.0000%_)',
+            'The row tests beside every sheet; a share of the figure, at least of 1'),
+           ('tol_reg', 'Tolerance for a saved sum against the sum now, relative', '%', 1e-9, 1e-6, '0.0000000%_)',
+            'Registers of inputs changed and of frozen figures'),
+           # The engine match has its own tolerances (round 12, M3): widening an integrity tolerance cannot
+           # silence it, and the reverse.
+           ('tol_e_ps', 'Engine match: tolerance for values per share', '$', 0.01, 0.05, F_PS, None),
+           ('tol_e_m', 'Engine match: tolerance for dollar amounts', '$m', 0.5, 1, F_M, None),
+           ('tol_e_r', 'Engine match: tolerance for rates and ratios', '%', 1e-6, 1e-4, '0.0000%_)', None),
+           ('tol_e_n', 'Engine match: tolerance for share counts', 'm shares', 0.05, 0.5, F_SH, None),
+           ('tol_e_c', 'Engine match: tolerance for counts', 'count', 0, 0, F_CNT, None),
+           ('tol_e_rel', 'Engine match: tolerance relative to the price, for solved returns', '%', 1e-6, 1e-4, '0.0000%_)', None)]
     first = s.r
+    b.settings_rows = []
     for key, label, unit, value, bound, fmt, note in tol:
         r = s.one(key, label, unit, 'MC', value, fmt, note=note)
         s.v('F', r, bound, fmt)
+        s.v('G', r, value, fmt)
+        s.v('H', r, bound, fmt)
+        s.v('I', r, '=IF(AND(E%d=G%d,F%d=H%d),0,1)' % (r, r, r, r), F_CNT)
+        b.settings_rows.append(r)
     last = s.r - 1
-    s.one('pass', 'Value of a flag that passes', 'count', 'MC', 1, F_CNT)
+    r = s.one('pass', 'Value of a flag that passes', 'count', 'MC', 1, F_CNT)
+    s.v('G', r, 1, F_CNT)
+    s.v('I', r, '=IF(E%d=G%d,0,1)' % (r, r), F_CNT)
+    b.settings_rows.append(r)
     s.one('settings_out', 'Settings above their bounds, or a pass that is not 1', 'count', None,
           '=SUMPRODUCT(--(E%d:E%d>F%d:F%d))+SUMPRODUCT(--(E%d:E%d<0))+IF(E%d=1,0,1)' % (first, last, first, last, first, last, s.r - 1),
           F_CNT, note='Each tolerance at most its bound (proposed rule R3); counts allow no failure')
     s.gap()
-    s.sec('Bounds on the typed inputs, sized to the run')
+    s.sec('Bounds on the typed inputs, sized to the run, each beside its value when built')
+    s.header_row('Bound', ['Value', None, 'Value as built', None, 'Changed'])
+    b.bound_first = s.r
     g = [v for sk in SCN for v in run.definitions[sk]['growth_rates']]
     comp_g = []
     om = plan.get('operating_model')
@@ -1050,24 +1101,17 @@ def settings_block(b, s):
             comp_g += comp.get('growth_rates', [])
         comp_g += over.get('growth_rates', [])
     allg = g + comp_g
-    moves = _moves(b, 'growth')
     lo = math.floor((min(allg) - 0.10) * 100) / 100
     hi = math.ceil((max(allg) + 0.10) * 100) / 100
-    step = math.ceil((moves + 0.05) * 100) / 100
     s.one('b_g_lo', 'Bound: lowest growth a year', '%', 'MC', lo, F_PCT, note='Ten points below the lowest growth in the run')
     s.one('b_g_hi', 'Bound: highest growth a year', '%', 'MC', hi, F_PCT,
           note='Ten points above the highest: a what-if of a few points passes, a slipped decimal does not')
-    s.one('b_g_step', 'Bound: largest move in growth from one year to the next', '%', 'MC', step, F_PTS,
-          note='Five points above the largest move in the run')
-    mmoves = _moves(b, 'margin')
-    s.one('b_m_step', 'Bound: largest move in a margin or expense ratio in a year', '%', 'MC',
-          math.ceil((mmoves + 0.03) * 100) / 100, F_PTS, note='Three points above the largest move in the run')
     s2c = [v for sk in SCN for v in (run.definitions[sk].get('sales_to_capital_path') or [run.definitions[sk]['sales_to_capital']] * 10)]
     s.one('b_s_lo', 'Bound: lowest sales per $1 of new capital', 'x', 'MC', round(min(s2c) / 2, 2), F_S2C,
           note='Half the lowest ratio in the run')
     s.one('b_s_hi', 'Bound: highest sales per $1 of new capital', 'x', 'MC', round(max(s2c) * 2, 2), F_S2C,
           note='Twice the highest: a slipped decimal trips it')
-    s.one('b_s_step', 'Bound: largest move in sales-to-capital in a year', 'x', 'MC', round(max(_moves(b, 's2c'), 0) + 0.5, 2), F_S2C)
+    path_bounds(b, s)
     s.one('b_tax', 'Bound: tax rates within this many points of the marginal rate', '%', 'MC', 0.10, F_PCT)
     s.one('b_beta_lo', 'Bound: lowest beta', 'x', 'MC', 0.3, F_BETA)
     s.one('b_beta_hi', 'Bound: highest beta', 'x', 'MC', 2.0, F_BETA, note='Wide of every industry average and measured beta in the run')
@@ -1075,8 +1119,25 @@ def settings_block(b, s):
     s.one('b_kd', 'Bound: debt cost within this many points of the Treasury rate', '%', 'MC', 0.05, F_RATE)
     s.one('b_mt_lo', 'Bound: lowest marginal tax rate', '%', 'MC', 0.10, F_PCT)
     s.one('b_mt_hi', 'Bound: highest marginal tax rate', '%', 'MC', 0.40, F_PCT)
-    s.one('b_bridge', 'Bound: largest bridge item as a share of enterprise value', '%', 'MC', 0.5, F_PCT,
-          note='Catches a balance typed in thousands')
+    # Sized to the run (round 12, M4): twice the largest bridge item's share of enterprise value today, at least a
+    # tenth, so cash typed ten times over trips it for every company.
+    ev = mm(run.val['scenarios']['base']['enterprise_value'])
+    share = max([abs(v) for _, _, v, _, _ in b.bridge] + [0.0]) / ev if ev else 0.5
+    s.one('b_bridge', 'Bound: largest bridge item as a share of enterprise value', '%', 'MC', max(0.10, math.ceil(share * 200) / 100), F_PCT,
+          note='Twice the largest item today (%.1f%% of enterprise value), at least a tenth' % (share * 100))
+    act = run.actuals
+    dil = (act.get('dilutive_shares') or 0) / act['shares_outstanding'] if act.get('shares_outstanding') else 0
+    s.one('b_dil', 'Bound: dilutive shares as a share of shares outstanding', '%', 'MC', max(0.02, math.ceil(dil * 400) / 100), F_PCT,
+          note='Four times the run\'s (%.2f%%), at least two points: a share count in the wrong unit trips it' % (dil * 100))
+    lo_q, hi_q = _quarter_ratios(b)
+    if lo_q is not None:
+        s.one('b_q_lo', 'Bound: lowest base-year balance over the latest quarter\'s, by kind', 'x', 'MC',
+              min(0.25, math.floor(lo_q * 50) / 100), F_S2C, note='A quarter, or half the lowest today (%.2fx)' % lo_q)
+        s.one('b_q_hi', 'Bound: highest base-year balance over the latest quarter\'s, by kind', 'x', 'MC',
+              max(4.0, math.ceil(hi_q * 200) / 100), F_S2C, note='Four times, or twice the highest today (%.2fx)' % hi_q)
+    s.one('b_life_lo', 'Bound: shortest R&D asset life', 'years', 'MC', 3, F_CNT,
+          note='roic.py and the engine use six; the range other methods use')
+    s.one('b_life_hi', 'Bound: longest R&D asset life', 'years', 'MC', 10, F_CNT)
     s.one('b_px_days', 'Bound: days the price may precede the valuation date', 'days', 'MC', 7, F_CNT)
     vdate = run.plan.get('valuation_date') or run.val.get('valuation_date')
     built_days = (b.built - day(vdate)).days if b.built and vdate else 0
@@ -1113,7 +1174,89 @@ def settings_block(b, s):
     for q, lv in enumerate(levels):
         s.one('gl%d' % q, 'EBIT margin in year ten, level %d of the value grid' % (q + 1), '%', gv.get('source', 'MC'), lv, F_PCT,
               note='Levels the value grid on Sensitivity tests; illustrative' if q == 0 else None)
+    # Every bound beside its value when built (round 12, M3): a bound loosened reads ERROR on Checks.
+    for key in sorted(k, key=lambda x: k[x]):
+        if k[key] >= b.bound_first and (key.startswith('b_') or key.startswith('bm_') or key.startswith('bml_')):
+            r = k[key]
+            fmt = s.ws['E%d' % r].number_format
+            s.v('G', r, s.ws['E%d' % r].value, fmt)
+            s.v('I', r, '=IF(E%d=G%d,0,1)' % (r, r), F_CNT)
+            b.settings_rows.append(r)
+    b.settings_rows.sort()
     s.gap()
+
+
+# Paths whose moves from one year to the next are bounded row by row (round 12), in two halves: the moves into years
+# 2 to 5 (and from the base year into year 1, where the row holds it) and the moves into years 6 to 10. Each bound is
+# the path's own largest move in that half plus a slack, so a path shifted or scaled as a whole passes, and a figure
+# typed out of line with its neighbours trips, even late in a path whose first years move a lot.
+PATH_SLACK = {'growth': 0.02, 'margin': 0.005, 'ratio': 0.005, 's2c': 0.25}
+HALVES = (('early', 'years 1 to 5', 'F', 'K'), ('late', 'years 6 to 10', 'K', 'P'))
+
+
+def path_rows(b, s):
+    """(key, kind) of every forecast path a move bound covers: typed growth and margin rows, expense ratios, sales-to-capital."""
+    k = s.k
+    out = []
+    typed = lambda x: s.ws._cells.get((k[x], col('G'))) is not None and s.ws['G%d' % k[x]].data_type != 'f'
+    for x in sorted(k, key=lambda y: k[y]):
+        if ((x.startswith('sg') and '_' in x) or x in ('g0', 'g1', 'g2') or x.startswith('cfg_')
+                or re.fullmatch(r'cf\d+_g\d+', x)) and typed(x):
+            out.append((x, 'growth'))
+        elif ((x.startswith('sm') and '_' in x) or x in ('m0', 'm1', 'm2') or x.startswith('cfm_')
+              or re.fullmatch(r'cf\d+_m\d+', x)) and typed(x):
+            out.append((x, 'margin'))
+        elif x.startswith('sxr'):
+            out.append((x, 'ratio'))
+        elif x in ('s0', 's1', 's2') or x.startswith('s2cp_'):
+            out.append((x, 's2c'))
+    return out
+
+
+def path_bounds(b, s):
+    """Two bounds per path (early and late moves); their values are set from the evaluated path, its own largest move
+    in each half plus the slack (size_path_bounds)."""
+    b.path_bound_rows = []
+    for key, kind in path_rows(b, s):
+        label = s.ws['B%d' % s.k[key]].value
+        for half, words, a, z in HALVES:
+            r = s.one('bm%s_%s' % ('' if half == 'early' else 'l', key), 'Bound: largest move, %s, %s' % (
+                words, label[0].lower() + label[1:]), 'x' if kind == 's2c' else '%', 'MC', 0.0, F_S2C if kind == 's2c' else F_PTS,
+                note=('Its own largest move in these years plus %s' % ('a quarter turn' if kind == 's2c' else
+                                                                       '%.1f points' % (PATH_SLACK[kind] * 100))))
+            b.path_bound_rows.append((r, s.k[key], kind, half))
+
+
+def size_path_bounds(b, values):
+    """Set each path's move bound from its evaluated figures (called once the workbook has been evaluated)."""
+    s = b.s['Inputs']
+    for r, pr, kind, half in getattr(b, 'path_bound_rows', []):
+        cols = (['F'] if kind != 'growth' else []) + list(YC[:5]) if half == 'early' else list(YC[4:])
+        xs = []
+        for c in cols:
+            cell = s.ws._cells.get((pr, col(c)))
+            v = values.get(('Inputs', pr, col(c))) if cell is not None and cell.data_type == 'f' else (cell.value if cell else None)
+            xs.append(v if isinstance(v, (int, float)) and not isinstance(v, bool) else None)
+        moves = [abs(z - a) for a, z in zip(xs, xs[1:]) if a is not None and z is not None]
+        own = max(moves) if moves else 0.0
+        q = 100.0 if kind == 's2c' else 10000.0
+        bound = math.ceil((own + PATH_SLACK[kind]) * q - 1e-9) / q
+        s.v('E', r, bound, s.ws['E%d' % r].number_format)
+        s.v('G', r, bound, s.ws['E%d' % r].number_format)
+
+
+def _quarter_ratios(b):
+    """The lowest and highest base-year balance over the latest quarter's, by kind (cash, debt, claims, investments)."""
+    lt = getattr(b, 'latest', None)
+    if not lt:
+        return None, None
+    kinds = {}
+    for key, label, value, src, kind in b.bridge:
+        kinds.setdefault('debt' if (kind == 'debt' or key == 'leases') else kind, []).append(value)
+    latest = {key: value for key, label, value, cls in lt['lines']}
+    pairs = (('cash', 'o_cash'), ('debt', 'o_debt'), ('claim', 'o_nci'), ('nonop', 'o_nonop'))
+    ratios = [sum(kinds[a]) / latest[z] for a, z in pairs if a in kinds and latest.get(z) and sum(kinds[a])]
+    return (min(ratios), max(ratios)) if ratios else (None, None)
 
 
 def bases_tolerance(b):
@@ -1183,64 +1326,6 @@ def _moves(b, what):
     return out
 
 
-def register_block(b, s):
-    """The inputs the engine also holds, beside a frozen copy of the engine's figures (proposed rule R4).
-
-    Each row compares a checksum of an input row (sum and sum of squares) with the same
-    checksum of the saved run, so a what-if names the inputs it changed and a typing
-    error elsewhere stands out from the change the user meant to make."""
-    from .workbook_eval import Evaluator
-    k = s.k
-    s.sec('Inputs changed from the saved run')
-    s.header_row('Input', ['Saved sum', 'Sum now', 'Saved squares', 'Squares now', 'Changed'], height=26)
-    groups = []
-    label = lambda key: s.ws['B%d' % k[key]].value
-    for key in sorted(k, key=lambda x: k[x]):
-        if ((key.startswith(('sg', 'sm')) and '_' in key) or (key.startswith('sx') and '_' in key and not key.startswith('sxr'))
-                or key in ('g0', 'g1', 'g2', 'm0', 'm1', 'm2', 's0', 's1', 's2', 'd0', 'd1', 'd2')):
-            if any(s.ws._cells.get((k[key], col(c))) is not None and s.ws['%s%d' % (c, k[key])].data_type != 'f' for c in YC) or \
-                    s.ws['E%d' % k[key]].value is not None and s.ws['E%d' % k[key]].data_type != 'f':
-                groups.append((label(key), 'E%d:P%d' % (k[key], k[key])))
-        elif key.startswith('ramp_') or key.startswith('cfg_') or key.startswith('cfm_') or (key.startswith('cf') and '_' in key
-                                                                                         and key.split('_')[1][:1] in 'gmx'):
-            groups.append((label(key), 'E%d:P%d' % (k[key], k[key])))
-    for key in ('rf', 'erp', 'bT', 'kd', 'mt', 'price', 'hold', 'end', 'val_date', 'px_date', 'life'):
-        if key in k:
-            groups.append((label(key), 'E%d' % k[key]))
-    for j in range(3):
-        groups.append(('Tax rates and rules: %s' % label('set%d' % j), 'E%d:F%d' % (k['set%d' % j], k['set%d' % j])))
-    if 'sec_first' in k:
-        groups.append(('Industry betas and weights', 'E%d:F%d' % (k['sec_first'], k['sec_last'])))
-    for key, *_ in b.bridge:
-        groups.append((label(key), 'E%d' % k[key]))
-    for key in ('dil_w', 'bas_w', 'sh_out'):
-        groups.append((label(key), 'E%d' % k[key]))
-    for v in b.cases['variants']:
-        groups.append(('Rates: %s' % v['label'].lower(), 'E%d:L%d' % (b.variant_rows[v['key']], b.variant_rows[v['key']])))
-    b.register = []
-    for text, rng in groups:
-        r = s.row(None, text)
-        s.v('F', r, '=SUM(%s)' % rng, '0.000000_)')
-        s.v('H', r, '=SUMPRODUCT(%s,%s)' % (rng, rng), '0.000000_)')
-        s.v('I', r, '=IF(OR(ABS(F%d-E%d)>%s,ABS(H%d-G%d)>%s),1,0)' % (r, r, s.ref('tol_r'), r, r, s.ref('tol_r')), F_CNT)
-        b.register.append(r)
-    first, last = b.register[0], b.register[-1]
-    s.one('changed', 'Inputs changed from the saved run', 'count', None, '=SUM(I%d:I%d)' % (first, last), F_CNT,
-          note='Nil as saved; the rows above name any change')
-    b.register_range = (first, last)
-    s.gap()
-
-
-def fill_register(b, values):
-    """Type the saved checksums once every formula has a value (called after evaluation)."""
-    s = b.s['Inputs']
-    for r in b.register:
-        for src, dst in (('F', 'E'), ('H', 'G')):
-            v = values[('Inputs', r, col(src))]
-            s.v(dst, r, v, '0.000000_)')
-            s.put('D%d' % r, 'HA', h='center')
-
-
 def bounds_block(b, s):
     """Counts of typed inputs outside their bounds, read by Checks (rules 6.2 and 6.3; proposed rule R5)."""
     k = s.k
@@ -1249,27 +1334,38 @@ def bounds_block(b, s):
              or x.startswith('cfg_') or (x.startswith('cf') and '_g' in x and x.split('_g')[-1].isdigit())]
     parts = ['SUMPRODUCT(--(%s<%s))+SUMPRODUCT(--(%s>%s))' % (g, s.ref('b_g_lo'), g, s.ref('b_g_hi')) for g in grows]
     s.one('g_out', 'Growth figures outside the bounds', 'count', None, '=' + '+'.join(parts), F_CNT)
-    steps = ['SUMPRODUCT(--(ABS(H%d:P%d-G%d:O%d)>%s))' % (k[x], k[x], k[x], k[x], s.ref('b_g_step'))
-             for x in sorted(k) if (x.startswith('sg') and '_' in x) or x in ('g0', 'g1', 'g2')]
-    s.one('g_steps', 'Growth moves from one year to the next beyond the bound', 'count', None, '=' + '+'.join(steps), F_CNT)
+
+    def moves(kinds):
+        out = []
+        for br, pr, kind, half in b.path_bound_rows:
+            if kind not in kinds:
+                continue
+            if half == 'early':
+                start = 'F' if kind != 'growth' and s.ws._cells.get((pr, col('F'))) is not None and s.ws['F%d' % pr].value is not None else 'G'
+                last = 'K'
+            else:
+                start, last = 'K', 'P'
+            nxt, before = L(col(start) + 1), L(col(last) - 1)
+            out.append('SUMPRODUCT(--(ABS(%s%d:%s%d-%s%d:%s%d)>$E$%d))' % (nxt, pr, last, pr, start, pr, before, pr, br))
+        return out
+    steps = moves(('growth',))
+    if steps:
+        s.one('g_steps', 'Growth moves from one year to the next beyond each path\'s bound', 'count', None, '=' + '+'.join(steps), F_CNT,
+              note='Each path\'s own largest move in the run plus the slack in its bound')
+    mparts = moves(('margin', 'ratio'))
+    if mparts:
+        s.one('m_steps', 'Margin and expense-ratio moves in a year beyond each path\'s bound', 'count', None, '=' + '+'.join(mparts),
+              F_CNT, note='Every segment margin, the fee lines included, and every expense ratio')
     mrows = [x for x in sorted(k) if (x.startswith('sm') and '_' in x) or (x.startswith('bx') and x[2:].isdigit())
              or (x.startswith('sxr')) or x in ('m0', 'm1', 'm2')]
-    mparts = []
-    for x in mrows:
-        start = 'F' if s.ws['F%d' % k[x]].value is not None else 'G'
-        prev = L(col(start))
-        nxt = L(col(start) + 1)
-        mparts.append('SUMPRODUCT(--(ABS(%s%d:P%d-%s%d:O%d)>%s))' % (nxt, k[x], k[x], prev, k[x], k[x], s.ref('b_m_step')))
-    s.one('m_steps', 'Margin and expense-ratio moves in a year beyond the bound', 'count', None, '=' + '+'.join(mparts), F_CNT,
-          note='Every segment margin, the fee lines included, and every expense ratio')
     ratio_rows = [x for x in mrows if not x.startswith('m')]
     if ratio_rows:
         s.one('ratio_out', 'Margins and expense ratios outside 0 to 1', 'count', None, '=' + '+'.join(
             'SUMPRODUCT(--(G%d:P%d<0))+SUMPRODUCT(--(G%d:P%d>1))' % (k[x], k[x], k[x], k[x]) for x in ratio_rows), F_CNT)
     srows = ['s0', 's1', 's2'] + [x for x in k if x.startswith('s2cp_')]
-    s.one('s_out', 'Sales-to-capital outside the bounds or moving beyond the step', 'count', None, '=' + '+'.join(
-        'SUMPRODUCT(--(G%d:P%d<%s))+SUMPRODUCT(--(G%d:P%d>%s))+SUMPRODUCT(--(ABS(H%d:P%d-G%d:O%d)>%s))' % (
-            k[x], k[x], s.ref('b_s_lo'), k[x], k[x], s.ref('b_s_hi'), k[x], k[x], k[x], k[x], s.ref('b_s_step')) for x in srows), F_CNT)
+    s.one('s_out', 'Sales-to-capital outside the bounds or moving beyond each path\'s bound', 'count', None, '=' + '+'.join(
+        'SUMPRODUCT(--(G%d:P%d<%s))+SUMPRODUCT(--(G%d:P%d>%s))' % (k[x], k[x], s.ref('b_s_lo'), k[x], k[x], s.ref('b_s_hi'))
+        for x in srows) + ''.join('+' + m for m in moves(('s2c',))), F_CNT)
     taxes = 'E%d:F%d' % (k['set0'], k['set2'])
     s.one('tax_out', 'Tax rates more than the bound from the marginal rate', 'count', None,
           '=SUMPRODUCT(--(ABS(%s-%s)>%s))' % (taxes, s.ref('mt'), s.ref('b_tax')), F_CNT)
@@ -1297,12 +1393,45 @@ def bounds_block(b, s):
           '=IF(AND(%s<=%s,%s-%s<=%s,%s>=%s,%s-%s<=%s),1,0)' % (
               s.ref('px_date'), s.ref('val_date'), s.ref('val_date'), s.ref('px_date'), s.ref('b_px_days'),
               s.ref('built'), s.ref('val_date'), s.ref('built'), s.ref('val_date'), s.ref('b_build_days')), F_CNT)
+    # The engine's conventions (round 12, M4): R&D life in its range, the hold at least a year, the glide ending
+    # within the forecast, and the index and earlier-rule constants between nil and one.
+    s.one('ec_ok', 'Engine conventions inside their bounds (1 = yes)', 'count', None,
+          '=IF(AND(%s>=%s,%s<=%s,%s>=1,%s<=COUNT($G$6:$P$6),%s>=0,%s<=%s,%s>0,%s<=1,%s>0,%s<=1,%s>0,%s<=1),1,0)' % (
+              s.ref('life'), s.ref('b_life_lo'), s.ref('life'), s.ref('b_life_hi'), s.ref('hold'), s.ref('end'),
+              s.ref('min_spread'), s.ref('min_spread'), s.ref('b_rate_hi'), s.ref('earlier_cap'), s.ref('earlier_cap'),
+              s.ref('ix_ret'), s.ref('ix_ret'), s.ref('ix_margin'), s.ref('ix_margin')), F_CNT,
+          note='R&D life between its bounds, years held at least one, the glide ending within the forecast years')
+    # A rule that needs a figure carries one (round 12, m4): a stated growth, or a fixed return or margin.
+    g_rules, r_rules = b.rule_ranges['growth_rules'], b.rule_ranges['return_rules']
+    a, z = k['set0'], k['set2']
+    first_g = g_rules.split(':')[0]
+    rr = r_rules.split(':')
+    r0 = rr[0]
+    r_last = '$B$%d' % int(rr[1].split('$')[-1])
+    s.one('rule_gaps', 'Rules that need a figure and have none', 'count', None,
+          '=SUMPRODUCT((G%d:G%d<>%s)*(H%d:H%d=""))+SUMPRODUCT((I%d:I%d<>%s)*(I%d:I%d<>%s)*(J%d:J%d=""))' % (
+              a, z, first_g, a, z, a, z, r0, a, z, r_last, a, z), F_CNT,
+          note='A stated growth with no figure, or a fixed return or margin with none, would read as nil')
+    # Shares (round 12, B1): the dilutive increment between nil and its bound share of shares outstanding, and the
+    # basic average near shares outstanding; each a typed figure against another typed figure, never itself.
+    s.put('E%d' % k['dil_ok'], '=IF(AND(E%d>=0,E%d<=%s*E%d),1,0)' % (k['sh_dil'], k['sh_dil'], s.ref('b_dil'), k['sh_out']), fmt=F_CNT)
+    s.put('E%d' % k['bas_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['bas_w'], k['sh_out'], s.ref('tol_sh')), fmt=F_CNT)
+    if 'dil_hist' in k:
+        s.put('E%d' % k['dil_rep_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['dil_w'], k['dil_hist'], s.ref('tol_hist')), fmt=F_CNT)
     if 'o_big' in k:
         s.put('E%d' % k['o_big'], '=' + '+'.join('IF(ABS(E%d)>%s*%s,1,0)' % (k[key], s.ref('b_bridge'), s.ref('mve'))
                                                  for key, _, _, _ in b.latest['lines']), fmt=F_CNT)
-    s.put('E%d' % k['sh_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['shares'], k['dil_w'], s.ref('tol_sh')), fmt=F_CNT)
     if 'o_sh_ok' in k:
-        s.put('E%d' % k['o_sh_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['o_sh_use'], k['dil_w'], s.ref('tol_sh')), fmt=F_CNT)
+        s.put('E%d' % k['o_sh_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['o_sh'], k['sh_out'], s.ref('tol_sh')), fmt=F_CNT)
+    if 'q_out' in k and 'b_q_lo' not in k:
+        s.put('E%d' % k['q_out'], '=0', fmt=F_CNT)
+    elif 'q_out' in k:
+        pairs = [(a_, z_) for a_, z_ in (('cash_all', 'o_cash'), ('debt_all', 'o_debt'), ('claims_other', 'o_nci'),
+                                         ('nonop_all', 'o_nonop')) if a_ in k and z_ in k]
+        s.put('E%d' % k['q_out'], '=' + '+'.join(
+            'IF(AND(E%d<>0,E%d<>0),IF(OR(E%d/E%d<%s,E%d/E%d>%s),1,0),0)' % (
+                k[a_], k[z_], k[a_], k[z_], s.ref('b_q_lo'), k[a_], k[z_], s.ref('b_q_hi')) for a_, z_ in pairs) if pairs else '=0',
+            fmt=F_CNT)
     s.gap()
 
 
@@ -1478,7 +1607,8 @@ def write_full(s, spec, b, ext=False):
         'ramp': ('Share of a rise to year ten reached', '%', F_PCT, dict(e=spec['ramp'], italic=True, g=lambda c, p: '=(%s-1)/($P$%d-1)' % (yr(c), Y),
                                                                      note='Column E: margin added by year ten in equal steps, nil in year 1')),
         'mfin': ('EBIT margin in the last forecast year, held after it', '%', F_PCT, dict(
-            e='=%s+%s+%s*%s' % (spec['margin_at_final'], spec['margin_add'], E('ramp'), share_final))),
+            e='=%s%s+%s*%s' % (spec['margin_at_final'], '' if spec['margin_add'] == '0' else '+' + spec['margin_add'], E('ramp'),
+                               share_final))),
         'mg': ('EBIT margin', '%', F_PCT, dict(e=('=' + spec['margin_add']) if not spec['margin_add'].startswith('=') else spec['margin_add'],
                                                g=lambda c, p: '=%s*(%s+%s+%s*%s%d)+(%s-%s)*%s' % (
                                                    X(c), spec['margin'](c), E('mg'), E('ramp'), c, k['ramp'], M(c), X(c), E('mfin')),
@@ -1502,7 +1632,7 @@ def write_full(s, spec, b, ext=False):
         'rx': ('Investment for the year\'s own growth', '$m', F_M, dict(g=lambda c, p: '=-%s*(%s%d-%s%d)/%s%d' % (
             X(c), c, k['rev'], p, k['rev'], c, k['s2c']))),
         'rf2': ('Investment for the following year\'s growth', '$m', F_M, dict(
-            e='=%s*(1-%s)/%s' % (E('mfin'), Q('trate'), roic),
+            e=('=%s*(1-%s)/%s' % (E('mfin'), Q('trate'), roic), F_S2C),
             g=lambda c, p: '=-(%s-%s)*(1-IF(%s=%s,1,0))*%s%d*%s*%s' % (M(c), X(c), yr(c), E('mflag'), c, k['rev'], gT, E('rf2')),
             q='=-Q%d*%s/%s' % (k['nopat2'], gT, roic),
             note='Column E: capital per dollar of added revenue after the forecast; column Q: NOPAT x growth / return')),
@@ -1528,7 +1658,9 @@ def write_full(s, spec, b, ext=False):
         'gT': ('Growth after the forecast', '%', F_RATE, dict(e=spec['gT'])),
         'roic': ('Return on new capital after the forecast', '%', F_RATE, dict(e=spec['roic'](k))),
         'tv': ('Terminal value at the end of the last model year', '$m', F_M, dict(
-            e='=Q%d*(1-%s/%s)/(Q%d-%s)' % (k['nopat2'], gT, roic, k['rate'], gT), note='NOPAT x (1 - growth / return) / (terminal rate - growth)')),
+            e='=IF(%s=1,Q%d/Q%d,Q%d*(1-%s/%s)/(Q%d-%s))' % (spec['roic_rule_no'], k['nopat2'], k['rate'], k['nopat2'], gT, roic,
+                                                         k['rate'], gT),
+            note='NOPAT x (1 - growth / return) / (terminal rate - growth); NOPAT over the rate when the return is the rate')),
         'spv': ('Present value of cash flows in the model years', '$m', F_M, dict(
             e='=SUM(G%d:P%d)' % (k['pv'], k['pv']) + ('+SUM(G%d:P%d)' % (k['pv2'], k['pv2']) if ext else ''))),
         'pvtv': ('Present value of terminal value', '$m', F_M, dict(e='=%s*(%s)' % (E('tv'), last('df')))),
@@ -1548,7 +1680,8 @@ def write_full(s, spec, b, ext=False):
             g=lambda c, p: '=(%s-%s)*(1-%s)*(%s%d-(1-IF(%s=%s,1,0))*%s%d*%s/%s-IF(%s=%s+1,1,0)*(%s%d-%s%d)*(1+%s%d)/%s)*%s$%d*%s%d' % (
                 M(c), X(c), Q('trate'), c, k['rev'], yr(c), E('mflag'), c, k['rev'], gT, roic, yr(c), E('xflag'),
                 c, k['rev'], p, k['rev'], c, k['rate'], roic, c, PER, c, k['df']),
-            q='=Q%d*(1-%s)*(1-%s/%s)/(Q%d-%s)*(%s)' % (k['rev'], Q('trate'), gT, roic, k['rate'], gT, last('df')))),
+            q='=IF(%s=1,Q%d*(1-%s)/Q%d,Q%d*(1-%s)*(1-%s/%s)/(Q%d-%s))*(%s)' % (
+                spec['roic_rule_no'], k['rev'], Q('trate'), k['rate'], k['rev'], Q('trate'), gT, roic, k['rate'], gT, last('df')))),
         'need': ('Margin to add in every year for the market price', '%', F_PCT, dict(
             e='=(E%d-E%d)*E%d/(SUM(G%d:P%d)+SUM(G%d:Q%d)%s)' % (k['px'], k['vps'], k['sh'], k['mvx'], k['mvx'], k['mvs'], k['mvs'],
                                                             ('+SUM(G%d:P%d)+SUM(G%d:P%d)' % (k['mvx2'], k['mvx2'], k['mvs2'], k['mvs2'])) if ext else ''))),
@@ -1906,7 +2039,8 @@ def case_rate(b, s, c):
     r = row('nopat2', 'NOPAT for the terminal value', '$m')
     s.v('Q', r, '=$Q$%d*$E$%d*(1-$E$%d)+Q%d' % (parent['rev'], parent['mfin'], k['trate'], k['rnd']), F_M)
     r = row('tv', 'Terminal value at the end of year ten', '$m')
-    s.v('E', r, '=Q%d*(1-E%d/E%d)/(Q%d-E%d)' % (k['nopat2'], k['gT'], k['roic'], k['rate'], k['gT']), F_M)
+    s.v('E', r, '=IF(%s=1,Q%d/Q%d,Q%d*(1-E%d/E%d)/(Q%d-E%d))' % (R['rrule'], k['nopat2'], k['rate'], k['nopat2'], k['gT'], k['roic'],
+                                                               k['rate'], k['gT']), F_M)
     r = row('spv', 'Present value of cash flows, years 1 to 10', '$m')
     s.v('E', r, '=SUM(G%d:P%d)' % (k['pv'], k['pv']), F_M)
     r = row('pvtv', 'Present value of terminal value', '$m')
@@ -1931,7 +2065,8 @@ def case_rate(b, s, c):
     r = row('mvx', 'Value of a point of margin, each year and after', '$m')
     for c_ in YC:
         s.v(c_, r, '=%s%d*%s%d*(1-%s%d)*%s$7*%s%d' % (c_, parent['xflag'], c_, parent['rev'], c_, parent['trate'], c_, c_, k['df']), F_M)
-    s.v('Q', r, '=$Q$%d*(1-$E$%d)*(1-E%d/E%d)/(Q%d-E%d)*P%d' % (parent['rev'], k['trate'], k['gT'], k['roic'], k['rate'], k['gT'], k['df']), F_M)
+    s.v('Q', r, '=IF(%s=1,$Q$%d*(1-$E$%d)/Q%d,$Q$%d*(1-$E$%d)*(1-E%d/E%d)/(Q%d-E%d))*P%d' % (
+        R['rrule'], parent['rev'], k['trate'], k['rate'], parent['rev'], k['trate'], k['gT'], k['roic'], k['rate'], k['gT'], k['df']), F_M)
     r = row('need', 'Margin to add in every year for the market price', '%')
     s.v('E', r, '=(E%d-E%d)*E%d/SUM(G%d:Q%d)' % (k['px'], k['vps'], k['sh'], k['mvx'], k['mvx']), F_PCT)
     r = row('need_r', 'Margin to add by year ten, in equal steps', '%')
@@ -2098,8 +2233,9 @@ def month_scan(b, s):
         roic = 'CHOOSE(%s,$F$%d,%s,$F$%d+%s,MAX($F$%d,%s),$E$%d*(1-$Q$%d)*$P$%d)' % (
             _abs(rr), r2_, _abs(fixr), r2_, _abs(fixr), r2_, _abs(fixr), base['mfin'], base['trate'], base['s2c'])
         nopat = '($Q$%d+$E$%d*$Q$%d*IF(%s=0,0,1-(1-(1+%s)^-%s)/(%s*%s)))' % (base['nopat'], base['rnd'], base['rev'], g, g, life, g, life)
-        s.v('Q', r1, '=(SUMPRODUCT($G$%d:$P$%d,G$7:P$7,G%d:P%d)+%s*(1-%s/%s)/($F$%d-%s)*P%d+%s)/%s' % (
-            base['fcff'], base['fcff'], r1, r1, nopat, g, roic, r2_, g, r1, _abs(k['bridge']), _abs(k['shares'])), F_PS)
+        s.v('Q', r1, '=(SUMPRODUCT($G$%d:$P$%d,G$7:P$7,G%d:P%d)+IF(%s=1,%s/$F$%d,%s*(1-%s/%s)/($F$%d-%s))*P%d+%s)/%s' % (
+            base['fcff'], base['fcff'], r1, r1, _abs(rr), nopat, r2_, nopat, g, roic, r2_, g, r1, _abs(k['bridge']), _abs(k['shares'])),
+            F_PS)
         b.scan_value_cells.append('Q%d' % r1)
         b.scan_rows.append((r1, r2_))
     s.gap()

@@ -14,7 +14,7 @@ import re
 
 from .workbook import (HIST, F_CNT, F_DATE, F_M, F_PCT, F_PS, F_RATE, F_SH, F_TXT, F_X, F_BETA, BLACK, BLUE, GREEN,
                        MED, OK_FILL, ERR_FILL, DIF_FILL, SWITCH_FILL, SHEETS, STD_W, THIN, Sheet, WorkbookError, L, col,
-                       day, mm, status_format)
+                       day, mm, status_format, count_format)
 from .workbook_cases import NAME, SCN
 from .xlsx import Border, Font, Hyperlink
 
@@ -26,9 +26,8 @@ def build_summary(b):
     dk = b.dcf.k
     k = s.k
     s.r = 6
-    s.row('master', 'Master check', None, None, 'Every integrity test on the Checks sheet', bold=True)
-    s.row('engine', 'Match with the engine\'s figures', None, None, 'Reads DIFFERS once an input is changed; that is expected')
-    s.row('master2', 'Second master check', None, None, 'From the differences and tolerances directly; agrees with the first')
+    for key, label, note in STATUS_LINES:
+        s.row(key, label, None, None, note, bold=(key == 'master'))
     s.gap()
     s.sec('Value per share, scenario in use')
     r = s.one('vps', 'Value per share', '$', None, '=DCF!$E$%d' % dk['vps'], F_PS, bold=True)
@@ -111,8 +110,18 @@ def build_summary(b):
         s.v('G', r, '=Cases!$E$%d' % blk['rate'], F_RATE)
         cells += ['E%d' % blk['vps'], 'E%d' % blk['ratio'], 'E%d' % blk['rate']]
     summary_check(b, s, 'Alternative cases', 'E%d:G%d' % (first, s.r - 1), cells)
-    s.error_count(exclude=[(k['master'], k['master2'])])
+    s.error_count(exclude=[(k['master'], k['changed'])])
     return s
+
+
+# The status lines Summary and Cover show, read from the Checks sheet (rule 6.5 as amended in version 1.9).
+STATUS_LINES = (
+    ('master', 'Master check', 'Every integrity test on the Checks sheet'),
+    ('master2', 'Second master check', 'From the differences and tolerances directly; agrees with the first'),
+    ('typed', 'No formula or link typed over', 'Every formula and link the builder wrote, on every sheet, still a formula'),
+    ('settings', 'Check settings and engine figures as built', 'Any change to a tolerance, a bound or a frozen figure reads ERROR'),
+    ('engine', 'Match with the engine\'s figures', 'DIFFERS while an input is changed; ERROR on Checks if it differs with none'),
+    ('changed', 'Inputs changed from the saved run', 'Listed on Inputs, row by row'))
 
 
 def summary_check(b, s, title, rng, cells):
@@ -277,15 +286,15 @@ def build_sources(b):
 
 # ================================================================ Cover
 def build_cover(b):
-    s = Sheet(b, 'Cover', 'Discounted cash flow model', [2, 34, 22, 80], 'A6', 'D', 'D', 5, row4=('C', 'D'))
+    s = Sheet(b, 'Cover', 'Discounted cash flow model', [2, 40, 16, 80], 'A6', 'D', 'D', 5, row4=('C', 'D'))
     b.s['Cover'] = s
+    s.one_page_tall = True
     s.r = 6
     b.cover_rows = {}
-    for key, label, note in (('master', 'Master check', 'Every integrity test on the Checks sheet'),
-                             ('engine', 'Match with the engine\'s figures', 'Reads DIFFERS once an input is changed; that is expected'),
-                             ('master2', 'Second master check', 'Computed from the differences directly; it covers this sheet\'s status cells')):
+    for key, label, note in STATUS_LINES:
         s.put('B%d' % s.r, label, bold=(key == 'master'))
-        s.put('D%d' % s.r, note, size=9, note=True)
+        if key not in ('typed', 'settings'):
+            s.put('D%d' % s.r, note, size=9, note=True)
         b.cover_rows[key] = s.r
         s.r += 1
     s.gap()
@@ -302,14 +311,16 @@ def build_cover(b):
         s.r += 1
     s.gap()
     s.put('B%d' % s.r, 'Valuation research only. This file contains no rating, price target or recommendation.')
+    s.no_wrap.add(s.r)
     s.r += 2
     s.sec('How to use this file')
-    for line in ['Change blue cells only. Black cells are formulas and green cells are links from another sheet.',
-                 'Choose the scenario on the Inputs sheet, cell E10. The DCF and Summary sheets follow it.',
-                 'Save the file with the scenario on Base. The match with the engine tests for it.',
-                 'Each alternative case is one row of the case tables on Inputs and a full recalculation on Cases.',
-                 'Change an input and the engine match reads DIFFERS while both master checks stay OK; Inputs lists what changed.']:
+    # One line each, left to run across the empty columns beside it, so the Cover prints on one page.
+    for line in ['Change blue cells only: black cells are formulas, green cells are links from another sheet.',
+                 'Choose the scenario on Inputs, cell E10; DCF and Summary follow it. Save the file on Base.',
+                 'A changed input makes the engine match read DIFFERS and is listed on Inputs; the master checks stay OK.',
+                 'A formula, a link, a check setting or an engine figure typed over reads ERROR above.']:
         s.put('B%d' % s.r, line)
+        s.no_wrap.add(s.r)
         s.r += 1
     s.gap()
     s.sec('Color legend')
@@ -332,7 +343,7 @@ def build_cover(b):
     s.gap()
     s.sec('Sheets')
     index = [('Summary', 'Value per share, the three scenarios, the bridge, the engine\'s conventions measured, every case.'),
-             ('Inputs', 'Every typed assumption, the scenario switch, the case tables, the check settings and the engine\'s figures.'),
+             ('Inputs', 'Every typed assumption, the switch, the case tables, the check settings, the engine\'s figures, the registers.'),
              ('WACC', 'Cost of capital: the run\'s rates and the rates of each alternative case.'),
              ('DCF', 'The valuation for the scenario in use.'),
              ('Cases', '%d full recalculations, the month-by-month rate scan, the stylized index, the solved returns.' % len(b.blocks)),
@@ -361,7 +372,9 @@ def build_cover(b):
 # ================================================================ Checks
 def build_checks(b):
     from . import workbook_model as wm
+    from . import workbook_integrity as wi
     finish_cases(b)
+    wi.reserve(b)
     s = Sheet(b, 'Checks', 'Checks', [2, 62, 9, 8, 15, 15, 15, 12, 10, 50], 'A7', 'J', 'J', 6)
     b.s['Checks'] = s
     for c, head in zip('BCEFGHIJ', ['Test', 'Unit', 'Value A', 'Value B', 'Difference', 'Tolerance', 'Status', 'Notes']):
@@ -371,8 +384,12 @@ def build_checks(b):
     I, Dc, Cs, W, H, P, SE, SU = (b.s[x] for x in ('Inputs', 'DCF', 'Cases', 'WACC', HIST, 'Peers', 'Sensitivity', 'Summary'))
     TOLF = {'tol_ps': F_PS, 'tol_m': F_M, 'tol_r': '0.0000%_)', 'tol_c': F_CNT, 'tol_n': F_SH, 'tol_rel': '0.0000%_)',
             'tol_round': F_M, 'tol_hist': F_RATE}
+    # The engine match has tolerances of its own (round 12, M3).
+    ENGINE_TOL = {'tol_ps': 'tol_e_ps', 'tol_m': 'tol_e_m', 'tol_r': 'tol_e_r', 'tol_n': 'tol_e_n', 'tol_c': 'tol_e_c',
+                  'tol_rel': 'tol_e_rel'}
     b.check_rows = []
     b.tol_use = {}
+    b.text_tests = []
     eng = []
 
     def test(label, unit, a, bb, tol, fmt, note=None, word='ERROR', key=None):
@@ -384,10 +401,24 @@ def build_checks(b):
             # A test of the check settings cannot take its tolerance from a setting it tests.
             s.v('H', r, '=0', F_CNT)
         else:
-            s.v('H', r, I.link(tol), TOLF[tol])
+            if word == 'DIFFERS':
+                tol = ENGINE_TOL.get(tol, tol)
+            s.v('H', r, I.link(tol), TOLF.get(tol) or TOLF[tol.replace('_e_', '_')])
             b.tol_use[tol] = b.tol_use.get(tol, 0) + 1
         s.put('I%d' % r, '=IF(ABS(G%d)<=H%d,"OK","%s")' % (r, r, word), h='center')
         (eng if word == 'DIFFERS' else b.check_rows).append(r)
+        return r
+
+    def text_test(label, a, bb, note=None):
+        # Two joined strings that must agree exactly: the difference is 1 where they do not.
+        r = s.row(None, label, None, None, note)
+        s.put('E%d' % r, a, h='right')
+        s.put('F%d' % r, bb, h='right')
+        s.put('G%d' % r, '=IF(E%d=F%d,0,1)' % (r, r), fmt=F_CNT)
+        s.v('H', r, I.link('tol_c'), F_CNT)
+        s.put('I%d' % r, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (r, r), h='center')
+        b.check_rows.append(r)
+        b.text_tests.append(r)
         return r
     blk = b.blocks
     dk = b.dcf.k
@@ -397,9 +428,18 @@ def build_checks(b):
     test('Cash is not negative and no claim is positive', 'count', I.link('sign_ok'), I.link('pass'), 'tol_c', F_CNT, 'Catches a debt typed with the wrong sign')
     if 'o_sign_ok' in I.k:
         test('The same for the latest quarter\'s balances', 'count', I.link('o_sign_ok'), I.link('pass'), 'tol_c', F_CNT)
-        test('The latest quarter\'s share count is close to last year\'s average', 'count', I.link('o_sh_ok'), I.link('pass'), 'tol_c', F_CNT)
-    test('Diluted shares are close to last year\'s weighted average', 'count', I.link('sh_ok'), I.link('pass'), 'tol_c', F_CNT,
-         'Catches a share count typed in the wrong unit')
+        test('The latest quarter\'s share count is close to the base year\'s shares outstanding', 'count', I.link('o_sh_ok'),
+             I.link('pass'), 'tol_c', F_CNT, 'Two typed counts; catches either typed in the wrong unit')
+    test('Dilutive shares lie between nil and their bound share of shares outstanding', 'count', I.link('dil_ok'), I.link('pass'),
+         'tol_c', F_CNT, 'Catches the diluted or basic average typed in the wrong unit')
+    test('Basic weighted-average shares are close to shares outstanding', 'count', I.link('bas_ok'), I.link('pass'), 'tol_c', F_CNT,
+         'Two typed counts from different statements')
+    if 'dil_rep_ok' in I.k:
+        test('The run\'s diluted average is close to the income statement\'s', 'count', I.link('dil_rep_ok'), I.link('pass'),
+             'tol_c', F_CNT, 'Two readings of the same filing')
+    if 'q_out' in I.k:
+        test('Base-year balances lie within their bounds of the latest quarter\'s, by kind', 'count', I.link('q_out'), I.link('none'),
+             'tol_c', F_CNT, 'Catches cash, debt or another balance typed ten times over')
     test('Weights of debt and equity each lie between 0 and 1', 'count', W.link('w_ok'), I.link('pass'), 'tol_c', F_CNT)
     test('The terminal rate is reached after the years held', 'count', I.link('glide_ok'), I.link('pass'), 'tol_c', F_CNT)
     test('Terminal rate above growth and growth below the return, every case', 'count', Cs.link('pass_g'), Cs.link('blocks'), 'tol_c', F_CNT,
@@ -423,9 +463,12 @@ def build_checks(b):
                              ('beta_out', 'Betas inside their bounds', 'Catches a beta typed with a slipped decimal'),
                              ('w_out', 'Industry weights between 0 and 1 and summing to 1', None),
                              ('rate_out', 'Rates, premiums, debt costs and tax inside their bounds', None),
+                             ('ec_ok', 'Engine conventions inside their bounds', None),
+                             ('rule_gaps', 'Every rule that needs a figure has one', 'A stated growth or a fixed return left blank'),
                              ('settings_out', 'Check settings inside their own bounds', 'A tolerance widened past its bound turns this')):
         if key in I.k:
-            test(label, 'count', I.link(key), I.link('none'), 'zero' if key == 'settings_out' else 'tol_c', F_CNT,
+            flag = key == 'ec_ok'
+            test(label, 'count', I.link(key), I.link('pass' if flag else 'none'), 'zero' if key == 'settings_out' else 'tol_c', F_CNT,
                  'Tolerance fixed at nil, not a setting' if key == 'settings_out' else note)
     for c in b.cases['cases']:
         if c.get('target') is not None and c['kind'] != 'alias' and c.get('proof_of'):
@@ -531,6 +574,36 @@ def build_checks(b):
         sheet = b.s[t['sheet']]
         test('%s table "%s" matches the blocks it reads' % (t['sheet'], t['title']), None, '=%s!$E$%d' % (t['sheet'], t['row']),
              '=Cases!$E$%d' % r, 'tol_r', '0.000000_)', 'Check totals built on each side; trips on a wrong link or a typed-over figure')
+    # The integrity layer (round 12, M1 and M2): on every sheet, every formula and link still a formula, every
+    # formula equal to its recomputation, every link equal to the cell it reads.
+    b.typed_tests = {}
+    for name in SHEETS:
+        if name == 'Checks':
+            continue
+        sh = b.s[name]
+        vc = sh.k.get('errors_col', 'E')
+        b.typed_tests[name] = test('No formula or link typed over on %s' % name, 'count', '=%s!$%s$%d' % (name, vc, sh.k['typed_over']),
+                                   I.link('none'), 'tol_c', F_CNT, 'ISFORMULA over every formula and link the builder wrote')
+    for name in SHEETS:
+        sh = b.s[name]
+        if 'recalc_off' in sh.k:
+            test('Every formula on %s equals its recomputation' % name, 'count',
+                 '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['recalc_off']), I.link('none'), 'tol_c', F_CNT,
+                 'Each row\'s test beside the sheet; catches a formula edited or pasted over, in any block')
+    for (dest, src) in sorted(b.link_pairs):
+        D_, S_ = b.s[dest], b.s[src]
+        test('Links from %s on %s equal the cells they read: numbers' % (src, dest), None,
+             '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_n_' + src]),
+             '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_n_' + dest]), 'tol_r', '0.000000_)',
+             'Plain sums in the same order on each sheet: exact unless a link is typed over or pointed elsewhere')
+    for (dest, src) in sorted(b.link_pairs):
+        D_, S_ = b.s[dest], b.s[src]
+        n = len([key for key in D_.k if key.startswith('lk_t_%s_' % src)])
+        for j in range(n):
+            text_test('Links from %s on %s equal the cells they read: text%s' % (src, dest, (', part %d' % (j + 1)) if n > 1 else ''),
+                      '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_t_%s_%d' % (src, j)]),
+                      '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_t_%s_%d' % (dest, j)]),
+                      'The path, rule and case names a MATCH reads, joined in the same order on each sheet' if j == 0 else None)
     s.gap()
     s.sec('Error values: these feed the master check')
     for name in SHEETS:
@@ -542,17 +615,26 @@ def build_checks(b):
     b.check_rows.append(self_row)
     s.gap()
     s.sec('Check settings and the checks themselves')
-    n_tests = s.r
+    after = len(b.check_rows)
     r_count = test('Status cells above against the number of tests the builder wrote', 'count', '=COUNTA(I%d:I%d)' % (b.check_rows[0], self_row),
                    '=0', 'tol_c', F_CNT, 'Catches a status cell deleted or a row cut from the tests')
     tol_sum = s.row(None, 'Tolerances on the integrity tests, summed', None)
     s.v('E', tol_sum, '=SUM(H%d:H%d)' % (b.check_rows[0], r_count), '0.000000_)')
-    s.v('F', tol_sum, '=0', '0.000000_)')
     s.v('G', tol_sum, '=E%d-F%d' % (tol_sum, tol_sum), '0.000000_)')
     s.v('H', tol_sum, I.link('tol_r'), '0.0000%_)')
     s.put('I%d' % tol_sum, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (tol_sum, tol_sum), h='center')
-    s.note(tol_sum, 'Against the settings times the number of tests using each; catches a tolerance typed over')
+    s.note(tol_sum, 'Against the total stated when the file was built; catches a tolerance typed over')
     b.check_rows.append(tol_sum)
+    settings_row = test('Check settings, engine figures and saved sums as built', 'count', I.link('settings_changed'), I.link('none'),
+                        'zero', F_CNT, 'Each setting beside its value when built; frozen figures against their sums')
+    hist_settings = None
+    if 'settings_h' in H.k:
+        hist_settings = test('Check settings on %s as built' % HIST, 'count', H.link('settings_h', H.k.get('errors_col', 'E')),
+                             I.link('none'), 'zero', F_CNT)
+    # The engine match reading DIFFERS with no input changed can only mean damage (round 12, M5).
+    m5 = s.row(None, 'Engine tests that differ while no input has changed', 'count', None,
+               'Every engine test passes whenever the register of inputs reads nil; trips on a fault no integrity test names')
+    b.check_rows.append(m5)
     s.gap()
     mr = s.row('master', 'Master check', None, None, 'OK only when every status above reads OK', bold=True)
     first, last = b.check_rows[0], b.check_rows[-1]
@@ -572,17 +654,26 @@ def build_checks(b):
         disp.append(r)
     s.gap()
     m2 = s.row('master2', 'Second master check', None, None,
-               'From the differences and tolerances themselves, the display tests included; also needs the first master at OK', bold=True)
-    rows_all = b.check_rows + disp
-    ranges = [(first, last), (disp[0], disp[-1])]
-    errors = '+'.join('SUMPRODUCT(--ISERROR(G%d:G%d))+SUMPRODUCT(--ISERROR(H%d:H%d))' % (a, z, a, z) for a, z in ranges)
-    fails = '+'.join('SUMPRODUCT(--(ABS(G%d:G%d)>H%d:H%d))' % (a, z, a, z) for a, z in ranges)
+               'From the values and tolerances themselves, the display tests included; also needs the first master at OK', bold=True)
+    # Integrity rows by value A less value B (not the difference column, so a difference typed over cannot hide a
+    # failure); the text tests and the display tests by their difference column.
+    texts = sorted(b.text_tests)
+    by_g = [(disp[0], disp[-1])] + ([(texts[0], texts[-1])] if texts else [])
+    if texts and texts != list(range(texts[0], texts[-1] + 1)):
+        raise WorkbookError('the text tests must sit together on Checks')
+    numeric = [(first, texts[0] - 1), (texts[-1] + 1, last)] if texts else [(first, last)]
+    numeric = [(a, z) for a, z in numeric if z >= a]
+    errors = '+'.join(['SUMPRODUCT(--ISERROR(E%d:F%d))+SUMPRODUCT(--ISERROR(H%d:H%d))' % (a, z, a, z) for a, z in numeric] +
+                      ['SUMPRODUCT(--ISERROR(G%d:H%d))' % (a, z) for a, z in by_g])
+    fails = '+'.join(['SUMPRODUCT(--(ABS(E%d:E%d-F%d:F%d)>H%d:H%d))' % (a, z, a, z, a, z) for a, z in numeric] +
+                     ['SUMPRODUCT(--(ABS(G%d:G%d)>H%d:H%d))' % (a, z, a, z) for a, z in by_g])
     stated = s.r
     # Error values are counted first, so the status reads ERROR rather than the error itself (IF is lazy).
     s.put('I%d' % m2, '=IF(%s+SUMPRODUCT(--ISERROR(I%d))>0,"ERROR",IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d),"OK","ERROR"))' % (
         errors, mr, fails, mr, first, last, stated), bold=True, h='center')
     assert s.row(None, 'Status cells the builder wrote, as typed when built', 'count', 'MC') == stated
-    s.row(None, 'Status rows after the error count: this test and the tolerance sum', 'count', 'MC')
+    s.row(None, 'Status rows after the error count: these tests', 'count', 'MC')
+    tol_stated = s.row(None, 'Tolerances on the integrity tests, summed, as typed when built', None, 'MC')
     s.gap()
     s.page_break_before(s.r)
     eng_sec = s.r
@@ -592,12 +683,12 @@ def build_checks(b):
     s.sec('Match with the engine: inputs it solved reproduce their figures, at the inputs as saved')
     solved_proofs()
     s.gap()
-    er = s.row('engine', 'Match with the engine\'s figures', None, None, 'DIFFERS is expected once an input is changed')
+    er = s.row('engine', 'Match with the engine\'s figures', None, None, 'DIFFERS while an input is changed; the test above it reads ERROR if not')
     s.put('I%d' % er, '=IF(COUNTIF(I%d:I%d,"OK")=COUNTA(I%d:I%d),"OK","DIFFERS")' % (eng[0], eng[-1], eng[0], eng[-1]), h='center')
     s.gap()
     for line in ['A test compares two values reached by different routes, or a value with a stated bound. Links and formulas tests guard links against being typed over.',
-                 'The engine tests use the word DIFFERS, so a changed input does not read as a broken model.',
-                 'The second master counts failures from the differences, so a status cell typed over, a range cut short or a display cell typed over still turns it.']:
+                 'The engine tests use the word DIFFERS, so a changed input does not read as a broken model; with no input changed they must pass.',
+                 'The second master counts failures from the values, so a status or difference typed over, a range cut short or a display cell typed over still turns it.']:
         s.put('B%d' % s.r, line, size=9)
         s.r += 1
     # Fill the self-referencing cells now that every row is placed.
@@ -608,56 +699,62 @@ def build_checks(b):
     s.v('H', self_row, I.link('tol_c'), F_CNT)
     s.put('I%d' % self_row, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (self_row, self_row), h='center')
     b.tol_use['tol_c'] = b.tol_use.get('tol_c', 0) + 1
-    # The stated number of status cells and the expected tolerance sum are typed on Inputs-free cells of Checks.
+    # The engine test of the register: the row whose value A is the count of inputs changed.
+    changed_row = b.changed_test_row
+    s.v('E', m5, '=IF(E%d=0,SUMPRODUCT(--(ABS(E%d:E%d-F%d:F%d)>H%d:H%d)),0)' % (changed_row, eng[0], eng[-1], eng[0], eng[-1],
+                                                                          eng[0], eng[-1]), F_CNT)
+    s.v('F', m5, I.link('none'), F_CNT)
+    s.v('G', m5, '=E%d-F%d' % (m5, m5), F_CNT)
+    s.v('H', m5, '=0', F_CNT)
+    s.put('I%d' % m5, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (m5, m5), h='center')
+    # The stated number of status cells and the expected tolerance sum are typed on Checks when built.
     count = sum(1 for r in range(first, last + 1) if s.ws['I%d' % r].value is not None)
     s.v('E', stated, count, F_CNT)
     s.put('F%d' % r_count, '=E%d-E%d' % (stated, stated + 1), fmt=F_CNT)
-    s.v('E', stated + 1, 2, F_CNT)
-    b.expected_tolerance_sum = sum(1 for r in b.check_rows if s.ws['H%d' % r].value is not None)
-    s.put('F%d' % tol_sum, '=%s' % tol_sum_expected(b, s, I, first, r_count), fmt='0.000000_)')
+    s.v('E', stated + 1, len(b.check_rows) - after, F_CNT)
+    settings = {key: I.ws['E%d' % I.k[key]].value for key in I.k if key.startswith('tol_') or key in ('none', 'pass')}
+    total = 0.0
+    for r in range(first, r_count + 1):
+        v = s.ws['H%d' % r].value
+        if isinstance(v, str) and v.startswith('=Inputs!$E$'):
+            row = int(v.split('$')[-1])
+            total += I.ws['E%d' % row].value or 0.0
+    s.v('E', tol_stated, total, '0.000000_)')
+    s.put('F%d' % tol_sum, '=E%d' % tol_stated, fmt='0.000000_)')
     status_format(s.ws, 'I%d:I%d' % (first, er))
-    for key, sheet_, col_, r_ in (('master', SU, 'E', SU.k['master']), ('engine', SU, 'E', SU.k['engine']), ('master2', SU, 'E', SU.k['master2'])):
-        src = {'master': mr, 'engine': er, 'master2': m2}[key]
-        sheet_.put('%s%d' % (col_, r_), '=Checks!$I$%d' % src, bold=(key == 'master'), h='left')
-    status_format(SU.ws, 'E%d:E%d' % (SU.k['master'], SU.k['master2']))
-    for key in ('master', 'engine', 'master2'):
-        C.put('C%d' % b.cover_rows[key], '=Summary!$E$%d' % SU.k[key], bold=(key == 'master'), h='left')
-    status_format(C.ws, 'C%d:C%d' % (b.cover_rows['master'], b.cover_rows['master2']))
+    # Checks' own count of typed-over formulas, and the total every sheet's count gives, for Cover and Summary.
+    s.gap()
+    s.sec('Formulas and links typed over, every sheet: read by Cover and Summary')
+    s.note(s.r - 1, 'Each count covers every formula of its sheet that does not read the count itself')
+    tr = s.one('typed_over', 'Formulas and links typed over on Checks', 'count', None, '=0', F_CNT)
+    ta = s.one('typed_all', 'Formulas and links typed over, every sheet', 'count', None,
+               '=E%d+%s' % (tr, '+'.join('E%d' % r for r in b.typed_tests.values())), F_CNT)
+    ts = s.one('typed_status', 'Status', None, None, '=IF(E%d=0,"OK","ERROR")' % ta, F_TXT, h='center')
+    sa = s.one('settings_all', 'Check settings, engine figures and saved sums changed since the build, every sheet', 'count', None,
+               '=E%d' % settings_row + ('+E%d' % hist_settings if hist_settings else ''), F_CNT)
+    ss = s.one('settings_status', 'Status', None, None, '=IF(E%d=0,"OK","ERROR")' % sa, F_TXT, h='center')
+    status_format(s.ws, 'E%d:E%d' % (ts, ss))
+    src = {'master': ('I', mr), 'master2': ('I', m2), 'typed': ('E', ts), 'settings': ('E', ss), 'engine': ('I', er),
+           'changed': ('E', changed_row)}
+    counts = {'typed': ta, 'settings': sa}
+    for key, label, note in STATUS_LINES:
+        c_, r_ = src[key]
+        SU.put('E%d' % SU.k[key], '=Checks!$%s$%d' % (c_, r_), bold=(key == 'master'), h='left', fmt=F_CNT if key == 'changed' else None)
+        if key in counts:
+            SU.put('F%d' % SU.k[key], '=Checks!$E$%d' % counts[key], fmt='0" changed or typed over";-0;"none"', h='left')
+        C.put('C%d' % b.cover_rows[key], '=Summary!$E$%d' % SU.k[key], bold=(key == 'master'), h='left',
+              fmt=F_CNT if key == 'changed' else None)
+        if key in counts:
+            C.put('D%d' % b.cover_rows[key], '=Summary!$F$%d' % SU.k[key], fmt='0" changed or typed over";-0;"none"', h='left')
+    status_format(SU.ws, 'E%d:E%d' % (SU.k['master'], SU.k['engine']))
+    status_format(C.ws, 'C%d:C%d' % (b.cover_rows['master'], b.cover_rows['engine']))
+    count_format(SU.ws, 'E%d' % SU.k['changed'])
+    count_format(C.ws, 'C%d' % b.cover_rows['changed'])
     s.error_rows = (self_row,)
     s.k['errors'] = self_row
-    b.check_layout = dict(master=mr, master2=m2, engine=er, first=first, last=last, eng=(eng[0], eng[-1]), display=disp)
+    b.check_layout = dict(master=mr, master2=m2, engine=er, first=first, last=last, eng=(eng[0], eng[-1]), display=disp,
+                          typed_all=ta, settings_all=sa, m5=m5)
     return s
-
-
-def tol_sum_expected(b, s, I, first, last):
-    """The tolerances the integrity rows should carry, summed by setting: links to Inputs times counts."""
-    counts = {}
-    for r in range(first, last + 1):
-        v = s.ws['H%d' % r].value
-        if isinstance(v, str) and v.startswith('=Inputs!'):
-            counts[v] = counts.get(v, 0) + 1
-    # Checks may read Inputs only by pure links, so the expected sum is written on Inputs (check settings).
-    return _expected_on_inputs(b, counts)
-
-
-def _expected_on_inputs(b, counts):
-    I = b.s['Inputs']
-    terms = []
-    for link, n in sorted(counts.items()):
-        cell = link.replace('=Inputs!', '')
-        terms.append('%s*%d' % (cell, n) if n not in (0, 1) else cell)
-    raise_literals = any(n not in (0, 1) for n in counts.values())
-    # Counts are typed beside the settings, so the formula holds no literal (rule 5.1).
-    r0 = I.r
-    rows = []
-    for link, n in sorted(counts.items()):
-        r = I.row(None, 'Integrity tests using %s' % I.ws['B%d' % int(re.sub(r'[^0-9]', '', link.split('$')[-1]))].value.lower(),
-                  'count', 'MC')
-        I.v('E', r, n, F_CNT)
-        rows.append((link.replace('=Inputs!', ''), r))
-    r = I.row('tol_expected', 'Tolerances the integrity tests should carry, summed', None, None, 'Read by Checks')
-    I.v('E', r, '=' + '+'.join('%s*E%d' % (cell, rr) for cell, rr in rows), '0.000000_)')
-    return 'Inputs!$E$%d' % r
 
 
 def engine_tests(b, s, test):
@@ -671,7 +768,8 @@ def engine_tests(b, s, test):
         if key in er:
             test(label, unit, a, E(key), tol, fmt, note, 'DIFFERS')
     test('Scenario in use is Base', 'count', I.link('is_base'), I.link('pass'), 'tol_c', F_CNT, 'The file is meant to be saved on Base', 'DIFFERS')
-    test('Inputs unchanged from the saved run', 'count', I.link('changed'), I.link('none'), 'tol_c', F_CNT, 'Inputs lists any change', 'DIFFERS')
+    b.changed_test_row = test('Inputs unchanged from the saved run', 'count', I.link('changed'), I.link('none'), 'tol_c', F_CNT,
+                              'Inputs lists any change', 'DIFFERS')
     test('Value per share on DCF equals the engine\'s', '$', '=DCF!$E$%d' % dk['vps'], '=Inputs!$Q$%d' % b.case_rows['scenario_base'], 'tol_ps',
          F_PS, 'Needs the scenario on Base', 'DIFFERS')
     t('Initial discount rate equals the engine\'s', '%', W.link('wacc'), 'e_r0', 'tol_r', F_RATE)

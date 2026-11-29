@@ -10,7 +10,8 @@ Only the part of the formula language the house standard allows is supported
 (model-style.md rule 5.4): arithmetic, comparison and string literals; cell and
 range references, on the same sheet or another; SUM, SUMPRODUCT, PRODUCT, INDEX,
 MATCH, CHOOSE, IF, IFERROR, AND, OR, ABS, MIN, MAX, ROUND, COUNT, COUNTIF, COUNTA,
-SUMIF, ISERROR, AVERAGE, MEDIAN, DATE, YEAR, MONTH, DAY. Arrays follow Excel: an
+SUMIF, ISERROR, AVERAGE, MEDIAN, DATE, YEAR, MONTH, DAY, and ISFORMULA, which reads a cell's content (a
+formula or not) and never its value. Arrays follow Excel: an
 operator or ABS, ISERROR or a comparison applied to a range works element by
 element, and SUMPRODUCT, SUM, MIN, MAX, AVERAGE and MEDIAN reduce them. Errors
 are values (``XLError``) and propagate as Excel's do. Anything else raises
@@ -427,10 +428,10 @@ class Evaluator(object):
                 raise FormulaError('circular reference at %s!%s%d' % (sheet, _col_letter(col), row))
             self._active.add(key)
             try:
-                tree = self.trees.get(key)
-                if tree is None:
-                    tree = self.trees[key] = parse(v, sheet)
-                result = _scalar(self.eval(tree))
+                cached = self.trees.get(key)
+                if cached is None or cached[0] != v:
+                    cached = self.trees[key] = (v, parse(v, sheet))
+                result = _scalar(self.eval(cached[1]))
             finally:
                 self._active.discard(key)
             if isinstance(result, float) and not math.isfinite(result):
@@ -457,10 +458,19 @@ class Evaluator(object):
         if kind == 'neg':
             return _elementwise(lambda v: _arith('-', 0.0, v), self.eval(node[1]))
         if kind == 'bin':
-            op, left, right = node[1], self.eval(node[2]), self.eval(node[3])
-            if op in ('=', '<>', '<', '>', '<=', '>='):
-                return _elementwise(lambda a, b: _compare(op, a, b), left, right)
-            return _elementwise(lambda a, b: _arith(op, a, b), left, right)
+            # A long chain (a + b + c ...) parses left-deep; walk its spine in a loop, not by recursion.
+            spine = []
+            while node[0] == 'bin':
+                spine.append((node[1], node[3]))
+                node = node[2]
+            value = self.eval(node)
+            for op, right in reversed(spine):
+                rv = self.eval(right)
+                if op in ('=', '<>', '<', '>', '<=', '>='):
+                    value = _elementwise(lambda a, b, op=op: _compare(op, a, b), value, rv)
+                else:
+                    value = _elementwise(lambda a, b, op=op: _arith(op, a, b), value, rv)
+            return value
         if kind == 'call':
             return self.call(node[1], node[2])
         raise FormulaError(kind)
@@ -525,6 +535,17 @@ class Evaluator(object):
 
     def _f_ISERROR(self, args):
         return _elementwise(lambda v: isinstance(v, XLError), self.eval(args[0]))
+
+    def _f_ISFORMULA(self, args):
+        """Whether a cell holds a formula, element by element over a range (Excel 2013 and later). It reads the
+        cells' contents, never their values, so a count of formulas typed over evaluates nothing it covers."""
+        node = args[0]
+        if node[0] == 'cell':
+            return self.is_formula(node[1], node[2], node[3])
+        if node[0] == 'range':
+            _, sheet, r1, c1, r2, c2 = node
+            return _Array([[self.is_formula(sheet, r, c) for c in range(c1, c2 + 1)] for r in range(r1, r2 + 1)])
+        raise FormulaError('ISFORMULA takes a reference')
 
     def _f_ROUND(self, args):
         v, d = _num(_scalar(self.eval(args[0]))), _num(_scalar(self.eval(args[1])))
@@ -746,12 +767,39 @@ class Evaluator(object):
         return self._part(args, 'day')
 
 
-def evaluate(workbook):
-    """{(sheet, row, column): value} for every formula cell of ``workbook``."""
+def evaluate(workbook, known=None, stale=(), trees=None):
+    """{(sheet, row, column): value} for every formula cell of ``workbook``.
+
+    ``known`` is an earlier result to start from: every cell in it keeps its value except the cells in ``stale``
+    (formulas written or changed since, and everything that reads them), which are computed again. ``trees`` is a
+    parse cache ({cell: (formula, tree)}) shared between evaluations; a formula that changed is parsed again."""
     ev = Evaluator(workbook)
+    if trees is not None:
+        ev.trees = trees
+    if known:
+        stale = set(stale)
+        ev.values.update((k, v) for k, v in known.items() if k not in stale)
     out = {}
     for ws in workbook.worksheets:
         for (row, col), cell in sorted(ws._cells.items()):
             if getattr(cell, 'data_type', None) == 'f':
                 out[(ws.title, row, col)] = ev.value(ws.title, row, col)
     return out, ev
+
+
+def references(tree):
+    """Every reference in a formula's syntax tree: ('cell', sheet, row, col) and ('range', sheet, r1, c1, r2, c2)."""
+    out = []
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        kind = node[0]
+        if kind in ('cell', 'range'):
+            out.append(node)
+        elif kind == 'neg':
+            stack.append(node[1])
+        elif kind == 'bin':
+            stack.extend((node[2], node[3]))
+        elif kind == 'call':
+            stack.extend(node[2])
+    return out

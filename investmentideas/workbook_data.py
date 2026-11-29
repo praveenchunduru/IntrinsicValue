@@ -253,6 +253,7 @@ def build_history(b):
 
     returns_block(b, s, years, signs)
     balances_block(b, s, years, signs)
+    link_repeats(b, s, years)
     segments_block(b, s, years, signs)
     rates_block(b, s, years)
     extras_rows(b, s, years, signs)
@@ -553,8 +554,19 @@ def balances_block(b, s, years, signs):
     k['bridge_first'], k['bridge_last'] = k[b.bridge[0][0]], k[b.bridge[-1][0]]
     scb = plan.get('share_count_bridge') or {}
     dates = plan.get('input_dates') or {}
-    s.one('sh_dil_w', 'Diluted weighted-average shares, base year', 'm shares', _first((plan.get('source_refs') or {}).get('dilutive_shares')),
-          mm(scb.get('diluted_weighted_average')), F_SH, column='S')
+    # The diluted weighted average is the income statement's diluted share count for the base year (round 12, B1):
+    # typed once there and linked here when the run reads the same figure; otherwise typed, and tested against it.
+    dil = mm(scb.get('diluted_weighted_average'))
+    rep, split = s.ws['S%d' % k['sh_rep']].value, s.ws['S%d' % k['split']].value
+    today = rep * split if isinstance(rep, (int, float)) and isinstance(split, (int, float)) else None
+    b.dil_w_linked = today is not None and dil is not None and abs(today - dil) <= 1e-9 * max(1.0, abs(dil))
+    if b.dil_w_linked:
+        s.one('sh_dil_w', 'Diluted weighted-average shares, base year', 'm shares', None, '=S%d' % k['sh'], F_SH, column='S',
+              note='The income statement\'s diluted shares above, on today\'s basis')
+    else:
+        s.one('sh_dil_w', 'Diluted weighted-average shares, base year', 'm shares',
+              _first((plan.get('source_refs') or {}).get('dilutive_shares')), dil, F_SH, column='S',
+              note='The run\'s reading; Checks compares it with the income statement\'s diluted shares')
     s.one('sh_bas_w', 'Basic weighted-average shares, base year', 'm shares', _first((plan.get('source_refs') or {}).get('dilutive_shares')),
           mm(scb.get('basic_weighted_average')), F_SH, column='S')
     s.one('sh_out', 'Shares outstanding, %s' % _long_date((dates.get('shares_outstanding') or {}).get('instant')), 'm shares',
@@ -567,6 +579,91 @@ def balances_block(b, s, years, signs):
         raise WorkbookError('the share-count bridge does not give the engine\'s dilutive shares')
     s.gap()
     latest_block(b, s, years, signs)
+
+
+# A figure that two blocks of Historicals read from the same filing line is typed once (rule 1.4; round 12, m2):
+# (row typed for roic.py, the balance-sheet row it repeats, the sign between them).
+REPEATS = (('ic_assets', 'st_ta', 1), ('ic_cl', 'st_cl', 1), ('ret_lease', 'st_ol', -1))
+# The engine's bridge lines and the balance-sheet rows that hold the same filing figure.
+BRIDGE_BALANCE = {'cash': 'st_cash', 'stb': 'st_stb', 'nci': 'st_nci', 'leases': 'st_fl', 'br_current_term_debt': 'st_ltdc',
+                  'br_noncurrent_term_debt': 'st_ltd', 'ltd': ('st_ltdc', 'st_ltd'), 'br_cash_and_short_term_inve': 'ic_cashsec'}
+
+
+def _same(a, z):
+    return isinstance(a, (int, float)) and isinstance(z, (int, float)) and abs(a - z) <= 1e-9 * max(1.0, abs(a))
+
+
+def _figure(ws, ref):
+    """A typed figure, or the figure a sum of same-sheet cells (=S12+S13, =-S12) links to; None otherwise."""
+    v = ws[ref].value
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    if isinstance(v, str) and re.fullmatch(r'=-?[A-Z]+\d+(\+[A-Z]+\d+)*', v):
+        sign = -1 if v.startswith('=-') else 1
+        vals = [_figure(ws, x) for x in v.lstrip('=-').split('+')]
+        return sign * sum(vals) if all(x is not None for x in vals) else None
+    return None
+
+
+def link_repeats(b, s, years):
+    """Replace a typed figure by a link to the row that already holds it: the returns rows that repeat the
+    balance sheet, the engine's bridge lines that repeat a balance-sheet line, and, when the latest quarter is
+    the base-year end, the latest quarter's figures that repeat the base year's."""
+    k, ws = s.k, s.ws
+    b.repeats_linked = []
+    for key, other, sign in REPEATS:
+        if key not in k or other not in k:
+            continue
+        for c in HC:
+            a, z = ws['%s%d' % (c, k[key])].value, ws['%s%d' % (c, k[other])].value
+            if isinstance(z, (int, float)) and _same(a, sign * z):
+                s.v(c, k[key], ('=%s%d' if sign > 0 else '=-%s%d') % (c, k[other]), F_M)
+                b.repeats_linked.append((key, c))
+    for key, label, value, src, kind in b.bridge:
+        target = BRIDGE_BALANCE.get(key)
+        if target is None:
+            continue
+        parts = target if isinstance(target, tuple) else (target,)
+        if not all(p in k for p in parts):
+            continue
+        typed = [ws['S%d' % k[p]].value for p in parts]
+        if all(isinstance(v, (int, float)) for v in typed) and _same(value, sum(typed)):
+            s.v('S', k[key], '=' + '+'.join('S%d' % k[p] for p in parts), F_M)
+            ws['D%d' % k[key]].value = None
+            s.note(k[key], 'The balance-sheet figure above, from the same filing')
+            b.repeats_linked.append((key, 'S'))
+    lt = getattr(b, 'latest', None)
+    if not lt or 'o_sh' not in k:
+        return
+    asof = (b.run.plan.get('net_debt_bridge') or {}).get('as_of')
+    same_day = bool(asof and lt['when'] and str(lt['when'])[:10] == str(asof)[:10])
+    if not same_day:
+        return
+    if _same(ws['%s%d' % (LATEST, k['o_sh'])].value, ws['S%d' % k['sh_out']].value):
+        s.v(LATEST, k['o_sh'], '=S%d' % k['sh_out'], F_SH)
+        ws['D%d' % k['o_sh']].value = None
+        b.repeats_linked.append(('o_sh', LATEST))
+    kinds = {}
+    for key, label, value, src, kind in b.bridge:
+        kinds.setdefault(kind, []).append(key)
+    for key, label, value, cls in lt['lines']:
+        here = ws['%s%d' % (LATEST, k[key])].value
+        candidates = []
+        if key == 'o_cash' and 'ic_cashsec' in k:
+            candidates.append(['ic_cashsec'])
+        if key == 'o_nci' and 'nci' in k:
+            candidates.append(['nci'])
+        if key == 'o_debt':
+            candidates.append(kinds.get('debt', []) + (['leases'] if 'leases' in k else []))
+        if key == 'o_nonop':
+            candidates.append(kinds.get('nonop', []))
+        for keys in candidates:
+            vals = [_figure(ws, 'S%d' % k[x]) for x in keys]
+            if keys and all(v is not None for v in vals) and _same(here, sum(vals)):
+                s.v(LATEST, k[key], '=' + '+'.join('S%d' % k[x] for x in keys), F_M)
+                ws['D%d' % k[key]].value = None
+                b.repeats_linked.append((key, LATEST))
+                break
 
 
 def latest_block(b, s, years, signs):
@@ -889,12 +986,14 @@ def history_tests(b, s, years, signs):
           note='Revenue, assets, cash and share counts positive; costs, outflows and claims negative')
     s.one('sign_of', 'Typed rows tested for sign', 'count', None, '=' + '+'.join('1' for _ in parts) if len(parts) <= 1 else
           '=COUNTA(%s)' % ','.join('B%d' % row for row in sorted(set(signs['pos'] + signs['neg']))), F_CNT, column='S')
+    b.hist_settings = [k['fy_lo'], k['fy_hi']]
     if 'm_first' in k:
         s.one('m_lo', 'Bound: lowest monthly rate or premium', '%', 'MC', 0.0, F_RATE)
         s.one('m_hi', 'Bound: highest monthly rate or premium', '%', 'MC', 0.15, F_RATE,
               note='Wide of every month since 1990; a rate typed as a whole number trips it')
         s.one('m_step', 'Bound: largest move in a month', '%', 'MC', 0.01, F_PTS,
               note='Several times the largest monthly move in the table')
+        b.hist_settings += [k['m_lo'], k['m_hi'], k['m_step']]
         a, z = k['m_first'], k['m_last']
         s.one('m_out', 'Months outside the bounds or moving beyond the step', 'count', None,
               '=SUMPRODUCT(--(E%d:F%d<%s))+SUMPRODUCT(--(E%d:F%d>%s))+SUMPRODUCT(--(ABS(E%d:F%d-E%d:F%d)>%s))' % (
