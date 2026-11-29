@@ -200,6 +200,18 @@ def build_advantage(b):
         s.v('F', r, '=Peers!$%s$%d' % (med, pk[key]), fmt)
         s.put('G%d' % r, text, wrap=True)
     s.gap()
+    extra = b.extras.get('advantage_rows') or []
+    if extra:
+        # Rows a report adds (extras advantage_rows): each a question with its benefit, barrier, verdict and evidence.
+        s.sec('Questions the report asks, with its evidence')
+        for row in extra:
+            r = s.row(None, row['question'])
+            s.put('G%d' % r, '%s Barrier: %s Verdict: %s%s' % (row['benefit'], row['barrier'], row['verdict'],
+                                                              (' Evidence: ' + row['evidence']) if row.get('evidence') else ''),
+                  wrap=True)
+            s.put('D%d' % r, row.get('source', 'R1'), h='center')
+            b.cite(row.get('source', 'R1'))
+        s.gap()
     s.put('B%d' % s.r, 'The run carries no assessment of competitive advantage in text; the report holds it. '
                        'These are the figures a reader would test it against.', size=9)
     s.r += 2
@@ -763,7 +775,9 @@ def keys(b):
         if new in dk:
             dk.setdefault(old, dk[new])
     out['DK'] = dk
-    order = b.extras.get('ck_order') or [c['key'] for c in b.cases['cases']]
+    # The report's own numbering first (extras ck_order), then every other case, so each case has its keys.
+    order = list(b.extras.get('ck_order') or [])
+    order += [c['key'] for c in b.cases['cases'] if c['key'] not in order and c['key'] in b.blocks]
     ck, names = [], []
     for key in order:
         blk = b.blocks[key]

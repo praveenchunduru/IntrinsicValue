@@ -210,6 +210,9 @@ def build_inputs(b):
 
     rules_block(b, s)
     build_operating(b, s)
+    if b.extras.get('input_blocks'):
+        from .workbook_data import extras_rows
+        extras_rows(b, s, None, None, blocks=b.extras['input_blocks'], cols=YC)
     alternative_paths(b, s)
     cost_of_capital(b, s)
     bridge_inputs(b, s)
@@ -217,6 +220,10 @@ def build_inputs(b):
     engine_figures(b, s)
     settings_block(b, s)
     case_tables(b, s)
+    if b.extras.get('input_blocks_late'):
+        # Rows that read the case table (engine values of the extras cases, arranged as the report shows them).
+        from .workbook_data import extras_rows
+        extras_rows(b, s, None, None, blocks=b.extras['input_blocks_late'], cols=YC)
     register_block(b, s)
     bounds_block(b, s)
     s.error_count()
@@ -531,6 +538,13 @@ def alternative_paths(b, s):
             r = s.row('cg_' + p['key'][6:], p['label'], '%', None, 'The engine\'s solution, from the engine figures below')
             b.path_rows['growth'][p['key']] = r
             b.pending_engine_links = getattr(b, 'pending_engine_links', []) + [(r, 'const:' + p['key'][6:])]
+    for family in ('growth', 'margin'):
+        for p in cat[family + '_paths']:
+            if p['kind'] == 'row':
+                # A path the extras build as a row of Inputs (input_blocks), named by its key.
+                b.path_rows[family][p['key']] = k[p['row']]
+                if family == 'margin':
+                    b.path_rows['rnd'][p['key']] = k['d1']
     for p in cat['margin_paths']:
         if p['kind'] == 'peak':
             r = s.series('peak_path', p['label'], '%', None, YC, lambda c, i: '=MIN(%s%d,%s)' % (c, k['m1'], s.ref('peak_run')),
@@ -1684,6 +1698,9 @@ def build_cases(b):
                                        ('ix_ret', 'Market return on new capital, stylized index', I.link('ix_ret'), F_PCT, '%'),
                                        ('ix_margin', 'Margin of the stylized index', I.link('ix_margin'), F_PCT, '%')):
         s.one(key, label, unit, None, src, fmt, column='F' if key == 'rev0' else 'E')
+    # Inputs the extras bring to Cases (for Sensitivity, which reads Cases only): {cases_key: [label, unit, inputs_key, column]}.
+    for key, (label, unit, ikey, icol) in ((b.extras.get('fee_illustration') or {}).get('imports') or {}).items():
+        s.one(key, label, unit, None, I.link(ikey, icol), {'%': F_PCT, '$m': F_M, '$': F_PS}.get(unit, F_M))
     # Rules: the option lists.
     b.case_rule_ranges = {}
     for rk in ('rate_methods', 'growth_rules', 'return_rules', 'rnd_rules'):

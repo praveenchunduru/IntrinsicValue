@@ -149,6 +149,8 @@ def catalog(b):
             path('margin', 'cf:' + name, label, kind='counterfactual', name=name)
         if 'sales_to_capital' in over:
             path('s2c', 'cf:' + name, label, kind='counterfactual', name=name, spec=over['sales_to_capital'])
+    for item in b.extras.get('paths') or []:
+        path(item['family'], item['key'], item['label'], kind='row', row=item['row'])
     peak = (plan.get('cost_path_reference') or {}).get('max_operating_margin')
     if _number(peak):
         path('margin', 'peak', 'Base, capped at the reported peak', kind='peak', peak=peak)
@@ -464,10 +466,12 @@ def numbered(out):
 def decide_shapes(out, run):
     """Full block, rate block or alias for each case (module docstring)."""
     keys = {c['key']: c for c in out['cases']}
+    # A case a margin proof solves on needs the margin rows of a full block.
+    proof_sources = {c['proof_of'] for c in out['cases'] if c.get('proof_of')}
     for c in out['cases']:
         if c['kind'] == 'alias':
             continue
-        same_ops = (c['growth'] == c['scenario'] and c['margin'] == c['scenario'] and c['s2c'] == c['scenario'] and
+        same_ops = (c['key'] not in proof_sources and c['growth'] == c['scenario'] and c['margin'] == c['scenario'] and c['s2c'] == c['scenario'] and
                     _zero(c['growth_add']) and _zero(c['margin_add']) and _zero(c['margin_ramp']) and c['tax'] is None
                     and c['explicit'] == run.explicit and c['model'] == run.explicit and not c.get('proof_of'))
         c['kind'] = 'rate' if (same_ops and c['group'] != 'scenario') else 'full'

@@ -788,15 +788,31 @@ def rates_block(b, s, years):
     s.gap()
 
 
-def extras_rows(b, s, years, signs):
+SHEET_ABBREV = {'H': HIST, 'I': 'Inputs', 'W': 'WACC', 'Dc': 'DCF', 'Cs': 'Cases', 'SE': 'Sensitivity', 'PE': 'Peers'}
+
+
+def template(b, s, f, c, cols):
+    """An extras formula for column ``c``: {key} is this column of that row, {<key} the column before, X[key] a fixed
+    column of this sheet, and [S:key] the row of a key on sheet S (H, I, ...), for a fixed reference there."""
+    k = s.k
+    prev = L(col(c) - 1)
+    f = re.sub(r'\{<([a-z0-9_]+)\}', lambda m: '%s%d' % (prev, k[m.group(1)]), f)
+    f = re.sub(r'\{([a-z0-9_]+)\}', lambda m: '%s%d' % (c, k[m.group(1)]), f)
+    f = re.sub(r'\[([A-Za-z]+):([a-z0-9_]+)\]', lambda m: '%d' % b.s[SHEET_ABBREV[m.group(1)]].k[m.group(2)], f)
+    f = re.sub(r'\[([a-z0-9_]+)\]', lambda m: '%d' % k[m.group(1)], f)
+    return f.replace('{c}', c)
+
+
+def extras_rows(b, s, years, signs, blocks=None, cols=None):
     """Company-specific rows from the extras file: series typed once here, with their own sources and units."""
-    blocks = b.extras.get('history_blocks') or []
+    blocks = (b.extras.get('history_blocks') or []) if blocks is None else blocks
+    cols = cols or HC
     k = s.k
     from .workbook import F_X as FX
     fmts = {'$m': F_M, '%': F_PCT, 'pts': F_PTS, 'count': F_CNT, 'm sq ft': F_M, 'm shares': F_SH, '$': F_PS,
             'x': FX, 'date': F_DATE, '$sqft': '#,##0_);(#,##0);"-"_)'}
     for block in blocks:
-        rows = [row for row in block['rows'] if row.get('values') or row.get('formula')]
+        rows = [row for row in block['rows'] if row.get('values') or row.get('formula') or row.get('cells')]
         if not rows:
             continue
         if block.get('break'):
@@ -816,19 +832,21 @@ def extras_rows(b, s, years, signs):
             r = s.row(row['key'], row['label'], unit, row.get('source'), row.get('note'), bold=row.get('bold', False),
                       italic=row.get('italic', False))
             if row.get('formula'):
-                for c in row.get('columns', HC):
-                    f = row['formula']
-                    f = re.sub(r'\{([a-z0-9_]+)\}', lambda m: '%s%d' % (c, k[m.group(1)]), f)
-                    f = re.sub(r'\[([a-z0-9_]+)\]', lambda m: '%d' % k[m.group(1)], f)
-                    s.v(c, r, f.replace('{c}', c), fmt, italic=row.get('italic', False), bold=row.get('bold', False))
+                for c in row.get('columns', cols):
+                    s.v(c, r, template(b, s, row['formula'], c, cols), fmt, italic=row.get('italic', False),
+                        bold=row.get('bold', False))
+                for c, value in (row.get('values_extra') or {}).items():
+                    s.v(c, r, value, fmt)          # a typed figure beside the formulas (a later period, say)
             else:
-                for c, value in row['values'].items():
+                for c, value in (row.get('values') or {}).items():
                     if value is None:
                         continue
                     if unit == 'date':
                         value = day(value)
                     s.v(c, r, value, fmt)
-            if row.get('sign') in ('pos', 'neg'):
+            for c, f in (row.get('cells') or {}).items():
+                s.v(c, r, template(b, s, f, c, cols) if isinstance(f, str) and f.startswith('=') else f, fmt)
+            if row.get('sign') in ('pos', 'neg') and signs is not None:
                 signs[row['sign']].append(r)
             if row.get('total_border'):
                 s.total_border(r, row['total_border'][0], row['total_border'][1])
