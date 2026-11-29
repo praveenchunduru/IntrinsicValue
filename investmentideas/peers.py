@@ -651,9 +651,14 @@ def splits(chart, after, through):
         stamp, top, bottom = (_finite(event.get(key)) for key in ('date', 'numerator', 'denominator'))
         if stamp is None or not top or not bottom or top <= 0 or bottom <= 0:
             continue
+        ratio = top / bottom
+        if _history.snap_split(ratio) == ratio and not (float(top).is_integer() and float(bottom).is_integer()):
+            # Not a split: a price adjustment for a spin-off listed among split events (Honeywell's 0.9535 on
+            # 2026-06-29). Share counts are not multiplied by it.
+            continue
         day = datetime.fromtimestamp(stamp, zone).date()
         if _day(after) < day <= _day(through):
-            found.append((day.isoformat(), top / bottom))
+            found.append((day.isoformat(), ratio))
     return sorted(found)
 
 
@@ -1406,10 +1411,11 @@ def _faces(cik, submissions, as_of, documents):
 
 
 def _face_on(faces, day):
-    """The face statements whose balance sheet presents ``day`` (the latest filed), or None."""
+    """The face statements whose balance sheet presents ``day``: the filing of that date's own balance sheet, else the
+    latest filed that shows it as a comparative (a later 10-Q can recast it for a separation: Honeywell, 2026)."""
     found = [face for face in faces.values() if face.get('status') == 'read' and 'balance' in face['statements'] and
              _history.face_has_period(face, day)]
-    return max(found, key=lambda face: face['filed']) if found else None
+    return max(found, key=lambda face: (face.get('report_date') == day, face['filed'])) if found else None
 
 
 def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_items=None,
@@ -2021,6 +2027,9 @@ def _market_value(record, figures, shares, sheet_date, ticker, valuation_date, g
             ratio = count / (reference['count'] * reference_factor)
             known = [ratio_ for _, ratio_ in splits(chart, '1900-01-01', today.isoformat())]
             near = [r for r in known if abs(ratio / r - 1) <= SPLIT_BASIS_TOLERANCE or abs(ratio * r - 1) <= SPLIT_BASIS_TOLERANCE]
+            if not near and abs(ratio - 1) > SHARE_CHANGE_NOTE and _history.snap_split(ratio) != ratio:
+                # A whole split ratio the chart does not list (a consolidation at a separation): the same refusal.
+                near = [_history.snap_split(ratio)]
             if near and abs(ratio - 1) > SHARE_CHANGE_NOTE:
                 refused = (f'The share count ({_number(count)}) is {ratio:.3g} times the latest diluted share count '
                            f'({_number(reference["count"])}, filed {reference["filed"]}, on the valuation date\'s basis), a '

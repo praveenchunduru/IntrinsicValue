@@ -1269,9 +1269,11 @@ def _balance_lines(face, kind='balance'):
 FACE_EQUITY_LINE = re.compile(r'^(?:StockholdersEquity\w*|CommonStock\w*|PreferredStock\w*|RetainedEarnings\w*|TreasuryStock\w*|'
                               r'AdditionalPaidInCapital\w*|AccumulatedOtherComprehensive\w*|MinorityInterest|PartnersCapital\w*|'
                               r'MembersEquity\w*|CommonStocksIncludingAdditionalPaidInCapital|LiabilitiesAndStockholdersEquity)$')
-FACE_DEBT = re.compile(r'Debt|Borrowing|CommercialPaper|NotesPayable|LoansPayable|NotesAndLoansPayable|LinesOfCredit|LineOfCredit|'
-                       r'FinanceLease(?:Liabilit|Obligation)|CapitalLease(?:Obligation|Liabilit)|SeniorNotes|ConvertibleNotes|'
-                       r'Debentures|BondsPayable|FederalHomeLoanBank|SecuredDebt|UnsecuredDebt')
+FACE_DEBT_STRONG = re.compile(r'Debt|Borrowing|CommercialPaper|NotesPayable|LoansPayable|NotesAndLoansPayable|LinesOfCredit|'
+                              r'LineOfCredit|FinanceLease(?:Liabilit|Obligation)|CapitalLease(?:Obligation|Liabilit)|SeniorNotes|'
+                              r'ConvertibleNotes|Debentures|BondsPayable|FederalHomeLoanBank|SecuredDebt|UnsecuredDebt')
+# Oracle presents its notes as us-gaap:LongTermNotesAndLoans and NotesPayableCurrent.
+FACE_DEBT = re.compile(FACE_DEBT_STRONG.pattern + r'|NotesAndLoans|LongTermNotes|Notes(?!Receivable)(?:Current|Noncurrent)?$')
 FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|Investment|Asset|IssuanceCost|Discount|Premium|'
                                r'Derivative|FairValue|Guarantee|Proceeds|Repayment|Payments|Deferred|Accrued|Covenant|Ratio|'
                                r'Percent|Rate|MaturitiesRepayment|RepaymentsOfPrincipal|Extinguish|Collateral|Deposit')
@@ -1373,7 +1375,7 @@ def face_debt(face, day, *, leases=True):
                  not FACE_DEBT_EXCLUDE.search(_local(line['concept']))]
     misplaced = []
     for line in debt_like:
-        if line['section'] != 'liabilities':
+        if line['section'] != 'liabilities' and FACE_DEBT_STRONG.search(_local(line['concept'])):
             value, _ = _face_read(face, 'balance', line['concept'], (None, day))
             if value:
                 misplaced.append(f'{line["concept"]} ({_plain(value):,}, read as {line["section"].replace("_", " ")})')
@@ -2559,6 +2561,12 @@ def _check_operating_income(lines, calendar, issuer, gaps):
                                                                    lines[name]['sources'].get(year, {})) else None)
                   for name in OPERATING_CHECK_LINES}
         check = check_operating_income(values, issuer)
+        if check['status'] == 'not_carried' and (line['sources'][year].get('face_check') or {}).get('status') == 'on_face':
+            # The filing's own income statement presents this line: the identities miss a line it includes
+            # (Starbucks' income from equity investees inside operating income), so the statement stands.
+            check = dict(check, status='consistent', identity_status='not_carried', reason=(
+                'The income statement of the filing presents us-gaap:OperatingIncomeLoss; it includes lines the '
+                'identities leave out. ' + check['reason']))
         checks[year] = check
         if check['status'] in ('not_carried', 'not_meaningful'):
             kept[year] = {'value': line['values'].pop(year), 'source': line['sources'].pop(year), 'status': check['status'],
