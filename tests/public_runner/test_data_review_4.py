@@ -464,6 +464,15 @@ class PeersAbsentIsNeverZero(unittest.TestCase):
         self.assertEqual(row['operating_lease_interest'], 410e6)
         self.assertNotIn('operating_lease_interest_status', row)
 
+    def test_later_operating_leases_are_read_from_the_quarter(self):
+        # Hershey's 10-Q for 2026-09-27: OperatingLeaseLiability 303,612k; the year end's 335,508k is not carried.
+        gaap = _rows('OperatingLeaseLiability', [(K26[0], K26[1], None, '2025-12-31', 335508e3),
+                                                 ('0000000002-26-000009', '2026-10-30', None, '2026-09-27', 303612e3, '10-Q')])
+        line, note = peers._operating_leases(gaap, '2026-09-27', 'USD', '2026-11-27', 1, 'u', quarterly=True)
+        self.assertEqual((line['value'], note), (303612e3, None))
+        line, note = peers._operating_leases(gaap, '2026-09-27', 'USD', '2026-11-27', 1, 'u')
+        self.assertIsNone(line['value'])
+
     def test_a_stale_share_count_is_replaced_by_the_latest_cover(self):
         # Brown-Forman: 472,669,000 of 2025-04-30 beside a fiscal year ending 2026-04-30; its cover is by class.
         cover = face({'cover': ([], {CLASS: {'us-gaap:CommonClassAMember', 'us-gaap:CommonClassBMember'}}, None)},

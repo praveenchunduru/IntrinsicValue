@@ -798,12 +798,20 @@ def _line(value, source, concepts):
     return {'value': value, 'source': source, 'concepts': concepts}
 
 
-def _operating_leases(gaap, end, currency, as_of, cik, url):
-    """(line, note) for operating lease liabilities on the balance-sheet date."""
-    value, concept, row = _pick_instant(gaap, (OPERATING_LEASE_TOTAL,), end, currency, as_of)
+def _operating_leases(gaap, end, currency, as_of, cik, url, quarterly=False):
+    """(line, note) for operating lease liabilities on the balance-sheet date; ``quarterly`` reads a 10-Q's date too."""
+    def pick(concepts):
+        if not quarterly:
+            return _pick_instant(gaap, concepts, end, currency, as_of)
+        for name in concepts:
+            row = _balance(gaap, name, end, as_of)
+            if row is not None:
+                return row['val'], name, row
+        return None, None, None
+    value, concept, row = pick((OPERATING_LEASE_TOTAL,))
     if row is not None:
         return _line(value, _fact(row, concept, cik, url, currency), ['us-gaap:' + concept]), None
-    parts = [_pick_instant(gaap, (concept,), end, currency, as_of) for concept in OPERATING_LEASE_PARTS]
+    parts = [pick((concept,)) for concept in OPERATING_LEASE_PARTS]
     if all(row is not None for _, _, row in parts):
         return _line(sum(value for value, _, _ in parts),
                      _computed('current + noncurrent operating lease liabilities',
@@ -1272,7 +1280,7 @@ def latest_bridge(payload, fiscal, *, as_of, cik):
         if missing and name == 'operating_lease_liabilities':
             # The total is not tagged on the later date but its current and noncurrent parts are (Hershey's 10-Q for
             # 2026-09-27: 51,336k and 252,276k): the later date's figure, not the year end's.
-            later, note = _operating_leases(gaap, target, currency, as_of, cik, url)
+            later, note = _operating_leases(gaap, target, currency, as_of, cik, url, quarterly=True)
             if later.get('value') is not None and note is None:
                 lines[name] = dict(later, basis=line.get('basis'))
                 continue
@@ -1760,7 +1768,8 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                                f'lines ({newest["form"]} {newest["accession"]}).')
         lines = {key: dict(line, carried_from=sheet_date) for key, line in lines.items()}
         lines['debt'], lines['cash'] = {'value': None}, {'value': None}
-        lease, lease_note = _operating_leases(gaap, later, 'USD', valuation_date, cik, COMPANYFACTS.format(int(cik)))
+        lease, lease_note = _operating_leases(gaap, later, 'USD', valuation_date, cik, COMPANYFACTS.format(int(cik)),
+                                              quarterly=True)
         if lease.get('value') is not None and lease_note is None:
             # The later date's own operating lease liabilities where they are tagged (Hershey's 10-Q for 2026-09-27:
             # 303,612k against 335,508k at the year end).
