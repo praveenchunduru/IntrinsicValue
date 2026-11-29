@@ -210,6 +210,8 @@ class ChartMinors(unittest.TestCase):
         c = rc.scatter(pts, {})
         self.assertEqual(len(set(r[1] for r in c.rows)), 20)
         self.assertIn('1.05', [r[1] for r in c.rows])
+        mini = rc.mini_line(['a', 'b'], [{'name': 'S', 'values': [0.2, 0.7]}], {'grid': [0, 0.5, 1.0], 'fmt': '{:.0f}'})
+        self.assertIn('S 0.7', [t['s'] for t in sm.marks(mini)['text']])            # the gridlines print 0.5, so the end label is 0.7
 
     def test_more_lines_than_colors(self):                                   # R3-12
         series = [{'name': 'S%d' % i, 'values': [i, i + 1, i + 2]} for i in range(6)]

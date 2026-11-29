@@ -2274,6 +2274,8 @@ def mini_line(x_labels, series, spec=None):
     grid = [g for g in (spec.get('grid') or []) if lo - 1e-9 * span <= g <= hi + 1e-9 * span]
     gsize = 11.5
     gf = tick_formatter(spec.get('fmt'), grid) if grid else fmt
+    if not spec.get('value_fmt'):
+        vfmt = _legible(_as_precise(fmt, gf), vals)          # end labels carry the decimals the gridlines needed
     gl = max([text_width(gf(g), gsize) for g in grid] or [0])
     L = (gl + 8) if grid else 6
     ends = []
