@@ -756,7 +756,7 @@ def summarize(b, values):
             'not_covered': b.cases['not_covered']}
 
 
-ALIASES_CK = {'ronc': 'roic', 'f': 'ramp', 'oi': 'ebit', 'reinv': 'reinv', 'kw': 'mvx', 'r0': 'rate', 'tax_rate': 'trate', 'rT': 'rate'}
+ALIASES_CK = {'ronc': 'roic', 'f': 'ramp', 'oi': 'ebit', 'reinv': 'reinv', 'kw': 'mvx', 'r0': 'rate', 'tax_rate': 'trate'}
 
 
 def keys(b):
@@ -785,6 +785,12 @@ def keys(b):
         for old, new in ALIASES_CK.items():
             if new in entry:
                 entry.setdefault(old, entry[new])
+        for line, row in (getattr(b, 'case_bridge_rows', None) or {}).items():
+            entry.setdefault(line, row)        # shared rows of the import block: the bridge does not vary by case
+        if blk.case.get('kind') == 'rate' and blk.case.get('parent') in b.blocks:
+            # A rate block reuses its parent's cash flows: their rows are this case's revenue, margin and so on.
+            for name, row in b.blocks[blk.case['parent']].k.items():
+                entry.setdefault(name, row)
         ck.append(entry)
         c = next(x for x in b.cases['cases'] if x['key'] == key)
         names.append((b.extras.get('case_names') or {}).get(key, c['label']))

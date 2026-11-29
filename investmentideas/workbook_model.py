@@ -1407,7 +1407,7 @@ class Block(object):
 
 
 FULL_ORDER = ['xflag', 'mflag', '#Free cash flow to the firm', 'g', 's2c', 'rev', 'ramp', 'mfin', 'mg', 'trate', 'ebit', 'tax',
-              'nopat', 'rnds', 'rnd', 'nopat2', 'rx', 'rf2', 'rl', 'fcff', 'reinv', '-', '#Discounting', 'hold', 'rate', 'df', 'pv',
+              'nopat', 'rnds', 'rnd', 'nopat2', 'rx', 'rf2', 'rl', 'fcff', 'reinv', '-', '#Discounting', 'hold', 'rate', 'rT', 'df', 'pv',
               '-', '#Value per share', 'gT', 'roic', 'tv', 'spv', 'pvtv', 'ev', 'bridge', 'eq', 'sh', 'vps', 'px', 'ratio', 'cagr',
               'm10', '-', '#Margin the market price requires', 'mvx', 'mvs', 'need', 'avg', 'req', 'need_r', 'y10', 'avg_r', 'slope', 'lin_s', 'lin_r',
               '-', '#Tests read by the Checks sheet', 'ok_g', 'ok_eq']
@@ -1511,6 +1511,8 @@ def write_full(s, spec, b, ext=False):
             note='Column E: years held; column Q: the year the terminal rate applies from')),
         'rate': ('Discount rate', '%', F_RATE, dict(e=spec['initial'], q=spec['terminal'], g=lambda c, p: '=' + rate_f(c, yr(c), M(c)),
                                                     note='Column E: initial rate; column Q: terminal rate; equal steps in between')),
+        'rT': ('Terminal discount rate', '%', F_RATE, dict(e='=Q%d' % k['rate'], italic=True,
+                                                          note='The rate after the forecast, in column E for a reader of column E')),
         'df': ('Discount factor', 'x', F_DF, dict(e='=(1+$G$%d)^(1-G$%d)' % (k['rate'], PER),
                                                    g=lambda c, p: ('=%s/(1+%s%d)' % (E('df'), c, k['rate'])) if c == 'G' else '=%s%d/(1+%s%d)' % (p, k['df'], c, k['rate']),
                                                    note='Column E: year-1 rate over the part of the year before the valuation date; year 1 starts the chain')),
@@ -1698,6 +1700,11 @@ def build_cases(b):
                                        ('ix_ret', 'Market return on new capital, stylized index', I.link('ix_ret'), F_PCT, '%'),
                                        ('ix_margin', 'Margin of the stylized index', I.link('ix_margin'), F_PCT, '%')):
         s.one(key, label, unit, None, src, fmt, column='F' if key == 'rev0' else 'E')
+    # The bridge line by line, the same in every case: the keys file gives each block these rows (a reader that sums
+    # a block's bridge lines gets the net above).
+    b.case_bridge_rows = {}
+    for key, label, value, srcs, kind in b.bridge:
+        b.case_bridge_rows[key] = s.one('cb_' + key, 'Bridge: ' + label[0].lower() + label[1:], '$m', None, I.link(key), F_M)
     # Inputs the extras bring to Cases (for Sensitivity, which reads Cases only): {cases_key: [label, unit, inputs_key, column]}.
     for key, (label, unit, ikey, icol) in ((b.extras.get('fee_illustration') or {}).get('imports') or {}).items():
         s.one(key, label, unit, None, I.link(ikey, icol), {'%': F_PCT, '$m': F_M, '$': F_PS}.get(unit, F_M))
@@ -1866,6 +1873,8 @@ def case_rate(b, s, c):
     for c_ in YC:
         s.v(c_, r, '=$E$%d+($Q$%d-$E$%d)*IF(%s>%s,MIN(1,MAX(0,(%s$8-%s)/(%s-%s))),IF(%s$8>%s,1,0))' % (
             r, r, r, end, hold, c_, hold, end, hold, c_, hold), F_RATE)
+    r = row('rT', 'Terminal discount rate', '%', italic=True)
+    s.v('E', r, '=Q%d' % k['rate'], F_RATE, italic=True)
     r = row('df', 'Discount factor', 'x')
     s.v('E', r, '=(1+$G$%d)^(1-G$7)' % k['rate'], F_DF)
     for i, c_ in enumerate(YC):

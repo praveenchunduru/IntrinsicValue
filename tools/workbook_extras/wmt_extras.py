@@ -266,12 +266,12 @@ for n, (sc, var, roic) in {8: ('base', 'median', 0.15), 9: ('base', 'median', 0.
                            11: ('base', 'rate_history_highest', 0.25), 12: ('bull', 'median', 0.15), 13: ('bull', 'median', 0.25),
                            14: ('bull', 'rate_history_highest', 0.15), 15: ('bull', 'rate_history_highest', 0.25)}.items():
     key = '%s%s_%d' % ('opt_' if sc == 'bull' else '', 'median' if var == 'median' else 'aug21', round(roic * 100))
-    label = '%s%d%% forever, %s rates' % ('Optimistic, ' if sc == 'bull' else '', round(roic * 100),
+    label = '%s%d%% in perpetuity, %s rates' % ('Optimistic, ' if sc == 'bull' else '', round(roic * 100),
                                           'median' if var == 'median' else 'August 2021')
     case(key, label, N[n], scenario=sc, variant=var, roic=roic, **FIX)
-methods = [('std', 'Standard method, today\'s rates', {}), ('f15', '15% forever, today\'s rates', dict(roic=0.15, **FIX)),
-           ('f15m', '15% forever, median rates', dict(variant='median', roic=0.15, **FIX)),
-           ('f15a', '15% forever, August 2021 rates', dict(variant='rate_history_highest', roic=0.15, **FIX))]
+methods = [('std', 'Standard method, today\'s rates', {}), ('f15', '15% in perpetuity, today\'s rates', dict(roic=0.15, **FIX)),
+           ('f15m', '15% in perpetuity, median rates', dict(variant='median', roic=0.15, **FIX)),
+           ('f15a', '15% in perpetuity, August 2021 rates', dict(variant='rate_history_highest', roic=0.15, **FIX))]
 for p in range(4):
     for j, (mk, ml, f) in enumerate(methods):
         case('gg_%s_%d' % (mk, p), 'Base-year margin, %d point%s more growth: %s' % (p, '' if p == 1 else 's', ml.lower()), gg[p][j],
@@ -280,15 +280,15 @@ for key, label, path, f in (('fee_kept_half', 'Fees: base growth, half kept', 'f
                             ('fee_kept_us', 'Fees: base growth, Walmart U.S.\'s share kept (25%)', 'fee_kept_us', {}),
                             ('fee_kept_rep', 'Fees: base growth, the reported share kept (3%)', 'fee_kept_rep', {}),
                             ('fee_hold_half', 'Fees: today\'s growth held ten years, half kept', 'fee_hold_half', {}),
-                            ('fee_hold_half_aug15', 'Fees: today\'s growth held, half kept, 15% forever, August 2021 rates',
+                            ('fee_hold_half_aug15', 'Fees: today\'s growth held, half kept, 15% in perpetuity, August 2021 rates',
                              'fee_hold_half', dict(variant='rate_history_highest', roic=0.15, **FIX)),
                             ('fee_fade_half', 'Fees: growth fading to the ceiling, half kept', 'fee_fade_half', {})):
     case(key, label, None, margin=path, note='Report v3.8, section 8: fee path in place of the base case\'s', **f)
 extras['cases'] = cases
 extras['input_blocks_late'] = [
     {'title': 'Value per share at the base-year margin, growth added: the engine values of the cases above',
-     'header': ['Extra revenue growth a year', {'E': 'Standard method, today\'s rates', 'F': '15% forever, today\'s rates',
-                                                'G': '15% forever, median rates', 'H': '15% forever, August 2021 rates'}],
+     'header': ['Extra revenue growth a year', {'E': 'Standard method, today\'s rates', 'F': '15% in perpetuity, today\'s rates',
+                                                'G': '15% in perpetuity, median rates', 'H': '15% in perpetuity, August 2021 rates'}],
      'rows': [{'key': 'gg%d' % p, 'label': '%d point%s' % (p, '' if p == 1 else 's'), 'unit': '$',
                'cells': {c: '=$Q$[ca_gg_%s_%d]' % (mk, p) for c, (mk, _, _) in zip('EFGH', methods)},
                'note': 'Each is a full recalculation on Cases, tested there against this value' if p == 0 else None}
@@ -312,14 +312,14 @@ order = ['scenario_base', 'scenario_bear', 'scenario_bull', 'terminal_return_15_
          'opt_aug21_25', 'required_return_minus_1_point', 'required_return_plus_1_point', 'treasury_rate_minus_200_bp',
          'treasury_rate_minus_100_bp', 'treasury_rate_plus_100_bp', 'treasury_rate_plus_200_bp', 'proof_same_scenario_base',
          'proof_ramp_scenario_base', 'proof_same_aug21_15', 'proof_ramp_aug21_15']
-names = ['Base case', 'Pessimistic case', 'Optimistic case', 'New investment earns 15% forever', 'New investment earns 25% forever',
-         'Median rates of the last ten years', 'Rates of August 2021', '15% forever, median rates', '25% forever, median rates',
-         '15% forever, August 2021 rates', '25% forever, August 2021 rates', 'Optimistic, 15% forever, median rates',
-         'Optimistic, 25% forever, median rates', 'Optimistic, 15% forever, August 2021 rates',
-         'Optimistic, 25% forever, August 2021 rates', 'Every discount rate 1 point lower', 'Every discount rate 1 point higher',
+names = ['Base case', 'Pessimistic case', 'Optimistic case', 'New investment earns 15% in perpetuity', 'New investment earns 25% in perpetuity',
+         'Median rates of the last ten years', 'Rates of August 2021', '15% in perpetuity, median rates', '25% in perpetuity, median rates',
+         '15% in perpetuity, August 2021 rates', '25% in perpetuity, August 2021 rates', 'Optimistic, 15% in perpetuity, median rates',
+         'Optimistic, 25% in perpetuity, median rates', 'Optimistic, 15% in perpetuity, August 2021 rates',
+         'Optimistic, 25% in perpetuity, August 2021 rates', 'Every discount rate 1 point lower', 'Every discount rate 1 point higher',
          'Treasury rate 2 points lower', 'Treasury rate 1 point lower', 'Treasury rate 1 point higher', 'Treasury rate 2 points higher',
          'Base case at the margin the price requires', 'Base case, margin rising in equal steps',
-         '15% forever, Aug 2021 rates, same points', '15% forever, Aug 2021 rates, equal steps']
+         '15% in perpetuity, Aug 2021 rates, same points', '15% in perpetuity, Aug 2021 rates, equal steps']
 extras['ck_order'] = order            # the report's case numbers 1 to 25; the builder appends every other case
 extras['case_names'] = dict(zip(order, names))
 extras['old_case_values'] = {key: N[n + 1] for n, key in enumerate(order)}
