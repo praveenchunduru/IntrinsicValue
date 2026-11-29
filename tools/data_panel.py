@@ -1157,10 +1157,14 @@ def _same_basis(checks, record, hist):
     # Shares: a count peers dates on the fiscal year end is history's count for that year (Brown-Forman's stale count).
     shares_figure = figures.get('shares_outstanding') or {}
     count, when = shares_figure.get('value'), shares_figure.get('as_of')
-    other = (lines.get('shares_outstanding') or {}).get('values_split_adjusted', {}).get(year) or \
-        (lines.get('shares_outstanding') or {}).get('values', {}).get(year)
+    # A count dated on the fiscal year end is on that date's basis; history's split-adjusted figure is accepted too
+    # (Honeywell's 635,300,000 at 2025-12-31 is 317,650,000 after its 2026 one-for-two reverse split).
+    shares_line = lines.get('shares_outstanding') or {}
+    candidates = [value for value in (shares_line.get('values', {}).get(year), shares_line.get('values_split_adjusted', {}).get(year))
+                  if value]
+    other = candidates[0] if candidates else None
     if count and other and when == day:
-        if _near(count, other, Decimal(2)) or abs(_dec(count) / _dec(other) - 1) <= Decimal('0.001'):
+        if any(_near(count, value, Decimal(2)) or abs(_dec(count) / _dec(value) - 1) <= Decimal('0.001') for value in candidates):
             checks.ok()
         else:
             checks.fail('same_basis', record['ticker'], 'shares_outstanding', f'peers {count} on {when} against history {other} '
