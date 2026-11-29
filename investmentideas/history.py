@@ -1677,8 +1677,8 @@ def _run_totals(face, kind, items, period, family):
     """Keys (concept, position) of the selected lines that are the total of the lines presented right above them.
 
     A selected line is such a total where the lines immediately above it in its
-    group (two or more, contiguous, each of the line's family or in a group named
-    for it) add up to it with their signs: Kroger's 'long-term debt including
+    group (two or more, or one under a total label; contiguous, each of the line's
+    family or in a group named for it) add up to it with their signs: Kroger's 'long-term debt including
     obligations under capital leases' (6,145) after long-term debt (6,141) and a
     fair-value hedge adjustment (4); Cummins's 'cash, cash equivalents and
     marketable securities' (2,741) after cash (2,179) and marketable securities
@@ -1712,7 +1712,9 @@ def _run_totals(face, kind, items, period, family):
                 continue
             total += _signed(other) * Decimal(str(amount))
             run.append((other['concept'], other['position']))
-            if len(run) >= 2 and abs(Decimal(str(value)) - total) <= max(Decimal('0.0005') * abs(Decimal(str(value))), Decimal(1)):
+            # One line is enough under a total label (Kroger's fiscal 2014 column, where the hedge adjustment has no value).
+            enough = len(run) >= 2 or 'total' in str(line.get('label') or '').lower()
+            if enough and abs(Decimal(str(value)) - total) <= max(Decimal('0.0005') * abs(Decimal(str(value))), Decimal(1)):
                 found[(line['concept'], line['position'])] = run
                 break
             if len(run) >= 8:

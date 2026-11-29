@@ -260,6 +260,15 @@ class PanelSweep(unittest.TestCase):
                              ('ext:LongTermDebtIncludingObligationsUnderCapitalLeasesAndFinancingObligations', D, 6145e6, None)])
         debt = history.face_debt(statement, D)
         self.assertEqual(debt['value'], (2734 + 6145) * MILLION)
+        # Fiscal 2014: the adjustment has no value; the line above the total equals it (9,723) and counts once.
+        statement = balance([('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', LIABCUR, 'terseLabel'),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligations', group, 'terseLabel'),
+                             ('ext:AdjustmentRelatedToFairValueInterestRateHedges', group, 'terseLabel'),
+                             ('ext:LongTermDebtIncludingObligationsUnderCapitalLeasesAndFinancingObligations', group, 'totalLabel')],
+                            [('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', D, 1874e6, None),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligations', D, 9723e6, None),
+                             ('ext:LongTermDebtIncludingObligationsUnderCapitalLeasesAndFinancingObligations', D, 9723e6, None)])
+        self.assertEqual(history.face_debt(statement, D)['value'], (1874 + 9723) * MILLION)
         self.assertEqual(sorted(debt['lines_covered_by_a_total']), ['ext:AdjustmentRelatedToFairValueInterestRateHedges',
                                                                     'us-gaap:LongTermDebtAndCapitalLeaseObligations'])
 

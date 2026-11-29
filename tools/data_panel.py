@@ -784,7 +784,7 @@ def _check_run_totals(checks, name, year, day, source, face):
             sign = -1 if 'negated' in str(other.get('label') or '').lower() else 1
             total += sign * _dec(got)
             run.append(other['concept'])
-            if len(run) >= 2 and _near(total, item['value']):
+            if (len(run) >= 2 or 'total' in str(line.get('label') or '').lower()) and _near(total, item['value']):
                 hit = run
                 break
         if hit and used.intersection(hit):
