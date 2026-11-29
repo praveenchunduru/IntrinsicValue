@@ -18,9 +18,9 @@ import re
 
 from . import exhibits as ex
 from . import report_charts as rc
-from .exhibits import (MONTHS, NA, NM, SCENARIO_NAMES, Cases, Exhibit, ExhibitError, F, Skip, T, Txt, cagr, change, crossing, extreme,
-                       lift, level, long_date, month_label, only, param, rank, series_facts, source_line, table_row, tavg, tmax, tmedian,
-                       tmin)
+from .exhibits import (MONTHS, NA, NM, SCENARIO_NAMES, Cases, Exhibit, ExhibitError, F, Skip, T, Txt, cagr, change, compoundable, crossing,
+                       digits, extreme, lift, level, long_date, month_label, only, param, rank, scaled, series_facts, source_line, table_row,
+                       tavg, tmax, tmedian, tmin)
 
 BUILDERS = []
 SCENARIOS = ('bear', 'base', 'bull')
@@ -47,11 +47,19 @@ def lc(label):
 
 
 def pc(x):
-    return None if x is None else x * 100
+    """A fraction in percent for a chart, scaled in decimal so a label rounds as its table cell does."""
+    return None if x is None else scaled(x, 100)
 
 
 def b(x):
-    return None if x is None else x / 1e9
+    return None if x is None else scaled(x, 1e-9)
+
+
+def pct_text(x, places=None):
+    """A fraction as a percent in a phrase, by the one rounding rule: 0.15 is "15%", 0.0425 with places=2 "4.25%"."""
+    if places is None:
+        places = 0 if abs(float(x) * 100 - round(float(x) * 100)) < 1e-9 else 1
+    return digits(x, places, 100, comma=False) + '%'
 
 
 def need(value, reason):
@@ -99,14 +107,27 @@ LATEST = {'at': 'latest fiscal year', 'when': 'in its latest fiscal year'}
 
 
 def over_years(years):
-    """The time phrase for a change over a peer's window: 'over the 10 fiscal years to its latest'."""
-    return f'over the {years} fiscal years to its latest'
+    """The time phrase for a change over a peer's window: 'over the 10 fiscal years to its latest fiscal year'."""
+    return f'over the {years} fiscal years to its latest fiscal year'
+
+
+def held_before(inp, value):
+    """[(label, value)] for the fiscal years held before the fifteen shown, to check a record against (rule 10)."""
+    out = []
+    for y in inp.years_before:
+        try:
+            v = value(y)
+        except (TypeError, ZeroDivisionError):
+            v = None
+        if v is not None:
+            out.append((inp.fy(y), v))
+    return out
 
 
 def method_phrase(ctx, method):
     if method is None:
         return 'on the standard method' if ctx.standard_rule == 'terminal_rate' else "with our forecast's own return on new capital"
-    return f'with new capital earning {float(method):.0%} after the forecast'
+    return f'with new capital earning {pct_text(method)} after the forecast'
 
 
 def rates_phrase(ctx, key):
@@ -250,7 +271,7 @@ def cost_per_100(inp, ctx):
     if cor is None and inp.h('gross_profit', y) is not None:
         cor = rev - inp.h('gross_profit', y)
     need(cor, 'cost of revenue not reported')
-    per = lambda x: x / rev * 100
+    per = lambda x: scaled(x / rev, 100)
     opex = rev - cor - oi
     parts, labels = [('Cost of revenue', per(cor), 'light')], []
     rnd, sga = inp.h('research_and_development', y), inp.h('selling_general_administrative', y)
@@ -300,13 +321,14 @@ def cost_per_100(inp, ctx):
                 left_out.append(seg['label'])
                 continue
             margins.append((seg['label'], m))
-            share_r, share_i = r / total_rev, (i / total_inc if float(total_inc) > 0 else None)
+            # A segment's share of segment profit is a share only for a segment in profit, of a positive total.
+            share_r, share_i = r / total_rev, (i / total_inc if float(total_inc) > 0 and float(i) >= 0 else None)
             row_parts = ([{'name': 'Costs', 'value': per_seg(r - i, r), 'role': 'light'}, {'name': 'Operating profit', 'value': per_seg(i, r), 'role': 'subject'}]
                          if float(i) >= 0 else [{'name': 'Costs', 'value': lift(100.0), 'role': 'light'}])
             rows.append({'label': seg['label'], 'parts': row_parts,
                          'total': Txt('{} margin; {} of sales, {} of profit', F(m, 'pct1'), F(share_r, 'pct0'), F(share_i, 'pct0')) if share_i is not None else Txt('{} margin; {} of sales', F(m, 'pct1'), F(share_r, 'pct0'))})
             data_rows.append(table_row(columns, {'': seg['label'], 'Segment operating margin': F(m, 'pct1'), 'Share of segment sales': F(share_r, 'pct1'),
-                                                 'Share of segment profit': F(share_i, 'pct1') if share_i is not None else NA}))
+                                                 'Share of segment profit': F(share_i, 'pct1') if share_i is not None else (NM if float(i) < 0 else NA)}))
             seg_basis = f'segment operating income over segment revenue, {fy}'
             facts += [level('operating margin', m, 'pct', seg_basis, seg['label'], fy, conditions=['before corporate costs']),
                       level('operating profit per $100 of sales', i / r * 100, 'usd', seg_basis, seg['label'], fy, conditions=['before corporate costs']),
@@ -335,7 +357,7 @@ def cost_per_100(inp, ctx):
 
 
 def per_seg(x, r):
-    return x / r * 100
+    return scaled(x / r, 100)
 
 
 @builder('segment_shares', "Each segment's share of sales and of operating profit", 'history')
@@ -521,21 +543,27 @@ def revenue_profit_indexed(inp, ctx):
     rev, oi = inp.series('revenue', years), inp.series('operating_income', years)
     if float(oi[0]) <= 0:
         raise Skip('operating income in the first year is not positive, so it cannot be indexed')
-    ri = [r / rev[0] * 100 if r is not None and o is not None else None for r, o in zip(rev, oi)]
-    oii = [o / oi[0] * 100 if r is not None and o is not None else None for r, o in zip(rev, oi)]
+    ri = [scaled(r / rev[0], 100) if r is not None and o is not None else None for r, o in zip(rev, oi)]
+    oii = [scaled(o / oi[0], 100) if r is not None and o is not None else None for r, o in zip(rev, oi)]
     f0, f1 = inp.fy(years[0]), inp.fy(years[-1])
     elapsed = years[-1] - years[0]
     facts = [change('revenue', rev[0], rev[-1], 'usd', f'reported revenue, {f0} to {f1}', inp.name, f0, f1),
              change('operating profit', oi[0], oi[-1], 'usd', f'reported operating income, {f0} to {f1}', inp.name, f0, f1),
-             level('revenue index', ri[-1], 'index', f'{f0} = 100', inp.name, f1, noun=f'revenue, indexed to 100 in {f0},'),
-             level('operating profit index', oii[-1], 'index', f'{f0} = 100', inp.name, f1, noun=f'operating profit, indexed to 100 in {f0},'),
-             level('revenue growth a year', cagr(rev[0], rev[-1], elapsed), 'pct', f'compound over {elapsed} fiscal years, {f0} to {f1}', inp.name, f1,
-                   window=(f0, f1), noun='revenue', measure='rate'),
-             level('operating profit growth a year', cagr(oi[0], oi[-1], elapsed), 'pct', f'compound over {elapsed} fiscal years, {f0} to {f1}', inp.name, f1,
-                   window=(f0, f1), noun='operating profit', measure='rate')]
+             level('revenue index', ri[-1], 'index', f'{f0} = 100', inp.name, f1, noun=f'revenue index ({f0} = 100)'),
+             level('operating profit index', oii[-1], 'index', f'{f0} = 100', inp.name, f1, noun=f'operating profit index ({f0} = 100)')]
+    # A compound rate needs two positive ends: with a loss in the last year there is none for operating profit, and
+    # the exhibit keeps its revenue facts and its chart.
+    if compoundable(rev[0], rev[-1]):
+        facts.append(level('revenue growth a year', cagr(rev[0], rev[-1], elapsed), 'pct', f'compound over {elapsed} fiscal years, {f0} to {f1}', inp.name, f1,
+                           window=(f0, f1), noun='revenue', measure='rate'))
+    if compoundable(oi[0], oi[-1]):
+        facts.append(level('operating profit growth a year', cagr(oi[0], oi[-1], elapsed), 'pct', f'compound over {elapsed} fiscal years, {f0} to {f1}', inp.name, f1,
+                           window=(f0, f1), noun='operating profit', measure='rate'))
     gaps = [inp.fy(y) for y in missing]
-    facts += series_facts('revenue', [(inp.fy(y), r) for y, r, o in zip(years, rev, oi) if o is not None], 'usd', f'reported revenue, {f0} to {f1}', inp.name, gaps)
-    facts += series_facts('operating profit', [(inp.fy(y), o) for y, r, o in zip(years, rev, oi) if r is not None], 'usd', f'reported operating income, {f0} to {f1}', inp.name, gaps)
+    facts += series_facts('revenue', [(inp.fy(y), r) for y, r, o in zip(years, rev, oi) if o is not None], 'usd', f'reported revenue, {f0} to {f1}', inp.name, gaps,
+                          before=held_before(inp, lambda y: inp.h('revenue', y)))
+    facts += series_facts('operating profit', [(inp.fy(y), o) for y, r, o in zip(years, rev, oi) if r is not None], 'usd', f'reported operating income, {f0} to {f1}', inp.name, gaps,
+                          before=held_before(inp, lambda y: inp.h('operating_income', y)))
     cell = lambda x, form: F(x, form) if x is not None else NA
     return Exhibit('revenue_profit_indexed', 'Revenue and operating profit, indexed', primitive='line_chart',
                    args={'x_labels': [inp.fy(y) for y in years],
@@ -574,8 +602,10 @@ def margin_structure(inp, ctx):
     facts = [change('gross margin', gm[0], gm[-1], 'pct', f'gross profit over revenue, {f0} to {f1}', inp.name, f0, f1),
              change('operating expenses as a share of revenue', ox[0], ox[-1], 'pct', f'gross profit less operating income, over revenue, {f0} to {f1}', inp.name, f0, f1, fid='expense_ratio_change'),
              change('operating margin', om[0], om[-1], 'pct', f'operating income over revenue, {f0} to {f1}', inp.name, f0, f1)]
-    for metric, values in (('gross margin', gm), ('operating expenses as a share of revenue', ox), ('operating margin', om)):
-        facts += series_facts(metric, [(inp.fy(y), v) for y, v in zip(years, values)], 'pct', f0 + ' to ' + f1, inp.name, gaps)
+    before = {r[0]: r for r in _gross_and_opex(inp, inp.years_before)}
+    for k, (metric, values) in enumerate((('gross margin', gm), ('operating expenses as a share of revenue', ox), ('operating margin', om)), start=1):
+        facts += series_facts(metric, [(inp.fy(y), v) for y, v in zip(years, values)], 'pct', f0 + ' to ' + f1, inp.name, gaps,
+                              before=held_before(inp, lambda y, k=k: before[y][k] if y in before else None))
     return Exhibit('margin_structure', 'Gross margin and operating expenses, share of revenue', primitive='line_chart',
                    args={'x_labels': [inp.fy(y) for y in years],
                          'series': [{'name': 'Gross margin', 'values': [pc(v) for v in gm], 'role': 'subject'},
@@ -608,7 +638,7 @@ def expense_ratio_change(inp, ctx):
                     fid=f'expense_ratio_change_{inp.fy(y).lower()}') for y, _ in pairs]
     window = [inp.fy(pairs[0][0]), inp.fy(pairs[-1][0])]
     for which in ('highest', 'lowest'):
-        fact = extreme('one-year change in the expense ratio', [(inp.fy(y), d * 1e4) for y, d in pairs], which, 'bp', 'one year', 'years',
+        fact = extreme('one-year change in the expense ratio', [(inp.fy(y), scaled(d, 1e4)) for y, d in pairs], which, 'bp', 'one year', 'years',
                        subject=inp.name, noun=noun, span=window, delta=True)
         fact['from'], fact['to'] = window
         facts.append(fact)
@@ -621,24 +651,25 @@ def expense_ratio_change(inp, ctx):
         facts += [f for f in series_facts(noun, [(inp.fy(r[0]), r[2]) for r in rows], 'pct',
                                           f'{inp.fy(rows[0][0])} to {inp.fy(rows[-1][0])}', inp.name) if f['kind'] in ('all', 'since')]
     if len(pairs) >= 3:
-        twos = [(f'{inp.fy(pairs[i][0])} and {inp.fy(pairs[i + 1][0])}', (pairs[i][1] + pairs[i + 1][1]) * 1e4) for i in range(len(pairs) - 1)
+        twos = [(f'{inp.fy(pairs[i][0])} and {inp.fy(pairs[i + 1][0])}', scaled(pairs[i][1] + pairs[i + 1][1], 1e4), pairs[i][0]) for i in range(len(pairs) - 1)
                 if pairs[i + 1][0] == pairs[i][0] + 1]
         if len(twos) >= 2:
-            fact = extreme('two-year rise in the expense ratio', twos, 'highest', 'bp', 'two years', 'two-year windows', subject=inp.name,
+            fact = extreme('two-year rise in the expense ratio', [t[:2] for t in twos], 'highest', 'bp', 'two years', 'two-year windows', subject=inp.name,
                            noun=noun, span=window, delta=True)
             if missing:
                 fact['missing'] = ', '.join(inp.fy(y) for y in missing)
             facts.append(fact)
             best = max(twos, key=lambda t: float(t[1]))
+            # The largest two-year move is a change of the line, told as one: "rose 45 bp from FY2012 to FY2014".
             facts.append(level('two-year change in the expense ratio', best[1], 'bp', best[0], inp.name, best[0], fid='largest_two_year_rise',
-                               noun=f'two-year change in {noun}', when=f'in {best[0]}', delta=True))
+                               noun=noun, when=f'from {inp.fy(best[2] - 1)} to {inp.fy(best[2] + 1)}', delta=True))
     columns = ['', 'Operating expenses / revenue', 'Change (bp)']
     change_by = dict(pairs)
     # Each row is keyed by its own fiscal year: a year without a figure leaves its row out and moves no other row.
     table = [table_row(columns, {'': inp.fy(r[0]), 'Operating expenses / revenue': F(r[2], 'pct2'),
                                  **({'Change (bp)': F(change_by[r[0]], 'bp')} if r[0] in change_by else {})}) for r in rows]
     return Exhibit('expense_ratio_change', 'Change in operating expenses as a share of revenue, by year', primitive='column_chart',
-                   args={'categories': [inp.fy(y) for y in years], 'series': [{'name': 'Change', 'values': [d * 1e4 for d in deltas], 'role': 'context'}],
+                   args={'categories': [inp.fy(y) for y in years], 'series': [{'name': 'Change', 'values': [scaled(d, 1e4) for d in deltas], 'role': 'context'}],
                          'spec': {'fmt': {'fmt': '{:.0f}', 'sign': 'plus'}, 'labels': 'all', 'highlight': highlight, 'height': 250,
                                   'label': f"Change in {inp.possessive()} operating expenses as a share of revenue, by fiscal year, in basis points"}},
                    data={'columns': columns, 'rows': table},
@@ -663,7 +694,8 @@ def capex_depreciation(inp, ctx):
              change('depreciation and amortization as a share of revenue', da[0], da[-1], 'pct', f'{f0} to {f1}', inp.name, f0, f1),
              level('capital expenditure over depreciation', inp.h('capital_expenditure', years[-1]) / inp.h('depreciation_amortization', years[-1]), 'x', f1, inp.name, f1,
                    noun='capital expenditure', measure='ratio', of='its depreciation and amortization')]
-    facts += series_facts('capital expenditure as a share of revenue', list(zip(labels, cap)), 'pct', f'{f0} to {f1}', inp.name, [inp.fy(y) for y in missing])
+    facts += series_facts('capital expenditure as a share of revenue', list(zip(labels, cap)), 'pct', f'{f0} to {f1}', inp.name, [inp.fy(y) for y in missing],
+                          before=held_before(inp, lambda y: ratio(inp.h('capital_expenditure', y), inp.h('revenue', y))))
     annotations, spec_extra, note = [], {}, None
     n = inp.horizon
     if n and years[-1] == inp.base_fy:
@@ -678,7 +710,7 @@ def capex_depreciation(inp, ctx):
         spec_extra = {'forecast_from': len(years), 'forecast_label': 'Base case'}
         facts.append(level('depreciation implied as a share of revenue', implied, 'pct',
                            f'{inp.forecast_fy(n)}: capex held at the {f1} share of revenue less the base case\'s net new investment', inp.name, inp.forecast_fy(n),
-                           tense='present', conditions=[f'in our base case, with capital expenditure held at its {f1} share of revenue']))
+                           tense='present', conditions=['in our base case', f'with capital expenditure held at its {f1} share of revenue']))
         note = (f"{inp.forecast_fy(n)}: our arithmetic, capex held at its {f1} share of revenue less the base case's net new investment, "
                 "which counts working capital too")
     if any((inp.hd.raw('annual', 'lines', 'depreciation_amortization', 'sources', str(y)) or {}).get('depreciation_only') for y in years):
@@ -715,19 +747,19 @@ def margin_bridge(inp, ctx, window=2):
     a, c = parts(y0), parts(y1)
     if not a or not c:
         raise Skip('gross profit or operating income missing in the window')
-    items = [{'label': 'Gross margin', 'value': (c['gross'] - a['gross']) * 1e4}]
+    items = [{'label': 'Gross margin', 'value': scaled(c['gross'] - a['gross'], 1e4)}]
     facts = [change('gross margin', a['gross'], c['gross'], 'pct', f'{inp.fy(y0)} to {inp.fy(y1)}', inp.name, inp.fy(y0), inp.fy(y1))]
     shared = [k for k in c['lines'] if k in a['lines']]
     if shared:
         rest_a = a['opex'] - sum(a['lines'][k] for k in shared)
         rest_c = c['opex'] - sum(c['lines'][k] for k in shared)
         for k in shared:
-            items.append({'label': k, 'value': -(c['lines'][k] - a['lines'][k]) * 1e4})
+            items.append({'label': k, 'value': scaled(-(c['lines'][k] - a['lines'][k]), 1e4)})
             facts.append(change(k.lower() + ' as a share of revenue', a['lines'][k], c['lines'][k], 'pct', f'{inp.fy(y0)} to {inp.fy(y1)}', inp.name, inp.fy(y0), inp.fy(y1)))
         if abs(float(rest_c - rest_a)) >= 0.5e-4:
-            items.append({'label': 'Other operating costs', 'value': -(rest_c - rest_a) * 1e4})
+            items.append({'label': 'Other operating costs', 'value': scaled(-(rest_c - rest_a), 1e4)})
     else:
-        items.append({'label': 'Operating expenses', 'value': -(c['opex'] - a['opex']) * 1e4})
+        items.append({'label': 'Operating expenses', 'value': scaled(-(c['opex'] - a['opex']), 1e4)})
     facts.append(change('operating expenses as a share of revenue', a['opex'], c['opex'], 'pct', f'{inp.fy(y0)} to {inp.fy(y1)}', inp.name, inp.fy(y0), inp.fy(y1)))
     for item in items:
         source = 'the change in gross margin' if item['label'] == 'Gross margin' else f'the change in {LINE_NOUNS.get(item["label"], item["label"].lower())} as a share of revenue'
@@ -735,7 +767,7 @@ def margin_bridge(inp, ctx, window=2):
                            f'basis points of revenue, {inp.fy(y0)} to {inp.fy(y1)}', inp.name, inp.fy(y1),
                            fid=f'effect_{re.sub("[^a-z]+", "_", item["label"].lower())}', window=(inp.fy(y0), inp.fy(y1)),
                            measure='effect', noun=source, on=f"{inp.possessive()} operating margin", subject=None))
-    items.append({'label': 'Change in operating margin', 'value': (c['om'] - a['om']) * 1e4, 'kind': 'total'})
+    items.append({'label': 'Change in operating margin', 'value': scaled(c['om'] - a['om'], 1e4), 'kind': 'total'})
     facts.append(change('operating margin', a['om'], c['om'], 'pct', f'{inp.fy(y0)} to {inp.fy(y1)}', inp.name, inp.fy(y0), inp.fy(y1)))
     gained = c['gross'] - a['gross']
     if float(gained) > 0 and 0 <= float((c['om'] - a['om']) / gained) <= 1:
@@ -798,17 +830,23 @@ def roic_turnover(inp, ctx):
 
 @builder('cash_uses', 'Sources and uses of cash', 'history')
 def cash_uses(inp, ctx):
-    years = [y for y in inp.years if inp.h('operating_cash_flow', y) is not None and inp.h('capital_expenditure', y) is not None]
-    if len(years) < 3:
+    have = [y for y in inp.years if inp.h('operating_cash_flow', y) is not None and inp.h('capital_expenditure', y) is not None]
+    if len(have) < 3:
         raise Skip('fewer than three years of operating cash flow and capex')
+    # The window is every fiscal year from the first to the last with both lines; a year inside it without them is
+    # named in the subtitle and in every total, never dropped silently.
+    span_years, missing = span(have)
+    years = have
     ocf = sum(inp.h('operating_cash_flow', y) for y in years)
     if float(ocf) <= 0:
         raise Skip('cumulative operating cash flow is not positive')
-    win = (inp.fy(years[0]), inp.fy(years[-1]))
+    win = (inp.fy(span_years[0]), inp.fy(span_years[-1]))
+    window = inp.history_span(span_years)
     of = f"{inp.possessive()} operating cash flow"
+    gap_words = [f'without {_years_words(inp, missing)} (no figure found)'] if missing else []
     rows, data, notes = [], [], []
-    facts = [level('operating cash flow, cumulative', ocf, 'usd', inp.history_span(years), inp.name, inp.history_span(years), window=win,
-                   measure='total', noun='operating cash flow')]
+    facts = [level('operating cash flow, cumulative', ocf, 'usd', window, inp.name, window, window=win,
+                   measure='total', noun='operating cash flow', conditions=gap_words)]
     for name, line in (('Capital expenditure', 'capital_expenditure'), ('Acquisitions', 'acquisitions'), ('Dividends', 'dividends'), ('Share repurchases', 'repurchases')):
         got = [y for y in years if inp.h(line, y) is not None]
         if not got:
@@ -819,27 +857,44 @@ def cash_uses(inp, ctx):
         total = sum(abs(inp.h(line, y)) for y in got)
         share = total / ocf
         partial = len(got) != len(years)
-        label = name if not partial else f'{name} (figures for {len(got)} of the {len(years)} years)'
+        paid = [y for y in got if float(inp.h(line, y)) != 0]
+        # A zero is a figure, not a payment: a line paid in few years says so ("paid in 2 of the 13 years").
+        if len(paid) < len(got):
+            label = f'{name} (paid in {len(paid)} of the {len(years)} years' + (f'; no figure for {len(years) - len(got)}' if partial else '') + ')'
+        else:
+            label = name if not partial else f'{name} (figures for {len(got)} of the {len(years)} years)'
         rows.append({'label': label, 'value': pc(share), 'text': Txt('{} ({})', F(share, 'pct0'), F(total, 'usdB0')), 'highlight': line in ('dividends', 'repurchases')})
         data.append([label, F(total, 'usdB1'), F(share, 'pct1')])
-        conds = [f'counting the {len(got)} of the {len(years)} years with a figure'] if partial else []
-        facts += [level(name.lower() + ', cumulative', total, 'usd', inp.history_span(years), inp.name, inp.history_span(years), window=win,
+        conds = gap_words + ([f'in the {len(got)} of the {len(years)} years with a figure'] if partial else [])
+        facts += [level(name.lower() + ', cumulative', total, 'usd', window, inp.name, window, window=win,
                         measure='total', noun=name.lower(), conditions=conds),
-                  level(name.lower() + ' as a share of operating cash flow', share, 'pct', inp.history_span(years), inp.name, inp.history_span(years), window=win,
+                  level(name.lower() + ' as a share of operating cash flow', share, 'pct', window, inp.name, window, window=win,
                         measure='share', part=name.lower(), of=of, conditions=conds)]
         if partial:
             notes.append(f'{name.lower()}: years without a figure are left out of the total')
     returned = [abs(inp.h(l, y)) for l in ('dividends', 'repurchases') for y in years if inp.h(l, y) is not None]
-    if returned:
-        facts.append(level('dividends and repurchases as a share of operating cash flow', sum(returned) / ocf, 'pct', inp.history_span(years), inp.name,
-                           inp.history_span(years), window=win, measure='share', part='dividends and share repurchases', of=of))
+    if returned and all(inp.h(l, y) is not None for l in ('dividends', 'repurchases') for y in years):
+        facts.append(level('dividends and repurchases as a share of operating cash flow', sum(returned) / ocf, 'pct', window, inp.name,
+                           window, window=win, measure='share', part='dividends and share repurchases', of=of, conditions=gap_words))
+    if missing:
+        notes.insert(0, f'{_years_words(inp, missing)}: no operating cash flow or capital expenditure was found, so every total leaves {"it" if len(missing) == 1 else "them"} out')
     note = '; '.join(notes)
     return Exhibit('cash_uses', 'Where the operating cash flow went', primitive='hbar_chart',
-                   args={'rows': rows, 'spec': {'fmt': 'pct0', 'label': f"{inp.possessive()} uses of operating cash flow, {inp.history_span(years)}"}},
+                   args={'rows': rows, 'spec': {'fmt': 'pct0', 'label': f"{inp.possessive()} uses of operating cash flow, {window}"}},
                    data={'columns': ['', 'Total', 'Share of operating cash flow'], 'rows': [['Operating cash flow', F(ocf, 'usdB1'), F(lift(1.0), 'pct0')]] + data},
-                   subtitle=f'Uses of cash from operations, {inp.history_span(years)}, as a share of the total',
-                   source=source_line(inp, ['filings'], ['Historicals'], (note[:1].upper() + note[1:]) if note else None, span=[years[0], years[-1]]),
+                   subtitle=f'Uses of cash from operations, {window}, as a share of the total' + missing_phrase(inp, missing),
+                   source=source_line(inp, ['filings'], ['Historicals'], (note[:1].upper() + note[1:]) if note else None, span=[span_years[0], span_years[-1]]),
                    sheets=['Historicals'], units='% of cumulative operating cash flow', facts=facts)
+
+
+def _years_words(inp, years):
+    """'FY2018' or 'FY2018 and FY2020' or 'FY2014 to FY2016'."""
+    runs, start = [], years[0]
+    for a, c in zip(years, years[1:] + [None]):
+        if c != a + 1:
+            runs.append(inp.fy(start) if start == a else f'{inp.fy(start)} to {inp.fy(a)}')
+            start = c
+    return ' and '.join(runs)
 
 
 LIABILITY_LINES = ('Short-term borrowings', 'Long-term debt, including the part due within a year', 'Financial debt', 'Finance lease liabilities',
@@ -869,18 +924,23 @@ def debt_leases(inp, ctx):
         # The parts are shown only when they add up to financial debt: one family of concepts.
         parts_ok = debt is not None and ltd is not None and abs(float(ltd) + float(stb or 0) - float(debt)) <= 0.01 * abs(float(debt))
         name = 'Debt including finance leases' if total is not None else 'Financial debt'
+        # A ratio to operating profit means something only over a profit: with a loss both ratios are n.m. And "net
+        # cash" is read from the sign of debt less cash, never from the sign of a ratio.
+        net = abs(base) - cash if base is not None and cash is not None else None
+        loss = oi is not None and float(oi) <= 0
         return {'Short-term borrowings': stb if parts_ok else None, 'Long-term debt, including the part due within a year': ltd if parts_ok else None,
                 'Financial debt': debt, 'Finance lease liabilities': fin, 'Debt including finance leases': total,
                 'Operating lease liabilities': get('operating_lease_liability'), 'Cash and short-term investments': cash, 'Working capital': wc,
-                'Debt / operating profit': ratio(base, oi), 'Net debt / operating profit': ratio(base - cash, oi) if base is not None and cash is not None else None,
-                '_name': name}
+                'Debt / operating profit': NM if loss and base is not None else ratio(abs(base) if base is not None else None, oi),
+                'Net debt / operating profit': NM if loss and net is not None else (ratio(net, oi) if net is not None else None),
+                '_name': name, '_net': net}
     cols = [col(x) for x in years]
     if cols[-1]['Financial debt'] is None:
         raise Skip('total debt not reported')
     rows, facts = [], []
     debt_name = cols[-1]['_name']
     for label in cols[-1]:
-        if label == '_name':
+        if label.startswith('_'):
             continue
         values = [c[label] for c in cols]
         if all(v is None for v in values) and label != 'Debt including finance leases':
@@ -890,17 +950,19 @@ def debt_leases(inp, ctx):
         def cell(v, net=label.startswith('Net debt')):
             if v is None:
                 return NA
+            if v is NM:
+                return NM
             if not is_ratio:
                 # A liability is the positive amount the filing shows, whatever sign a source stores it with;
                 # only working capital, an asset less a liability, can be negative, in parentheses.
                 return F(abs(v) if label in LIABILITY_LINES else v, 'B1_neg')
             # A ratio near zero keeps two decimals, so a small net cash position does not read as "0.0x".
             form = 'x2' if abs(float(v)) < 0.1 else 'x1'
-            return Txt('net cash {}', F(-v, form)) if net and float(v) < 0 else F(v, form)
+            return Txt('net cash {}', F(-v, form)) if net and float(v) < 0 else F(v, form)   # v < 0 here only when debt is below cash
         rows.append([f'**{shown}**' if shown.startswith('Debt including') and not is_ratio else shown] + [cell(v) for v in values])
         at_end = f'at {long_date(inp.ends[y])}'
-        if values[-1] is not None:
-            metric = shown[0].lower() + shown[1:]
+        if values[-1] is not None and values[-1] is not NM:
+            metric = (shown[0].lower() + shown[1:]).replace(', including', ' including')
             if label.startswith('Net debt') and float(values[-1]) < 0:
                 facts.append(level(f'net cash over operating income', -values[-1], 'x', f'cash less {debt_name.lower()}, {at_end}', inp.name, inp.fy(y),
                                    measure='ratio', noun='net cash', of='its operating profit', when=at_end))
@@ -909,8 +971,8 @@ def debt_leases(inp, ctx):
                                    noun=('net debt' if label.startswith('Net debt') else debt_name.lower()), of='its operating profit', when=at_end))
             else:
                 facts.append(level(metric, values[-1], 'usd', at_end, inp.name, inp.fy(y), when=at_end))
-        if len(values) == 2 and None not in values and not is_ratio:
-            facts.append(change(label[0].lower() + label[1:], values[0], values[1], 'usd', f'{inp.fy(years[0])} to {inp.fy(y)}', inp.name, inp.fy(years[0]), inp.fy(y),
+        if len(values) == 2 and None not in values and not is_ratio and NM not in values:
+            facts.append(change((label[0].lower() + label[1:]).replace(', including', ' including'), values[0], values[1], 'usd', f'{inp.fy(years[0])} to {inp.fy(y)}', inp.name, inp.fy(years[0]), inp.fy(y),
                                 when=f'from {long_date(inp.ends[years[0]])} to {long_date(inp.ends[y])}'))
     # The bridge to equity's own net debt, so this table and the bridge cannot disagree (Apple's bridge also nets its
     # long-term marketable securities, which this table's cash line leaves out).
@@ -927,7 +989,8 @@ def debt_leases(inp, ctx):
                    args={'head': ['$B unless stated'] + [f'{long_date(inp.ends[x])}' for x in years], 'rows': rows},
                    table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
                    data={'columns': ['$B'] + [inp.fy(x) for x in years], 'rows': rows},
-                   subtitle=f'Balance sheet at the end of {inp.fy(years[0])} and {inp.fy(y)}, $B; liabilities as positive amounts, a negative working capital in parentheses',
+                   subtitle=f'Balance sheet at the end of {inp.fy(years[0])} and {inp.fy(y)}, $B; liabilities as positive amounts, a negative working capital in parentheses'
+                   + ('; n.m.: no ratio to an operating loss' if any(c.get('Debt / operating profit') is NM for c in cols) else ''),
                    source=source_line(inp, ['filings'], ['Historicals'], 'Operating leases stay in operating costs in our valuation; finance leases are deducted in the bridge to equity'
                                       + ('' if cols[-1]['Finance lease liabilities'] is not None else
                                          '; no finance lease figure was found in the tagged data of the filings, so debt including finance leases is n.a.')
@@ -937,9 +1000,10 @@ def debt_leases(inp, ctx):
 
 @builder('summary', 'Reported years and the base case forward', 'valuation')
 def summary(inp, ctx):
-    years = [y for y in inp.years[-3:] if inp.h('revenue', y) is not None]
+    # The last three reported years, each in its own column; a year without revenue keeps its column, filled with n.a.
+    years = list(inp.years[-3:])
     n = inp.horizon
-    if not years or not n:
+    if not any(inp.h('revenue', y) is not None for y in years) or not n:
         raise Skip('no reported years or no forecast')
     fyears = [t for t in (1, 2, 5, n) if t <= n]
     fyears = list(dict.fromkeys(fyears))
@@ -955,17 +1019,25 @@ def summary(inp, ctx):
         for i, e in enumerate(sub['history'].get('fiscal_year_end') or []):
             if sub['history']['return_on_invested_capital'][i] is not None:
                 roic_by_end[e] = inp.p(inp.ticker, 'history', 'return_on_invested_capital', i)
-    rows = [['Revenue'] + hist_row(lambda y: F(inp.h('revenue', y), 'B1')) + [F(inp.cf('base', t, 'revenue'), 'B1') for t in fyears],
+    h = lambda line, form, bold=False: (lambda y: F(inp.h(line, y), form, bold) if inp.h(line, y) is not None else NA)
+    margin = lambda y: (F(inp.h('operating_income', y) / inp.h('revenue', y), 'pct1', True)
+                        if inp.h('operating_income', y) is not None and inp.h('revenue', y) is not None and float(inp.h('revenue', y)) > 0 else NA)
+    rows = [['Revenue'] + hist_row(h('revenue', 'B1')) + [F(inp.cf('base', t, 'revenue'), 'B1') for t in fyears],
             ['Revenue growth'] + hist_row(growth) + [F(inp.cf('base', t, 'revenue_growth'), 'pct1') for t in fyears],
-            ['Operating profit'] + hist_row(lambda y: F(inp.h('operating_income', y), 'B1')) + [F(inp.cf('base', t, 'ebit'), 'B1') for t in fyears],
-            ['**Operating margin**'] + hist_row(lambda y: F(inp.h('operating_income', y) / inp.h('revenue', y), 'pct1', True)) + [F(inp.cf('base', t, 'ebit_margin'), 'pct1', True) for t in fyears],
+            ['Operating profit'] + hist_row(h('operating_income', 'B1')) + [F(inp.cf('base', t, 'ebit'), 'B1') for t in fyears],
+            ['**Operating margin**'] + hist_row(margin) + [F(inp.cf('base', t, 'ebit_margin'), 'pct1', True) for t in fyears],
             ['Diluted EPS, split-adjusted'] + hist_row(lambda y: F(inp.h('diluted_eps', y, split=True), 'usd2') if inp.h('diluted_eps', y, split=True) is not None else NA) + [NA] * len(fyears),
             ['EBITDA (operating profit plus depreciation and amortization)'] + hist_row(lambda y: F(inp.h('operating_income', y) + inp.h('depreciation_amortization', y), 'B1')
-                                                                                       if inp.h('depreciation_amortization', y) is not None else NA) + [NA] * len(fyears),
-            ['Cash from operations less capex (reported)'] + hist_row(lambda y: F(inp.h('operating_cash_flow', y) - inp.h('capital_expenditure', y), 'B1_neg') if inp.h('operating_cash_flow', y) is not None and inp.h('capital_expenditure', y) is not None else NA) + [NA] * len(fyears),
-            ['Free cash flow to the firm (forecast)'] + [NA] * len(years) + [F(inp.cf('base', t, 'fcff'), 'B1_neg') for t in fyears],
-            ['ROIC'] + hist_row(lambda y: F(roic_by_end[inp.ends[y]], 'pct1') if inp.ends.get(y) in roic_by_end else NA) + [NA] * len(fyears)]
-    y1 = years[-1]
+                                                                                       if inp.h('depreciation_amortization', y) is not None and inp.h('operating_income', y) is not None else NA) + [NA] * len(fyears),
+            # Capex is a use of cash, subtracted as the positive amount paid whatever sign a source stores it with.
+            ['Cash from operations less capex (reported)'] + hist_row(lambda y: F(inp.h('operating_cash_flow', y) - abs(inp.h('capital_expenditure', y)), 'B1_neg') if inp.h('operating_cash_flow', y) is not None and inp.h('capital_expenditure', y) is not None else NA) + [NA] * len(fyears),
+            ['Free cash flow to the firm (forecast)'] + [NA] * len(years) + [F(inp.cf('base', t, 'fcff'), 'B1_neg') for t in fyears]]
+    if not inp.is_financial():
+        # A bank's debt is part of its operations: no invested capital, so no ROIC (as roic_turnover and the peer tables).
+        rows.append(['ROIC'] + hist_row(lambda y: F(roic_by_end[inp.ends[y]], 'pct1') if inp.ends.get(y) in roic_by_end else NA) + [NA] * len(fyears))
+    shown = need([y for y in years if inp.h('revenue', y) is not None and inp.h('operating_income', y) is not None] or None,
+                 'no reported year with revenue and operating profit')
+    y1 = shown[-1]
     m0 = inp.h('operating_income', y1) / inp.h('revenue', y1)
     fn, base = inp.forecast_fy(n), dict(PRESENT, conditions=[SCENARIO_PHRASE['base']])
     facts = [change('operating margin', m0, inp.cf('base', n, 'ebit_margin'), 'pct', f'{inp.fy(y1)} reported to {fn} in the base case', inp.name, inp.fy(y1), fn, **base),
@@ -981,7 +1053,7 @@ def summary(inp, ctx):
     return Exhibit('summary', 'Reported years and the base case', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [3]},
                    data={'columns': head, 'rows': rows},
-                   subtitle=f'Three reported years and the base case forward, $B unless stated',
+                   subtitle=f'Three reported years and the base case forward, $B unless stated' + missing_phrase(inp, [y for y in years if inp.h('revenue', y) is None]),
                    source=source_line(inp, ['filings', 'model'], ['Historicals', 'DCF'], 'Reported free cash flow is cash from operations less capex; the forecast is NOPAT less net new investment',
                                       span=[years[0] - 1, years[-1]]),
                    sheets=['Historicals', 'DCF'], units='$B', facts=facts)
@@ -1103,28 +1175,28 @@ def year_to_date(inp, ctx):
         lines['Gross profit'] = (lines['Revenue'][0] - cost[0], lines['Revenue'][1] - cost[1], 'usd')
     months = round(length / 30.4)
     period = f'{months} months to {long_date(report)}'
-    columns = ['', period.capitalize(), 'Same months a year earlier', 'Change']
+    head = period[:1].upper() + period[1:]
+    columns = ['', head, 'Same months a year earlier', 'Change']
     rows, facts = [], []
-    when_now, when_cmp = f'in the {period}', f'in the {period}, against the same months a year earlier'
+    when_now, when_cmp = f'in the {period}', f'year on year in the {period}'
     for name in ('Revenue', 'Gross profit', 'Operating profit', 'Net income', 'Diluted EPS', 'Cash from operations', 'Capital expenditure'):
         if name not in lines:
             continue
         now, before, unit = lines[name]
         form = 'usd2' if unit == 'usd_per_share' else 'B1_neg'
-        cells = {'': name, period.capitalize(): F(now, form)}
+        cells = {'': name, head: F(now, form), 'Same months a year earlier': NA, 'Change': NA}
         noun = name.lower() if name != 'Diluted EPS' else 'diluted EPS'
         facts.append(level(noun, now, unit, f'{period}, 10-Q', inp.name, period, noun=noun, when=f'in the {period}'))
         if before is not None:
             cells['Same months a year earlier'] = F(before, form)
-            if float(before) > 0 and float(now) > 0:
-                cells['Change'] = F(now / before - 1, 'pct1_signed')
+            cells['Change'] = F(now / before - 1, 'pct1_signed') if float(before) > 0 and float(now) > 0 else NM
             facts.append(change(noun, before, now, unit, f'{period} against the same months a year earlier, 10-Q', inp.name, 'a year earlier', period,
                                 fid=re.sub(r'[^a-z0-9]+', '_', f'{noun} change year to date').strip('_'), noun=noun, when=when_cmp))
         rows.append(table_row(columns, cells))
     for margin, top in (('Gross margin', 'Gross profit'), ('Operating margin', 'Operating profit')):
         if top in lines and None not in lines[top][:2]:
             now, before = lines[top][0] / lines['Revenue'][0], lines[top][1] / lines['Revenue'][1]
-            rows.append(table_row(columns, {'': margin, period.capitalize(): F(now, 'pct1'), 'Same months a year earlier': F(before, 'pct1'),
+            rows.append(table_row(columns, {'': margin, head: F(now, 'pct1'), 'Same months a year earlier': F(before, 'pct1'),
                                             'Change': F(now - before, 'pts1')}))
             facts += [level(margin.lower(), now, 'pct', f'{period}, 10-Q', inp.name, period, when=f'in the {period}'),
                       change(margin.lower(), before, now, 'pct', f'{period} against the same months a year earlier, 10-Q', inp.name, 'a year earlier', period,
@@ -1135,7 +1207,9 @@ def year_to_date(inp, ctx):
                    subtitle=f'The {period} against the same months a year earlier, $B unless stated',
                    source=source_line(inp, [f"{inp.possessive()} quarterly report on Form 10-Q for the period to {long_date(report)}" + (f', filed {long_date(filed)}' if filed else '')
                                             + ', as tagged in the filing'], ['Historicals'],
-                                      'Revenue is the total the filing reports; the margins are the period\'s profit over that revenue'),
+                                      'Revenue is the total the filing reports; the margins are the period\'s profit over that revenue'
+                                      + ('; n.a.: the year-earlier figure is not among the tagged facts the run holds' if any(l[1] is None for l in lines.values()) else '')
+                                      + ('; gross profit is not shown: the filing tags neither it nor the cost of revenue' if 'Gross profit' not in lines else '')),
                    sheets=['Historicals'], units='$B', facts=facts)
 
 
@@ -1155,8 +1229,8 @@ def price_against_index(inp, ctx):
     theirs = [inp.ixd.num('closes', str(y), 'value') for y in years]
     labels = [inp.fy(y) for y in years]
     a0, i0 = mine[0], theirs[0]
-    mi = [v / a0 * 100 if v is not None else None for v in mine]
-    ti = [v / i0 * 100 if v is not None else None for v in theirs]
+    mi = [scaled(v / a0, 100) if v is not None else None for v in mine]
+    ti = [scaled(v / i0, 100) if v is not None else None for v in theirs]
     elapsed = years[-1] - years[0]
     win = (labels[0], labels[-1])
     facts = [change('share price', a0, mine[-1], 'usd_per_share', f'fiscal year ends, {win[0]} to {win[1]}', inp.name, win[0], win[1],
@@ -1168,8 +1242,8 @@ def price_against_index(inp, ctx):
              level('index growth a year', cagr(i0, theirs[-1], elapsed), 'pct', f'compound, {win[0]} to {win[1]} fiscal year ends', index_name, win[1], window=win,
                    measure='rate', subject=None, noun=index_name[4:] if index_name.startswith('the ') else index_name,
                    when=f'from the {win[0]} fiscal year end to the {win[1]} fiscal year end'),
-             level('share price relative to the index', mi[-1] / ti[-1] * 100, 'index', f'{win[0]} = 100 for both', inp.name, win[1],
-                   noun=f'share price against {index_name}, both indexed to 100 at the {win[0]} fiscal year end,', when=f'at the {win[1]} fiscal year end')]
+             level('share price relative to the index', scaled(mi[-1] / ti[-1], 100), 'index', f'{win[0]} = 100 for both', inp.name, win[1],
+                   noun=f'share price relative to {index_name} (both 100 at the {win[0]} fiscal year end)', when=f'at the {win[1]} fiscal year end')]
     cell = lambda v, form: F(v, form) if v is not None else NA
     return Exhibit('price_against_index', 'The share price against the index', primitive='line_chart',
                    args={'x_labels': labels, 'series': [{'name': inp.name, 'values': mi, 'role': 'subject'}, {'name': index_name[:1].upper() + index_name[1:], 'values': ti, 'role': 'context'}],
@@ -1224,7 +1298,7 @@ def peer_margins_ten_years(inp, ctx):
     if len(rows) < 2:
         raise Skip('fewer than two companies have margins ten years apart')
     same = len(set(windows)) == 1
-    window = over_years(windows[0]) if same else 'over the 9 or 10 fiscal years to its latest'
+    window = over_years(windows[0]) if same else 'over the 9 or 10 fiscal years to its latest fiscal year'
     for which in ('highest', 'lowest'):
         facts.append(extreme('change in operating margin', gains, which, 'pct', 'ten years', 'companies', noun='operating margin', when=window, delta=True,
                              conditions=['as reported']))
@@ -1285,7 +1359,7 @@ def peer_margin_history(inp, ctx):
     return Exhibit('peer_margin_history', 'Operating margin over fifteen fiscal years, each peer against the company', primitive='small_multiples',
                    args={'panels': panels, 'spec': {'columns': 3, 'shared_scale': True, 'y_min': lo, 'y_max': hi,
                                                     'label': f'Operating margin over fifteen fiscal years, each peer with {inp.name} behind it'}},
-                   data={'columns': ['Company'] + [f'{-o} years earlier' if o else 'Latest' for o in me['history']['offsets']],
+                   data={'columns': ['Company'] + [(f'{-o} year earlier' if o == -1 else f'{-o} years earlier') if o else 'Latest' for o in me['history']['offsets']],
                          'rows': [[inp.peer_name(c['ticker'])] + [F(inp.p(c['ticker'], 'history', 'operating_margin', i), 'pct1') if v is not None else NA
                                                                   for i, v in enumerate(c['history']['operating_margin'])] for c in rows]},
                    subtitle=f'Operating margin, fifteen fiscal years to each company\'s latest; the grey line is {inp.name}',
@@ -1339,6 +1413,8 @@ def _poss(name):
 
 @builder('peer_return_on_capital_added', 'The return on capital added, against peers', 'peers')
 def peer_return_on_capital_added(inp, ctx):
+    if inp.is_financial():
+        raise Skip('a financial company: its debt is part of operations, so invested capital and the return on it are not meaningful')
     tax = need(inp.v.num('scenarios', 'base', 'cashflows', 0, 'cash_operating_tax'), 'no forecast tax') / inp.v.num('scenarios', 'base', 'cashflows', 0, 'ebit')
     tax = inp.a.num('scenarios', 'base', 'tax_rate') if inp.a and inp.a.num('scenarios', 'base', 'tax_rate') is not None else tax
     rows, facts, data, five = [], [], [], []
@@ -1391,14 +1467,15 @@ def peer_return_on_capital_added(inp, ctx):
                    args={'head': head, 'rows': data}, table_spec={'bold_rows': [i for i, r in enumerate(data) if r[0].startswith('**')]},
                    data={'columns': head, 'rows': data},
                    subtitle="Change in after-tax operating profit over the change in invested capital, windows ending in each company's latest fiscal year",
-                   source=source_line(inp, ['peers_history'], ['Peers'], "Operating profit with operating-lease interest added back, taxed at the base case's tax rate for every company; n.m.: capital fell or grew less than 5%"),
+                   source=source_line(inp, ['peers_history'], ['Peers'], "Operating profit with operating-lease interest and the amortization of acquired intangibles added back, "
+                                      "taxed at the base case's tax rate for every company; n.m.: capital fell or grew less than 5%"),
                    sheets=['Peers'], units='%', facts=facts)
 
 
 PEER_FRAMES = {'Revenue ($B)': {'noun': 'revenue'}, 'Operating margin': {'noun': 'operating margin'},
                'Capex / revenue': {'noun': 'capital expenditure as a share of revenue'}, 'Capital turnover': {'noun': 'capital turnover'},
                'ROIC': {'noun': 'ROIC'},
-               'ROIC, five-year average': {'noun': 'ROIC', 'measure': 'average', 'when': 'over the 5 fiscal years to its latest', 'at': None}}
+               'ROIC, five-year average': {'noun': 'ROIC', 'measure': 'average', 'when': over_years(5), 'at': None}}
 
 
 @builder('peer_economics', 'Business models in figures: the company and its peers', 'peers')
@@ -1407,6 +1484,9 @@ def peer_economics(inp, ctx):
     cols = [('Revenue ($B)', 'revenue', 'B0', 'usd'), ('Operating margin', None, 'pct1', 'pct'),
             ('Capex / revenue', 'capital_expenditure_to_revenue', 'pct1', 'pct'), ('Capital turnover', 'capital_turnover', 'x1', 'x'),
             ('ROIC', 'return_on_invested_capital', 'pct0', 'pct'), ('ROIC, five-year average', 'return_on_invested_capital_five_year_average', 'pct0', 'pct')]
+    if inp.is_financial():
+        # A bank's debt is part of its operations: no invested capital, so no turnover and no ROIC, for it or its peers.
+        cols = [c for c in cols if c[1] not in ('capital_turnover', 'return_on_invested_capital', 'return_on_invested_capital_five_year_average')]
     data, facts, by_col = [], [], {c[0]: [] for c in cols}
     adjusted = []
     for c in rows:
@@ -1435,14 +1515,22 @@ def peer_economics(inp, ctx):
         value = inp.pd.num('median', 'figures', key, 'value') if (median.get(key) or {}).get('value') is not None else None
         line.append(F(value, form) if value is not None else NA)
     data.append(line)
-    for label, _, _, unit in cols:
+    for label, key, _, unit in cols:
         metric = label.replace(' ($B)', '').lower()
         frame = {k: v for k, v in dict(LATEST, **PEER_FRAMES.get(label, {})).items() if k in ('noun', 'when', 'at')}
+        if label == 'ROIC, five-year average':
+            frame['noun'] = 'average ROIC'     # a five-year average is told as one in a rank too
+        if key is None and adjusted:
+            # Margins on two bases (some before one-time items, some as reported) are not ranked together.
+            if len(adjusted) != len(by_col[label]):
+                continue
+            frame['conditions'] = ['before one-time items']
         for which in ('highest', 'lowest'):
             facts.append(extreme(metric, by_col[label], which, unit, 'latest fiscal year', 'companies', **frame))
         facts.append(rank(metric, by_col[label], inp.name, unit, 'latest fiscal year', 'companies', **frame))
     head = [''] + [c[0] for c in cols]
-    note = 'Invested capital and NOPAT on one basis for every company (Mauboussin and Callahan, 2022), at each year\'s cash tax'
+    note = ('Invested capital and NOPAT on one basis for every company (Mauboussin and Callahan, 2022), at each year\'s cash tax' if not inp.is_financial() else
+            'A financial company: its debt is part of operations, so capital turnover and ROIC are not shown')
     if adjusted:
         note += f'; {", ".join(adjusted)}: operating margin before the one-time items the filing separates'
     return Exhibit('peer_economics', 'Business models in figures', form='table', primitive='table',
@@ -1517,86 +1605,148 @@ def margin_turnover(inp, ctx):
 
 
 MULTIPLE_WORDS = {'price_to_earnings': ('market value', "its latest fiscal year's net income"),
-                  'ev_to_operating_income_before_one_time_items': ('enterprise value', "its latest fiscal year's operating profit before one-time items"),
-                  'ev_to_average_invested_capital': ('enterprise value', 'its average invested capital in its latest fiscal year')}
+                  'ev_to_operating_income': ('enterprise value', "its latest fiscal year's operating profit"),
+                  'ev_with_leases_to_average_invested_capital': ('enterprise value with operating leases', 'its average invested capital in its latest fiscal year')}
 
 
-MULTIPLE_RANK_NOUNS = {'price_to_earnings': 'market value over net income', 'ev_to_operating_income_before_one_time_items': 'enterprise value over operating profit before one-time items',
-                       'ev_to_average_invested_capital': 'enterprise value over average invested capital'}
+MULTIPLE_RANK_NOUNS = {'price_to_earnings': 'market value over net income', 'ev_to_operating_income': 'enterprise value over operating profit',
+                       'ev_with_leases_to_average_invested_capital': 'enterprise value with operating leases over average invested capital'}
+
+
+# The company's own multiples, at the price or at a value of ours, from one place: our bridge to equity (diluted
+# shares, the bridge's net debt and other claims, less nonoperating assets) over the base year's reported figures.
+# Exhibit ev_ebitda and the company's rows of peer_multiples both print them from here, so the two cannot disagree.
+def subject_ev_at_price(inp, scenario='base'):
+    s = lambda f: inp.v.num('scenarios', scenario, f)
+    nonop = s('nonoperating_assets') if s('nonoperating_assets') is not None else lift(0.0)
+    return inp.price * s('diluted_shares') + s('net_debt') + s('other_equity_claims') - nonop
+
+
+def subject_ev(inp, ctx, method=None, rates='plan'):
+    """Our enterprise value on a version of the method, base forecast: the model's own, or a recalculated case."""
+    if method is None and rates == 'plan':
+        return inp.v.num('scenarios', 'base', 'enterprise_value')
+    return ctx.cases.value(ctx.spec(method, rates), 'enterprise_value')
+
+
+def subject_multiple(inp, key, ev, per_share):
+    """One of the company's multiples on our bridge, or None when its denominator is not positive (n.m.)."""
+    y = inp.base_fy
+    if key == 'price_to_earnings':
+        # The latest fiscal year's net income, as the peer comparison holds it for every company (else the history's).
+        ni = inp.p(inp.ticker, 'figures', 'net_income', 'value') if inp.ticker else None
+        num, den = per_share * inp.v.num('scenarios', 'base', 'diluted_shares'), ni if ni is not None else inp.h('net_income', y)
+    elif key == 'ev_to_operating_income':
+        num, den = ev, inp.h('operating_income', y)
+    elif key == 'ev_to_ebitda':
+        oi, da = inp.h('operating_income', y), inp.h('depreciation_amortization', y)
+        num, den = ev, (oi + da if oi is not None and da is not None else None)
+    elif key == 'ev_with_leases_to_average_invested_capital':
+        lease = inp.h('operating_lease_liability', y)
+        if lease is None and inp.ticker:
+            lease = inp.p(inp.ticker, 'figures', 'operating_lease_liabilities', 'value')
+        num = ev + abs(lease) if lease is not None else None
+        den = inp.p(inp.ticker, 'figures', 'average_invested_capital', 'value') if inp.ticker else None
+    else:
+        raise ExhibitError(f'no multiple {key}')
+    if num is None or den is None or float(den) <= 0 or float(num) <= 0 or float(num / den) > 100:
+        return None
+    return num / den
+
+
+MULTIPLE_COLUMNS = (('Market value / net income', 'price_to_earnings'), ('EV / operating profit', 'ev_to_operating_income'),
+                    ('EV with operating leases / average invested capital', 'ev_with_leases_to_average_invested_capital'))
+# Each peer on its latest balance sheet, as the peer comparison collected it. Operating profit bears the lease cost, so
+# it is set against enterprise value without operating leases; invested capital holds the leased assets, so it is set
+# against enterprise value with them. (numerator figure, denominator figure, preferred figure)
+PEER_MULTIPLE_PARTS = {'price_to_earnings': ('market_value', 'net_income'),
+                       'ev_to_operating_income': ('enterprise_value_excluding_operating_leases', 'operating_income_before_one_time_items'),
+                       'ev_with_leases_to_average_invested_capital': ('enterprise_value', 'average_invested_capital')}
+
+
+def peer_multiple(inp, c, key):
+    num, den = (inp.p(c['ticker'], 'figures', part, 'value') for part in PEER_MULTIPLE_PARTS[key])
+    if key == 'price_to_earnings' and (c.get('multiples') or {}).get(key, {}).get('status') not in (None, 'ok'):
+        return None
+    if num is None or den is None or float(den) <= 0 or float(num) <= 0 or float(num / den) > 100:
+        return None
+    return num / den
 
 
 @builder('peer_multiples', 'Peer multiples, and what our values imply', 'peers')
 def peer_multiples(inp, ctx):
     rows = _peer_rows(inp)
-    cols = [('Market value / net income', 'price_to_earnings'), ('EV / operating profit', 'ev_to_operating_income_before_one_time_items'),
-            ('EV / average invested capital', 'ev_to_average_invested_capital')]
+    cols = list(MULTIPLE_COLUMNS)
     if inp.is_financial():
         # A bank's debt is part of its operations: enterprise value is not meaningful, so only the earnings multiple is shown.
         cols = cols[:1]
     data, facts, by_col = [], [], {c[0]: [] for c in cols}
     day = long_date(inp.records["peers"]["valuation_date"])
     close = f'at the {day} close'
+    price_close = f'at the {long_date(inp.price_date)} close'
     for c in rows:
         name = inp.peer_name(c['ticker'])
-        bold = c['ticker'] == inp.ticker
-        line = [f'**{name}**' if bold else name]
+        mine = c['ticker'] == inp.ticker
+        line = [f'**{name}**' if mine else name]
         for label, key in cols:
-            m = c['multiples'][key]
-            if m['status'] == 'ok':
-                value = inp.p(c['ticker'], 'multiples', key, 'value')
-                line.append(F(value, 'x1' if 'invested' in key else 'x0', bold))
-                noun, of = MULTIPLE_WORDS[key]
-                facts.append(level(label.lower().replace('operating profit', 'operating income'), value, 'x', f'latest fiscal year, price at the {day} close', name,
-                                   'latest fiscal year', measure='ratio', noun=noun, of=of, when=close))
-                by_col[label].append((name, value))
+            if mine:
+                value = subject_multiple(inp, key, subject_ev_at_price(inp), inp.price)
             else:
-                line.append(m['status'])
-        roic5 = inp.p(c['ticker'], 'figures', 'return_on_invested_capital_five_year_average', 'value')
+                value = peer_multiple(inp, c, key)
+            if value is None:
+                line.append(NM)
+                continue
+            line.append(F(value, 'x1' if 'invested' in key else 'x0', mine))
+            noun, of = MULTIPLE_WORDS[key]
+            facts.append(level(label.lower().replace('operating profit', 'operating income'), value, 'x', f'latest fiscal year, price at the {day} close', name,
+                               'latest fiscal year', measure='ratio', noun=noun, of=of, when=price_close if mine else close))
+            by_col[label].append((name, value))
+        if not inp.is_financial():
+            roic5 = inp.p(c['ticker'], 'figures', 'return_on_invested_capital_five_year_average', 'value')
+            line.append(F(roic5, 'pct0', mine) if roic5 is not None else NA)
         om, _ = _om_latest(inp, c)
-        line += [F(roic5, 'pct0', bold) if roic5 is not None else NA, F(om, 'pct1', bold) if om is not None else NA]
+        line.append(F(om, 'pct1', mine) if om is not None else NA)
         data.append(line)
-    fig = lambda key: inp.p(inp.ticker, 'figures', key, 'value')
-    mv, ev = fig('market_value'), fig('enterprise_value')
-    # Our rows price the diluted shares our value per share divides by, on the peer row's balance sheet.
-    shares = inp.v.num('scenarios', 'base', 'diluted_shares') or fig('shares_outstanding')
     ours = [('our standard value', ctx.standard, None, 'plan')]
     if ctx.cases:
         ours.append((f'15% return, {lc(ctx.rates["plan"]["label"])}', ctx.value(0.15), 0.15, 'plan'))
         if 'median' in ctx.rates:
             ours.append((f'15% return, {lc(ctx.rates["median"]["label"])}', ctx.value(0.15, 'median'), 0.15, 'median'))
-    if None not in (mv, ev, shares):
-        for label, value, method, rates in ours:
-            mv2 = value * shares
-            ev2 = ev - mv + mv2   # the peer row's net claims, with our equity value
-            line = [Txt('{} at {} ({})', inp.name, F(value, 'usd0'), label)]
-            for col, key in cols:
-                num, den = MULTIPLE_PARTS[key]
-                den_value = fig(den)
-                numer = mv2 if num == 'market_value' else ev2
-                if den_value is None or float(den_value) <= 0 or float(numer) <= 0:
-                    line.append(NM)
-                    continue
-                multiple = numer / den_value
-                line.append(F(multiple, 'x1' if 'invested' in key else 'x0'))
-                noun, of = MULTIPLE_WORDS[key]
-                facts.append(level(col.lower().replace('operating profit', 'operating income') + ' at our value', multiple, 'x',
-                                   f'{label}, ${float(value):.0f} a share, on the peer row\'s balance sheet', inp.name, label,
-                                   measure='ratio', noun=noun + ' at our value', of=of, when='', tense='present',
-                                   conditions=case_conditions(ctx, method, rates)))
-            data.append(line + ['', ''])
-    for label, _ in cols:
-        words = MULTIPLE_RANK_NOUNS[dict(cols)[label]]
+    for label, value, method, rates in ours:
+        ev = subject_ev(inp, ctx, method, rates)
+        line = [Txt('{} at {} ({})', inp.name, F(value, 'usd0'), label)]
+        for col, key in cols:
+            multiple = subject_multiple(inp, key, ev, value)
+            if multiple is None:
+                line.append(NM)
+                continue
+            line.append(F(multiple, 'x1' if 'invested' in key else 'x0'))
+            noun, of = MULTIPLE_WORDS[key]
+            facts.append(level(col.lower().replace('operating profit', 'operating income') + ' at our value', multiple, 'x',
+                               f'{label} on our bridge to equity', inp.name, label,
+                               measure='ratio', noun=noun + ' at our value', of=of, when='', tense='present',
+                               conditions=case_conditions(ctx, method, rates, 'base')))
+        data.append(line + [''] * (len(data[0]) - len(line)))
+    # The company's figure is on our bridge, each peer's on its own balance sheet: the same measure, ranked together,
+    # at each one's latest close (the company's is the price of our valuation, the peers' that of the comparison).
+    group_close = close if price_close == close else f'{close} ({inp.possessive()} {price_close})'
+    for label, key in cols:
+        words = MULTIPLE_RANK_NOUNS[key]
         for which in ('highest', 'lowest'):
             facts.append(extreme(label.lower().replace('operating profit', 'operating income'), by_col[label], which, 'x', 'latest fiscal year', 'companies',
-                                 noun=words, when=close))
+                                 noun=words, when=group_close))
         facts.append(rank(label.lower().replace('operating profit', 'operating income'), by_col[label], inp.name, 'x', 'latest fiscal year', 'companies',
-                          noun=words, when=close))
-    head = [''] + [c[0] for c in cols] + ['ROIC, five-year average', 'Operating margin']
-    note = ('Enterprise value includes debt, finance and operating leases and noncontrolling interests, less cash; operating profit before the one-time items a filing separates; '
-            'n.m.: the denominator is not positive or the multiple exceeds 100x. Operating profit is as reported, before adding back operating-lease interest, while enterprise value includes operating leases, for every row alike. '
-            'Our rows replace the market value with our value per share times the diluted shares it divides by, on the same balance sheet')
+                          noun=words, when=group_close))
+    head = [''] + [c[0] for c in cols] + ([] if inp.is_financial() else ['ROIC, five-year average']) + ['Operating margin']
+    note = (f"Each peer on its latest balance sheet: enterprise value includes debt, finance leases and noncontrolling interests, less cash, and operating "
+            f"leases in the invested-capital column only, since operating profit bears the lease cost and invested capital holds the leased assets; "
+            f"operating profit before the one-time items a filing separates. {inp.possessive()} rows are on our bridge to equity (its diluted shares, the "
+            f"bridge's net debt and other claims) over its {inp.fy(inp.base_fy)} figures, as in the exhibit of enterprise value over EBITDA"
+            + (f", at its price at the {long_date(inp.price_date)} close" if price_close != close else '')
+            + ". n.m.: the denominator is not positive or the multiple exceeds 100x")
     if inp.is_financial():
-        note = 'A financial company: enterprise value is not meaningful, so only the earnings multiple is shown. ' + note.split('. ', 1)[1]
+        note = (f'A financial company: enterprise value and invested capital are not meaningful, so only the earnings multiple is shown. '
+                f'{inp.possessive()} rows are at its diluted shares over its {inp.fy(inp.base_fy)} net income. n.m.: the denominator is not positive or the multiple exceeds 100x')
     return Exhibit('peer_multiples', 'What the market pays, and what our values imply', form='table', primitive='table',
                    args={'head': head, 'rows': data}, table_spec={'bold_rows': [i for i, r in enumerate(data) if isinstance(r[0], str) and r[0].startswith('**')]},
                    data={'columns': head, 'rows': data},
@@ -1678,8 +1828,11 @@ def scenarios(inp, ctx):
             gms = {s: path(s, 'gross_margin') for s in SCENARIOS}
             if all(float(g) >= 0.9 for g in gms.values()):
                 rows.append([f'{label}, revenue ($B)', F(inp.v.num('operating_forecasts', 'components', idx, 'base_revenue'), 'B1')] + [F(path(s, 'revenue'), 'B1') for s in SCENARIOS])
+                # A fee line ("Membership and other income") is the company's line, named in lower case; a segment keeps its name.
+                prose = ex._prose_label(label, [], inp)
+                owner = dict(subject=inp.name, noun=prose) if prose != label else dict(subject=label, noun='revenue')
                 facts += [level(f'{label} revenue', path(s, 'revenue'), 'usd', f'{SCENARIO_NAMES[s].lower()} case, {fn}', SCENARIO_NAMES[s], fn,
-                                **dict(sc(s), subject=label, noun='revenue')) for s in SCENARIOS]
+                                **dict(sc(s), **owner)) for s in SCENARIOS]
             else:
                 rows.append([f'{label} gross margin', NA] + [F(gms[s], 'pct1') for s in SCENARIOS])
                 facts += [level(f'{label} gross margin', gms[s], 'pct', f'{SCENARIO_NAMES[s].lower()} case, {fn}', SCENARIO_NAMES[s], fn,
@@ -1856,7 +2009,7 @@ def growth_contribution(inp, ctx):
         total = inp.cf('base', t, 'revenue')
         for c in comps:
             r = inp.v.num('operating_forecasts', 'scenarios', 'base', 'cashflows', t - 1, 'components', c['name'], 'revenue')
-            series[c['name']].append((r - prev[c['name']]) / prev_total * 100)
+            series[c['name']].append(scaled((r - prev[c['name']]) / prev_total, 100))
             prev[c['name']] = r
         prev_total = total
     first = {c['name']: inp.v.num('operating_forecasts', 'components', i, 'base_revenue') for i, c in enumerate(comps)}
@@ -1865,16 +2018,21 @@ def growth_contribution(inp, ctx):
     roles = ['subject', 'context', 'light', 'contrast', 'dark', 'pale']
     for c in comps:
         label = component_label(inp, ctx, c['name'])
+        # A segment keeps its name; a revenue line of the forecast ("Membership and other income") is the company's line.
+        is_segment = any(label == seg['label'] for seg in ctx.segments or [])
+        prose = label if is_segment else ex._prose_label(label, [], inp)
         r_n = inp.v.num('operating_forecasts', 'scenarios', 'base', 'cashflows', n - 1, 'components', c['name'], 'revenue')
         share = (r_n - first[c['name']]) / gain
-        shares.append((label, share))
+        shares.append((prose, share))
         win = (inp.fy(inp.base_fy), inp.forecast_fy(n))
         base = dict(conditions=[SCENARIO_PHRASE['base']], tense='present')
-        facts += [level('share of revenue growth', share, 'pct', f'{win[0]} to {win[1]}, base case', label, inp.forecast_fy(n), window=win, measure='share', part=label,
-                        of=f"{inp.possessive()} revenue growth", **base),
-                  level('revenue growth a year', cagr(first[c['name']], r_n, n), 'pct', f'compound, {win[0]} to {win[1]}, base case', label, window=win,
-                        measure='rate', noun='revenue', **base)]
-    facts += [extreme('share of revenue growth', shares, which, 'pct', 'base case', 'segments', noun=f"share of {inp.possessive()} revenue growth",
+        owner = dict(noun='revenue') if prose == label else dict(subject=inp.name, noun=prose)
+        facts += [level('share of revenue growth', share, 'pct', f'{win[0]} to {win[1]}, base case', label, inp.forecast_fy(n), window=win, measure='share', part=prose,
+                        of=f"{inp.possessive()} revenue growth", **base)]
+        if compoundable(first[c['name']], r_n):
+            facts.append(level('revenue growth a year', cagr(first[c['name']], r_n, n), 'pct', f'compound, {win[0]} to {win[1]}, base case', label, window=win,
+                               measure='rate', **dict(owner, **base)))
+    facts += [extreme('share of revenue growth', shares, which, 'pct', 'base case', 'components', noun=f"share of {inp.possessive()} revenue growth",
                       when=f'from {inp.fy(inp.base_fy)} to {inp.forecast_fy(n)}', conditions=[SCENARIO_PHRASE['base']], tense='present') for which in ('highest', 'lowest')]
     return Exhibit('growth_contribution', "Contribution to revenue growth by segment, base case", primitive='column_chart',
                    args={'categories': [inp.forecast_fy(t) for t in range(1, n + 1)],
@@ -1882,7 +2040,7 @@ def growth_contribution(inp, ctx):
                          'spec': {'stacked': True, 'fmt': '{:.0f}%', 'label_fmt': '{:.1f} pts', 'total_fmt': '{:.1f}%', 'labels': 'none', 'legend': True,
                                   'label': f"Contribution of each segment to {inp.possessive()} revenue growth in the base case, in percentage points"}},
                    data={'columns': ['Segment'] + [inp.forecast_fy(t) for t in range(1, n + 1)],
-                         'rows': [[component_label(inp, ctx, c['name'])] + [F(v / 100, 'pct1') for v in series[c['name']]] for c in comps]},
+                         'rows': [[component_label(inp, ctx, c['name'])] + [F(v * 0.01, 'pct1') for v in series[c['name']]] for c in comps]},
                    subtitle='Contribution to revenue growth by segment, in percentage points; base case',
                    source=source_line(inp, ['model'], ['Inputs']), sheets=['Inputs'], units='percentage points', facts=facts)
 
@@ -1934,8 +2092,12 @@ def fcff_forecast(inp, ctx):
             ['Net new investment', NA] + [F(-c(t, 'net_reinvestment'), 'B1_neg') for t in years],
             ['**Free cash flow to the firm**', NA] + [F(c(t, 'fcff'), 'B1_neg', True) for t in years],
             ['Discount rate', NA] + [F(c(t, 'discount_rate'), 'pct2') for t in years],
-            ['Discount factor', NA] + [F(c(t, 'discount_factor'), 'num3') for t in years],
-            ['Present value of free cash flow', NA] + [F(c(t, 'pv_fcff'), 'B1_neg') for t in years]]
+            ['Discount factor', NA] + [F(c(t, 'discount_factor'), 'num3') for t in years]]
+    if c(1, 'counted_fraction') is not None:
+        # The first year is counted for the part still ahead of the valuation date: present value is free cash flow
+        # times the factor times this share, so the row lets the reader rebuild it.
+        rows.append(['Share of the year counted', NA] + [F(c(t, 'counted_fraction'), 'num3') if c(t, 'counted_fraction') is not None else NA for t in years])
+    rows.append(['Present value of free cash flow', NA] + [F(c(t, 'pv_fcff'), 'B1_neg') for t in years])
     base = dict(conditions=[SCENARIO_PHRASE['base']], tense='present')
     facts = [level('present value of the forecast cash flows', inp.v.num('scenarios', 'base', 'pv_forecast_fcff'), 'usd', 'base case', inp.name,
                    noun=f'present value of the cash flows from {inp.forecast_fy(1)} to {inp.forecast_fy(n)}', **base),
@@ -1952,9 +2114,7 @@ def fcff_forecast(inp, ctx):
 
 
 def _ev_price(inp, scenario='base'):
-    s = lambda f: inp.v.num('scenarios', scenario, f)
-    nonop = s('nonoperating_assets') if s('nonoperating_assets') is not None else lift(0.0)
-    return inp.price * s('diluted_shares') + s('net_debt') + s('other_equity_claims') - nonop
+    return subject_ev_at_price(inp, scenario)
 
 
 @builder('ev_by_period', 'Enterprise value by period, against enterprise value at the share price', 'valuation')
@@ -2100,30 +2260,34 @@ def ev_ebitda(inp, ctx):
     fy = inp.fy(y)
     columns = ['', 'Enterprise value ($B)', f'EBITDA, {fy} ($B)', 'EV / EBITDA', 'EV / operating profit']
     close = f'at the {long_date(inp.price_date)} close'
-    versions = [('At the share price', _ev_price(inp), [], close)]
-    versions.append((f'At our standard value, {ctx.rates["plan"]["label"]}', inp.v.num('scenarios', 'base', 'enterprise_value'),
-                     case_conditions(ctx, None, 'plan', 'base'), ''))
+    versions = [('At the share price', subject_ev_at_price(inp), inp.price, [], close)]
+    versions.append((f'At our standard value, {ctx.rates["plan"]["label"]}', subject_ev(inp, ctx), ctx.standard, case_conditions(ctx, None, 'plan', 'base'), ''))
     if ctx.cases:
-        versions.append((f'At a 15% return, {ctx.rates["plan"]["label"]}', ctx.cases.value(ctx.spec(0.15), 'enterprise_value'),
-                         case_conditions(ctx, 0.15, 'plan', 'base'), ''))
+        versions.append((f'At a 15% return, {ctx.rates["plan"]["label"]}', subject_ev(inp, ctx, 0.15), ctx.value(0.15), case_conditions(ctx, 0.15, 'plan', 'base'), ''))
         if 'median' in ctx.rates:
-            versions.append((f'At a 15% return, {lc(ctx.rates["median"]["label"])}', ctx.cases.value(ctx.spec(0.15, 'median'), 'enterprise_value'),
+            versions.append((f'At a 15% return, {lc(ctx.rates["median"]["label"])}', subject_ev(inp, ctx, 0.15, 'median'), ctx.value(0.15, 'median'),
                              case_conditions(ctx, 0.15, 'median', 'base'), ''))
     rows, facts = [], [level('EBITDA', ebitda, 'usd', f'operating income plus depreciation and amortization, {fy}', inp.name, fy, tense='past')]
-    for label, ev, conds, when in versions:
+    loss = float(oi) <= 0
+    for label, ev, per_share, conds, when in versions:
+        to_ebitda = subject_multiple(inp, 'ev_to_ebitda', ev, per_share)
+        to_oi = subject_multiple(inp, 'ev_to_operating_income', ev, per_share)
         rows.append(table_row(columns, {'': label, 'Enterprise value ($B)': F(ev, 'B1'), f'EBITDA, {fy} ($B)': F(ebitda, 'B1'),
-                                        'EV / EBITDA': F(ev / ebitda, 'x1'), 'EV / operating profit': F(ev / oi, 'x1')}))
+                                        'EV / EBITDA': F(to_ebitda, 'x1') if to_ebitda is not None else NM,
+                                        'EV / operating profit': F(to_oi, 'x1') if to_oi is not None else NM}))
         noun = 'enterprise value at the share price' if label == 'At the share price' else 'enterprise value'
-        facts += [level('ev / ebitda', ev / ebitda, 'x', label, inp.name, label, measure='ratio', noun=noun, of=f'its {fy} EBITDA', when=when,
-                        conditions=conds, tense='present'),
-                  level('ev / operating profit', ev / oi, 'x', label, inp.name, label, measure='ratio', noun=noun, of=f'its {fy} operating profit', when=when,
-                        conditions=conds, tense='present')]
+        if to_ebitda is not None:
+            facts.append(level('ev / ebitda', to_ebitda, 'x', label, inp.name, label, measure='ratio', noun=noun, of=f'its {fy} EBITDA', when=when,
+                               conditions=conds, tense='present'))
+        if to_oi is not None:
+            facts.append(level('ev / operating profit', to_oi, 'x', label, inp.name, label, measure='ratio', noun=noun, of=f'its {fy} operating profit', when=when,
+                               conditions=conds, tense='present'))
     return Exhibit('ev_ebitda', 'Enterprise value over EBITDA', form='table', primitive='table',
                    args={'head': columns, 'rows': rows}, data={'columns': columns, 'rows': rows},
-                   subtitle=f'Enterprise value at the share price and at our values, over {fy} EBITDA and operating profit',
+                   subtitle=f'Enterprise value at the share price and at our values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss else ''),
                    source=source_line(inp, ['filings', 'model'], ['DCF', 'Historicals'],
                                       'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt and '
-                                      'other claims to the market value of the diluted shares, as in the bridge to equity', span=[y]),
+                                      'other claims to the market value of the diluted shares, as in the bridge to equity; n.m.: the denominator is not positive', span=[y]),
                    sheets=['DCF', 'Historicals'], units='x', facts=facts)
 
 
@@ -2188,7 +2352,7 @@ def cost_of_capital(inp, ctx):
              level('equity risk premium', erp, 'pct', 'the premium used', None, subject=None, when='', conditions=[rates_phrase(ctx, 'plan')], tense='present',
                    noun='equity risk premium we use')]
     if terminal:
-        tw = f'in the terminal value, reached by forecast year {glide}' if glide else 'in the terminal value'
+        tw = f'from forecast year {glide} and in the terminal value' if glide else 'in the terminal value'
         facts += [level('cost of equity', terminal[2], 'pct', tw, inp.name, fid='terminal_cost_of_equity', when=tw, **pres),
                   level('cost of capital', terminal[3], 'pct', tw, inp.name, fid='terminal_cost_of_capital', when=tw, noun='weighted average cost of capital', **pres)]
     note = (f'Beta: {ub_words}, relevered at market debt over equity and the marginal tax rate; cost of equity is the Treasury rate plus beta times the premium'
@@ -2211,7 +2375,7 @@ def value_steps(inp, ctx):
     steps.append({'label': f'Standard method, {ctx.rates["plan"]["label"]}', 'value': v1, 'kind': 'total', 'text': F(v1, 'usd0'),
                   'noun': None})
     v4 = ctx.value(0.15)
-    steps.append({'label': 'New capital earns 15% after the forecast', 'value': v4 - v1, 'noun': 'letting new capital earn 15% after the forecast, in place of the cost of capital,'})
+    steps.append({'label': 'New capital earns 15% after the forecast', 'value': v4 - v1, 'noun': 'letting new capital earn 15% after the forecast in place of the cost of capital'})
     last, last_rates = v4, 'plan'
     if 'median' in ctx.rates:
         v8 = ctx.value(0.15, 'median')
@@ -2227,7 +2391,7 @@ def value_steps(inp, ctx):
     v12 = ctx.value(0.15, last_rates, scenario='bull', margins_from='base')
     v14 = ctx.value(0.15, last_rates, scenario='bull')
     steps.append({'label': 'Our optimistic forecast, at base-case margins', 'value': v12 - last,
-                  'noun': 'our optimistic forecast of revenue and investment, at base-case margins,'})
+                  'noun': 'our optimistic forecast of revenue and investment at base-case margins'})
     steps.append({'label': 'Our optimistic margins', 'value': v14 - v12, 'noun': "replacing the base case's operating margins with our optimistic ones"})
     gap = inp.price - v14
     steps.append({'label': 'Not reached on this path' if float(gap) > 0 else 'Above the price on this path', 'value': gap, 'kind': 'gap' if float(gap) > 0 else 'delta',
@@ -2245,13 +2409,14 @@ def value_steps(inp, ctx):
             facts.append(level('value per share step', st['value'], 'usd_per_share', st['label'], inp.name, st['label'], measure='effect', subject=None,
                                noun=noun, on=on, when='', tense='present'))
     facts += [level('value per share, most generous case on this path', v14, 'usd_per_share', f'optimistic forecast, 15% return, {lc(ctx.rates[last_rates]["label"])}', inp.name,
-                    conditions=generous, when='', tense='present'),
+                    noun='value per share', conditions=generous, when='', tense='present'),
               (level('price not reached on this path', gap, 'usd_per_share', 'share price less the most generous case', inp.name, tense='present', when='',
-                     noun='share price, above our most generous case by', subject=None) if float(gap) > 0 else
+                     noun='shortfall of our most generous case from the share price', subject=None, conditions=generous) if float(gap) > 0 else
                level('most generous case above the price by', -gap, 'usd_per_share', 'the most generous case less the share price', inp.name, tense='present', when='',
-                     noun='our most generous case, above the share price by', subject=None)),
+                     noun='excess of our most generous case over the share price', subject=None, conditions=generous)),
               level('method and rate steps', last - v1, 'usd_per_share', 'from the standard value to the last rate step, base forecast', inp.name, measure='effect',
-                    subject=None, noun='moving from the standard method to the last rate step', on=on, when='', tense='present', conditions=[SCENARIO_PHRASE['base']]),
+                    subject=None, noun=f'moving from the standard method to new capital earning 15% after the forecast {rates_phrase(ctx, last_rates)}', on=on,
+                    when='', tense='present', conditions=[SCENARIO_PHRASE['base']]),
               level('optimistic margin step', v14 - v12, 'usd_per_share', 'the optimistic margins against base-case margins on the optimistic revenue path', inp.name,
                     measure='effect', subject=None, noun="replacing the base case's operating margins with our optimistic ones", on=on, when='', tense='present',
                     fid='optimistic_margin_step')]
@@ -2284,6 +2449,9 @@ def convention_steps(inp, ctx):
     rows_in = (inp.v.raw('convention_panel', 'rows') or [])
     conv = [r for r in rows_in if r.get('kind') == 'convention']
     done = [r for r in conv if r.get('status') == 'calculated' and r.get('per_share_value') is not None]
+    if inp.is_financial():
+        # A bank has no invested capital, so no convention built on its return on invested capital.
+        done = [r for r in done if r.get('name') != 'terminal_return_earlier_house_rule']
     if len(done) < 2:
         raise Skip('the run holds fewer than two conventions valued')
     standard = need(ctx.standard, 'no standard value')
@@ -2305,7 +2473,8 @@ def convention_steps(inp, ctx):
         items.append((label, delta, [changed]))
     for which in ('highest', 'lowest'):
         facts.append(extreme('change in value per share', items, which, 'usd_per_share', 'one convention at a time', 'conventions', subject=inp.name,
-                             noun='change in value per share', when='', conditions=[SCENARIO_PHRASE['base']], tense='present'))
+                             noun='change in value per share', when='', conditions=[SCENARIO_PHRASE['base']], tense='present',
+                             on=f"{inp.possessive()} value per share"))
     skipped_names = [CONVENTION_NAMES.get(r['name'], r['name']) for r in conv if r not in done]
     note = 'Each row changes one convention of the standard method and recalculates; the rows are alternatives and do not add'
     if skipped_names:
@@ -2333,6 +2502,7 @@ def index_benchmark(inp, ctx):
     if g('value_to_price_with_no_excess_return_years') is not None:
         rows.append(['The S&P 500 with no years of excess return on new capital', F(g('value_to_price_with_no_excess_return_years'), 'pct0')])
         facts.append(level('index value as a share of its price, no excess-return years', g('value_to_price_with_no_excess_return_years'), 'pct', 'new capital earns the cost of capital from the start', 'S&P 500',
+                           noun='index value as a share of its price',
                            part='the value of a stylized S&P 500', of='its price', conditions=[ours, 'with new capital earning the cost of capital from the start'], **share))
     rows.append([f'{inp.name}, base case', F(g('company_base_value_to_price'), 'pct0')])
     facts.append(level('value as a share of the price', g('company_base_value_to_price'), 'pct', 'base case', inp.name, part=f'our value per share of {inp.name}',
@@ -2416,7 +2586,7 @@ def wacc_growth_grid(inp, ctx):
     num = lambda i, field: inp.v.num('sensitivity', i, field)
     row_labels, values, table, facts = [], [], [], []
     first_at = {g: next(i for (sh, gg), (i, _) in by.items() if gg == g) for g in growths}
-    col_labels = [f'Terminal growth {g:.2%}' for g in growths]
+    col_labels = [f'Terminal growth {pct_text(g, 2)}' for g in growths]
     col_heads = [Txt('Terminal growth {}', F(num(first_at[g], 'terminal_growth'), 'pct2')) for g in growths]
     for sh in shifts:
         some = next(by[(sh, g)] for g in growths if (sh, g) in by)
@@ -2436,12 +2606,20 @@ def wacc_growth_grid(inp, ctx):
             cells.append(F(v, 'usd2'))
             shift_words = ('at our discount rates' if not sh else f'with the discount rate {abs(sh) * 100:.0f} point{"s" if abs(sh) > 0.01 else ""} '
                            + ('higher' if sh > 0 else 'lower') + ' in every year')
-            facts.append(level('value per share', v, 'usd_per_share', f'{label.text()}, terminal growth {g:.2%}', inp.name, col, when='', tense='present',
-                               conditions=[SCENARIO_PHRASE['base'], method_phrase(ctx, None), shift_words, f'with terminal growth of {g:.2%}'],
+            facts.append(level('value per share', v, 'usd_per_share', f'{label.text()}, terminal growth {pct_text(g, 2)}', inp.name, col, when='', tense='present',
+                               conditions=[SCENARIO_PHRASE['base'], method_phrase(ctx, None), shift_words, f'with terminal growth of {pct_text(g, 2)}'],
                                fid=re.sub(r'[^a-z0-9]+', '_', f'value shift {sh:+.3f} growth {g:.4f}').strip('_')))
         values.append(line)
         table.append(cells)
     flat = all(len({round(float(v), 6) for v in line if v is not None}) <= 1 for line in values)
+    if flat and len(growths) > 1:
+        # The value does not move with terminal growth (new capital earns its cost): one growth column says it all.
+        keep = len(growths) // 2
+        values = [[line[keep]] for line in values]
+        table = [[cells[0], cells[1 + keep]] for cells in table]
+        col_heads = [col_heads[keep]]
+        drop = {col_labels[i] for i in range(len(col_labels)) if i != keep}
+        facts = [f for f in facts if f.get('period') not in drop]
     note = ('Each cell is a full recalculation of the valuation with the discount-rate path shifted and terminal growth set; '
             + ('on the standard method new capital earns the cost of capital after the forecast, so terminal growth does not move the value'
                if flat and ctx.standard_rule == 'terminal_rate' else 'n.m.: terminal growth too close to the terminal rate'))
@@ -2476,9 +2654,11 @@ def rates_history(inp, ctx):
                       span=[labels[0], labels[-1]], **past) for which in ('highest', 'lowest')]
     for fact in facts[-2:]:
         fact['from'], fact['to'] = labels[0], labels[-1]
-    facts += [level('gap to the highest month', sums[i_hi] - sums[-1], 'pct', f'{labels[i_hi]} less {labels[-1]}', None, delta=True,
-                    noun=f'{total} in {labels[i_hi]}, the highest month {window}, less its level in {labels[-1]}', when='', **past),
-              level('Treasury rate', inp.a.num('rate_history', 'months', len(months) - 1, 1), 'pct', labels[-1], None, labels[-1], **past),
+    if i_hi != len(sums) - 1:
+        # From the highest month to the latest: a change of the line, told as one ("fell 0.1 points from October 2026 to November 2026").
+        facts.append(change('Treasury rate plus equity risk premium', sums[i_hi], sums[-1], 'pct', f'{labels[i_hi]} to {labels[-1]}', None, labels[i_hi], labels[-1],
+                            fid='gap_to_the_highest_month', noun=total, **past))
+    facts += [level('Treasury rate', inp.a.num('rate_history', 'months', len(months) - 1, 1), 'pct', labels[-1], None, labels[-1], **past),
               level('equity risk premium', inp.a.num('rate_history', 'months', len(months) - 1, 2), 'pct', labels[-1], None, labels[-1], **past)]
     facts += [level('Treasury rate, median', med_rf, 'pct', f'{labels[0]} to {labels[-1]}', None, noun='Treasury rate', measure='median', when=window, **past),
               level('equity risk premium, median', med_erp, 'pct', f'{labels[0]} to {labels[-1]}', None, noun='equity risk premium', measure='median', when=window, **past)]
@@ -2573,8 +2753,8 @@ def _required_grid(inp, ctx, shape):
     keys = ctx.rate_keys()
     margins = _base_margins(inp)
     f1, fn = inp.forecast_fy(1), inp.forecast_fy(inp.horizon)
-    when = (f'in {fn}, reached in equal steps from our {f1} forecast' if shape == 'ramp' else
-            f'on average from {f1} to {fn}, the same points added to every year of our forecast')
+    when = (f'in {fn} on a path rising in equal steps from our {f1} forecast' if shape == 'ramp' else
+            f'on average from {f1} to {fn} with the same points added to every year of our forecast')
     values, cells, facts, texts = [], [], [], {}
     for label, method in _method_rows(ctx):
         row = []
@@ -2589,7 +2769,7 @@ def _required_grid(inp, ctx, shape):
                     facts.append(level('value per share at the highest margin tried', value, 'usd_per_share',
                                        f'{label}, {ctx.rates[k]["label"]}: no margin up to {CAP_MARGIN:.0%} reaches the price', label, ctx.rates[k]['label'],
                                        subject=inp.name, when='', tense='present',
-                                       conditions=[f'at a {CAP_MARGIN:.0%} operating margin, the highest tried'] + case_conditions(ctx, method, k)))
+                                       conditions=[f'at a {pct_text(CAP_MARGIN)} operating margin (the highest tried)'] + case_conditions(ctx, method, k)))
                 continue
             m = margins[-1] + d if shape == 'ramp' else tavg(margins) + d
             row.append(m)
@@ -2609,13 +2789,7 @@ def _required_grid(inp, ctx, shape):
     facts.append(extreme('operating margin the price requires at a 15% return', fifteen, 'lowest', 'pct', '15% return, by rates', 'cells', **req))
     peak = [(inp.fy(y), inp.h('operating_income', y) / inp.h('revenue', y)) for y in inp.years if inp.h('operating_income', y) is not None and inp.h('revenue', y) is not None]
     if peak:
-        fact = extreme('reported operating margin', peak, 'highest', 'pct', inp.history_span(), 'years', subject=inp.name, noun='operating margin',
-                       span=[peak[0][0], peak[-1][0]], tense='past')
-        fact['from'], fact['to'] = peak[0][0], peak[-1][0]
-        _, gaps = span([y for y in inp.years if inp.h('operating_income', y) is not None and inp.h('revenue', y) is not None])
-        if gaps:
-            fact['missing'] = ', '.join(inp.fy(y) for y in gaps)
-        facts.append(fact)
+        facts.append(margin_record(inp, peak))
     facts.append(level('operating margin, base case', margins[-1] if shape == 'ramp' else tavg(margins), 'pct',
                        f'{fn}' if shape == 'ramp' else 'ten-year average', 'Base', subject=inp.name, noun='operating margin', tense='present',
                        conditions=[SCENARIO_PHRASE['base']], **({'when': f'in {fn}'} if shape == 'ramp' else {'measure': 'average', 'when': f'from {f1} to {fn}'})))
@@ -2662,6 +2836,21 @@ def required_margin_level(inp, ctx):
                    sheets=['Sensitivity', 'Cases'], units='% of revenue', facts=facts)
 
 
+def margin_record(inp, peak):
+    """The highest reported operating margin of the fifteen fiscal years shown, the workbook's "Highest operating margin,
+    fifteen fiscal years"; a record with a year missing is no record, and a year held before the fifteen that reached
+    it is named with it (rule 10)."""
+    fact = extreme('reported operating margin', peak, 'highest', 'pct', f'{peak[0][0]} to {peak[-1][0]}', 'years', subject=inp.name, noun='operating margin',
+                   span=[peak[0][0], peak[-1][0]], tense='past')
+    fact['from'], fact['to'] = peak[0][0], peak[-1][0]
+    _, gaps = span([y for y in inp.years if inp.h('operating_income', y) is not None and inp.h('revenue', y) is not None])
+    if gaps:
+        fact['missing'] = ', '.join(inp.fy(y) for y in gaps)
+    else:
+        ex._record_beyond(fact, [(label, lift(v)) for label, v in held_before(inp, lambda y: ratio(inp.h('operating_income', y), inp.h('revenue', y)))])
+    return fact
+
+
 def path_conditions(ctx, method, rates):
     """The words for one of the share price's margin paths."""
     return [f"on the share price's path {method_phrase(ctx, method)} {rates_phrase(ctx, rates)}"]
@@ -2692,8 +2881,8 @@ PRICE_REQUIREMENT_ROWS = {'revenue_growth': ('Revenue growth a year, every forec
                           'sales_to_capital': ('Sales-to-capital ratio, every forecast year', 'x1', None),
                           'terminal_growth': ('Terminal growth', 'pct2', None)}
 # How each requirement reads in a sentence: (noun, suffix, time phrase).
-PRICE_REQUIREMENT_WORDS = {'revenue_growth': ('revenue growth', 'a year', 'on average over the forecast, every year shifted by the same points'),
-                           'ebit_margin': ('operating margin', '', 'on average over the forecast, every year shifted by the same points'),
+PRICE_REQUIREMENT_WORDS = {'revenue_growth': ('revenue growth', 'a year', 'on average over the forecast with every year shifted by the same points'),
+                           'ebit_margin': ('operating margin', '', 'on average over the forecast with every year shifted by the same points'),
                            'terminal_roic': ('return on new capital after the forecast', '', ''),
                            'sales_to_capital': ('sales-to-capital ratio', '', 'in every forecast year'),
                            'terminal_growth': ('terminal growth rate', '', '')}
@@ -2779,12 +2968,8 @@ def margin_paths(inp, ctx):
     pad = [None] * (len(years) - 1)
     series = [{'name': 'Reported', 'values': [pc(v) for v in reported] + [None] * n, 'role': 'subject', 'width': 2.5, 'label': False}]
     labels_h = [inp.fy(y) for y in years]
-    record = extreme('reported operating margin', list(zip(labels_h, reported)), 'highest', 'pct', inp.history_span(years), 'years', subject=inp.name,
-                     noun='operating margin', span=[labels_h[0], labels_h[-1]], tense='past')
-    record['from'], record['to'] = labels_h[0], labels_h[-1]
+    record = margin_record(inp, list(zip(labels_h, reported)))
     _, gaps = span(years)
-    if gaps:
-        record['missing'] = ', '.join(inp.fy(y) for y in gaps)
     facts = [level('operating margin', reported[-1], 'pct', f'reported, {inp.fy(years[-1])}', inp.name, inp.fy(years[-1]), tense='past'), record]
     mark = (record['value'], f'the highest of its fiscal years from {labels_h[0]} to {labels_h[-1]} (in {record["entity"]})')
     fn = inp.forecast_fy(n)
@@ -2795,17 +2980,19 @@ def margin_paths(inp, ctx):
                            conditions=[SCENARIO_PHRASE[s]], tense='present'))
         if not gaps:
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, f'{SCENARIO_NAMES[s].lower()} case',
-                                  subject=inp.name, noun='operating margin', conditions=[SCENARIO_PHRASE[s]], tense='present', when=''))
+                                  subject=inp.name, noun='operating margin', conditions=[SCENARIO_PHRASE[s]], tense='present', when='',
+                                  beyond=record.get('beyond'), beyond_value=record.get('beyond_value')))
     base = _base_margins(inp)
     for label, (method, k), d in _price_paths(inp, ctx):
         path = [m + d * (t / float(max(n - 1, 1))) for t, m in enumerate(base)]
         series.append({'name': label, 'values': [None] * len(years) + [pc(v) for v in path], 'role': 'contrast', 'width': 2, 'dash': None if not series[-1]['name'].startswith('The price') else '4 3'})
         facts.append(level('operating margin the price requires', path[-1], 'pct', f'{label}, {fn}, rising in equal steps', label, fn, measure='requirement',
-                           subject=inp.name, noun='operating margin', when=f'in {fn}, reached in equal steps from our {inp.forecast_fy(1)} forecast',
+                           subject=inp.name, noun='operating margin', when=f'in {fn} on a path rising in equal steps from our {inp.forecast_fy(1)} forecast',
                            conditions=case_conditions(ctx, method, k), tense='present'))
         if not gaps:
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, label, subject=inp.name,
-                                  noun='operating margin', conditions=path_conditions(ctx, method, k), tense='present', when=''))
+                                  noun='operating margin', conditions=path_conditions(ctx, method, k), tense='present', when='',
+                                  beyond=record.get('beyond'), beyond_value=record.get('beyond_value')))
     top = max(range(len(reported)), key=lambda i: float(reported[i]))
     refs = [{'value': pc(reported[top]), 'label': Txt('Highest reported, {}: {}', inp.fy(years[top]), F(reported[top], 'pct1'))}]
     return Exhibit('margin_paths', 'Operating margin: reported, our scenarios, and the price\'s paths', primitive='line_chart',
@@ -2851,7 +3038,7 @@ def value_by_margin(inp, ctx):
                            tense='present'))
         for lev, row in zip(levels, values):
             facts.append(level('value per share', row[j], 'usd_per_share', f'{name}; {fn} margin {lev:.0%}', name, f'{lev:.0%} margin', subject=inp.name, when='',
-                               conditions=[f'with an operating margin of {fmt_level(lev)} in {fn}, reached in equal steps'] + conds, tense='present'))
+                               conditions=[f'with the operating margin rising in equal steps to {fmt_level(lev)} in {fn}'] + conds, tense='present'))
     rows = [fmt_level(lev) for lev in levels]
     return Exhibit('value_by_margin', 'Value per share by year-ten margin and method', form='grid', primitive='heat_grid',
                    args={'row_labels': rows, 'col_labels': [c[0] for c in cols], 'values': values,
@@ -2864,7 +3051,7 @@ def value_by_margin(inp, ctx):
 
 
 def fmt_level(lev):
-    return f'{lev * 100:.0f}%' if abs(lev * 100 - round(lev * 100)) < 1e-9 else f'{lev * 100:.1f}%'
+    return pct_text(lev)
 
 
 @builder('value_by_terminal_margin', 'Value per share by the margin reached in the last forecast year', 'valuation')
@@ -2880,10 +3067,10 @@ def value_by_terminal_margin(inp, ctx):
     facts = [level('value per point of year-ten margin', (values[-1] - values[0]) / ((levels[-1] - levels[0]) * 100), 'usd_per_share', 'standard method; the margin path moved in equal steps',
                    inp.name, noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved in equal steps'] + conds, tense='present')]
     facts += [level('value per share', v, 'usd_per_share', f'standard method; {fn} margin {lev:.0%}', inp.name, f'{lev:.0%} margin', when='', tense='present',
-                    conditions=[f'with an operating margin of {fmt_level(lev)} in {fn}, reached in equal steps'] + conds) for lev, v in zip(levels, values)]
+                    conditions=[f'with the operating margin rising in equal steps to {fmt_level(lev)} in {fn}'] + conds) for lev, v in zip(levels, values)]
     if d is not None:
         facts.append(level('operating margin the price requires', base10 + d, 'pct', f'standard method, {fn}, rising in equal steps', inp.name, measure='requirement',
-                           noun='operating margin', when=f'in {fn}, reached in equal steps from our {inp.forecast_fy(1)} forecast', conditions=conds, tense='present'))
+                           noun='operating margin', when=f'in {fn} on a path rising in equal steps from our {inp.forecast_fy(1)} forecast', conditions=conds, tense='present'))
     annotations = [{'x': pc(base10), 'y': ctx.standard, 'dot': True, 'text': Txt('Base case: {} at {}', F(ctx.standard, 'usd0'), F(base10, 'pct1'))}]
     return Exhibit('value_by_terminal_margin', 'Value per share by the year-ten margin', primitive='line_chart',
                    args={'x_labels': [fmt_level(lev) for lev in levels], 'series': [{'name': 'Value per share', 'values': values, 'role': 'subject', 'label': False}],
@@ -2919,10 +3106,9 @@ def signposts(inp, ctx):
     head = ['Signal'] + [Txt('{} ({})', SCENARIO_NAMES[s], F(inp.v.num('scenarios', s, 'per_share_value'), 'usd0')) for s in SCENARIOS] + \
            [Txt('{} ({})', label, F(inp.price, 'usd0')) for label, _, _ in paths]
     rows, facts = [], [level('noise band in operating margin', lift(NOISE_BAND), 'pct', 'paths closer than this in operating margin cannot be told apart in one year', None,
-                             fid='noise_band', subject=None, delta=True, noun="noise band within which one year's operating margin cannot tell two paths apart",
-                             when='', tense='present'),
+                             fid='noise_band', subject=None, spread=True, noun='noise band', when='', tense='present'),
                        level('smallest gap between two paths in a year shown', tmin([lift(spreads[t]) for t in years]), 'pct', 'the closest two paths in the years shown',
-                             None, fid='smallest_gap_shown', subject=None, delta=True, noun='smallest gap between any two paths in the years shown', when='', tense='present')]
+                             None, fid='smallest_gap_shown', subject=None, spread=True, noun='smallest gap between two paths in the years shown', when='', tense='present')]
     for t in years:
         line = [f'Operating margin, {inp.forecast_fy(t)}'] + [F(inp.cf(s, t, 'ebit_margin'), 'pct1') for s in SCENARIOS]
         for s in SCENARIOS:

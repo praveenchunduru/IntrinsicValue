@@ -326,8 +326,8 @@
     "amazon_operating_margin_latest_fiscal_year"
    ]
   },
-  "result": "impossible",
-  "text": "At 3.2%, Kroger's operating margin before one-time items was below Amazon's 11.2%, each in its latest fiscal year"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "peer_economics",
@@ -340,8 +340,8 @@
     "amazon_operating_margin_latest_fiscal_year"
    ]
   },
-  "result": "impossible",
-  "text": "At 3.2%, Kroger's operating margin before one-time items was below Amazon's 11.2%, each in its latest fiscal year"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "peer_economics",
@@ -432,8 +432,8 @@
     "walmart_operating_margin_latest_fiscal_year"
    ]
   },
-  "result": "impossible",
-  "text": "At 3.2%, Kroger's operating margin before one-time items was below Walmart's 4.2%, each in its latest fiscal year"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "peer_economics",
@@ -486,7 +486,7 @@
    ]
   },
   "result": "impossible",
-  "text": "Dollar General's operating margin fell 4.4 points while Costco Wholesale's rose 0.8 points, each over the 10 fiscal years to its latest as reported"
+  "text": "Dollar General's operating margin fell 4.4 points while Costco Wholesale's rose 0.8 points, each over the 10 fiscal years to its latest fiscal year as reported"
  },
  {
   "key": "peer_margins_ten_years",
@@ -512,7 +512,7 @@
    ]
   },
   "result": "impossible",
-  "text": "Dollar General's operating margin fell 4.4 points over the 10 fiscal years to its latest, to 5.2% as reported"
+  "text": "Dollar General's operating margin fell 4.4 points over the 10 fiscal years to its latest fiscal year, to 5.2% as reported"
  },
  {
   "key": "scenarios",
@@ -713,7 +713,7 @@
    ]
   },
   "result": "impossible",
-  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036, reached in equal steps from our FY2027 forecast, is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising in equal steps from our FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
  },
  {
   "key": "required_margin_steps",
@@ -727,7 +727,7 @@
    ]
   },
   "result": "impossible",
-  "text": "The share price requires an operating margin of 7.3% in FY2036, reached in equal steps from our FY2027 forecast, with new capital earning 15% after the forecast at August 2021 rates, above Walmart's highest operating margin from FY2012 to FY2026, 5.93% in FY2012"
+  "text": "The share price requires an operating margin of 7.3% in FY2036 on a path rising in equal steps from our FY2027 forecast, with new capital earning 15% after the forecast at August 2021 rates, above Walmart's highest operating margin from FY2012 to FY2026, 5.93% in FY2012"
  },
  {
   "key": "growth_contribution",
@@ -875,7 +875,7 @@
    ]
   },
   "result": "composed",
-  "text": "Walmart's ROIC of 14.4% in its latest fiscal year was above its average of 12.9% over the 5 fiscal years to its latest"
+  "text": "Walmart's ROIC of 14.4% in its latest fiscal year was above its average of 12.9% over the 5 fiscal years to its latest fiscal year"
  },
  {
   "key": "peer_margins_ten_years",
@@ -888,7 +888,7 @@
    ]
   },
   "result": "composed",
-  "text": "Over the 10 fiscal years to its latest, Amazon's operating margin rose 9.1 points to 11.2% as reported"
+  "text": "Over the 10 fiscal years to its latest fiscal year, Amazon's operating margin rose 9.1 points to 11.2% as reported"
  },
  {
   "key": "peer_margins_ten_years",
@@ -901,7 +901,7 @@
    ]
   },
   "result": "composed",
-  "text": "Dollar General's operating margin fell 4.4 points over the 10 fiscal years to its latest, to 5.2% as reported"
+  "text": "Dollar General's operating margin fell 4.4 points over the 10 fiscal years to its latest fiscal year, to 5.2% as reported"
  },
  {
   "key": "scenarios",
@@ -1037,7 +1037,7 @@
    ]
   },
   "result": "composed",
-  "text": "Walmart's market value was 48x its latest fiscal year's net income at the November 25, 2026 close, Costco Wholesale's 52x"
+  "text": "Walmart's market value was 48x its latest fiscal year's net income, Costco Wholesale's 52x at the November 25, 2026 close"
  },
  {
   "key": "required_margin_steps",
@@ -1050,7 +1050,7 @@
    ]
   },
   "result": "composed",
-  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036, reached in equal steps from our FY2027 forecast"
+  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036 on a path rising in equal steps from our FY2027 forecast"
  },
  {
   "key": "required_margin_steps",
@@ -1063,7 +1063,7 @@
    ]
   },
   "result": "composed",
-  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036, reached in equal steps from our FY2027 forecast, is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising in equal steps from our FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
  },
  {
   "key": "segment_shares",

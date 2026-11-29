@@ -574,7 +574,8 @@ class ReviewTwoFixes(unittest.TestCase):
         self.assertNotIn('not reported', text)
         self.assertIn('no figure for them was found', text)
         labels = [r[0] for r in build('GOOGL')['cash_uses'].data['rows']]
-        self.assertTrue(any(l.startswith('Dividends (figures for') for l in labels), labels)
+        # Review 3 (m13): years with a zero are figures but not payments, so the label counts the years paid.
+        self.assertTrue(any(l.startswith('Dividends (paid in') for l in labels), labels)
 
     def test_bridge_note_names_what_net_debt_nets(self):   # M4, m7
         apple = build('AAPL')['equity_bridge']
@@ -640,12 +641,15 @@ class ReviewTwoFixes(unittest.TestCase):
         right = dict(swapped, rows=[{'cells': [{'value': 'eCommerce sales'}, {'value': 0.17, 'source': 'S6', 'quote': passage}]},
                                     {'cells': [{'value': 'Revenue growth'}, {'value': 0.052, 'source': 'S6', 'quote': passage}]}])
         self.assertEqual(exhibits.evidence_exhibit(right, inputs)[1], [])
-        record, problems = exhibits.evidence_exhibit(dict(base, key='bp', name='bp', columns=[{'name': '', 'kind': 'label'}, {'name': 'Change', 'kind': 'bp'}],
-                                                         rows=[{'cells': [{'value': 'Global advertising'}, {'value': 0.0025, 'source': 'D1', 'quote': 'Global advertising 25 basis points'}]}]),
-                                                    exhibits.Inputs(**records('WMT'), dossier={'documents': [{'doc_id': 'D1', 'sections': [{'text': 'Global advertising 25 basis points'}]}]}))
-        self.assertEqual(problems, [])
-        self.assertEqual(record.data['rows'][0][1], '+25 bp')
-        self.assertEqual(record.facts[0]['value'], 25.0)
+        # Review 3 (M10): a basis-point figure is a change only when its quote says it rose or fell; then it shows its sign.
+        for quote, shown, delta in (('Global advertising 25 basis points', '25 bp', None), ('Global advertising rose 25 basis points', '+25 bp', True)):
+            record, problems = exhibits.evidence_exhibit(dict(base, key='bp', name='bp', columns=[{'name': '', 'kind': 'label'}, {'name': 'Change', 'kind': 'bp'}],
+                                                             rows=[{'cells': [{'value': 'Global advertising'}, {'value': 0.0025, 'source': 'D1', 'quote': quote}]}]),
+                                                        exhibits.Inputs(**records('WMT'), dossier={'documents': [{'doc_id': 'D1', 'sections': [{'text': quote}]}]}))
+            self.assertEqual(problems, [])
+            self.assertEqual(record.data['rows'][0][1], shown)
+            self.assertEqual(record.facts[0]['value'], 25.0)
+            self.assertEqual(record.facts[0].get('delta'), delta)
 
     def test_superlatives_state_their_window(self):   # M10
         for item in exhibits.candidate_claims(walmart()['margin_structure']):
