@@ -36,7 +36,7 @@ import shutil
 import xml.etree.ElementTree as ET
 import zipfile
 
-from . import exhibits, quality, report_writer as W
+from . import exhibits, quality, report_trace, report_writer as W
 
 INPUTS = 'report-inputs'
 PEER_MIN, PEER_MAX = 4, 6
@@ -44,15 +44,26 @@ HISTORY_YEARS = 16                   # the workbook reads sixteen: the first is 
 KEY = 'report'
 OUTPUT_FILES = ('report.md', 'report.html', 'report.pdf', 'model.xlsx', 'model.xlsx.keys.json', 'report-sources.json',
                 'report-ledger.json', 'report-checks.json', 'exhibits.json', 'report-draft.json')
-DISCLOSURE = ('*Written by a model from the company\'s filings, its peers\' filings and our model, checked by code and by '
-              'a separate model review. It is valuation research and gives no investment advice.*')
+# The line at the foot of page 1 (v0.9: "a small line at the foot of page 1"): what wrote the report and which run.
+DISCLOSURE = ('*{company}, run {run} of {date}: written by {writer} from the company\'s filings, its peers\' filings and '
+              'our model, checked by code and reviewed by {reviewer}. It is valuation research and gives no investment '
+              'advice.*')
+NOT_FINAL = ('*Not final: {count} blocking finding{s} remain open ({ids}){model}. This copy is a draft; see '
+             'report-checks.json and the reviews.*')
+UNDER_REVIEW = '*Draft under review: the checks and the review of this copy have not finished.*'
 # Prices of the configured models, fitted to the cost the provider reported on 74 and 75 calls of
 # the saved runs of 26 to 27 November 2026 (worst residual under $1e-15); US dollars per million tokens.
 PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_write': 8.0, 'output': 20.0},
           'openai/gpt-6.2-sol': {'input': 2.0, 'cache_read': 0.1, 'cache_write': 2.5, 'output': 10.0}}
 BYTES_PER_TOKEN = 3.6
 # Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
-CODE_ONLY_CHECKS = frozenset({'model-checks'})                # UTF-8 bytes per token on the saved runs' prompts (prompt bytes / prompt tokens)
+CODE_ONLY_CHECKS = frozenset({'model-checks', 'code-text', 'render-problems'})
+# The report's own length (WHAT_THE_REPORT_IS: 9,000 to 11,000 words of prose) sets the writer's output: tokens a word
+# of English prose (1.35 on the saved runs' prompts), with the evidence tables and the DATA block on top (0.35 of the
+# body on the offline Walmart conversion), and the writer's reasoning allowance.
+REPORT_WORDS = (9000, 11000)
+TOKENS_PER_WORD = 1.35
+EVIDENCE_SHARE = 0.35
 
 
 class ReportStageError(RuntimeError):
@@ -70,9 +81,26 @@ class Collector:
         from . import dossier
         return dossier.collect_dossier(ticker, self.folder / 'dossier-cache', peers=peers)
 
-    def history(self, cik, as_of=None):
+    def history(self, cik, as_of=None, dossier=None):
+        """The sixteen-year history, reaching back through the registrants the company succeeded."""
         from . import history
-        return history.collect_history(cik, cache_dir=self.folder / 'history-cache', years=HISTORY_YEARS, as_of=as_of)
+        collect = lambda predecessors=(): history.collect_history(cik, cache_dir=self.folder / 'history-cache', years=HISTORY_YEARS,
+                                                                  as_of=as_of, predecessor_ciks=predecessors)
+        return history_with_predecessors(cik, collect, dossier, lambda: self.succession(cik))
+
+    def succession(self, cik):
+        """The registrants the SEC record shows this one succeeded: a Form 8-K12B or 8-K12G3 anywhere in its filing
+        history, and the registrant that filing names or that co-filed with it (the dossier's own reading)."""
+        from . import dossier
+        cache = dossier.DocumentCache(self.folder / 'dossier-cache', None, False)
+        reader = dossier._Collector(cache, (), {}, 0, 0)
+        company = reader.company_by_cik(int(cik), '')
+        for name in [f.get('name') for f in (company['submissions'].get('filings') or {}).get('files') or [] if f.get('name')]:
+            if name not in company['older_loaded']:
+                company['older_loaded'].add(name)
+                company['rows'].extend(dossier.filing_rows(cache.fetch_json('https://data.sec.gov/submissions/' + name)))
+        found = reader.predecessor(company)
+        return [int(found[1]['cik'])] if found and found[1] is not None else []
 
     def peers(self, ticker, tickers, valuation_date, basis):
         from . import peers
@@ -110,7 +138,7 @@ class SavedCollector:
     def dossier(self, ticker, peers=()):
         return self._get('dossier')
 
-    def history(self, cik, as_of=None):
+    def history(self, cik, as_of=None, dossier=None):
         return self._get('history')
 
     def peers(self, ticker, tickers, valuation_date, basis):
@@ -129,6 +157,46 @@ class SavedCollector:
             return self._directory
         from .sec_directory import _read_snapshot
         return _read_snapshot()['directory']
+
+
+# Successions the SEC record does not show as a Form 8-K12B on the successor's own filings: a holding-company
+# reorganization in which the successor took a new CIK and the old registrant's annual reports hold the earlier years.
+KNOWN_PREDECESSORS = {1652044: (1288776,)}       # Alphabet Inc. succeeded Google Inc. on October 2, 2015
+
+
+def history_with_predecessors(cik, collect, dossier=None, succession=None):
+    """The history from ``collect(predecessors)``, reaching back through predecessors when it is short.
+
+    Predecessors are the dossier's (a successor the dossier followed to its predecessor's filings), the table of known
+    reorganizations, and, when the record is still short of HISTORY_YEARS, the registrant the SEC record shows the
+    company succeeded (``succession()``). A history still short after that says so in its gaps: the shortfall is stated,
+    and the workbook is built only if the years it needs are there.
+    """
+    cik = int(cik)
+    named = list(KNOWN_PREDECESSORS.get(cik, ()))
+    held = (dossier or {}).get('predecessor') or {}
+    if held.get('cik') and int(held['cik']) not in named and int(held['cik']) != cik:
+        named.append(int(held['cik']))
+    value = collect(tuple(named))
+    years = len((value or {}).get('fiscal_years') or [])
+    if years < HISTORY_YEARS and succession is not None:
+        try:
+            found = [c for c in succession() or () if int(c) != cik and int(c) not in named]
+        except Exception as error:  # noqa: BLE001 - a succession that cannot be read leaves the stated shortfall
+            from .sec_http import SECContactRequired
+            if isinstance(error, SECContactRequired):
+                raise
+            found = []
+            (value or {}).setdefault('gaps', []).append({'reason': f'The SEC record of predecessors could not be read '
+                                                                   f'({type(error).__name__}).'})
+        if found:
+            value = collect(tuple(named + found))
+            years = len((value or {}).get('fiscal_years') or [])
+    if years < HISTORY_YEARS and isinstance(value, dict):
+        value.setdefault('gaps', []).append({'reason': f'The record holds {years} fiscal years of the {HISTORY_YEARS} the '
+                                                       f'report and the workbook use' + (f', with predecessors {named}' if named
+                                                                                          else ', and no predecessor was found')})
+    return value
 
 
 def _read(path):
@@ -187,9 +255,24 @@ def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, pr
         except Exception:  # noqa: BLE001
             cik = None
     if cik is not None:
-        _collect_one(folder, state, 'history', lambda: collector.history(cik, as_of), progress)
+        def history():
+            import inspect
+            if 'dossier' in inspect.signature(collector.history).parameters:
+                return collector.history(cik, as_of, dossier=dossier)
+            return collector.history(cik, as_of)     # a collector of its own (tests, replays) that takes no dossier
+        _collect_one(folder, state, 'history', history, progress)
     else:
         _record(state)['inputs']['history'] = {'status': 'failed', 'reason': f'{ticker} has no SEC CIK'}
+    # Rule 1: no report is written from financial tables alone, and the workbook needs the history. A run that cannot
+    # collect either stops here, before the forecast plan or any other paid call, and says why.
+    failed = {name: entry for name, entry in _record(state)['inputs'].items()
+              if name in ('dossier', 'history') and entry.get('status') != 'ok'}
+    if failed:
+        _record(state)['status'] = 'collection_failed'
+        reasons = '; '.join(f'the {name}: {entry.get("reason")}' for name, entry in failed.items())
+        raise ReportStageError(f'The report cannot be written without its dossier and its history, and collection failed '
+                               f'({reasons}). Nothing paid has run. Fix the cause and run the same command again: the run '
+                               f'resumes and collects again.')
     return state
 
 
@@ -386,11 +469,35 @@ def workbook_extras(catalog, valuation, assumptions):
                                     'row': 'mp_' + key})
         return key
 
+    def scenario_path(name):
+        """A margin path that is another scenario's operating margins, year by year (the catalog's "margins_from")."""
+        key = f'iv_margins_{name}'
+        if key not in held_rows:
+            planned = (((assumptions or {}).get('scenarios') or {}).get(name) or {}).get('ebit_margins')
+            flows = ((valuation.get('scenarios') or {}).get(name) or {}).get('cashflows') or []
+            margins = [_param(m) for m in planned] if isinstance(planned, list) else \
+                [row.get('ebit_margin') for row in flows if isinstance(row, dict)]
+            if len(margins) < 10 or not all(isinstance(m, (int, float)) for m in margins[:10]):
+                return None
+            word = {'bear': 'pessimistic', 'base': 'base', 'bull': 'optimistic'}.get(name, name)
+            held_rows[key] = {'key': 'mp_' + key, 'label': f'EBIT margin of the {word} case, year by year', 'unit': '%',
+                              'source': 'HA', 'values': dict(zip('GHIJKLMNOP', margins[:10]))}
+            extras['paths'].append({'family': 'margin', 'key': key, 'label': f'Margins of the {word} case', 'row': 'mp_' + key})
+        return key
+
     def case_for(spec, value=None, solved_margin=None):
         spec = dict(spec)
         fields, words = {'scenario': spec.get('scenario', 'base')}, []
         if fields['scenario'] != 'base':
             words.append({'bear': 'pessimistic', 'bull': 'optimistic'}[fields['scenario']] + ' scenario')
+        if spec.get('margins_from') and spec.get('margins_from') != fields['scenario']:
+            path = scenario_path(spec['margins_from'])
+            if path is None:
+                notes.append(f'a case on the {spec["margins_from"]} margins: not recalculated (no margin path)')
+                return None
+            fields['margin'] = path
+            words.append({'bear': 'pessimistic', 'base': 'base', 'bull': 'optimistic'}.get(spec['margins_from'], '') +
+                         '-case margins')
         if spec.get('terminal_roic') is not None:
             fields.update(roic=_param(spec['terminal_roic']), roic_rule='Fixed return')
             words.append(f'{100 * fields["roic"]:.0f}% return on new capital')
@@ -435,8 +542,8 @@ def workbook_extras(catalog, valuation, assumptions):
         if key and key not in extras['margin_proofs']:
             extras['margin_proofs'].append(key)
     if held_rows:
-        extras['input_blocks'].append({'title': 'Margin paths held at a level, for the cases the report shows',
-                                       'rows': list(held_rows.values())})
+        extras['input_blocks'].append({'title': 'Margin paths for the cases the report shows: held at a level, or another '
+                                                'scenario\'s margins', 'rows': list(held_rows.values())})
     return {k: v for k, v in extras.items() if v}, notes
 
 
@@ -554,128 +661,339 @@ def _fact(catalog, key, predicate):
 
 
 def tiles(inputs, catalog):
-    """The key-figure row: share price, our value, the range, value / price, the margin now and in the base case's last year."""
+    """The key-figure row (one row of six): the share price, our value and its range on the standard method, the margin
+    reported, the base case's margin in its last year, and the floor the price needs on the most generous terms."""
     v = inputs.v
     price = v.num('market_price')
     base, bear, bull = (v.num('scenarios', s, 'per_share_value') for s in ('base', 'bear', 'bull'))
     out = [(_fmt_money(price), 'Share price', f'{exhibits.long_date(inputs.price_date)} close'),
            (_fmt_money(base), 'Our value', 'standard method, base case')]
     if bear is not None and bull is not None:
-        out.append((f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'pessimistic to optimistic'))
-    if price and base is not None:
-        out.append((f'{base / price:.2f}', 'Value / price', 'base case'))
-    first = inputs.cf('base', 1, 'ebit_margin') if inputs.horizon else None
+        out.append((f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'standard method, pessimistic to optimistic'))
     last = inputs.cf('base', inputs.horizon, 'ebit_margin') if inputs.horizon else None
     reported = v.num('forecast_continuity', 'reported_operating_margin')
+    first = inputs.cf('base', 1, 'ebit_margin') if inputs.horizon else None
     if reported is not None:
         out.append((f'{100 * reported:.1f}%', 'Operating margin', f'{inputs.fy(inputs.base_fy)}, reported' if inputs.base_fy else 'reported'))
     elif first is not None:
-        out.append((f'{100 * first:.1f}%', 'Operating margin', 'first forecast year'))
+        out.append((f'{100 * first:.1f}%', 'Operating margin', f'{inputs.forecast_fy(1)}, base case'))
     if last is not None:
         out.append((f'{100 * last:.1f}%', 'Operating margin', f'{inputs.forecast_fy(inputs.horizon)}, base case'))
     # The floor on the most generous terms credited: the lowest margin the price requires at a 15% return on new
-    # capital, reached in equal steps by the last forecast year (house style rule 9; report v3.8's 7.3%).
-    floor = _fact(catalog, 'required_margin_steps', lambda f: f.get('id') == 'lowest_operating_margin_the_price_requires_at_a_15_return_cells')
+    # capital, reached in equal steps by the last forecast year (house style rule 9).
+    floor = _fact(catalog, 'required_margin_steps', lambda f: f.get('id') == 'lowest_operating_margin_the_price_requires_at_a_15_return_cells') \
+        or _fact(catalog, 'required_margin_steps', lambda f: f.get('kind') == 'extreme' and f.get('which') == 'lowest')
     if floor is not None and isinstance(floor.get('value'), (int, float)):
         out.append((f'{100 * floor["value"]:.1f}%', 'Price needs', f'margin by {inputs.forecast_fy(inputs.horizon)}, at least'))
-    return out[:7]
+    return out[:6]
+
+
+def market_line(inputs, valuation=None):
+    """The market-data line under the tiles: market value, enterprise value, P/E, EV / operating profit, diluted shares
+    and value / price, each the figure the peer comparison and the valuation computed."""
+    subject = inputs.peer(inputs.ticker) if inputs.ticker else None
+    multiples = (subject or {}).get('multiples') or {}
+    parts = []
+    pe, ev = multiples.get('price_to_earnings') or {}, multiples.get('ev_to_operating_income') or {}
+    if isinstance(pe.get('numerator'), (int, float)):
+        parts.append(f'market value ${pe["numerator"] / 1e9:,.0f}B')
+    if isinstance(ev.get('numerator'), (int, float)):
+        parts.append(f'enterprise value ${ev["numerator"] / 1e9:,.0f}B')
+    if isinstance(pe.get('value'), (int, float)):
+        parts.append(f'P/E, {inputs.fy(inputs.base_fy)}, {pe["value"]:.0f}x')
+    if isinstance(ev.get('value'), (int, float)):
+        parts.append(f'enterprise value / operating profit, {inputs.fy(inputs.base_fy)}, {ev["value"]:.0f}x')
+    shares = inputs.v.num('scenarios', 'base', 'diluted_shares')
+    if isinstance(shares, (int, float)):
+        parts.append(f'diluted shares {shares / 1e9:.1f}B')
+    ratio = inputs.v.num('scenarios', 'base', 'value_to_price')
+    if isinstance(ratio, (int, float)):
+        parts.append(f'value / price {ratio:.2f}')
+    if not parts:
+        return ''
+    text = '; '.join(parts)
+    return '*Market data: ' + text[:1].lower() + text[1:] + '.*'
 
 
 def meta_line(inputs, state):
     """The line under the title: who, when, the price and where it came from, the fiscal year, the model link."""
-    history = inputs.records.get('history') or {}
-    issuer = (history.get('entity') or inputs.name)
     end = inputs.base_end
     fiscal = ''
     if end:
         fiscal = f' Fiscal years end in {exhibits.MONTHS[int(end[5:7]) - 1]}.'
     price = inputs.price
-    return (f'*{issuer} ({inputs.ticker or state.get("ticker")}). Valued {exhibits.long_date(inputs.v.raw("valuation_date"))}. '
+    return (f'*{inputs.name} ({inputs.ticker or state.get("ticker")}). Valued {exhibits.long_date(inputs.v.raw("valuation_date"))}. '
             f'Share price {_fmt_money(price, 2)} at the {exhibits.long_date(inputs.price_date)} close.{fiscal} '
             f'Model: [[excel]].*')
 
 
+def run_label(folder, state):
+    """The run's own name: the run folder, and the identity the pipeline stamped on it."""
+    folder = Path(folder)
+    marker = folder / 'run-identity.json'
+    ident = None
+    try:
+        ident = (_read(marker) or {}).get('id') if marker.is_file() else None
+    except (OSError, ValueError):
+        ident = None
+    return folder.name if not ident or ident in folder.name else f'{folder.name} ({ident})'
+
+
+def disclosure_line(inputs, state, folder, status=None, open_ids=(), model_status=None):
+    """The foot of page 1: the company, the run, the date and the models, and, until the review passes, the status."""
+    record = state.get(KEY) or {}
+    models = record.get('models') or {}
+    line = DISCLOSURE.format(company=f'{inputs.name} ({inputs.ticker or state.get("ticker")})', run=run_label(folder, state),
+                             date=exhibits.long_date(inputs.v.raw('valuation_date')),
+                             writer=models.get('writer') or 'a model', reviewer=models.get('reviewer') or 'a second model')
+    if status == 'final':
+        return line
+    if status == 'not_final':
+        ids = ', '.join(sorted(dict.fromkeys(open_ids)))[:240] or 'the review'
+        count = len(list(open_ids)) or 1
+        model = '; the model\'s checks read ' + str(model_status) if model_status and model_status != 'OK' else ''
+        return line + '\n\n' + NOT_FINAL.format(count=count, s='' if count == 1 else 's', ids=ids, model=model)
+    return line + '\n\n' + UNDER_REVIEW
+
+
+# The financial appendix: statements, the forecast by segment, cash flows, the cost of capital, the bridge and the cases,
+# each table numbered F1, F2 ... so that the body can refer to it ("table F3"). Line names are the body's (operating
+# profit, operating margin; rule 10). Negative amounts print in parentheses, as in the exhibits.
+STATEMENT_LINES = (
+    ('Income statement, $B unless stated', (('Revenue', 'rev', 'b'), ('Gross profit', 'gp', 'b'), ('Operating expenses', 'opex', 'b'),
+                                            ('Operating profit', 'opinc', 'b'), ('Operating margin', 'opm', 'pct'),
+                                            ('Net income', 'ni', 'b'), ('Diluted EPS, as reported ($)', 'eps_rep', 'eps'),
+                                            ('Effective tax rate', 'etr', 'pct'))),
+    ('Balance sheet at the fiscal year end, $B', (('Cash and cash equivalents', 'st_cash', 'b'), ('Inventories', 'st_inv', 'b'),
+                                                  ('Current assets', 'st_ca', 'b'), ('Property and equipment, net', 'st_ppe', 'b'),
+                                                  ('Goodwill', 'st_gw', 'b'), ('Total assets', 'st_ta', 'b'),
+                                                  ('Current liabilities', 'st_cl', 'b'), ('Short-term borrowings', 'st_stb', 'b'),
+                                                  ('Long-term debt, with the part due in a year', 'st_ltd_all', 'b'),
+                                                  ('Finance lease liabilities', 'st_fl', 'b'), ('Operating lease liabilities', 'st_ol', 'b'),
+                                                  ('Total equity', 'st_teq', 'b'))),
+    ('Cash flow, $B', (('Cash from operations', 'ocf', 'b'), ('Capital expenditure', 'capex', 'b'),
+                       ('Depreciation and amortization', 'da', 'b'), ('Acquisitions', 'acq', 'b'),
+                       ('Share repurchases', 'rep', 'b'), ('Dividends', 'div', 'b'), ('Stock-based compensation', 'sbc', 'b'),
+                       ('Return on invested capital', 'roic', 'pct'))),
+)
+ABS_LINES = {'capex', 'acq', 'rep', 'div', 'st_cl', 'st_stb', 'st_ltd_all', 'st_fl', 'st_ol'}   # stored as negative claims or uses
+
+
+def _amount_b(value, positive=False):
+    if not isinstance(value, (int, float)):
+        return 'n.a.'
+    v = abs(value) if positive else value
+    text = f'{abs(v) / 1000:,.1f}'
+    return f'({text})' if v < 0 and text.strip('0.,') else text
+
+
+def _form(kind, value, positive=False):
+    if not isinstance(value, (int, float)):
+        return 'n.a.'
+    if kind == 'pct':
+        text = f'{100 * abs(value):.1f}%'
+        return f'({text})' if value < 0 else text
+    if kind == 'eps':
+        return f'{value:,.2f}' if value >= 0 else f'({abs(value):,.2f})'
+    if kind == 'x':
+        return f'{value:.2f}'
+    if kind == 'num':
+        return f'{value:,.0f}'
+    if kind == 'ps':
+        return f'{value:,.2f}'
+    if kind == 'f3':
+        return f'{value:.3f}'
+    return _amount_b(value, positive)
+
+
+_INTERNAL_CASE = re.compile(r'house|at the end of the search|as a diagnostic|weighted (?:price|house) rate|one rate that gives|'
+                            r'one rate at which value equals|rate path moved|the price requires, recalculated|engine', re.I)
+_RENAME = ((r'^Report case:\s*', ''), (r'^Alternative:\s*', 'Our plan\'s alternative: '), (r'\bRates \+0 point', 'Rates as in the run'),
+           (r'\bmargin held at', 'operating margin held at'), (r'\bmargin ([+-]\d)', r'operating margin \1'))
+
+
+def _case_name(name):
+    text = str(name)
+    for pattern, repl in _RENAME:
+        text = re.sub(pattern, repl, text)
+    return text[:1].upper() + text[1:]
+
+
+def _case_group(name):
+    if re.search(r'^(?:Base|Pessimistic|Optimistic) scenario$', name):
+        return 'The three scenarios'
+    if name.startswith('Alternative:'):
+        return 'Our plan\'s alternatives'
+    if name.startswith('Report case:'):
+        return 'Cases the exhibits show'
+    if re.search(r'Treasury rate|Rates |rates of the|month|discount rate', name, re.I):
+        return 'Rates'
+    return 'The method\'s conventions, one at a time'
+
+
+_SWEPT = re.compile(r'([+-]?\d+(?:\.\d+)?) points?')
+
+
+def case_rows(keys, values, price=None):
+    """The case list: grouped, one row per label (a repeated label is shown once), a family of cases that sweep one input
+    (a margin moved point by point) as one row with the input's span and the values', and the cases that solve for the
+    share price (each worth the price by construction) and the search steps behind them left to the Cases sheet."""
+    groups, seen, families, solved, left = {}, set(), {}, 0, 0
+    for name, entry in zip(keys.get('cases') or [], keys.get('CK') or []):
+        value = _cell(values, 'Cases', entry.get('vps'), 'E')
+        if not isinstance(value, (int, float)) or (isinstance(price, (int, float)) and abs(value - price) < 1e-6 and
+                                                    re.search(r'requires|equals the price', name)):
+            solved += 1
+            continue
+        if _INTERNAL_CASE.search(name):
+            left += 1
+            continue
+        label = _case_name(name)
+        if label in seen:
+            continue
+        seen.add(label)
+        group = _case_group(name)
+        family = re.sub(r'level \d+', 'level N', _SWEPT.sub('±N points', label))
+        if family != label:
+            moved = [float(x) for x in _SWEPT.findall(label)] or [float(x) for x in re.findall(r'level (\d+)', label)]
+            families.setdefault((group, family), []).append((value, moved[0] if moved else None))
+            continue
+        groups.setdefault(group, []).append([label, f'{value:,.2f}'])
+    for (group, family), found in families.items():
+        values_ = [v for v, _ in found]
+        moves = sorted(m for _, m in found if m is not None)
+        if len(found) == 1:
+            text = family.replace('±N points', 'the stated points').replace('level N', 'one level')
+            groups.setdefault(group, []).append([text, f'{values_[0]:,.2f}'])
+            continue
+        if 'level N' in family:
+            text = family.replace(', level N', '').replace(' level N', '') + f' ({len(found)} levels)'
+        else:
+            span = f'{moves[0]:+g} to {moves[-1]:+g} points' if moves else 'a range of points'
+            text = family.replace('±N points', f'moved {span}') + f' ({len(found)} cases)'
+        groups.setdefault(group, []).append([text, f'{min(values_):,.2f} to {max(values_):,.2f}'])
+    order = ('The three scenarios', 'Our plan\'s alternatives', 'The method\'s conventions, one at a time', 'Rates',
+             'Cases the exhibits show')
+    rows = []
+    for group in order:
+        if groups.get(group):
+            rows.append([f'**{group}**', ''])
+            rows += groups[group]
+    return rows, solved, left
+
+
+def _sheet_rows(values, sheet, header_label, stop=None, prefix=None):
+    """[(row, label)] of a sheet block: the rows after the row whose label starts with ``header_label``."""
+    cells = (values or {}).get(sheet) or {}
+    rows = sorted({r for r, _ in cells})
+    out, inside = [], False
+    for r in rows:
+        label = cells.get((r, 'B'))
+        if not isinstance(label, str):
+            continue
+        if label.startswith(header_label):
+            inside = True
+            continue
+        if inside and stop and label.startswith(stop):
+            break
+        if inside and (prefix is None or label.startswith(prefix)):
+            out.append((r, label))
+    return out
+
+
 def financial_appendix(keys, values, inputs):
-    """The financial appendix generated from the recalculated workbook: history, forecast, cash flows, rates, bridge, cases."""
+    """The financial appendix from the recalculated workbook: the statements, the forecast by segment, the base case
+    forward, the cost of capital, the bridge to value per share and the case list, numbered F1, F2 ..."""
     if not keys or not values:
-        return {'title': 'Financial appendix', 'intro': 'The workbook could not be built for this run, so the appendix '
-                'is not shown; the exhibits are drawn from the saved valuation.', 'tables': []}
+        return {'title': 'Financial appendix', 'intro': 'The workbook was not built, so the appendix is not shown.',
+                'tables': []}
     hist, cases = 'Historicals', 'Cases'
     H, CK = keys.get('H') or {}, keys.get('CK') or []
-    head_row = 6
-    columns = [c for c in 'EFGHIJKLMNOPQRS' if isinstance(_cell(values, hist, head_row, c), (int, float))]
-    columns = columns[-6:]
-    years = [inputs.fy(int(_cell(values, hist, head_row, c))) for c in columns]
+    columns = [c for c in 'EFGHIJKLMNOPQRS' if isinstance(_cell(values, hist, 6, c), (int, float))][-6:]
+    years = [inputs.fy(int(_cell(values, hist, 6, c))) for c in columns]
     tables = []
 
-    def money(v):
-        return 'n.a.' if not isinstance(v, (int, float)) else f'{v / 1000:,.1f}'
-
-    def pct(v):
-        return 'n.a.' if not isinstance(v, (int, float)) else f'{100 * v:.1f}%'
-
-    lines = [('Revenue', 'rev', money), ('Gross profit', 'gp', money), ('Operating income', 'opinc', money),
-             ('Operating margin', 'opm', pct), ('Net income', 'ni', money), ('Diluted EPS ($)', 'eps', lambda v: 'n.a.'
-              if not isinstance(v, (int, float)) else f'{v:,.2f}'), ('Capital expenditure', 'capex', money),
-             ('Depreciation and amortization', 'da', money)]
-    rows = []
-    for label, key, form in lines:
-        if key in H:
-            rows.append([label] + [form(_cell(values, hist, H[key], c)) for c in columns])
-    if rows and columns:
-        tables.append({'title': 'Reported history, $B unless stated', 'head': [''] + years, 'rows': rows,
-                       'source': 'Source: the company\'s annual reports, as reported to the SEC. Model sheet: Historicals.'})
+    def add(title, head, rows, source, cls=None):
+        if rows:
+            table = {'number': f'F{len(tables) + 1}', 'title': f'Table F{len(tables) + 1}. {title}', 'head': head,
+                     'rows': rows, 'source': source}
+            if cls:
+                table['cls'] = cls
+            tables.append(table)
+    for title, lines in STATEMENT_LINES:
+        rows = [[label] + [_form(kind, _cell(values, hist, H[key], c), key in ABS_LINES) for c in columns]
+                for label, key, kind in lines if key in H and any(isinstance(_cell(values, hist, H[key], c), (int, float)) for c in columns)]
+        if rows and columns:
+            add(title, [''] + years, rows, 'Source: the company\'s annual reports, as reported to the SEC. Model sheet: Historicals.')
+    # The forecast by segment: the run's own components, base scenario (Inputs).
+    year_cols = [c for c in 'GHIJKLMNOP' if isinstance(_cell(values, 'Inputs', 6, c), (int, float))][:max(1, inputs.horizon or 10)]
+    labels = [inputs.forecast_fy(t + 1) for t in range(len(year_cols))]
+    show = [0, 1, 2, 4, len(year_cols) - 1] if len(year_cols) > 5 else list(range(len(year_cols)))
+    show = sorted(set(i for i in show if 0 <= i < len(year_cols)))
+    seg_rows = []
+    for r, label in _sheet_rows(values, 'Inputs', "The run's forecast by component: base", stop="The run's forecast by component:", prefix='Base:'):
+        unit = (values.get('Inputs') or {}).get((r, 'C'))
+        name = label.split(':', 1)[1].strip()
+        if unit == '$m':
+            seg_rows.append([name[:1].upper() + name[1:]] + [_amount_b(_cell(values, 'Inputs', r, year_cols[i])) for i in show])
+        elif unit == '%':
+            seg_rows.append([name[:1].upper() + name[1:]] + [_form('pct', _cell(values, 'Inputs', r, year_cols[i])) for i in show])
+    seg_rows = [row for row in seg_rows if any(cell not in ('n.a.', '0.0', '0.0%') for cell in row[1:])]
+    if seg_rows:
+        add('The forecast by segment, base case, $B unless stated', [''] + [labels[i] for i in show], seg_rows,
+            'Source: our model, base scenario: the plan\'s growth and gross margin for each part of the business. Model sheet: Inputs.')
     if CK:
         base = CK[0]
-        year_cols = list('GHIJKLMNOP')[:max(1, inputs.horizon or 10)]
-        labels = [inputs.forecast_fy(t + 1) for t in range(len(year_cols))]
+        cols = list('GHIJKLMNOP')[:max(1, inputs.horizon or 10)]
+        flabels = [inputs.forecast_fy(t + 1) for t in range(len(cols))]
         frows = []
-        for label, key, form in (('Revenue', 'rev', money), ('Revenue growth', 'g', pct), ('EBIT margin', 'mg', pct),
-                                 ('NOPAT', 'nopat', money), ('Net new investment', 'reinv', money),
-                                 ('Free cash flow to the firm', 'fcff', money), ('Discount factor', 'df',
-                                  lambda v: 'n.a.' if not isinstance(v, (int, float)) else f'{v:.3f}')):
+        for label, key, kind in (('Revenue', 'rev', 'b'), ('Revenue growth', 'g', 'pct'), ('Operating margin', 'mg', 'pct'),
+                                 ('Operating profit after tax (NOPAT)', 'nopat', 'b'), ('Net new investment', 'reinv', 'b'),
+                                 ('Free cash flow to the firm', 'fcff', 'b'), ('Discount rate', 'r0', 'pct'),
+                                 ('Discount factor', 'df', 'f3'), ('Present value of the cash flow', 'pv', 'b')):
             if key in base:
-                frows.append([label] + [form(_cell(values, cases, base[key], c)) for c in year_cols])
-        if frows:
-            tables.append({'title': 'The base case forward, $B unless stated', 'head': [''] + labels, 'rows': frows,
-                           'source': 'Source: our model, base scenario, recalculated in full. Model sheet: Cases.'})
-        bridge = []
-        for label, key, form in (('Present value of the forecast years', 'spv', money),
-                                 ('Present value of the continuing value', 'pvtv', money), ('Enterprise value', 'ev', money),
-                                 ('Net debt and other claims', 'bridge', money), ('Equity value', 'eq', money),
-                                 ('Diluted shares (millions)', 'sh', lambda v: 'n.a.' if not isinstance(v, (int, float)) else f'{v:,.0f}'),
-                                 ('Value per share ($)', 'vps', lambda v: 'n.a.' if not isinstance(v, (int, float)) else f'{v:,.2f}')):
-            if key in base:
-                bridge.append([label, form(_cell(values, cases, base[key], 'E'))])
-        if bridge:
-            tables.append({'title': 'From enterprise value to value per share, base case', 'head': ['', '$B unless stated'],
-                           'rows': bridge, 'cls': 'narrow',
-                           'source': 'Source: our model. Model sheet: Cases.'})
+                frows.append([label] + [_form(kind, _cell(values, cases, base[key], c), key == 'reinv') for c in cols])
+        add('The base case forward, $B unless stated', [''] + flabels, frows,
+            'Source: our model, base scenario, recalculated in full; net new investment is shown as a positive use of cash. '
+            'Model sheet: Cases.')
     W_ = keys.get('W') or {}
     rate_rows = []
-    for label, key in (('Treasury rate', 'rf'), ('Equity risk premium', 'erp'), ('Levered beta', 'bl'),
-                       ('Cost of equity', 'coe'), ('Pretax cost of debt', 'kd'), ('After-tax cost of debt', 'kdat')):
+    for label, key, kind in (('Treasury rate', 'rf', 'pct'), ('Equity risk premium', 'erp', 'pct'), ('Unlevered beta', 'bu', 'x'),
+                             ('Relevered beta', 'bl', 'x'), ('Cost of equity', 'coe', 'pct'), ('Pretax cost of debt', 'kd', 'pct'),
+                             ('Marginal tax rate', 'mt', 'pct'), ('After-tax cost of debt', 'kdat', 'pct'),
+                             ('Weight of equity', 'we', 'pct'), ('Weight of debt', 'wd', 'pct'),
+                             ('Discount rate, forecast years 1 to 5', 'wacc', 'pct'), ('Terminal discount rate', 'waccT', 'pct')):
         if key in W_:
             value = _cell(values, 'WACC', W_[key], 'E')
-            rate_rows.append([label, (f'{value:.2f}' if key == 'bl' else pct(value)) if isinstance(value, (int, float)) else 'n.a.'])
-    if rate_rows:
-        tables.append({'title': 'Cost of capital at the run\'s rates', 'head': ['', 'Base case'], 'rows': rate_rows,
-                       'cls': 'narrow', 'source': 'Source: our model. Model sheet: WACC.'})
-    case_rows = []
-    for name, entry in zip(keys.get('cases') or [], CK):
-        value = _cell(values, cases, entry.get('vps'), 'E')
-        if isinstance(value, (int, float)):
-            case_rows.append([name, f'{value:,.2f}'])
-    if case_rows:
-        tables.append({'title': 'Every case in the model: value per share ($)', 'head': ['Case', 'Value per share'],
-                       'rows': case_rows, 'cls': 'narrow',
-                       'source': 'Source: our model; each case is a full recalculation on the Cases sheet, tested against '
-                                 'the valuation on the Checks sheet.'})
+            if isinstance(value, (int, float)):
+                rate_rows.append([label, _form(kind, value)])
+    add('The cost of capital at the run\'s rates', ['', 'Base case'], rate_rows, 'Source: our model. Model sheet: WACC.', 'narrow')
+    if CK:
+        base = CK[0]
+        bridge = []
+        for label, key, kind in (('Present value of the forecast years', 'spv', 'b'),
+                                 ('Present value after the forecast', 'pvtv', 'b'), ('Enterprise value', 'ev', 'b'),
+                                 ('Debt, leases and other claims, net of cash', 'bridge', 'b'), ('Equity value', 'eq', 'b'),
+                                 ('Diluted shares (millions)', 'sh', 'num'), ('Value per share ($)', 'vps', 'ps')):
+            if key in base:
+                bridge.append([label, _form(kind, _cell(values, cases, base[key], 'E'))])
+        add('From enterprise value to value per share, base case', ['', '$B unless stated'], bridge,
+            'Source: our model; claims on the business are in parentheses. Model sheet: Cases.', 'narrow')
+    rows, solved, left = case_rows(keys, values, inputs.price)
+    if rows:
+        note = ['Source: our model; each case is a full recalculation on the Cases sheet, tested against the valuation on the '
+                'Checks sheet.']
+        if solved:
+            note.append('The cases that solve for what the share price requires are on the Cases sheet; each is proved at '
+                        'the share price.')
+        if left:
+            note.append('The search steps behind those solves are there too.')
+        add('The cases in the model: value per share ($)', ['Case', 'Value per share'], rows, ' '.join(note), 'narrow')
     status = keys.get('master')
     note = ('The method\'s conventions: free cash flow to the firm over ten forecast years; after them new capital earns '
             'the terminal discount rate (the standard method), so growth after the forecast adds no value; growth after '
-            'the forecast follows the Treasury rate; each alternative case changes one convention or input and is '
-            'recalculated in full.')
+            'the forecast follows the Treasury rate; stock-based compensation is an operating expense; each alternative '
+            'case changes one convention or input and is recalculated in full.')
     master = _cell(values, 'Checks', status, 'I') if isinstance(status, int) else None
     if master is not None:
         note += f' The model\'s Checks sheet reads {master}.'
@@ -683,24 +1001,70 @@ def financial_appendix(keys, values, inputs):
             'note': note}
 
 
-def source_list(cited, sources, dossier):
-    """[{'group', 'items'}] of every cited source, each linked where it has a public address."""
+def _edgar_index(cik, accession):
+    if not cik or not accession:
+        return None
+    return f'https://www.sec.gov/Archives/edgar/data/{int(cik)}/{str(accession).replace("-", "")}/{accession}-index.htm'
+
+
+def source_list(cited, sources, dossier, inputs=None, placed=()):
+    """[{'group', 'items'}]: every source the report cites and every source its exhibits rest on, each linked where it
+    has a public address (rule 11): the company's filings and its SEC company facts, each competitor's annual report and
+    company facts, and the market data and rates the model uses."""
     by_id = {s.get('id'): s for s in sources or [] if isinstance(s, dict)}
     docs = {d.get('doc_id'): d for d in (dossier or {}).get('documents', [])}
     subject = (dossier or {}).get('ticker')
     groups = {'company': [], 'peers': [], 'other': []}
+    seen = set()
+
+    def put(group, text, url=None):
+        key = (url or text)
+        if key in seen:
+            return
+        seen.add(key)
+        groups[group].append({'text': text, 'url': url} if url and str(url).startswith('http') else {'text': text})
+
+    def doc_item(d):
+        name = (inputs.peer_name(d.get('ticker')) if inputs is not None and d.get('ticker') else None) or d.get('issuer') or d.get('ticker')
+        text = f'{name}, {d.get("form")}' + (f' {d.get("exhibit")}' if d.get('exhibit') else '') + \
+               (f', period {d.get("period")}' if d.get('period') else '') + (f', filed {d.get("filing_date")}' if d.get('filing_date') else '')
+        return text, d.get('url')
     for identifier in cited:
         if identifier.startswith('D') and identifier in docs:
             d = docs[identifier]
-            text = f'{d.get("issuer") or d.get("ticker")}, {d.get("form")}' + (f' {d.get("exhibit")}' if d.get('exhibit') else '') + \
-                   (f', period {d.get("period")}' if d.get('period') else '') + (f', filed {d.get("filing_date")}' if d.get('filing_date') else '')
-            item = {'text': text, 'url': d.get('url')} if d.get('url') else {'text': text}
-            groups['company' if d.get('ticker') == subject else 'peers'].append(item)
+            put('company' if d.get('ticker') == subject else 'peers', *doc_item(d))
         elif identifier in by_id:
             s = by_id[identifier]
-            text = str(s.get('title') or identifier)[:200]
-            item = {'text': text, 'url': s.get('url')} if str(s.get('url') or '').startswith('http') else {'text': text}
-            groups['company' if s.get('source_tier') == 'regulatory_primary' else 'other'].append(item)
+            put('company' if s.get('source_tier') == 'regulatory_primary' else 'other', str(s.get('title') or identifier)[:200], s.get('url'))
+    # The sources the exhibits rest on.
+    history = (inputs.records.get('history') if inputs is not None else None) or {}
+    if history.get('companyfacts_url'):
+        name = inputs.name if inputs is not None else history.get('entity')
+        years = history.get('fiscal_years') or []
+        span = f', fiscal years {years[0].get("fiscal_year")} to {years[-1].get("fiscal_year")}' if years else ''
+        put('company', f'{name}, SEC company facts (XBRL) behind the fifteen-year record{span}', history['companyfacts_url'])
+    for d in (dossier or {}).get('documents', []):
+        if d.get('ticker') == subject:
+            put('company', *doc_item(d))
+    peers = (inputs.records.get('peers') if inputs is not None else None) or {}
+    for company in peers.get('companies') or []:
+        if not isinstance(company, dict) or company.get('status') != 'included' or company.get('ticker') == (inputs.ticker if inputs else None):
+            continue
+        name = inputs.peer_name(company.get('ticker')) if inputs is not None else company.get('issuer')
+        form = company.get('annual_form') or {}
+        url = _edgar_index(company.get('cik'), form.get('accession'))
+        put('peers', f'{name}, {form.get("form") or "annual report"}' + (f', filed {form.get("filed")}' if form.get('filed') else ''), url)
+        if company.get('companyfacts_url'):
+            put('peers', f'{name}, SEC company facts (XBRL)', company['companyfacts_url'])
+    for d in (dossier or {}).get('documents', []):
+        if d.get('ticker') != subject:
+            put('peers', *doc_item(d))
+    for s in sources or []:
+        if isinstance(s, dict) and s.get('source_tier') not in quality.UNVERIFIED_SOURCE_TIERS and s.get('id') not in cited:
+            put('company' if s.get('source_tier') == 'regulatory_primary' else 'other', str(s.get('title') or s.get('id'))[:200], s.get('url'))
+    prices = (inputs.records.get('prices') if inputs is not None else None) or {}
+    if prices.get('chart_url') and str(prices.get('chart_url')).startswith('http'):
+        put('other', 'Yahoo Finance daily closes at each fiscal year end', prices['chart_url'])
     out = []
     for key, title in (('company', 'The company'), ('peers', 'Competitors'), ('other', 'Market data, rates and other sources')):
         if groups[key]:
@@ -717,6 +1081,7 @@ class Material:
         self.folder, self.state, self.inputs, self.catalog = Path(folder), state, inputs, catalog
         self.keys, self.values = keys, values
         self.dossier = inputs.dossier
+        self._pool = None
 
     def records(self, evidence_records):
         out = {r.key: r for r in self.catalog.available()}
@@ -732,44 +1097,124 @@ def evidence_records(inputs, tables):
     return out
 
 
+def segment_names(catalog, company):
+    return sorted({f.get('subject') for r in catalog.available() if r.key.startswith('segment') for f in r.facts
+                   if f.get('subject') and f.get('subject') != company})
+
+
+def base_pool(material):
+    """The run's typed facts, built once: the catalog, the workbook, the valuation, the peers and the cited texts."""
+    if material._pool is not None:
+        return material._pool
+    inputs, folder = material.inputs, material.folder
+    peers = [inputs.peer_name(c.get('ticker')) for c in inputs.peers_included() if c.get('ticker') != inputs.ticker]
+    history = inputs.records.get('history') or {}
+    pool = report_trace.Pool(inputs.name, inputs.base_fy, aliases=[history.get('entity') or '', inputs.ticker or ''],
+                             peers=peers, segments=segment_names(material.catalog, inputs.name))
+    for record in material.catalog.available():
+        report_trace.add_record(pool, record, inputs.base_fy)
+    report_trace.add_workbook(pool, material.values or {}, material.keys, inputs.base_fy)
+    valuation = _read(folder / 'valuation.json') if (folder / 'valuation.json').is_file() else inputs.records.get('valuation')
+    report_trace.add_valuation(pool, valuation, inputs.base_fy)
+    report_trace.add_peers(pool, inputs.records.get('peers'), inputs.base_fy)
+    _gap_split(pool, material, valuation)
+    for identifier, text in source_texts(inputs.records.get('sources'), material.dossier).items():
+        pool.add_text(identifier, text)
+    for doc in (material.dossier or {}).get('documents', []):
+        if doc.get('doc_id'):
+            pool.doc_subjects[doc['doc_id']] = pool.subject_of(inputs.peer_name(doc.get('ticker')) if doc.get('ticker') else None)[0]
+    material._pool = pool.finish()
+    return material._pool
+
+
+def _gap_split(pool, material, valuation):
+    """Rule 9's split of the gap from our value to the share price, in dollars, from the value steps' own facts: the gap,
+    what the method and the rates carry (the steps' sums) and what is left for the margin."""
+    price = (valuation or {}).get('market_price')
+    base = (((valuation or {}).get('scenarios') or {}).get('base') or {}).get('per_share_value')
+    if not isinstance(price, (int, float)) or not isinstance(base, (int, float)):
+        return
+    pool.add(price - base, 'usd_ps', subject=pool.company, noun='gap between our value and the share price',
+             origin='valuation share price less our base-case value')
+    try:
+        steps = material.catalog['value_steps']
+    except KeyError:
+        return
+    if not steps.available:
+        return
+    by_id = {f['id']: f for f in steps.facts}
+    rates = [f['value'] for f in steps.facts if 'rates' in f['id'] and f.get('measure') == 'effect' and isinstance(f.get('value'), float)]
+    if rates:
+        pool.add(sum(rates), 'usd_ps', subject=pool.company, noun='value the rate steps add', origin='fact value_steps, the rate steps summed')
+    both = by_id.get('walmart_method_and_rate_steps') or next((f for f in steps.facts if f['id'].endswith('method_and_rate_steps')), None)
+    if both and isinstance(both.get('value'), float):
+        pool.add(price - base - both['value'], 'usd_ps', subject=pool.company, noun='margin share of the gap to the price',
+                 origin='fact value_steps, the gap less the method and rate steps')
+
+
 def trace_material(material, evidence):
-    """Trace pools of the model: valuation, plan, catalog facts and cells, workbook values, evidence cells."""
-    folder = material.folder
-    computed = []
-    for name in ('valuation.json', 'assumptions.json'):
-        if (folder / name).is_file():
-            computed.append(_read(folder / name))
-    numbers = []
-    for record in list(material.catalog.available()) + [r for r in evidence if r.available]:
-        numbers += [c['value'] for c in record.cells if isinstance(c.get('value'), (int, float))]
-        for fact in record.facts:
-            numbers += [fact[k] for k in ('value', 'start', 'end', 'gap', 'runner_up_value', 'pct_change', 'multiple', 'size')
-                        if isinstance(fact.get(k), (int, float)) and not isinstance(fact.get(k), bool)]
-    for sheet in (material.values or {}).values():
-        numbers += [v for v in sheet.values() if isinstance(v, float)]
-    computed.append(numbers)
-    # Workbook amounts are in millions: their billions and units trace too.
-    computed.append([v * 1e6 for v in numbers if isinstance(v, float) and abs(v) >= 1])
-    pools = quality.trace_pools([], computed)
-    return pools
+    """The typed pool for one draft: the run's facts and the accepted evidence tables' cells and facts."""
+    pool = base_pool(material)
+    extra = [r for r in evidence if r.available]
+    if not extra:
+        return pool
+    import copy as _copy
+    out = _copy.copy(pool)
+    out.entries = list(pool.entries)
+    out.rates = {k: list(v) for k, v in pool.rates.items()}
+    out._finished = False
+    for record in extra:
+        report_trace.add_record(out, record, material.inputs.base_fy)
+    return out.finish()
 
 
 def source_texts(sources, dossier):
     out = {}
     for s in sources or []:
         if isinstance(s, dict) and s.get('id'):
-            out[s['id']] = json.dumps(s.get('data'), default=str)[:400000]
+            data = s.get('data')
+            texts = []
+            if isinstance(data, dict):
+                texts = [item.get('text', '') for item in data.get('excerpts') or [] if isinstance(item, dict)]
+                texts += [data[k] for k in ('excerpt', 'text') if isinstance(data.get(k), str)]
+            out[s['id']] = '\n'.join(texts) or json.dumps(data, default=str)[:400000]
     for d in (dossier or {}).get('documents', []):
         out[d.get('doc_id')] = '\n'.join(section.get('text', '') for section in d.get('sections', []))
     return out
 
 
-def assemble(material, draft):
+def evidence_text(tables):
+    """[(key, field, text)] of the writer's own words in its evidence tables (quoted text cells are the source's)."""
+    out = []
+    for spec in tables or []:
+        if not isinstance(spec, dict):
+            continue
+        key = str(spec.get('key') or '?')
+        for field in ('name', 'subtitle', 'source_line'):
+            if isinstance(spec.get(field), str):
+                out.append((key, field, spec[field]))
+        for column in spec.get('columns') or []:
+            if isinstance(column, dict) and isinstance(column.get('name'), str) and column.get('name'):
+                out.append((key, 'column', column['name']))
+        for row in spec.get('rows') or []:
+            cells = row.get('cells') if isinstance(row, dict) else None
+            for cell in cells or []:
+                if isinstance(cell, dict) and set(cell) <= {'value', 'bold'} and isinstance(cell.get('value'), str):
+                    out.append((key, 'label', cell['value']))
+    return out
+
+
+def assemble(material, draft, *, status=None, open_ids=()):
     """(markdown, info, exhibits for render_report, evidence records) for one draft."""
     evidence = evidence_records(material.inputs, draft.get('evidence_tables'))
     records = material.records(evidence)
-    markdown, info = W.assemble(draft, records, meta_line=meta_line(material.inputs, material.state),
-                                disclosure=DISCLOSURE)
+    model = ((material.state.get(KEY) or {}).get('model') or {}).get('master')
+    disclosure = disclosure_line(material.inputs, material.state, material.folder, status, open_ids, model)
+    markdown, info = W.assemble(draft, records, meta_line=meta_line(material.inputs, material.state), disclosure=disclosure)
+    market = market_line(material.inputs)
+    if market:
+        markdown = markdown.replace('\n[[tiles]]\n', '\n[[tiles]]\n\n' + market + '\n', 1)
+    info['market_line'], info['disclosure'] = market, disclosure
     rendered = {}
     for key in dict.fromkeys(info['placed']):
         record = records.get(key)
@@ -781,7 +1226,7 @@ def assemble(material, draft):
     return markdown, info, rendered, evidence
 
 
-def check_material(material, draft, info, evidence, printed=None, body_pages=None):
+def _record_span(material):
     record = {'first': None, 'last': None}
     years = material.inputs.years
     if years:
@@ -793,37 +1238,97 @@ def check_material(material, draft, info, evidence, printed=None, body_pages=Non
                 record['first'] = year if record['first'] is None else min(record['first'], year)
             except ValueError:
                 pass
-    extremes = [f['value'] for r in material.catalog.available() for f in r.facts
-                if f.get('kind') in ('extreme', 'since', 'only', 'all') and isinstance(f.get('value'), (int, float))]
-    signposts = None
+    return record
+
+
+def code_texts(material, info, appendix, tiles_row):
+    """[(where, text)] of everything code writes into the reading copy, for the same checks as the writer's text."""
+    out = []
+    records = material.records(evidence_records(material.inputs, []))
+    for title in info.get('titles') or []:
+        if title.get('ok') and title.get('text'):
+            out.append((f'title of Exhibit {{{title["key"]}}}', title['text']))
+    for key in dict.fromkeys(info.get('placed') or []):
+        record = records.get(key)
+        if record is not None:
+            out += [(f'subtitle of Exhibit {{{key}}}', record.subtitle or ''), (f'source line of Exhibit {{{key}}}', record.source or '')]
+    out.append(('meta line', meta_line(material.inputs, material.state)))
+    if info.get('market_line'):
+        out.append(('market-data line', info['market_line'].strip('*')))
+    for value, label, note in tiles_row or []:
+        out.append((f'tile "{label}"', f'{label} {value} ({note})'))
+    for table in (appendix or {}).get('tables') or []:
+        out.append((table['number'] + ' title', table['title']))
+        out.append((table['number'] + ' source', table.get('source', '')))
+    if (appendix or {}).get('note'):
+        out.append(('financial appendix note', appendix['note']))
+    return [(where, text) for where, text in out if text]
+
+
+def check_material(material, draft, info, evidence, printed=None, body_pages=None, appendix=None, tiles_row=None, placement=None):
+    placed = info['placed']
+    available = [r.key for r in material.catalog.available()] + [r.key for r in evidence if r.available]
     try:
         sp = material.catalog['signposts']
         signposts = sp.to_dict(traces=False) if sp.available else None
     except KeyError:
         signposts = None
-    placed = info['placed']
-    available = [r.key for r in material.catalog.available()] + [r.key for r in evidence if r.available]
+    facts = [dict(f, record=r.key) for r in material.catalog.available() for f in r.facts]
     return {'draft': draft['body'], 'reading': info.get('reading', ''), 'titles': info['titles'],
             'evidence': [{'key': r.key, 'status': r.status, 'problems': [r.reason] if r.reason else []} for r in evidence],
-            'placed': placed, 'available': available, 'sections': W.numbered_sections(draft['body']),
-            'required': W.REQUIRED_KINDS, 'pools': trace_material(material, evidence),
-            'source_texts': source_texts(material.inputs.records.get('sources'), material.dossier),
-            'record': record, 'extremes': extremes, 'signposts': signposts,
-            'key_variable': draft.get('key_variable') or {}, 'printed': printed, 'body_pages': body_pages}
+            'evidence_text': evidence_text(draft.get('evidence_tables')), 'placed': placed, 'available': available,
+            'sections': W.numbered_sections(draft['body']), 'required': W.REQUIRED_KINDS,
+            'pool': trace_material(material, evidence), 'record': _record_span(material), 'facts': facts,
+            'signposts': signposts, 'key_variable': draft.get('key_variable') or {}, 'printed': printed,
+            'body_pages': body_pages, 'placement': placement or {},
+            'tables': [t['number'] for t in (appendix or {}).get('tables') or []],
+            'code_texts': code_texts(material, info, appendix, tiles_row)}
 
 
-def render(material, draft, *, pdf=True, progress=lambda m: None):
+def _placement(pdf_path, report, draft, disclosure):
+    """{part: page} for the debate, the disclosure line, the contents and the summary financials, read from the PDF."""
+    from . import report_html
+    try:
+        pdf = report_html._PrintedPDF(pdf_path)
+        pages = pdf.pages()
+        lines = [pdf.lines(p) for p in pages]
+    except Exception:  # noqa: BLE001 - a PDF this reader does not follow: no placement check
+        return {}
+    out = {}
+    head = re.sub(r'[*_]', '', (disclosure or '').split('\n')[0])[:40].strip()
+    for number, page_lines in enumerate(lines, 1):
+        for ln in page_lines:
+            text = ln['text'].strip()
+            if 'contents' not in out and text.upper() == 'CONTENTS':
+                out['contents'] = number
+            if head and 'disclosure' not in out and text.startswith(head[:30]):
+                out['disclosure'] = number
+    first = draft.split('\n## ', 1)[0]
+    debate = re.search(r'^### The debate.*?^\*\*Exhibit \{([a-z0-9_]+)\}', first, re.M | re.S)
+    numbers = {e.get('key'): e.get('number') for e in getattr(report, 'exhibits', []) or [] if isinstance(e, dict)}
+    printed_exhibits = (report_html.read_print(pdf_path, str(report)) or {}).get('exhibits') or {}
+    for part, key in (('debate', debate.group(1) if debate else None), ('summary', 'summary')):
+        number = numbers.get(key)
+        if number is not None and number in printed_exhibits:
+            out[part] = printed_exhibits[number]
+    return out
+
+
+def render(material, draft, *, pdf=True, progress=lambda m: None, status=None, open_ids=()):
     """Write report.md, report.html, report.pdf and the side files; return (checks, info, print result)."""
     from . import report_html
     folder = material.folder
-    markdown, info, rendered, evidence = assemble(material, draft)
+    markdown, info, rendered, evidence = assemble(material, draft, status=status, open_ids=open_ids)
     appendix = financial_appendix(material.keys, material.values, material.inputs)
-    sources = source_list(info['cited'], material.inputs.records.get('sources'), material.dossier)
+    sources = source_list(info['cited'], material.inputs.records.get('sources'), material.dossier, material.inputs, info['placed'])
+    tiles_row = tiles(material.inputs, material.catalog)
     page_title = re.search(r'^# (.+)$', markdown, re.M)
-    report = report_html.render_report(markdown, rendered, tiles=tiles(material.inputs, material.catalog),
+    title = page_title.group(1) if page_title else material.inputs.name
+    if status not in (None, 'final'):
+        title = 'Not final: ' + title if status == 'not_final' else 'Draft: ' + title
+    report = report_html.render_report(markdown, rendered, tiles=tiles_row,
                                        excel='model.xlsx' if (folder / 'model.xlsx').is_file() else None,
-                                       appendix=appendix, sources=sources,
-                                       title=(page_title.group(1) if page_title else material.inputs.name),
+                                       appendix=appendix, sources=sources, title=title,
                                        kicker=f'{material.inputs.name}: valuation research', strict=False)
     reading = markdown.replace('[[financial-appendix]]', '')
     copy_md = _markdown_copy(markdown, sources, appendix)
@@ -834,7 +1339,7 @@ def render(material, draft, *, pdf=True, progress=lambda m: None):
     (folder / 'report.html').write_text(str(report), encoding='utf-8')
     info['reading'] = reading
     info['render_problems'] = list(info.get('render_problems') or []) + list(getattr(report, 'problems', []) or [])
-    printed, body_pages = None, None
+    printed, body_pages, placement = None, None, {}
     result = None
     if pdf:
         progress('Report: printing the PDF')
@@ -845,9 +1350,12 @@ def render(material, draft, *, pdf=True, progress=lambda m: None):
             appendix_page = min((page for sid, page in sections.items() if str(sid).startswith(('appendix', 'financial'))),
                                 default=None)
             body_pages = (appendix_page - 1) if appendix_page else printed.get('pages')
+            placement = _placement(folder / 'report.pdf', report, draft['body'], info.get('disclosure'))
         elif (folder / 'report.pdf').exists():
             (folder / 'report.pdf').unlink()
-    checks = quality.report_checks(check_material(material, draft, info, evidence, printed, body_pages))
+    info['placement'] = placement
+    checks = quality.report_checks(check_material(material, draft, info, evidence, printed, body_pages, appendix, tiles_row,
+                                                 placement))
     model = (material.state.get(KEY) or {}).get('model') or {}
     if model.get('status') != 'built':
         checks.append({'id': 'model-checks', 'severity': 'major',
@@ -856,12 +1364,18 @@ def render(material, draft, *, pdf=True, progress=lambda m: None):
                                  'The workbook could not be built, so no value printed can be shown to be a model case.'),
                        'fix': 'A code fix: the workbook or its inputs (the writer cannot answer this).',
                        'items': list(model.get('failing_checks') or [model.get('reason') or ''])[:20]})
+    missing = [note for note in model.get('case_notes') or [] if 'not recalculated' in note]
+    if missing:
+        checks.append({'id': 'model-case-missing', 'severity': 'major', 'issue': 'A case an exhibit shows could not be '
+                       'recalculated in the workbook, so its value is no model case.', 'fix': 'A code fix: the case or '
+                       'the exhibit (the writer cannot answer this).', 'items': missing[:20]})
     if info['render_problems']:
         checks.append({'id': 'render-problems', 'severity': 'major', 'issue': 'The renderer reported problems in the body.',
                        'fix': 'Correct the dialect where the problem is named.', 'items': info['render_problems'][:40]})
     _save(folder / 'report-sources.json', sources)
     _save(folder / 'report-ledger.json', info['ledger'])
-    _save(folder / 'report-checks.json', {'checks': checks, 'titles': info['titles'], 'print': (result or {}).get('note')})
+    _save(folder / 'report-checks.json', {'checks': checks, 'titles': info['titles'], 'print': (result or {}).get('note'),
+                                          'placement': placement, 'status': status or 'in_review'})
     _save(folder / 'report-draft.json', dict(draft, schema=W.SCHEMA))
     return checks, info, result
 
@@ -960,31 +1474,53 @@ def run(ctx):
     progress, strong (writer model), reviewer, max_revisions, collector (optional), pdf (bool),
     draft (an optional provided writer text), reasoning ('stage name' -> None).
     Returns the report record (also in state['report']).
+
+    The writer is called only with the dossier and a workbook whose checks pass: otherwise the stage stops with the
+    reason (ReportStageError) before any paid call of its own. The report the loop leaves is marked final only when no
+    blocking finding is open; otherwise page 1, the HTML title and report-checks.json say it is not final.
     """
     folder, state = Path(ctx['folder']), ctx['state']
     progress, checkpoint, call = ctx.get('progress', lambda m: None), ctx.get('checkpoint', lambda: None), ctx['call']
     record = _record(state)
+    record['models'] = {'writer': ctx.get('strong'), 'reviewer': ctx.get('reviewer')}
     collect_after_plan(folder, state, ctx['ticker'], ctx['plan'], collector=ctx.get('collector'), progress=progress)
     checkpoint()
     inputs, catalog = build_catalog(folder, state, progress)
     summary, keys, values = build_model(folder, state, catalog, progress)
     checkpoint()
+    model = record.get('model') or {}
+    if model.get('status') != 'built':
+        record['status'] = 'model_not_built' if model.get('status') != 'built_with_failing_checks' else 'model_checks_fail'
+        checkpoint()
+        why = ('its own checks fail: ' + '; '.join(str(x) for x in (model.get('failing_checks') or [])[:4])
+               if model.get('status') == 'built_with_failing_checks' else f'it could not be built: {model.get("reason")}')
+        raise ReportStageError(f'The workbook is the model every printed value must be a case of, and {why}. The writer was '
+                               f'not called. Fix the cause (model.xlsx and report-checks.json in {folder} show it) and run '
+                               f'the same command again: the run resumes and nothing paid is repeated.')
     material = Material(folder, state, inputs, catalog, keys, values)
     dossier = inputs.dossier
     from .dossier import reading_copy
-    reading = ''
-    if dossier:
-        try:
-            reading = reading_copy(dossier, W.READING_COPY_WORDS)['text']
-        except (ValueError, KeyError, TypeError) as error:
-            record.setdefault('gaps', []).append(f'the dossier\'s reading copy failed: {error}')
+    try:
+        reading = reading_copy(dossier, W.READING_COPY_WORDS)['text'] if dossier else ''
+    except (ValueError, KeyError, TypeError) as error:
+        reading = ''
+        record.setdefault('gaps', []).append(f'the dossier\'s reading copy failed: {error}')
+    if not reading.strip():
+        record['status'] = 'collection_failed'
+        checkpoint()
+        raise ReportStageError('The report cannot be written without its dossier (rule 1), and the dossier holds no text. '
+                               'The writer was not called. Run the same command again to collect it.')
     gaps = [f'{name}: {entry.get("reason")}' for name, entry in record['inputs'].items() if entry.get('status') != 'ok']
     gaps += [' '.join(str(part) for part in (g.get('ticker'), g.get('role'), g.get('section')) if part) + ': ' + str(g.get('reason'))
              if isinstance(g, dict) else str(g) for g in (dossier or {}).get('gaps', [])[:10] if g]
+    appendix_tables = financial_appendix(keys, values, inputs).get('tables') or []
     prefix, prompt = W.writer_prompt(company=inputs.name, ticker=ctx['ticker'], reading=reading, catalog=catalog,
                                      keys=keys, valuation_text=valuation_text(ctx['plan'], ctx['result']),
-                                     sources=inputs.records.get('sources'), dossier=dossier, gaps=gaps)
+                                     sources=inputs.records.get('sources'), dossier=dossier, gaps=gaps,
+                                     appendix=appendix_tables)
     record['prompt_bytes'] = {'prefix': len(prefix.encode()), 'writer': len(prompt.encode())}
+    record['cost_estimate'] = estimate_run(record['prompt_bytes'], int(ctx.get('max_revisions', 3)),
+                                           writer=ctx.get('strong'), reviewer=ctx.get('reviewer'))
     valued = _sha({'plan': ctx['plan'], 'result': ctx['result']})
     if record.get('draft') and record.get('valuation_sha256') not in (None, valued) and not ctx.get('draft'):
         # The valuation changed since the draft was written: its figures are stale, so it is drafted again.
@@ -996,11 +1532,22 @@ def run(ctx):
         try:
             record['draft'] = _draft_from_text(text)
         except W.DraftError as error:
-            text = call('report_draft_format', ctx['strong'], 'Your report could not be read: ' + str(error) +
-                        '. Return it again in the writer\'s dialect, the body between <<<REPORT and REPORT>>> and the data '
-                        'between <<<DATA and DATA>>>, changing nothing else.\n' + W.WRITER_FORMAT + '\nYour response:\n' +
-                        text[:400000], tokens=W.REPORT_TOKENS)
-            record['draft'] = _draft_from_text(text)
+            again = call('report_draft_format', ctx['strong'], 'Your report could not be read: ' + str(error) +
+                         '. Return it again in the writer\'s dialect, the body between <<<REPORT and REPORT>>> and the data '
+                         'between <<<DATA and DATA>>>, changing nothing else.\n' + W.WRITER_FORMAT + '\nYour response:\n' +
+                         text[:400000], tokens=W.REPORT_TOKENS)
+            try:
+                record['draft'] = _draft_from_text(again)
+            except W.DraftError as second:
+                # Both answers are cached by their prompts: drop them, so the next run asks again.
+                for key in [k for k in (state.get('stages') or {}) if k.startswith(('report_draft:', 'report_draft_format:'))]:
+                    state['stages'].pop(key, None)
+                record['status'] = 'writer_format_failed'
+                record.setdefault('notes', []).append(f'the writer\'s text could not be read twice: {second}')
+                checkpoint()
+                raise ReportStageError(f'The writer\'s report could not be read, twice ({second}). The answers were spent and '
+                                       f'recorded and are no longer reused: run the same command again to ask for a new draft.') \
+                    from None
         record['draft_origin'] = 'provided' if ctx.get('draft') else 'writer'
         record['iteration'] = 0
         record['reviews'] = []
@@ -1010,9 +1557,9 @@ def run(ctx):
     while True:
         iteration = record['iteration']
         draft = record['draft']
-        checks, info, printed = render(material, draft, pdf=pdf, progress=progress)
+        checks, info, printed = render(material, draft, pdf=pdf, progress=progress, status='review')
         fixable = [c for c in checks if c['severity'] in ('blocker', 'major') and c['id'] not in
-                   ('page-count', 'words-per-page', 'white-space', 'render-problems') and c['id'] not in CODE_ONLY_CHECKS]
+                   ('page-count', 'words-per-page', 'white-space') and c['id'] not in CODE_ONLY_CHECKS]
         fixed = record.setdefault('fixed', [])
         attempted = _sha([[c['id'], c.get('items')] for c in fixable])
         # The same problems an earlier fix call left in place are not sent again: it declined to change them.
@@ -1024,12 +1571,12 @@ def run(ctx):
                             '\nProblems:\n' + json.dumps(fixable)[:60000] + '\nBody:\n' + draft['body'],
                             tokens=W.FIX_TOKENS, prefix=prefix)
             edits, tables = W.parse_edits(response)
-            pools = check_material(material, draft, info, evidence_records(inputs, draft.get('evidence_tables')))['pools']
-            body, applied = W.apply_edits(draft['body'], edits or [], {c['id']: c for c in fixable}, pools)
+            pool = trace_material(material, evidence_records(inputs, draft.get('evidence_tables')))
+            body, applied = W.apply_edits(draft['body'], edits or [], {c['id']: c for c in fixable}, pool)
             record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
             _save(folder / 'reviews' / f'report-fix-{iteration}.json', {'checks': [c['id'] for c in fixable], 'edits': applied})
             checkpoint()
-            checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress)
+            checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status='review')
             draft = record['draft']
         visible = info['review_copy']
         deterministic = [{'id': c['id'], 'severity': c['severity'], 'issue': c['issue'] + (
@@ -1063,16 +1610,34 @@ def run(ctx):
                         'current_excerpt', 'fix', 'source_refs')} for f in prose])[:80000] + '\nBody:\n' + draft['body'],
                         tokens=W.EDIT_TOKENS, prefix=prefix)
         edits, tables = W.parse_edits(response)
-        pools = check_material(material, draft, info, evidence_records(inputs, draft.get('evidence_tables')))['pools']
-        body, applied = W.apply_edits(draft['body'], edits or [], {f['id']: f for f in prose}, pools)
+        pool = trace_material(material, evidence_records(inputs, draft.get('evidence_tables')))
+        body, applied = W.apply_edits(draft['body'], edits or [], {f['id']: f for f in prose}, pool)
         record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
         _save(folder / 'reviews' / f'report-edits-{iteration + 1}.json', {'iteration': iteration, 'edits': applied,
               'unanswered': [f['id'] for f in material_findings if not any(e['applied'] and e['finding'] == f['id'] for e in applied)]})
         record['iteration'] = iteration + 1
         checkpoint()
+    # The copy the run leaves says what it is: final only when no blocking finding of the checks or the review is open.
+    last = record['reviews'][-1] if record.get('reviews') else {}
+    open_ids = [c['id'] for c in checks if c['severity'] in ('blocker', 'major')]
+    open_ids += [f.get('rule') or f.get('id') for f in (last.get('findings') or []) + (last.get('computed_text_findings') or [])
+                 if f.get('severity') in ('blocker', 'major') and f.get('origin') != 'free_check']
+    final = record['status'] == 'reviewed' and not open_ids
+    record['final'] = final
+    record['open_findings'] = sorted(dict.fromkeys(str(x) for x in open_ids))
+    checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress,
+                                   status='final' if final else 'not_final', open_ids=record['open_findings'])
+    still = [c['id'] for c in checks if c['severity'] in ('blocker', 'major')]
+    if final and still:
+        # The final copy's own layout broke a check (a page now prints differently): it is not final after all.
+        final, record['final'] = False, False
+        record['open_findings'] = sorted(dict.fromkeys(still))
+        checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status='not_final',
+                                       open_ids=record['open_findings'])
     record['checks'] = [{'id': c['id'], 'severity': c['severity'], 'count': len(c.get('items') or [])} for c in checks]
     record['outputs'] = {name: (folder / name).is_file() for name in OUTPUT_FILES}
     record['print'] = (printed or {}).get('note') if printed else 'PDF not printed'
+    record['placement'] = info.get('placement') or {}
     checkpoint()
     return record
 
@@ -1142,19 +1707,26 @@ def _json_block(text):
 def rerender(folder, out_dir=None, *, pdf=True, model=True, progress=lambda m: None):
     """Rebuild the report, the model and the PDF of a saved run from its saved inputs and draft; no model is called.
 
-    ``out_dir`` (default: the run folder) receives the outputs: the run's valuation files, report
-    inputs and state are copied there first when it is another folder, so a saved run is never
-    changed. Returns {'checks', 'outputs', 'print'}.
+    ``out_dir`` (default: the run folder) receives the outputs: the run's valuation files, report inputs, state and,
+    with ``model=False``, its saved model.xlsx and keys are copied there first when it is another folder, so a saved
+    run is never changed. ``model=False`` keeps the saved workbook and stops when the run has none. Returns
+    {'checks', 'outputs', 'print', 'folder'}.
     """
     source = Path(folder)
     state = _read(source / 'state.json')
     record = state.get(KEY) or {}
     if not record.get('draft'):
         raise ReportStageError(f'{source} has no saved report draft to rebuild')
+    if not model and not ((source / 'model.xlsx').is_file() and (source / 'model.xlsx.keys.json').is_file()):
+        raise ReportStageError(f'{source} has no saved model.xlsx and model.xlsx.keys.json to keep; rebuild the model '
+                               f'(leave out --no-model)')
     target = Path(out_dir) if out_dir else source
     if target.resolve() != source.resolve():
         target.mkdir(parents=True, exist_ok=True)
-        for name in ('valuation.json', 'assumptions.json', 'sources.json', 'cashflows.csv', 'sensitivity.csv'):
+        names = ['valuation.json', 'assumptions.json', 'sources.json', 'cashflows.csv', 'sensitivity.csv', 'run-identity.json']
+        if not model:
+            names += ['model.xlsx', 'model.xlsx.keys.json']
+        for name in names:
             if (source / name).is_file():
                 shutil.copyfile(source / name, target / name)
         if (source / INPUTS).is_dir():
@@ -1165,12 +1737,15 @@ def rerender(folder, out_dir=None, *, pdf=True, model=True, progress=lambda m: N
     keys, values = None, {}
     if model:
         summary, keys, values = build_model(target, state, catalog, progress)
-    elif (target / 'model.xlsx').is_file() and (target / 'model.xlsx.keys.json').is_file():
+    else:
         keys, values = _read(target / 'model.xlsx.keys.json'), read_workbook(target / 'model.xlsx')
     material = Material(target, state, inputs, catalog, keys, values)
-    checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress)
+    status = 'final' if record.get('final') else 'not_final' if record.get('status') else 'review'
+    checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status=status,
+                                   open_ids=record.get('open_findings') or ())
     return {'checks': checks, 'outputs': {name: (target / name).is_file() for name in OUTPUT_FILES},
-            'print': (printed or {}).get('note') if printed else 'PDF not printed', 'folder': str(target)}
+            'print': (printed or {}).get('note') if printed else 'PDF not printed', 'folder': str(target),
+            'model': 'kept' if not model else (state.get(KEY) or {}).get('model', {}).get('status')}
 
 
 # ---------------------------------------------------------------- cost
@@ -1184,25 +1759,71 @@ def stage_cost(model, prompt_tokens, completion_tokens, cached_tokens=0, cache_w
             completion_tokens * price['output']) / 1e6
 
 
-def estimate(stages, writer='anthropic/claude-opus-5.5', reviewer='openai/gpt-6.2-sol'):
-    """The report's per-run cost from measured prompt sizes.
+def writer_output_tokens(words=None):
+    """The writer's output from the report's own length: the prose (REPORT_WORDS, the outline's top), its evidence tables
+    and DATA block, and a reasoning allowance (the memo writer's 8,000 tokens)."""
+    words = words or REPORT_WORDS[1]
+    return int(words * TOKENS_PER_WORD * (1 + EVIDENCE_SHARE)) + 8000
 
-    ``stages`` is [{'stage', 'prefix_bytes', 'prompt_bytes', 'completion_tokens'}]. The writer's
-    prefix (dossier, exhibits, cases, valuation) is written to the cache by the writer call and read
-    by the fix and edit calls; the reviewer's prefix is written by its first review and read after.
+
+# Outputs of the other calls, in tokens: a fix or an edit call rewrites at most a few paragraphs (its quotes and
+# replacements); a review lists its findings; a finding check answers each in a sentence. Each has the same reasoning
+# allowance on top. Estimates, not measurements: no paid call of the report stage has run.
+OTHER_OUTPUTS = {'fix': 3000, 'edits': 4000, 'review': 6000, 'finding_check': 1500}
+
+
+def estimate(stages, writer='anthropic/claude-opus-5.5', reviewer='openai/gpt-6.2-sol'):
+    """The report's per-run cost from prompt sizes.
+
+    ``stages`` is [{'stage', 'prefix_bytes', 'prompt_bytes', 'completion_tokens'?}]. A stage without
+    ``completion_tokens`` is priced at its expected output: the writer's from the report's own length
+    (``writer_output_tokens``), the others from OTHER_OUTPUTS. The writer's prefix (dossier, exhibits, cases,
+    valuation) is written to the cache by the writer call and read by the fix and edit calls; the reviewer's prefix
+    is written by its first review and read after.
     """
     rows, written = [], set()
     for stage in stages:
-        model = reviewer if 'review' in stage['stage'] or 'finding_check' in stage['stage'] else writer
+        name = stage['stage']
+        model = reviewer if 'review' in name or 'finding_check' in name else writer
         prefix = stage.get('prefix_bytes', 0) / BYTES_PER_TOKEN
         body = stage.get('prompt_bytes', 0) / BYTES_PER_TOKEN
         key = (model, stage.get('prefix_key'))
         read = key in written and prefix
         written.add(key)
-        cost = stage_cost(model, int(prefix + body), int(stage['completion_tokens']),
+        completion = stage.get('completion_tokens')
+        if completion is None:
+            kind = 'finding_check' if 'finding_check' in name else 'review' if 'review' in name else \
+                'edits' if 'edits' in name else 'fix' if 'fix' in name else 'writer'
+            completion = writer_output_tokens() if kind == 'writer' else OTHER_OUTPUTS[kind] + 8000
+        cost = stage_cost(model, int(prefix + body), int(completion),
                           cached_tokens=int(prefix) if read else 0, cache_write_tokens=0 if read else int(prefix))
-        rows.append(dict(stage, model=model, usd=round(cost, 4) if cost is not None else None))
+        rows.append(dict(stage, model=model, completion_tokens=int(completion), usd=round(cost, 4) if cost is not None else None))
     return {'stages': rows, 'total_usd': round(sum(r['usd'] or 0 for r in rows), 2)}
+
+
+def estimate_run(prompt_bytes, max_revisions, writer=None, reviewer=None):
+    """The run's expected cost from the writer's measured prompt and the report's own length: the first pass (writer,
+    fix, review, finding check) and each further round (edits, fix, review, check)."""
+    writer = writer or 'anthropic/claude-opus-5.5'
+    reviewer = reviewer or 'openai/gpt-6.2-sol'
+    prefix, prompt = int(prompt_bytes.get('prefix', 0)), int(prompt_bytes.get('writer', 0))
+    body = int(REPORT_WORDS[1] * 6.2 * (1 + EVIDENCE_SHARE))          # the draft's own bytes, sent back in later calls
+    stages = [{'stage': 'report_draft', 'prefix_bytes': prefix, 'prompt_bytes': prompt, 'prefix_key': 'w'},
+              {'stage': 'report_fix_0', 'prefix_bytes': prefix, 'prompt_bytes': 20000 + body, 'prefix_key': 'w'},
+              {'stage': 'report_review_0', 'prefix_bytes': prefix, 'prompt_bytes': 30000 + body * 2, 'prefix_key': 'r'},
+              {'stage': 'report_finding_check_0', 'prefix_bytes': prefix, 'prompt_bytes': 10000 + body * 2, 'prefix_key': 'r'}]
+    first = estimate(stages, writer, reviewer)
+    tok = lambda n: int(n / BYTES_PER_TOKEN)
+    p = tok(prefix)
+    each = sum(stage_cost(model, p + tok(extra), out + 8000, cached_tokens=p) or 0.0 for model, extra, out in (
+        (writer, 20000 + body, OTHER_OUTPUTS['edits']), (writer, 20000 + body, OTHER_OUTPUTS['fix']),
+        (reviewer, 30000 + body * 2, OTHER_OUTPUTS['review']), (reviewer, 10000 + body * 2, OTHER_OUTPUTS['finding_check'])))
+    rounds = [round(each, 2)] * max_revisions
+    return {'basis': 'the writer\'s measured prompt, and outputs from the report\'s own length (9,000 to 11,000 words of '
+                     'prose, its evidence tables and a reasoning allowance); no paid call of the report stage has run, so '
+                     'these are estimates', 'writer_output_tokens': writer_output_tokens(),
+            'first_pass_usd': first['total_usd'], 'each_round_usd': rounds[0] if rounds else 0.0,
+            'with_all_rounds_usd': round(first['total_usd'] + sum(rounds), 2), 'stages': first['stages']}
 
 
 def preflight_stages(priced, *, strong, reviewer, reading_bytes, max_revisions):
@@ -1224,5 +1845,5 @@ def preflight_stages(priced, *, strong, reviewer, reading_bytes, max_revisions):
 
 
 __all__ = ['Collector', 'SavedCollector', 'collect_before_plan', 'collect_after_plan', 'validate_peers', 'build_catalog',
-           'workbook_extras', 'build_model', 'read_workbook', 'tiles', 'financial_appendix', 'source_list', 'render', 'run',
-           'rerender', 'estimate', 'stage_cost', 'PRICES', 'OUTPUT_FILES', 'ReportStageError']
+           'workbook_extras', 'build_model', 'read_workbook', 'tiles', 'market_line', 'financial_appendix', 'source_list',
+           'render', 'run', 'rerender', 'estimate', 'estimate_run', 'stage_cost', 'PRICES', 'OUTPUT_FILES', 'ReportStageError']

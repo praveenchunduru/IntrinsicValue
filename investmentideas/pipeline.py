@@ -1776,7 +1776,8 @@ def _register(folder, sources, source, *, _prepared=False):
 
 _DELIVERED_FILES=('memo.md','method-notes.md','assumptions.json','valuation.json','sources.json',
     'cashflows.csv','sensitivity.csv','source-ledger.json','usage.json','cost-summary.json',
-    'reported-inputs.json','budget-preflight.json','report.md','report-draft.json')
+    'reported-inputs.json','budget-preflight.json','report.md','report-draft.json','report.html','report.pdf',
+    'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json')
 
 
 def _artifact_file_hash(folder,name):
@@ -2257,7 +2258,9 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
             add('web_'+lane,easy,f'Research {ticker}: {lane}.',WEB_RESEARCH_TOKENS,web=True)
     supplied_model = forecast_plan is not None or state.get('plan')
     supplied_memo = draft is not None or state.get('current_memo')
-    if not (supplied_model and supplied_memo):
+    outputs = outputs or {'memo': True, 'report': False}
+    # Only the plan and the memo's first draft read the synthesis: a report-only run with its plan never calls it.
+    if not supplied_model or (outputs['memo'] and not supplied_memo):
         add('evidence_synthesis',easy,'Build a dated evidence table.\nEvidence:\n'+context,EVIDENCE_SYNTHESIS_TOKENS)
     if not supplied_model:
         add('valuation_plan',strong,'Build an investment valuation plan.\n'+
@@ -2266,7 +2269,6 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
         for sample in range(2,plan_samples+1):
             add(_plan_stage_name(sample),strong,'Build an investment valuation plan.\n'+FORECAST_SCHEMA+
                 UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE,12000,cached_prefix=_evidence_prefix(context))
-    outputs = outputs or {'memo': True, 'report': False}
     valuation = ''
     if state.get('valuation') is not None and state.get('plan'):
         valuation = _model_valuation_context(state['plan'],state['valuation'])
@@ -8710,7 +8712,10 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 exc.folder=folder
                 checkpoint()
                 raise
-            reviewed=record.get('status')=='reviewed'
+            # Final only when the review passed and no blocking finding of the checks or the review is open (the report
+            # file says the same on page 1 and in its title).
+            reviewed=record.get('status')=='reviewed' and bool(record.get('final'))
+            state['report_final']=reviewed
             state['complete']=memo_done and reviewed
             if outputs['memo'] and not memo_done:
                 state['quality_status']=memo_status

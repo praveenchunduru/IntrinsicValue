@@ -1445,24 +1445,33 @@ REPORT_EMPTY_SHARE = 0.20              # report_html.MAX_EMPTY: no page but a se
 # (owner, round 7), carries no rating, target, upside or downside, position advice or scenario
 # probabilities (valuation research only), and no internal words (rule 10).
 REPORT_BANNED = (
-    (r'\binitiat\w*\s+(?:of\s+)?coverage\b', 'the report never uses the words "initiating coverage"'),
-    (r'\b(?:price\s+target|target\s+price|price\s+objective|fair\s+value\s+target)s?\b', 'a price target (valuation research only)'),
-    (r'\b(?:our\s+)?(?:rating|rated|overweight|underweight|outperform|underperform|equal[- ]weight|market[- ]perform)\b',
+    (r'\binitiat\w*[\s-]+(?:of[\s-]+)?coverage\b|\bcoverage[\s-]+initiat\w*\b|\binitiation\s+report\b',
+     'the report never uses the words "initiating coverage"'),
+    (r'\b(?:price\s+target|target\s+price|price\s+objective|fair\s+value\s+target)s?\b|\btarget\b[^.;\n]{0,25}\$\s?\d|'
+     r'\b\d{1,2}[- ]month\s+(?:target|objective|view|horizon)\b', 'a price target (valuation research only)'),
+    (r'\b(?:our\s+)?(?:rating|rated|overweight|underweight|outperform|underperform|equal[- ]weight|market[- ]perform)\b|'
+     r'\brate[sd]?\s+(?:the\s+)?(?:shares?|stock|company|it)\s+(?:an?\s+)?(?:strong\s+)?(?:buy|sell|hold)\b',
      'a rating word (valuation research only)'),
-    (r'\b(?:buy|sell|hold)\s+(?:rating|recommendation|the\s+(?:stock|shares))\b|\bwe\s+(?:recommend|would\s+(?:buy|sell))\b',
-     'position advice (valuation research only)'),
-    (r'\b(?:upside|downside)\b', 'upside or downside (valuation research only: write value / price)'),
-    (r'\bmargin\s+of\s+safety\b|\bentry\s+(?:price|level|point)\b|\bposition\s+siz\w*\b|\bstop[- ]loss\b',
+    (r'\b(?:buy|sell|hold)\s+(?:rating|recommendation|the\s+(?:stock|shares))\b|\bwe\s+(?:recommend|would\s+(?:buy|sell))\b|'
+     r'\b(?:an?|strong|a\s+strong)\s+(?:buy|sell)\b|\bis\s+an?\s+(?:buy|sell|hold)\b|\b(?:accumulate|accumulating)\b|'
+     r'\b(?:reduce|trim|add\s+to)\s+(?:above|below|on|the\s+(?:shares|position|stock))\b|\bon\s+weakness\b|'
+     r'\b(?:buy|sell|short)\s+(?:below|above|under)\s+\$', 'position advice (valuation research only)'),
+    (r'\b(?:upside|downside)\b|\bre-?rat(?:e|es|ed|ing)\b', 'upside, downside or a re-rating (valuation research only: write value / price)'),
+    (r'\bmargin\s+of\s+safety\b|\bentry\s+(?:price|level|point)\b|\bposition\s+siz\w*\b|\bstop[- ]loss\b|\bprice\s+objective\b',
      'a trading-layer term (valuation research only)'),
-    (r'\b(?:\d{1,3}\s?%|probability|probabilities|likelihood|odds)\s+(?:of|that|on)\s+(?:the\s+)?'
+    (r'\b(?:\d{1,3}\s?%|probability|probabilities|likelihood|odds)\s+(?:of|that|on|to)\s+(?:the\s+)?'
      r'(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\b|'
      r'\b(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\s+(?:is\s+)?(?:weighted|has\s+an?\s+'
      r'(?:\d{1,3}\s?%\s+)?(?:probability|chance|likelihood))\b|\b\d{1,3}\s?%\s+(?:probability|chance|likelihood)\b',
      'a probability on a scenario (the scenarios carry none)'),
     (r'\bsaved\s+run\b|\bthe\s+engine\b|\bengine\'s\b|\bPython\b|\bthe\s+prompt\b|\bLLM\b|\blanguage\s+model\b|'
-     r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b',
+     r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b|\bhouse\s+rule\b|'
+     r'\bat\s+the\s+end\s+of\s+the\s+search\b|\bone\s+rate\s+that\s+gives\s+the\s+house\s+value\b|\bgrid\s+point\b',
      'an internal word in the reading copy (rule 10)'),
 )
+# Dashes used as em dashes (owner's rule: no em dashes, in prose, headings, titles or tables): the em dash itself, a
+# spaced en dash or hyphen between words, and a double hyphen. A range ("2024–2026", "$21-$44") is not a dash.
+REPORT_DASHES = re.compile(r'—|―|(?<=\w)\s+[–-]\s+(?=[A-Za-z])|(?<=[A-Za-z,])\s+–\s+|--(?!-)')
 # Relative dates (rule 10: "the quarter to October 2026", never "last quarter", "today" or "now").
 REPORT_RELATIVE_DATES = re.compile(
     r'\b(?:today|tonight|yesterday|tomorrow|nowadays|currently|recently|at present|at the moment|right now|'
@@ -1744,126 +1753,327 @@ def citations(text):
     return [identifier for group in _CITE.findall(text or '') for identifier in _CITE_ID.findall(group)]
 
 
-def report_figures_untraced(body, pools, source_texts=None):
-    """(untraced, traced_by_citation): figures in the prose that trace to no model value, fact or evidence cell.
-
-    ``pools`` are trace pools as trace_pools returns them, built from the model (valuation, plan,
-    catalog facts and cells, workbook values, evidence-table cells). A figure that is not there but
-    is in the text of a source its own paragraph cites (``source_texts``: id -> text) is traced by
-    that citation and listed separately: the ledger keeps the proof. Bound titles and tables are
-    code-written and are not read here.
-    """
-    untraced, cited = [], []
-    source_texts = source_texts or {}
+def writer_units(body):
+    """[(section, kind, text, refs)] of the writer's own words: the title, every heading, paragraph, list item and the
+    answer box, without citations or bold markers (headings without their number and kind tag)."""
+    out = []
     for section, kind, text in report_paragraphs(body):
-        if section == 'Sources' or kind not in ('p', 'item', 'quote'):
+        if section == 'Sources' or kind not in ('heading', 'p', 'item', 'quote'):
             continue
-        if re.match(r'^\*[^*].*\*$', text):
-            continue
-        plain = strip_citations(text).replace('**', '')
-        missing = untraced_figures(plain, pools) or []
-        if not missing:
+        if kind == 'p' and (re.match(r'^\*[^*].*\*$', text) or re.match(r'^Sources?:\s', text)):
             continue
         refs = citations(text)
-        pool_text = [source_texts.get(identifier) or '' for identifier in refs]
-        numbers = set()
-        for chunk in pool_text:
-            _numeric_leaves(chunk, numbers)
-        cited_pool = sorted(numbers | {float(f'{v:.3g}') for v in numbers if v})
-        for figure in missing:
-            if cited_pool and not untraced_figures(figure, (cited_pool, [], cited_pool)):
-                cited.append({'figure': figure, 'sources': refs, 'sentence': plain[:200], 'section': section})
-            else:
-                untraced.append({'figure': figure, 'sentence': plain[:200], 'section': section})
-    return untraced, cited
+        plain = strip_citations(text).replace('**', '')
+        if kind == 'heading':
+            plain = re.sub(r'\s*\{#[a-z_]+\}\s*$', '', plain)
+            plain = re.sub(r'^(?:\d+\.|Appendix [A-Z]\.)\s+', '', plain)
+        out.append((section, kind, plain, refs))
+    return out
 
 
-_SUPERLATIVE = re.compile(
-    r'\bthe\s+(?:second[- ])?(?:highest|lowest|best|worst|largest|smallest|biggest|fastest|slowest|most|least)\b[^.;]{0,80}|'
-    r'\b(?:highest|lowest|best|worst)\s+(?:since|in|of|on\s+record)\b[^.;]{0,80}|\brecord\s+(?:highs?|lows?|levels?)\b|'
-    r'\bnever\b|\bfirst\s+time\b|\ball-time\b|\bthe\s+only\b', re.I)
+def report_figures_untraced(body, pool, extra_units=()):
+    """(untraced, cited, traced): every figure of the writer's text resolved by ``report_trace`` to one typed fact.
+
+    ``pool`` is a ``report_trace.Pool``; ``extra_units`` are more (section, kind, text, refs) to read (evidence-table
+    text). A figure the run's facts do not hold traces to a cited document only when that document prints it in its
+    unit, in a sentence on the same line; a citation alone never traces a figure.
+    """
+    from . import report_trace as RT
+    untraced, cited, traced = [], [], []
+    for section, kind, plain, refs in list(writer_units(body)) + list(extra_units):
+        for row in RT.trace_text(pool, plain, refs=refs, where=f'{section} ({kind})'):
+            row['section'], row['kind'] = section, kind
+            (traced if row['status'] == 'traced' else cited if row['status'] == 'cited' else untraced).append(row)
+    return untraced, cited, traced
+
+
+_SUPERLATIVES = (
+    ('extreme', re.compile(r'\b(?:the\s+)?(?:second[- ])?(highest|lowest|best|worst|largest|smallest|biggest|fastest|slowest|'
+                           r'strongest|weakest|cheapest)\b(?![- ]in[- ]class|\s+practice|\s+(?:single\s+)?(?:fact|facts|argument|'
+                           r'arguments|case|reason|reasons|evidence|point|points|question|test|reading|risk|risks|objection|'
+                           r'answer|explanation|version|terms)\b)', re.I)),
+    ('record', re.compile(r'\brecord\s+(?:highs?|lows?|levels?|years?|margins?|profits?)\b|\bon\s+record\b|\ball[- ]time\b|'
+                          r'\bever\s+(?:recorded|reported|earned|posted)\b', re.I)),
+    ('never', re.compile(r'\b(?:has|have|had|was|were|is)\s+never\b|\bnever\s+(?:once\s+)?(?:cut|fell|fallen|missed|lost|reported|'
+                         r'raised|exceeded|earned|dropped|declined|grew|grown|paid|posted|failed|reached|recovered|regained)\b', re.I)),
+    ('only', re.compile(r'\bthe\s+only\b|\bthe\s+one\s+(?:company|retailer|peer|rival|chain|business)\b|\balone\s+among\b', re.I)),
+    ('streak', re.compile(r'\b(?:rose|fell|grew|raised|increased|declined|cut|gained|lost|added|beat|missed|exceeded|paid)\b'
+                          r'[^.;]{0,60}?\b(?:every|each)\s+(?:single\s+)?(?:year|quarter)\b(?![\'’]s)|\byear\s+after\s+year\b|'
+                          r'\bin\s+every\s+(?:year|quarter)\s+(?:of|since)\s+(?:the\s+)?(?:record|FY\s?\d{4}|\d{4})\b', re.I)),
+    ('first', re.compile(r'\bfor\s+the\s+first\s+time\b', re.I)),
+)
+_HIGH = {'highest', 'best', 'largest', 'biggest', 'fastest', 'strongest'}
+_LOW = {'lowest', 'worst', 'smallest', 'slowest', 'weakest', 'cheapest'}
 _WINDOW = re.compile(r'\b(?:in|of|over)\s+(?:the\s+)?(?:last\s+|past\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|'
-                     r'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+years\b|'
+                     r'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:fiscal\s+)?years\b|'
                      r'\bsince\s+(?:FY\s?)?((?:19|20)\d\d)\b', re.I)
 _COUNT_WORDS = {'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
                 'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15, 'sixteen': 16,
                 'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20}
 
 
-def superlative_problems(prose, record, extremes=()):
-    """Records and superlatives (rule 10) that are not checked against the full record held.
+def _fact_units(fact):
+    return {'pct': ('pct', 100.0), 'usd': ('usd', 1.0), 'usd_per_share': ('usd_ps', 1.0), 'x': ('x', 1.0), 'ratio': ('x', 1.0),
+            'bp': ('bp', 1.0), 'count': ('count', 1.0), 'number': ('number', 1.0)}.get(fact.get('unit'))
 
-    ``record`` is {'first': earliest fiscal year the record holds (history and earlier annual
-    reports), 'last': the latest}. A window ("in sixteen years", "since FY2011") must lie inside
-    it. A superlative sentence with a figure must carry the value of an extreme, since, only or
-    every-year fact of the catalog (``extremes``: values); otherwise it is listed for the reviewer.
+
+def _figure_is(figure, value, fact):
+    """True when a printed figure is this fact's value at the printed precision."""
+    unit = _fact_units(fact)
+    if unit is None or not isinstance(value, (int, float)):
+        return False
+    tol = 0.5 * 10 ** -figure.decimals + 1e-9
+    for u in figure.units:
+        if u in ('pct', 'pts') and unit[0] == 'pct':
+            shown = abs(float(value)) * 100
+        elif u == unit[0]:
+            shown = abs(float(value)) / figure.scale
+        else:
+            continue
+        if abs(shown - figure.number) <= tol:
+            return True
+    return False
+
+
+def superlative_problems(units, record, facts=(), pool=None):
+    """Records and superlatives (rule 10) that the full record held does not support.
+
+    ``units`` are (section, kind, text, refs) of the writer's text; ``record`` is {'first', 'last'} fiscal years the
+    record holds (the history and the earlier annual reports); ``facts`` are the catalog's facts (each with 'kind',
+    'noun', 'which', 'entity', 'value', 'since', 'claim', 'predicate'). A window ("in sixteen years", "since FY2011")
+    must lie inside the record. A highest or lowest must be a highest or lowest fact of the same line: its holder (a
+    year, a company or a segment) is the one the sentence names and any figure in the sentence is its value. "Since",
+    "never", "only", "every year" and "for the first time" need a fact of that kind on the same line, or a cited
+    document that says the same in a sentence on that line. Anything else is listed with why.
     """
+    from . import report_trace as RT
     out = []
     first, last = (record or {}).get('first'), (record or {}).get('last')
-    for sentence in _voice_sentences(prose or ''):
-        if not _SUPERLATIVE.search(sentence):
-            continue
-        for match in _WINDOW.finditer(sentence):
-            if match.group(2):
-                year = int(match.group(2))
-                if first and year < first:
-                    out.append({'sentence': sentence[:200], 'problem': f'the record held starts in FY{first}, after {year}'})
-            else:
-                count = match.group(1)
-                count = int(count) if count.isdigit() else _COUNT_WORDS.get(count.lower(), 0)
-                if first and last and count > last - first + 1:
-                    out.append({'sentence': sentence[:200],
-                                'problem': f'the record held covers {last - first + 1} years (FY{first} to FY{last}), not {count}'})
-        figures = list(_figures(sentence))
-        if figures and extremes:
-            pool = sorted(set(extremes) | {float(f'{v:.3g}') for v in extremes if v})
-            if untraced_figures(sentence, (pool, [], pool)) == [display for display, *_ in figures]:
-                out.append({'sentence': sentence[:200],
-                            'problem': 'no figure of this superlative is an extreme the record establishes; check it '
-                                       'against the full record'})
+    supporting = [f for f in facts or () if f.get('kind') in ('extreme', 'since', 'only', 'all', 'rank')]
+    for section, kind, text, refs in units:
+        unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text)
+        for sentence in RT.split_sentences(unquoted):
+            found = [(k, m) for k, rx in _SUPERLATIVES for m in rx.finditer(sentence)]
+            if not found:
+                continue
+            problems = []
+            for match in _WINDOW.finditer(sentence):
+                if match.group(2):
+                    year = int(match.group(2))
+                    if first and year < first:
+                        problems.append(f'the record held starts in FY{first}, after {year}')
+                else:
+                    count = match.group(1)
+                    count = int(count) if count.isdigit() else _COUNT_WORDS.get(count.lower(), 0)
+                    if first and last and count > last - first + 1:
+                        problems.append(f'the record held covers {last - first + 1} years (FY{first} to FY{last}), not {count}')
+            metrics = RT.metric_words(sentence)
+            subjects = RT.named_subjects(pool, sentence) if pool is not None else set()
+            years = {y for y, _ in RT.years_of(sentence)}
+            on_line = [f for f in supporting if not metrics or not RT.metric_words(f.get('noun') or f.get('metric'))
+                       or metrics & RT.metric_words(f.get('noun') or f.get('metric'))]
+            for k, m in found:
+                if not metrics and k in ('extreme', 'record', 'never', 'streak', 'first'):
+                    problems.append('the superlative names no line the record could check it against')
+                    continue
+                # The figure a superlative states sits in its own clause or the one after it ("the highest, 11.2%").
+                clause = RT.clause_at(sentence, m.start(), m.end())
+                tail = sentence[sentence.find(clause) + len(clause):][:60]
+                figs = list(RT.figures(clause + tail))
+                # Its scope: a group of companies ("of the group", "of any retailer") or time ("on record", "since").
+                group, over_time = bool(_GROUP_SCOPE.search(clause + tail)), bool(_TIME_SCOPE.search(clause + tail))
+                scoped = on_line
+                if group and not over_time:
+                    scoped = [f for f in on_line if f.get('kind') == 'rank' or not _over_years(f)]
+                elif over_time and not group:
+                    scoped = [f for f in on_line if f.get('kind') != 'rank' and (_over_years(f) or f.get('kind') in ('since', 'all'))]
+                why = _superlative_unsupported(k, m, sentence, scoped, subjects, years, figs, pool)
+                if why and refs and pool is not None and _cited_superlative(pool, refs, m.group(0), metrics, sentence):
+                    why = None
+                if why:
+                    problems.append(why)
+            for problem in dict.fromkeys(problems):
+                out.append({'sentence': sentence[:220], 'problem': problem, 'section': section})
     return out
 
 
+_GROUP_SCOPE = re.compile(r'\bof (?:any|all|the (?:group|peers|six|five|four|\d+) ?(?:companies|retailers|rivals|peers|segments)?)\b|'
+                          r'\bamong\b|\bof (?:its|the) (?:peers|rivals|competitors|group)\b|\bin (?:the|its) (?:industry|group|sector)\b|'
+                          r'\b(?:retailers?|rivals?|peers?|competitors?|companies)\b', re.I)
+_TIME_SCOPE = re.compile(r'\bon record\b|\brecord\s+(?:highs?|lows?|levels?|years?)\b|\bsince\b|\bin (?:the )?(?:last |past )?(?:\d+|'
+                         r'two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|twenty) '
+                         r'(?:fiscal )?years\b|\bof the (?:decade|record)\b|\bever\b|\bin (?:its|our) (?:history|record)\b|'
+                         r'\ball[- ]time\b', re.I)
+
+
+def _over_years(fact):
+    """True for a highest or lowest of a series over time (years or months), not of a group of companies or versions."""
+    among = str(fact.get('among') or '')
+    return among in ('years', 'fiscal year ends', 'months', 'two-year windows') or bool(
+        re.fullmatch(r'(?:FY\s?)?(?:19|20)\d\d|[A-Z][a-z]+ (?:19|20)\d\d', str(fact.get('entity') or '').strip()))
+
+
+def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool):
+    from . import report_trace as RT
+    company = pool.company if pool is not None else None
+    word = (m.group(1) if m.groups() and m.group(1) else m.group(0)).lower()
+    direction = 'highest' if (word in _HIGH or re.search(r'high|record', word)) else 'lowest' if (word in _LOW or 'low' in word) else None
+    if k in ('extreme', 'record'):
+        since = re.search(r'\bsince\s+(?:FY\s?)?((?:19|20)\d\d)\b', sentence[m.start():])
+        if since:
+            claimed = int(since.group(1))
+            for f in facts:
+                if f.get('kind') == 'since' and (direction is None or f.get('which') == direction):
+                    held = RT.label_years(f.get('since'), getattr(pool, 'base_fy', None))
+                    if held and min(held) <= claimed:
+                        return None
+            return (f'no fact of the record shows this line at its {direction or "extreme"} since {claimed}; the record '
+                    f'holds no such "since" fact on this line')
+        extremes = [f for f in facts if f.get('kind') in ('extreme', 'rank') and (direction is None or f.get('kind') == 'rank'
+                                                                                   or f.get('which') == direction)]
+        if not extremes:
+            return f'no {direction or "highest or lowest"} fact of the record holds this line'
+        named_others = {s for s in subjects if s not in ('S&P 500', 'peer median')}
+        reasons = []
+        for f in extremes:
+            leader = f.get('entity') if f.get('kind') == 'extreme' else f.get('leader')
+            value = f.get('value') if f.get('kind') == 'extreme' else f.get('leader_value')
+            period = re.fullmatch(r'(?:FY\s?)?(?:19|20)\d\d|[A-Z][a-z]+ (?:19|20)\d\d', str(leader or '').strip())
+            leader_years = {int(y) for y in re.findall(r'(?:19|20)\d\d', str(leader))} if period else set()
+            if leader_years:
+                if RT._MONTH_YEAR.search(str(leader or '')) and str(leader).lower()[:3] in sentence.lower() and \
+                        (years & leader_years):
+                    pass                                  # "the rates of August 2021, the lowest ... of the decade"
+                elif years and not (years & leader_years):
+                    reasons.append(f'the record has its {f.get("which")} in {leader}' + (f' ({_shown(f, value)})' if value is not None else ''))
+                    continue
+            elif pool is not None:
+                holder, _ = pool.subject_of(leader)
+                if named_others and holder not in named_others:
+                    reasons.append(f'the record has {leader} {f.get("which") or "first"}' +
+                                   (f', at {_shown(f, value)}' if value is not None else ''))
+                    continue
+            unit = _fact_units(f)
+            figs_same = [fig for fig in figs if unit and ((unit[0] == 'pct' and 'pct' in fig.units[:1]) or unit[0] in fig.units[:1])]
+            if figs_same and not any(_figure_is(fig, value, f) for fig in figs_same) and not any(
+                    _figure_is(fig, f.get('runner_up_value'), f) for fig in figs_same if f.get('kind') == 'extreme' and 'second' in sentence.lower()):
+                reasons.append(f'the {f.get("which") or "leading"} {f.get("noun") or f.get("metric")} the record holds is '
+                               f'{_shown(f, value)}' + (f' ({leader})' if leader else ''))
+                continue
+            return None
+        return '; '.join(dict.fromkeys(reasons[:2])) or 'no fact of the record supports this superlative'
+    if k in ('never', 'streak'):
+        if any(f.get('kind') == 'all' for f in facts):
+            return None
+        return 'no every-year fact of the record holds this line ("never", "every year")'
+    if k == 'only':
+        if any(f.get('kind') == 'only' for f in facts):
+            return None
+        return 'no "only" fact of the record holds this'
+    if k == 'first':
+        if any(f.get('kind') in ('since', 'extreme') for f in facts):
+            return None
+        return 'no fact of the record shows a first time'
+    return None
+
+
+def _shown(fact, value):
+    unit = fact.get('unit')
+    if not isinstance(value, (int, float)):
+        return str(value)
+    if unit == 'pct':
+        return f'{100 * value:.1f}%'
+    if unit == 'usd':
+        return f'${value / 1e9:,.1f}B' if abs(value) >= 1e8 else f'${value:,.0f}'
+    if unit == 'usd_per_share':
+        return f'${value:,.2f}'
+    return f'{value:,.2f}'
+
+
+def _cited_superlative(pool, refs, phrase, metrics, sentence=''):
+    """True when a cited document states the superlative itself: its word, in a sentence of the document on the same
+    line that shares the claim's words and, where the claim names a year or a figure, that year or figure."""
+    from . import report_trace as RT
+    key = re.sub(r'^(?:the|has|have|had|was|were|is)\s+', '', phrase.lower()).split()[0]
+    years = {str(y) for y, _ in RT.years_of(sentence)}
+    shown = {f.display.lstrip('$').rstrip('%') for f in RT.figures(sentence)}
+    words = RT.content_words(sentence)
+    for ref in refs:
+        for doc_sentence in RT.split_sentences(pool.texts.get(ref) or ''):
+            if not re.search(r'\b%s\b' % re.escape(key), doc_sentence, re.I):
+                continue
+            if metrics and not (metrics & RT.metric_words(doc_sentence)):
+                continue
+            if len(words & RT.content_words(doc_sentence)) < 2:
+                continue
+            if years and not any(y in doc_sentence for y in years):
+                continue
+            if shown and not any(x in doc_sentence for x in shown):
+                continue
+            return True
+    return False
+
+
 def _report_issue(identifier, severity, issue, fix, items=()):
-    return {'id': identifier, 'severity': severity, 'issue': issue, 'fix': fix, 'items': list(items)[:40]}
+    # Every item is kept (the fix call's prompt is bounded on its own): a cap would hide a figure behind forty others.
+    return {'id': identifier, 'severity': severity, 'issue': issue, 'fix': fix, 'items': list(items)[:400]}
+
+
+# What code writes and a check finds wrong is routed to the code, never to a paid edit (report_stage.CODE_ONLY_CHECKS).
+_VOICE_FAIL_RE = [(re.compile(pattern, re.I), why) for pattern, why in VOICE_FAIL]
+
+
+def _text_checks(text):
+    """(banned, dashes, voice) found in one piece of text: the bans, dashes used as em dashes and the voice fails."""
+    banned = [f'{m.group(0)}: {why}' for pattern, why in REPORT_BANNED for m in re.finditer(pattern, text, re.I)]
+    dashes = [m.group(0).strip() or 'spaced dash' for m in REPORT_DASHES.finditer(text)]
+    voice = [f'{m.group(0).strip()[:60]} ({why})' for rx, why in _VOICE_FAIL_RE for m in rx.finditer(text)]
+    voice += [f'{phrase} (on the voice file\'s banned list)' for phrase in VOICE_BANNED if phrase in text.lower()]
+    return banned, dashes, voice
 
 
 def report_checks(material):
     """The report's free checks. ``material`` is a dict (report_stage.check_material builds it):
 
-    draft        the writer's body (citations, exhibit lines with title templates)
-    reading      the assembled reading copy (report_html dialect, citations stripped)
-    titles       [{'key', 'template', 'ok', 'text', 'problems'}] for every exhibit line
-    evidence     [{'key', 'status', 'problems'}] for every evidence table the writer supplied
-    placed       exhibit keys placed in the body; available: keys the catalog holds
-    sections     [(number, kind, heading)] of the numbered sections, kinds from report_writer.SECTION_KINDS
-    required     section kinds the outline requires, in order
-    pools        trace pools of the model (trace_pools form); source_texts: id -> text
-    record       {'first', 'last'} fiscal years the record holds; extremes: values of extreme facts
-    signposts    the catalog's signposts record (dict) or None; key_variable: {'term', 'definition'}
-    printed      report_html.PrintResult.printed, when a PDF was printed; body_pages: pages before the appendices
+    draft          the writer's body (citations, exhibit lines with title claims)
+    reading        the assembled reading copy (report_html dialect, citations stripped)
+    titles         [{'key', 'claim', 'ok', 'text', 'problems'}] for every exhibit line
+    evidence       [{'key', 'status', 'problems'}] for every evidence table the writer supplied
+    evidence_text  [(key, field, text)] of the writer's words in its evidence tables (name, subtitle, columns, labels,
+                   source line); text cells are verbatim quotes and are checked against their sources instead
+    code_texts     [(where, text)] of what code writes (titles, subtitles, source lines, the tiles, the meta and
+                   market lines, the disclosure, the financial appendix): checked the same way, routed to the code
+    placed         exhibit keys placed in the body; available: keys the catalog holds
+    sections       [(number, kind, heading)] of the numbered sections; required: kinds the outline requires, in order
+    pool           the run's typed facts (report_trace.Pool)
+    record         {'first', 'last'} fiscal years the record holds; facts: the catalog's facts
+    signposts      the catalog's signposts record (dict) or None; key_variable: {'term', 'definition'}
+    tables         the financial appendix's table numbers (F1, F2, ...)
+    printed        report_html's printed summary, when a PDF was printed; body_pages; placement ({part: page})
     """
-    from . import report_html
+    from . import report_html, report_trace as RT
     draft = material.get('draft') or ''
     reading = material.get('reading') or ''
+    pool = material.get('pool')
     prose = report_prose(draft)
+    units = writer_units(draft)
+    evidence_units = [(f'evidence table {key}', field, text, []) for key, field, text in material.get('evidence_text') or []]
     issues = []
-    # Bold (rule 12): near a tenth overall, within bounds in each section, complete claims only.
+    # Bold (rule 12): near a tenth overall and in each section, on complete claims only.
     share = report_html.bold_share(reading)
-    # The opening carries the answer box and the four findings, bold by design: it counts in the whole only.
     sections = [p for p in report_html.bold_problems(share, *REPORT_BOLD_RANGE) if not p.startswith('Opening:')]
     low, high = REPORT_BOLD_TARGET
     if share['words'] >= 400 and not low <= share['share'] <= high:
         sections.insert(0, f'the whole body: bold is {100 * share["share"]:.1f}% of {share["words"]} words')
     if sections:
-        issues.append(_report_issue('bold-share', 'minor', 'Bold is outside a tenth of the words (rule 12).',
+        issues.append(_report_issue('bold-share', 'major', 'Bold is far from a tenth of the words (rule 12).',
                                     'Bold the governing sentence of each section and the lead sentence of each '
                                     'parallel point only.', sections))
-    labels = [span for span in re.findall(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', prose)
-              if len(re.sub(r'[*_]', '', span).split()) < REPORT_BOLD_MIN_WORDS and span.strip() not in REPORT_BOLD_LABELS]
+    labels = bold_fragments(draft)
     if labels:
-        issues.append(_report_issue('bold-label', 'minor', 'Bold marks a label, a hedge or a lone number (rule 12).',
-                                    'Bold complete claims only.', labels))
+        issues.append(_report_issue('bold-label', 'major', 'Bold marks a label, a hedge, a lone number or part of a sentence '
+                                    '(rule 12): bold is for complete claims.', 'Bold a whole sentence that makes the claim, '
+                                    'or remove the bold.', labels))
     # One bold governing sentence opens each numbered section (rule 5).
     unopened = []
     current, first_seen = None, False
@@ -1878,32 +2088,53 @@ def report_checks(material):
     if unopened:
         issues.append(_report_issue('section-claim', 'major', 'A section does not open with one bold sentence that makes '
                                     'its claim (rule 5).', 'Open the section with its claim in bold.', unopened))
-    # Banned words: "initiating coverage", rating and target words, internal words (rules 7, 10).
+    # Bans, dashes and the voice fails over everything the writer wrote: title, headings, prose, evidence-table text.
+    banned, dashes, voice = [], [], []
+    for section, kind, text, _ in units + evidence_units:
+        b, d, v = _text_checks(text)
+        where = f' ({section}, {kind})' if kind in ('heading', 'name', 'subtitle', 'column', 'label', 'source_line') or \
+            section.startswith('evidence') else ''
+        banned += [x + where for x in b]
+        dashes += [f'{x} in "{text[:80]}"{where}' for x in d]
+        voice += [x + where for x in v]
+    for t in material.get('titles') or []:
+        b, d, _ = _text_checks(t.get('text') or '')
+        banned += [f'{x} (title of Exhibit {{{t.get("key")}}})' for x in b]
+    if banned:
+        issues.append(_report_issue('banned-words', 'blocker', 'The report uses words the house style bans: a rating, a '
+                                    'target, upside, position advice, "initiating coverage" or an internal word.',
+                                    'Delete or reword; valuation research carries no rating, target, upside or downside, '
+                                    'and the report never says "initiating coverage".', banned))
+    if dashes:
+        issues.append(_report_issue('em-dash', 'major', 'Em dashes (or a spaced en dash or double hyphen used as one), which '
+                                    'the owner bans in every line, headings and tables included.',
+                                    'Rewrite with a comma, a colon or two sentences.', dashes))
+    fails, reviews, notes = voice_tells(report_prose(reading))
+    fails = [f for f in fails if f[0] != 'em-dash']
+    voice_items = [f'{rule}: {fragment} ({why})' for rule, fragment, why in fails]
+    voice_items += [f'voice-tell: {x}' for x in voice if not any(x.split(' (')[0][:40] in item for item in voice_items)]
+    if voice_items:
+        issues.append(_report_issue('voice-tells', 'major', 'The owner\'s voice rules fail mechanically (rule 12; '
+                                    'voice_check.py and tell_check.py).', 'Rewrite each line as a plain claim with its '
+                                    'evidence; delete frames, bows and stock phrases.', voice_items))
+    if reviews or notes:
+        issues.append(_report_issue('voice-review', 'minor', 'Lines for the reviewer\'s judgment under the voice rules '
+                                    '(not verdicts).', 'Keep factual negations and literal uses; rewrite the rest.',
+                                    [f'{rule}: {fragment} ({why})' for rule, fragment, why in reviews] + notes))
     reading_prose = report_prose(reading)
-    found = []
-    for pattern, why in REPORT_BANNED:
-        for match in re.finditer(pattern, reading_prose, re.I):
-            found.append(f'{match.group(0)}: {why}')
-    titles_text = ' '.join(t.get('text') or '' for t in material.get('titles') or [])
-    for pattern, why in REPORT_BANNED:
-        for match in re.finditer(pattern, titles_text + '\n' + '\n'.join(
-                text for _, kind, text in report_paragraphs(draft) if kind == 'heading'), re.I):
-            found.append(f'{match.group(0)} (heading or title): {why}')
-    if found:
-        issues.append(_report_issue('banned-words', 'blocker', 'The reading copy uses words the house style bans.',
-                                    'Delete or reword; valuation research carries no rating, target, upside or '
-                                    'downside, and the report never says "initiating coverage".', found))
-    # A speaker's own words are quoted as spoken ("where we are today"); the check reads the report's own sentences.
     unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', reading_prose)
     relative = [f'{m.group(0)}: {s[:140]}' for s in _voice_sentences(unquoted) for m in REPORT_RELATIVE_DATES.finditer(s)]
     if relative:
         issues.append(_report_issue('relative-date', 'minor', 'Relative dates (rule 10).',
                                     'Write the date: "the quarter to October 2026", never "last quarter", "today" or "now".',
                                     relative))
-    fractions = [m.group(0) for m in REPORT_FRACTION_WORDS.finditer(reading_prose)]
-    if fractions:
-        issues.append(_report_issue('fraction-words', 'minor', 'Fractions in words (rule 10).',
-                                    'Write the number: 13%, 90%.', fractions))
+    words = [m.group(0) for m in REPORT_FRACTION_WORDS.finditer(unquoted)]
+    words += [m.group(0) for _, _, text, _ in units for m in RT.NUMBER_IN_WORDS.finditer(
+        re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text))]
+    if words:
+        issues.append(_report_issue('number-words', 'major', 'Figures or fractions written in words (rule 10: numbers as '
+                                    'numbers, 13% and $36, never "an eighth" or "thirty-six dollars").',
+                                    'Write the figure as a number, from an exhibit fact or the model.', words))
     names = [f'{a} and {b}' for a, b in REPORT_SYNONYMS
              if re.search(r'\b%s\b' % re.escape(a), reading_prose, re.I) and re.search(r'\b%s\b' % re.escape(b), reading_prose, re.I)]
     if names:
@@ -1915,37 +2146,9 @@ def report_checks(material):
         issues.append(_report_issue('newsletter-habits', 'minor', 'Newsletter habits that do not carry over, or British '
                                     'spelling (rule 12).', 'Write "we", no TL;DR or counted frame, words for "about" '
                                     'and signs, American spelling.', carried + [f'{w}: British spelling' for w in british]))
-    fails, reviews, notes = voice_tells(report_prose(reading))
-    if fails:
-        issues.append(_report_issue('voice-tells', 'minor', 'The owner\'s voice rules fail mechanically (rule 12; '
-                                    'voice_check.py and tell_check.py).', 'Rewrite each line as a plain claim with its '
-                                    'evidence; delete frames, bows and stock phrases.',
-                                    [f'{rule}: {fragment} ({why})' for rule, fragment, why in fails]))
-    if reviews or notes:
-        issues.append(_report_issue('voice-review', 'minor', 'Lines for the reviewer\'s judgment under the voice rules '
-                                    '(not verdicts).', 'Keep factual negations and literal uses; rewrite the rest.',
-                                    [f'{rule}: {fragment} ({why})' for rule, fragment, why in reviews] + notes))
-    # Cross-references: exhibits, sections and appendices named in the prose exist (rule 5).
-    placed = list(material.get('placed') or [])
-    keys = set(placed)
-    refs = set(re.findall(r'\bExhibits?\s+\{([a-z0-9_]+)\}', draft))
-    for group in re.findall(r'\bExhibits\s+((?:\{[a-z0-9_]+\}(?:\s*,\s*|\s+and\s+|\s+to\s+)?)+)', draft):
-        refs |= set(re.findall(r'\{([a-z0-9_]+)\}', group))
-    unknown = sorted(refs - keys)
-    numbered = {int(number) for number, _, _ in material.get('sections') or []}
-    for match in re.finditer(r'\bsections?\s+(\d+)(?:\s*(?:,|and|to)\s*(\d+))*', prose, re.I):
-        for number in re.findall(r'\d+', match.group(0)):
-            if int(number) not in numbered:
-                unknown.append(f'section {number}')
-    appendices = set(re.findall(r'^## Appendix ([A-Z])\b', draft, re.M))
-    for letter in re.findall(r'\bAppendix ([A-Z])\b', prose):
-        if letter not in appendices:
-            unknown.append(f'Appendix {letter}')
-    if unknown:
-        issues.append(_report_issue('cross-reference', 'major', 'References to exhibits, sections or appendices that do '
-                                    'not exist (rule 5).', 'Point each reference at a placed exhibit or an existing section.',
-                                    unknown))
+    issues += _reference_issues(material, draft, prose)
     available = set(material.get('available') or [])
+    placed = list(material.get('placed') or [])
     missing = [key for key in placed if key not in available]
     if missing:
         issues.append(_report_issue('exhibit-unknown', 'major', 'Exhibits placed that the catalog and the evidence tables '
@@ -1957,26 +2160,48 @@ def report_checks(material):
     unbound = [f'{t["key"]}: {"; ".join(t.get("problems") or [])[:300]}' for t in material.get('titles') or [] if not t.get('ok')]
     if unbound:
         issues.append(_report_issue('title-unbound', 'major', 'Exhibit titles whose claim does not compose from the '
-                                    'exhibit\'s facts: a title claims more than its data (rule 10).',
-                                    'Rewrite the claim (type, fact ids, noun phrase from the fact\'s label).', unbound))
+                                    'exhibit\'s facts: a title claims no more than its data (rule 10).',
+                                    'Rewrite the claim on the exhibit line: a claim type and the exhibit\'s own fact ids.', unbound))
+    texts = [t.get('text') for t in material.get('titles') or [] if t.get('ok') and t.get('text')]
+    twice = sorted({t for t in texts if texts.count(t) > 1})
+    if twice:
+        issues.append(_report_issue('title-repeated', 'minor', 'Two exhibits carry the same title.', 'Claim what each '
+                                    'exhibit alone shows.', twice))
     rejected = [f'{e["key"]}: {"; ".join(e.get("problems") or [])[:300]}' for e in material.get('evidence') or []
                 if e.get('status') != 'available']
     if rejected:
         issues.append(_report_issue('evidence-unsourced', 'major', 'Evidence tables with a cell that is not sourced, '
                                     'quoted or found in its source (rule 11).', 'Give every cell a source id and the '
                                     'verbatim quote that holds it, or drop the cell.', rejected))
-    untraced, cited = report_figures_untraced(draft, material.get('pools') or ([], [], []), material.get('source_texts'))
-    if untraced:
-        issues.append(_report_issue('number-untraced', 'major', 'Figures in the prose that trace to no model value, '
-                                    'exhibit fact, evidence cell or cited source (rule 9: every value printed is a model case).',
-                                    'Use the figure from an exhibit fact, the model or a sourced evidence cell, cite the '
-                                    'source that holds it, or remove it.',
-                                    [f'{u["figure"]} ({u["section"]}): {u["sentence"]}' for u in untraced]))
-    superlatives = superlative_problems(prose, material.get('record'), material.get('extremes') or ())
+    cited, traced = [], []
+    if pool is not None:
+        untraced, cited, traced = report_figures_untraced(draft, pool, evidence_units)
+        values = [u for u in untraced if any(unit in ('usd_ps',) for unit in _units_of(u['figure']))]
+        others = [u for u in untraced if u not in values]
+        if values:
+            issues.append(_report_issue('value-untraced', 'blocker', 'Values per share or prices that are no model case and no '
+                                        'fact of the run (rule 9: every value the report prints is a model case).',
+                                        'Use a value from the model\'s case list or an exhibit fact, naming its case.',
+                                        [f'{u["figure"]} ({u["section"]}): {u["reason"]}: {u["sentence"]}' for u in values]))
+        if others:
+            issues.append(_report_issue('number-untraced', 'major', 'Figures that resolve to no fact of the run with their '
+                                        'unit, subject and period, and to no cited document that prints them (rule 9; RM10).',
+                                        'Use the figure an exhibit fact or the model holds, for the company, year and case '
+                                        'the sentence names; cite the document that prints it; or remove it.',
+                                        [f'{u["figure"]} ({u["section"]}): {u["reason"]}: {u["sentence"]}' for u in others]))
+        rates = []
+        for section, kind, text, _ in units + evidence_units:
+            rates += [f'{r["figure"]} ({section}): {r["problem"]}: {r["sentence"]}' for r in RT.rate_problems(pool, text)]
+        if rates:
+            issues.append(_report_issue('rate-misquoted', 'blocker', 'A rate quoted that is no value of that rate in the model '
+                                        '(the discount rate, the Treasury rate, the premium, growth after the forecast, '
+                                        'the cost of equity or debt, the tax rate).', 'Quote the rate the model uses for '
+                                        'the case the sentence names.', rates))
+    superlatives = superlative_problems(units + evidence_units, material.get('record'), material.get('facts') or (), pool)
     if superlatives:
-        issues.append(_report_issue('superlative-unchecked', 'major', 'A record or superlative not checked against the '
-                                    'full record held (rule 10).', 'Check the claim against the history and the earlier '
-                                    'annual reports, or state the window it holds in.',
+        issues.append(_report_issue('superlative-unchecked', 'major', 'A record or superlative the full record held does '
+                                    'not support (rule 10).', 'Tie it to the extreme, since, only or every-year fact of '
+                                    'the same line and holder, cite the document that states it, or remove it.',
                                     [f'{s["problem"]}: {s["sentence"]}' for s in superlatives]))
     empty = empty_sections(draft)
     if empty:
@@ -1986,14 +2211,123 @@ def report_checks(material):
     issues += _signpost_issues(material, draft)
     issues += _key_variable_issues(material, draft)
     issues += _print_issues(material, prose)
+    issues += _code_text_issues(material, pool)
     for issue in issues:
-        issue['cited_figures'] = len(cited) if issue['id'] == 'number-untraced' else None
+        issue['cited_figures'] = len(cited) if issue['id'] in ('number-untraced', 'value-untraced') else None
     if cited:
-        issues.append(_report_issue('number-cited-only', 'minor', 'Figures traced only to the text of the source their '
+        issues.append(_report_issue('number-cited-only', 'minor', 'Figures traced only to the text of a document their '
                                     'paragraph cites, not to the model (listed for the ledger).', 'None needed when the '
                                     'citation is right; an evidence table makes the figure part of the model.',
-                                    [f'{c["figure"]} [{", ".join(c["sources"])}]: {c["sentence"][:120]}' for c in cited]))
+                                    [f'{c["figure"]} [{c["origin"]}]: {c["sentence"][:120]}' for c in cited]))
     return [{k: v for k, v in issue.items() if v is not None} for issue in issues]
+
+
+def _units_of(display):
+    from . import report_trace as RT
+    found = list(RT.figures(display))
+    return found[0].units if found else ()
+
+
+def bold_fragments(draft):
+    """Bold spans that are not a complete claim: shorter than four words, or not a whole sentence (a label, a hedge, a
+    lone number, the start of a sentence that runs on in roman). The dialect's own labels are exempt."""
+    out = []
+    for section, kind, text in report_paragraphs(draft):
+        if kind not in ('p', 'item', 'quote'):
+            continue
+        for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text):
+            span = m.group(1).strip()
+            if span in REPORT_BOLD_LABELS:
+                continue
+            before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
+            starts = not before or before.endswith(('.', '!', '?', ':', ')')) or re.search(r'\(\w+\)$|^\d+\.$', before)
+            # The bold ends the sentence, or what follows in roman only adds to a complete clause (", by 45% against 36%").
+            ends = span.endswith(('.', '!', '?', ':', ',', ';')) or re.match(r'^(?:[.!?:,;]|\(sections?\b[^)]*\)\.?|$)', after)
+            words = re.sub(r'[*_]', '', span).split()
+            hedge = re.search(r'\b(?:may|might|perhaps|possibly|could)\b', span, re.I) and not span.endswith(('.', '!', '?'))
+            if len(words) < REPORT_BOLD_MIN_WORDS or not starts or not ends or not _finite_verb(span) or hedge:
+                out.append(f'{span[:80]} ({section})')
+    return out
+
+
+_AUX = {'is', 'are', 'was', 'were', 'be', 'been', 'has', 'have', 'had', 'do', 'does', 'did', 'can', 'will', 'would',
+        'should', 'must', 'needs', 'need', 'takes', 'took', 'gives', 'gave', 'makes', 'made', 'leaves', 'left', 'keeps', 'kept',
+        'carries', 'carry', 'earns', 'earn', 'pays', 'paid', 'sets', 'set', 'puts', 'put', 'holds', 'held', 'grew', 'grows',
+        'rose', 'rises', 'fell', 'falls', 'won', 'wins', 'lost', 'loses', 'requires', 'require', 'turns', 'lifts', 'adds',
+        'add', 'supplies', 'supply', 'stands', 'stand', 'comes', 'come', 'goes', 'go', 'sells', 'sell', 'buys', 'buy',
+        'leads', 'led', 'trails', 'beats', 'beat', 'outgrew', 'owns', 'own', 'spends', 'spent', 'shows', 'show', 'think',
+        'reads', 'read', 'means', 'mean', 'lies', 'depends', 'depend', 'remains', 'remain', 'stays', 'stay', 'moves', 'move'}
+
+
+def _finite_verb(span):
+    """True when a bold span reads as a clause: it holds an auxiliary or a common verb, or a word ending in -ed."""
+    words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]*", span.replace("'s", '').replace('’s', ''))]
+    not_verbs = {'this', 'its', 'his', 'us', 'plus', 'less', 'versus', 'series', 'sales', 'earnings', 'business', 'analysis',
+                 'basis', 'others', 'markets', 'stores', 'shares', 'lines', 'years', 'costs', 'margins', 'returns', 'risks'}
+    return any(w in _AUX or (len(w) > 4 and w.endswith('ed')) or (len(w) > 3 and w.endswith('s') and not w.endswith('ss') and
+               w not in not_verbs) for w in words[1:]) or bool(words and words[0] in ('we', 'it', 'they') and len(words) > 1)
+
+
+_TABLE_REF = re.compile(r'\b[Tt]ables?\s+((?:[A-Z]\d+)(?:\s*(?:,|and|to|or)\s*[A-Z]?\d+)*)')
+
+
+def _reference_issues(material, draft, prose):
+    """Exhibits, sections, appendices and appendix tables named in the writer's text exist (rule 5)."""
+    placed = set(material.get('placed') or [])
+    unknown = []
+    for m in re.finditer(r'\bExhibits?\s+\{([^}\n]{0,60})\}', draft):
+        key = m.group(1)
+        if not re.fullmatch(r'[a-z0-9_]+', key):
+            unknown.append(f'Exhibit {{{key}}}: a key is lower case letters, digits and underscores')
+        elif key not in placed:
+            unknown.append(f'Exhibit {{{key}}}')
+    for group in re.findall(r'\bExhibits\s+((?:\{[^}\n]{1,60}\}(?:\s*,\s*|\s+and\s+|\s+to\s+)?)+)', draft):
+        for key in re.findall(r'\{([^}\n]{1,60})\}', group):
+            if key not in placed and f'Exhibit {{{key}}}' not in unknown:
+                unknown.append(f'Exhibit {{{key}}}')
+    for m in re.finditer(r'\bExhibits?\s+(\d+)\b', strip_citations(draft)):
+        unknown.append(f'Exhibit {m.group(1)}: exhibits are named by key ("Exhibit {{key}}"); Python numbers them')
+    numbered = {int(number) for number, _, _ in material.get('sections') or []}
+    for match in re.finditer(r'\bsections?\s+(\d+)(?:\s*(?:,|and|to)\s*(\d+))*', prose, re.I):
+        for number in re.findall(r'\d+', match.group(0)):
+            if int(number) not in numbered:
+                unknown.append(f'section {number}')
+    appendices = set(re.findall(r'^## Appendix ([A-Z])\b', draft, re.M))
+    for letter in re.findall(r'\bAppendix ([A-Z])\b', prose):
+        if letter not in appendices:
+            unknown.append(f'Appendix {letter}')
+    tables = set(material.get('tables') or [])
+    for m in _TABLE_REF.finditer(prose):
+        for number in re.findall(r'[A-Z]?\d+', m.group(1)):
+            label = number if number[0].isalpha() else 'F' + number
+            if label not in tables:
+                unknown.append(f'table {label} (the financial appendix has ' + (', '.join(sorted(tables)) or 'no numbered tables') + ')')
+    if unknown:
+        return [_report_issue('cross-reference', 'major', 'References to exhibits, sections, appendices or tables that do '
+                              'not exist (rule 5).', 'Point each reference at a placed exhibit (by key), an existing '
+                              'section or appendix, or a table of the financial appendix (F1, F2, ...).', unknown)]
+    return []
+
+
+def _code_text_issues(material, pool):
+    """What code writes, read like the writer's text: bans and internal words, dashes, and every figure traced."""
+    from . import report_trace as RT
+    items = []
+    for where, text in material.get('code_texts') or []:
+        b, d, _ = _text_checks(text)
+        items += [f'{where}: {x}' for x in b]
+        items += [f'{where}: dash "{x}"' for x in d]
+        if pool is not None:
+            # A display rule in a source line ("n.m.: the multiple exceeds 100x") states a threshold, not a figure.
+            rules = re.sub(r'\b(?:exceeds?|above|below|under|over|more than|less than|at least|at most)\s+\$?\d[\d,.]*\s?(?:x|%|bp|points?)?',
+                           ' ', text)
+            items += [f'{where}: {row["figure"]}: {row["reason"]}' for row in RT.trace_text(pool, rules, where=where)
+                      if row['status'] == 'untraced']
+    if items:
+        return [_report_issue('code-text', 'major', 'Text that code writes (a title, subtitle, source line, tile, the '
+                              'meta line or the financial appendix) breaks a rule or prints a figure that traces to '
+                              'nothing.', 'A code fix (the writer cannot answer this).', items)]
+    return []
 
 
 def empty_sections(draft):
@@ -2031,30 +2365,43 @@ def _outline_issues(material, draft):
         out.append(_report_issue('outline-numbering', 'minor', 'Section numbers are not consecutive from 1.',
                                  'Number the sections 1, 2, 3 in order.', [str(n) for n in numbers]))
     first = draft.split('\n## ', 1)[0]
+    contents_at = first.find('[[contents]]')
+    page1 = first[:contents_at] if contents_at >= 0 else first
+    page2 = first[contents_at:] if contents_at >= 0 else ''
     page_one = []
     if not re.search(r'^# \S', first, re.M):
         page_one.append('a title that states the governing thought')
-    if '[[tiles]]' not in first:
-        page_one.append('the key-figure tiles ([[tiles]])')
-    if not re.search(r'^>\s*\*\*', first, re.M):
-        page_one.append('the answer in bold sentences in the answer box')
-    findings = [text for _, kind, text in report_paragraphs(first) if kind == 'item' and text.startswith('**')]
+    if '[[tiles]]' not in page1:
+        page_one.append('the key-figure tiles ([[tiles]]) on page 1')
+    if not re.search(r'^>\s*\*\*', page1, re.M):
+        page_one.append('the answer in bold sentences in the answer box on page 1')
+    findings = [text for _, kind, text in report_paragraphs(page1) if kind == 'item' and text.startswith('**')]
     if len(findings) != 4:
-        page_one.append(f'four findings (found {len(findings)})')
-    if not re.search(r'\bwould change our view\b', first, re.I):
-        page_one.append('what would change our view')
+        page_one.append(f'four findings on page 1 (found {len(findings)})')
+    if not re.search(r'\bwould change our view\b', page1, re.I):
+        page_one.append('what would change our view, on page 1')
     if '[[contents]]' not in first:
-        page_one.append('the contents list ([[contents]])')
-    if not re.search(r'^### The debate\b', first, re.M):
-        page_one.append('the debate')
-    if not re.search(r'\{summary\}', first):
-        page_one.append('the summary financials (Exhibit {summary})')
+        page_one.append('the contents list ([[contents]]) on page 2')
+    if not re.search(r'^### The debate\b', page1, re.M):
+        page_one.append('the debate on page 1, before [[contents]] (v0.9: the answer, the key figures and the debate on '
+                        'page 1)')
+    if not re.search(r'\{summary\}', page2):
+        page_one.append('the summary financials (Exhibit {summary}) after [[contents]], on page 2')
     if '[[excel]]' not in draft and '[[excel]]' not in (material.get('reading') or ''):
         page_one.append('the link to the Excel model ([[excel]])')
+    placement = material.get('placement') or {}
+    for part, want in (('debate', 1), ('disclosure', 1), ('contents', 2), ('summary', 2)):
+        page = placement.get(part)
+        if page is not None and page != want:
+            page_one.append(f'the {part} prints on page {page}, not page {want}: shorten the answer box, the findings or the '
+                            f'debate so that page 1 holds them')
     if page_one:
-        out.append(_report_issue('first-page', 'major', 'The first pages lack what rule 4 puts there.',
-                                 'Open with the answer, the tiles, four findings, what would change our view, the '
-                                 'debate, the contents and the summary financials.', page_one))
+        out.append(_report_issue('first-page', 'major', 'The first pages lack what rule 4 and v0.9 put there.',
+                                 'Page 1: the title, the answer box, the tiles, four findings, what would change our view '
+                                 'and the debate; page 2: the contents and the summary financials.', page_one))
+    if not re.search(r'^## Appendix A\.\s+\S', draft, re.M):
+        out.append(_report_issue('appendix-missing', 'major', 'The timeline appendix (Appendix A) is missing.',
+                                 'Add "## Appendix A. Timeline" with the dated record.'))
     if '[[financial-appendix]]' not in draft:
         out.append(_report_issue('appendix-missing', 'major', 'The financial appendix generated from the model is not '
                                  'placed.', 'Place [[financial-appendix]] after the appendices.'))
@@ -2118,12 +2465,24 @@ def _key_variable_issues(material, draft):
         snippet = plain[max(0, before[0] - 60):before[0] + 60].replace('\n', ' ')
         out.append(_report_issue('key-variable', 'major', f'"{term}" is used before the paragraph that defines it.',
                                  'Define the key variable where it is first used.', [snippet]))
-    definitions = [m.start() for m in re.finditer(r'\b%s\b[^.]{0,40}\b(?:is|means|we define|measures)\b' % re.escape(term),
-                                                   plain, re.I)]
+    t = re.escape(term)
+    patterns = (r'["“]?\b%s\b["”]?\s*(?:,\s*)?(?:is|are|means|measures|refers to|is defined as|is measured(?:\s+as|\s+on)?)\b' % t,
+                r'\bwe\s+define\s+(?:the\s+)?["“]?%s\b' % t,
+                r'["“]?\b%s\b["”]?\s*,\s*(?:measured|defined|calculated|computed)\b' % t,
+                r'\bdefine[sd]?\s+["“]?%s["”]?\s+as\b' % t)
+    starts = sorted({m.start() for pattern in patterns for m in re.finditer(pattern, plain, re.I)})
+    definitions = [p for i, p in enumerate(starts) if i == 0 or p - starts[i - 1] > 40]   # one sentence, one definition
     if len(definitions) > 1:
-        out.append(_report_issue('key-variable-twice', 'minor', f'"{term}" appears to be defined more than once.',
-                                 'Define it once and refer to the definition.',
+        out.append(_report_issue('key-variable-twice', 'major', f'"{term}" is defined more than once (rule 7; RM2).',
+                                 'Define it once, where it is first used, and refer to that definition.',
                                  [plain[p:p + 120].replace('\n', ' ') for p in definitions]))
+    others = [m.group(0) for m in re.finditer(r'\b(?:our|an?|the)\s+(?:other|second|alternative|another)\s+(?:measure|metric|gauge|'
+                                              r'definition|reading of)\b|\bmeasured\s+(?:another|a\s+second|two|other)\s+ways?\b|'
+                                              r'\bwe\s+also\s+(?:measure|define|track|gauge)\b', plain, re.I)]
+    if others:
+        out.append(_report_issue('key-variable-twice', 'major', f'The key variable "{term}" is measured more than one way, '
+                                 'or a second measure stands beside it under another name (rule 7; RM2).',
+                                 'Measure it one way; show every reading of that one measure in its table.', others))
     return out
 
 

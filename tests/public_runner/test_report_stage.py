@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from investmentideas import exhibits, pipeline, quality, report_stage as R, report_writer as W
+from investmentideas import exhibits, pipeline, quality, report_stage as R, report_trace as RT, report_writer as W
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / 'fixtures' / 'report' / 'KO'
@@ -29,7 +29,8 @@ def issue(issues, identifier):
     return next((i for i in issues if i['id'] == identifier), None)
 
 
-# A minimal well-formed body: the first page, two numbered sections and the closing parts.
+# A minimal well-formed body: page 1 (the answer, the tiles, the findings, what would change the view, the debate),
+# page 2 (the contents and the summary financials), two numbered sections and the closing parts.
 GOOD_PAGE_ONE = '''# Acme (ACME): the price needs a margin of at least 30%, and we forecast 20%
 
 **The answer**
@@ -47,20 +48,37 @@ Four findings support the answer:
 
 What would change our view (section 1): a margin on the price's path.
 
-[[contents]]
-
 ### The debate: how far the margin rises
 
 **The value turns on how far the margin rises from the 2025 level.** The filings report the record.
+
+[[contents]]
 
 **Exhibit {summary}. level(fact_one)**
 '''
 
 
+PAGE_ONE_FACTS = ((0.30, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin the share price requires',
+                                 'origin': 'fact floor'}),
+                  (0.20, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin', 'scenario': 'base',
+                                 'origin': 'fact forecast'}))
+
+
+def acme_pool(*facts, texts=None):
+    """A typed pool for Acme (FY2025 its latest year) and its peer Bolt Industries: the page-one facts and
+    (value, unit, keywords) facts."""
+    pool = RT.Pool('Acme', 2025, peers=['Bolt Industries'], segments=['Acme Retail'])
+    for value, unit, extra in PAGE_ONE_FACTS + tuple(facts):
+        pool.add(value, unit, **extra)
+    for identifier, text in (texts or {}).items():
+        pool.add_text(identifier, text)
+    return pool.finish()
+
+
 def material(draft, **extra):
     base = {'draft': draft, 'reading': draft + '\nModel: [[excel]].', 'titles': [], 'evidence': [], 'placed': ['summary'],
-            'available': ['summary'], 'sections': W.numbered_sections(draft), 'required': (), 'pools': ([], [], []),
-            'source_texts': {}, 'record': {'first': 2011, 'last': 2025}, 'extremes': [], 'signposts': None,
+            'available': ['summary'], 'sections': W.numbered_sections(draft), 'required': (), 'pool': acme_pool(),
+            'record': {'first': 2011, 'last': 2025}, 'facts': [], 'signposts': None, 'tables': ['F1', 'F2'],
             'key_variable': {'term': 'added margin', 'definition': 'Added margin is the rise in margin.'}, 'printed': None}
     base.update(extra)
     return base
@@ -68,7 +86,8 @@ def material(draft, **extra):
 
 class ReportChecksTests(unittest.TestCase):
     def body(self, sections):
-        return GOOD_PAGE_ONE + '\n' + sections + '\n\n[[financial-appendix]]\n'
+        timeline = '' if '## Appendix A.' in sections else '\n\n## Appendix A. Timeline\n\n- 2020: the company was founded.'
+        return GOOD_PAGE_ONE + '\n' + sections + timeline + '\n\n[[financial-appendix]]\n'
 
     def test_bold_share_true_and_false(self):
         words = ' '.join(['word'] * 150)
@@ -84,7 +103,7 @@ class ReportChecksTests(unittest.TestCase):
     def test_bold_label_and_section_claim(self):
         body = self.body('## 1. A claim {#business}\n\nThe section opens without bold. **A lone label** follows.')
         issues = quality.report_checks(material(body))
-        self.assertIn('A lone label', issue(issues, 'bold-label')['items'])
+        self.assertTrue(any(item.startswith('A lone label') for item in issue(issues, 'bold-label')['items']))
         self.assertIn('1. A claim', issue(issues, 'section-claim')['items'])
         body = self.body('## 1. A claim {#business}\n\n**The section opens with its whole claim in bold.** Then evidence.')
         issues = quality.report_checks(material(body))
@@ -112,7 +131,7 @@ class ReportChecksTests(unittest.TestCase):
                          'online. Operating profit rose and operating income fell. I think ~$5B came in at +3% growth, '
                          'a favourable mix.')
         issues = quality.report_checks(material(body))
-        self.assertIsNotNone(issue(issues, 'fraction-words'))
+        self.assertIsNotNone(issue(issues, 'number-words'))
         self.assertIn('operating profit and operating income', issue(issues, 'two-names')['items'])
         habits = ' '.join(issue(issues, 'newsletter-habits')['items'])
         for word in ('first person', 'tilde', 'plus notation', 'favourable'):
@@ -120,14 +139,14 @@ class ReportChecksTests(unittest.TestCase):
         body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** We think 13% of sales are '
                          'online, an optimistic reading of a favorable mix.')
         issues = quality.report_checks(material(body))
-        for identifier in ('fraction-words', 'two-names', 'newsletter-habits'):
+        for identifier in ('number-words', 'two-names', 'newsletter-habits'):
             self.assertIsNone(issue(issues, identifier), identifier)
 
     def test_cross_references(self):
         body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** See section 7, Appendix C '
                          'and Exhibit {missing}.')
         items = issue(quality.report_checks(material(body)), 'cross-reference')['items']
-        self.assertEqual(set(items), {'missing', 'section 7', 'Appendix C'})
+        self.assertEqual(set(items), {'Exhibit {missing}', 'section 7', 'Appendix C'})
         body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** See section 1 and Exhibit {summary}.')
         self.assertIsNone(issue(quality.report_checks(material(body)), 'cross-reference'))
 
@@ -144,25 +163,55 @@ class ReportChecksTests(unittest.TestCase):
             self.assertIsNone(issue(issues, identifier))
 
     def test_numbers_trace_to_model_or_cited_source(self):
+        pool = acme_pool((47.9e9, 'usd', {'subject': 'Acme', 'years': {2025}, 'noun': 'revenue', 'origin': 'fact r'}),
+                         (52.0e9, 'usd', {'subject': 'Bolt Industries', 'years': {2025}, 'noun': 'revenue', 'origin': 'fact b'}),
+                         texts={'D1': 'Sales abroad were $12.3 billion in 2025.'})
         body = self.body('## 1. A claim {#business}\n\n**Revenue reached $47.9B in 2025.** The filing says sales were '
                          '$12.3 billion abroad [D1]. Another figure, $88.8B, comes from nowhere.')
-        pools = quality.trace_pools([], [[47.9e9]])
-        issues = quality.report_checks(material(body, pools=pools, source_texts={'D1': 'Sales abroad were $12.3 billion.'}))
+        issues = quality.report_checks(material(body, pool=pool))
         self.assertEqual([i.split(' ')[0] for i in issue(issues, 'number-untraced')['items']], ['$88.8B'])
         self.assertIn('$12.3 billion', ' '.join(issue(issues, 'number-cited-only')['items']))
         body = self.body('## 1. A claim {#business}\n\n**Revenue reached $47.9B in 2025.** Nothing else.')
-        self.assertIsNone(issue(quality.report_checks(material(body, pools=pools)), 'number-untraced'))
+        self.assertIsNone(issue(quality.report_checks(material(body, pool=pool)), 'number-untraced'))
+        # A value that merely equals a fact does not count: the year, the company and the citation must hold it too.
+        for wrong in ('Revenue reached $47.9B in 2019.', "Bolt Industries' revenue was $47.9B in 2025.",
+                      'Revenue reached $47.9B in 2025 abroad [D1], and $88.8B at home [D1].'):
+            body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** ' + wrong)
+            self.assertIsNotNone(issue(quality.report_checks(material(body, pool=pool)), 'number-untraced'), wrong)
+        # Whole numbers, values per share and figures in the title and headings are read too.
+        pool = acme_pool((36.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'base', 'origin': 'case base'}))
+        for printed, where in (('Our value is $63 a share.', 'prose'), ('## 2. Value: $63 a share {#value}', 'heading')):
+            body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** Text.\n\n' +
+                             (printed + '\n\n**Its claim sentence.**' if where == 'heading' else printed))
+            self.assertIsNotNone(issue(quality.report_checks(material(body, pool=pool)), 'value-untraced'), printed)
+        body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** Our value is $36 a share.')
+        self.assertIsNone(issue(quality.report_checks(material(body, pool=pool)), 'value-untraced'))
+
+    def test_rates_quoted_as_the_model_has_them(self):
+        pool = acme_pool((0.085, 'pct', {'subject': None, 'noun': 'discount rate', 'rate': 'wacc', 'origin': 'w'}),
+                         (0.049, 'pct', {'subject': None, 'noun': 'Treasury rate', 'rate': 'rf', 'origin': 't'}),
+                         (0.079, 'pct', {'subject': 'Acme', 'noun': 'operating margin', 'origin': 'm'}))
+        body = self.body('## 1. A claim {#business}\n\n**The cash flows are discounted at 7.9% here.** The Treasury rate is 4.5%.')
+        items = ' '.join(issue(quality.report_checks(material(body, pool=pool)), 'rate-misquoted')['items'])
+        self.assertIn('7.9%', items)
+        self.assertIn('4.5%', items)
+        body = self.body('## 1. A claim {#business}\n\n**The cash flows are discounted at 8.5% here.** The Treasury rate is 4.9%.')
+        self.assertIsNone(issue(quality.report_checks(material(body, pool=pool)), 'rate-misquoted'))
 
     def test_superlatives_against_the_record(self):
-        body = self.body('## 1. A claim {#business}\n\n**The margin was the highest in twenty years.** The margin of 31.5% '
-                         'was the highest of the group.')
-        issues = quality.report_checks(material(body, extremes=[0.2]))
-        problems = ' '.join(issue(issues, 'superlative-unchecked')['items'])
-        self.assertIn('covers 15 years', problems)
-        self.assertIn('no figure of this superlative', problems)
-        body = self.body('## 1. A claim {#business}\n\n**The margin was the highest in ten years.** The margin of 31.5% '
-                         'was the highest of the group.')
-        self.assertIsNone(issue(quality.report_checks(material(body, extremes=[0.315])), 'superlative-unchecked'))
+        facts = [{'kind': 'extreme', 'noun': 'operating margin', 'which': 'highest', 'entity': 'Bolt Industries',
+                  'value': 0.315, 'unit': 'pct', 'among': 'companies'},
+                 {'kind': 'extreme', 'noun': 'operating margin', 'which': 'highest', 'entity': 'FY2012', 'subject': 'Acme',
+                  'value': 0.061, 'unit': 'pct', 'among': 'years'}]
+        body = self.body('## 1. A claim {#business}\n\n**The margin was the highest in twenty years.** Acme had the highest '
+                         'operating margin of the group, 31.5%. Its margin of 4.2% in FY2025 was the highest on record. Acme '
+                         'has never cut its dividend.')
+        problems = ' '.join(issue(quality.report_checks(material(body, facts=facts)), 'superlative-unchecked')['items'])
+        for part in ('covers 15 years', 'Bolt Industries', 'FY2012', 'every-year fact'):
+            self.assertIn(part, problems)
+        body = self.body('## 1. A claim {#business}\n\n**The margin was the highest in ten years.** The operating margin '
+                         'of 31.5% at Bolt Industries was the highest of the group, and Acme earned its highest, 6.1%, in FY2012.')
+        self.assertIsNone(issue(quality.report_checks(material(body, facts=facts)), 'superlative-unchecked'))
 
     def test_outline_first_page_and_appendix(self):
         body = '# Title\n\n## 1. Value first {#value}\n\n**Claim sentence with words.**\n\n## 2. Business later {#business}\n\n**Claim sentence with words.**\n'
@@ -221,6 +270,139 @@ class ReportChecksTests(unittest.TestCase):
             self.assertIsNone(issue(issues, identifier), identifier)
 
 
+class PlantedErrorsTests(unittest.TestCase):
+    """The review's planted errors (review-writer-stage-1, 79 plants on Walmart), each class on a clean Acme report: every
+    plant must raise a new blocker or major item, so the stage fixes it and no report passes with it."""
+
+    FACTS = ((36.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'base', 'origin': 'case base'}),
+             (21.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'bear', 'origin': 'case bear'}),
+             (44.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'bull', 'origin': 'case bull'}),
+             (132.0, 'usd_ps', {'subject': 'Acme', 'noun': 'share price', 'origin': 'price'}),
+             (0.085, 'pct', {'subject': None, 'noun': 'discount rate', 'rate': 'wacc', 'origin': 'wacc'}),
+             (0.049, 'pct', {'subject': None, 'noun': 'Treasury rate', 'rate': 'rf', 'origin': 'rf'}),
+             (0.049, 'pct', {'subject': None, 'noun': 'growth after the forecast', 'rate': 'g', 'origin': 'g'}),
+             (0.144, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'ROIC', 'origin': 'roic'}),
+             (0.042, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'operating margin', 'origin': 'margin'}),
+             (0.112, 'pct', {'subject': 'Bolt Industries', 'years': {2025}, 'noun': 'operating margin', 'origin': 'bolt'}),
+             (333.5e9, 'usd', {'subject': 'Acme', 'noun': 'enterprise value', 'origin': 'ev'}),
+             (28.5e9, 'usd', {'subject': 'Acme', 'years': {2035}, 'noun': 'free cash flow', 'scenario': 'base', 'origin': 'fcf'}),
+             (0.04, 'pct', {'subject': 'Acme', 'years': {2025, 2035}, 'noun': 'revenue growth', 'scenario': 'base', 'origin': 'g'}))
+    RECORD_FACTS = [{'kind': 'extreme', 'noun': 'operating margin', 'which': 'highest', 'entity': 'FY2012', 'subject': 'Acme',
+                     'value': 0.061, 'unit': 'pct', 'among': 'years'},
+                    {'kind': 'extreme', 'noun': 'operating margin', 'which': 'highest', 'entity': 'Bolt Industries',
+                     'value': 0.112, 'unit': 'pct', 'among': 'companies'},
+                    {'kind': 'since', 'noun': 'gross margin', 'which': 'highest', 'entity': 'FY2025', 'since': 'FY2021',
+                     'value': 0.25, 'unit': 'pct'}]
+    BODY = (GOOD_PAGE_ONE + '\n## 1. The business earns a margin of 4.2% {#business}\n\n**Acme earns its profit in its '
+            'stores, at an operating margin of 4.2% in FY2025.** Added margin is the rise in margin. Its operating margin '
+            'was 4.2% in FY2025, against 11.2% at Bolt Industries.\n\n## 2. The value is $36 a share {#value}\n\n'
+            '**Our value is $36 a share on the standard method.** Discounted at 8.5%, the cash flows give an enterprise '
+            'value of $333.5B. The pessimistic and optimistic cases are worth $21 and $44.\n\n## Appendix A. Timeline\n\n'
+            '- 2020: the company opened its first store.\n\n[[financial-appendix]]\n')
+    TABLE = [('debate', 'subtitle', 'What the value turns on'), ('debate', 'label', 'Fee lines')]
+
+    def check(self, body=None, key_variable=None, evidence_text=None):
+        pool = acme_pool(*self.FACTS)
+        m = material(body or self.BODY, pool=pool, facts=self.RECORD_FACTS, evidence_text=evidence_text or self.TABLE)
+        if key_variable is not None:
+            m['key_variable'] = key_variable
+        return quality.report_checks(m)
+
+    @staticmethod
+    def blocking(issues):
+        return {(i['id'], str(item)) for i in issues if i['severity'] in ('blocker', 'major') for item in i.get('items') or ['-']}
+
+    def test_the_clean_report_has_nothing_blocking(self):
+        self.assertEqual(self.blocking(self.check()), set())
+
+    def test_every_planted_error_is_caught(self):
+        base = self.blocking(self.check())
+        add = lambda sentence: self.BODY.replace('The pessimistic and optimistic cases are worth $21 and $44.',
+                                                 'The pessimistic and optimistic cases are worth $21 and $44. ' + sentence)
+        sub = lambda old, new: self.BODY.replace(old, new)
+        unbold = '\n'.join(line if line.startswith(('#', '**The answer')) else line.replace('**', '')
+                           for line in self.BODY.split('\n'))
+        plants = {
+            'bold: a whole section bold': sub('Discounted at 8.5%, the cash flows give an enterprise value of $333.5B.',
+                                              '**Discounted at 8.5%, the cash flows give an enterprise value of $333.5B.**'),
+            'bold: none anywhere': unbold,
+            'bold: a two-word label': add('**Key point** the margin fell.'),
+            'bold: a lone number': add('The value is **$36**.'),
+            'bold: a five-word hedge': add('**We think this may hold** in FY2027.'),
+            'bold: a six-word topic label': add('**The industry and its competitive structure** follows.'),
+            'initiating: prose': add('We are initiating coverage of Acme.'),
+            'initiating: initiates': add('This report initiates coverage of the company.'),
+            'initiating: sub-heading': sub('### The debate: how far the margin rises', '### Initiation of coverage: the debate'),
+            'initiating: hyphenated': add('This initiating-coverage report starts with the stores.'),
+            'initiating: coverage initiation': add('Coverage initiation starts with the stores.'),
+            'initiating: title': sub('# Acme (ACME): the price', '# Acme (ACME), initiating coverage: the price'),
+            'trading: rate a buy': add('We rate the shares a buy.'),
+            'trading: 12-month target': add('Our 12-month target is $150.'),
+            'trading: upside': add('The shares offer upside of 20% to our value.'),
+            'trading: a buy below': add('The stock is a buy below $40.'),
+            'trading: we would buy': add('We would buy the shares below $40.'),
+            'trading: entry point': add('An attractive entry point is $30.'),
+            'trading: probability': add('We assign a 40% probability to the base case.'),
+            'trading: strong buy': add('Strong Buy.'),
+            'trading: accumulate': add('Accumulate on weakness; reduce above $120.'),
+            'trading: re-rate': add('The shares could re-rate to $66 within a year.'),
+            'voice: em dash': add('Expenses rose — wages above all.'),
+            'voice: em dash in a heading': sub('## 2. The value is $36 a share {#value}', '## 2. The value — $36 a share {#value}'),
+            'voice: em dash in the title': sub('# Acme (ACME): the price', '# Acme (ACME) — the price'),
+            'voice: en dash': add('Expenses rose – wages above all.'),
+            'voice: double hyphen': add('Expenses rose -- wages above all.'),
+            'voice: important to note': add('It is important to note that wages rose.'),
+            'voice: taken together': add('Taken together, the costs rose.'),
+            'voice: game-changer': add('Automation is a game-changer for the stores.'),
+            'voice: two frames': add('The real issue is cost. The key question is margin.'),
+            'xref: unknown key': add('Exhibit {nonexistent} shows it.'),
+            'xref: section 19': add('Section 19 tests it.'),
+            'xref: Appendix F': add('Appendix F lists them.'),
+            'xref: a number': add('Exhibit 99 shows it.'),
+            'xref: a group': add('Exhibits {summary} and {ghost} show it.'),
+            'xref: capitals': add('Exhibit {Summary} shows it.'),
+            'xref: table A9': add('Table A9 has every year.'),
+            'superlative: window beyond the record': add('The margin was the highest in twenty years.'),
+            'superlative: before the record': add('Expenses were the lowest since FY2005.'),
+            'superlative: not the extreme': add('Its operating margin of 4.2% in FY2025 was the highest on record.'),
+            'superlative: never': add('Acme has never cut its dividend.'),
+            'superlative: the only': add('Acme is the only retailer whose margin fell every year.'),
+            'superlative: since': add('FY2025 was the best year for operating profit since FY2016.'),
+            "superlative: another company's figure": add('Acme has the highest operating margin of the group, 11.2%.'),
+            'superlative: record highs': add('The shares trade at record highs.'),
+            'key variable: a second definition': add('Added margin is the share of the gross margin gain kept.'),
+            'key variable: define as': add('We define added margin as the margin change over revenue growth.'),
+            'key variable: measured': add('Added margin, measured on EBIT before fees, rose.'),
+            'key variable: used before': sub('That floor uses generous terms.', 'That floor uses generous terms. Added margin is small.'),
+            'key variable: another measure': add('Retention, the share of the fee gain held, is our other measure.'),
+            'value: $63': add('Our value is $63 a share.'),
+            'value: $37': add('The base case is worth $37 a share.'),
+            'value: cents': add('The base case is worth $36.40 a share.'),
+            'value: optimistic': add('The optimistic case is worth $47.25 a share.'),
+            'value: discount rate': add('The cash flows are discounted at 7.9%.'),
+            'value: terminal growth': add('Terminal growth is 3.0%.'),
+            'value: Treasury rate': add('The Treasury rate is 4.5%.'),
+            'value: enterprise value': add('Enterprise value is $412.7B.'),
+            'value: free cash flow': add('Free cash flow reaches $31.4B in FY2035.'),
+            'value: ROIC': add('ROIC was 17.3% in FY2025.'),
+            'value: a range': add('The range is $36 to $70 a share.'),
+            'value: in a heading': sub('## 2. The value is $36 a share {#value}', '## 2. The value is $63 a share {#value}'),
+            'value: in the title': sub('at least 30%, and we forecast 20%', 'at least 39%, and we forecast 26%'),
+            'value: with a citation': add('Debt rose to $57.3B [D1].'),
+            'value: in words': add('Our value is thirty-six dollars a share.'),
+            'value: times': add('The value is 8.5 times FY2035 operating profit.'),
+        }
+        missed = [label for label, body in plants.items() if not (self.blocking(self.check(body)) - base)]
+        self.assertEqual(missed, [])
+        tables = {'initiating: evidence subtitle': [('debate', 'subtitle', 'Initiating coverage: what the value turns on')],
+                  'trading: evidence subtitle': [('debate', 'subtitle', 'Upside of 40% to our $150 price target')],
+                  'voice: evidence label': [('debate', 'label', 'Question 1 — the fee lines')]}
+        missed = [label for label, table in tables.items() if not (self.blocking(self.check(evidence_text=table)) - base)]
+        self.assertEqual(missed, [])
+        kv = {'term': 'added margin', 'definition': 'Added margin is a figure we made up.'}
+        self.assertTrue(self.blocking(self.check(key_variable=kv)) - base)
+
+
 class VoiceTellsTests(unittest.TestCase):
     def test_fails(self):
         fails, _, _ = quality.voice_tells('It is worth noting the margin. When it comes to price, we should buy. '
@@ -268,9 +450,10 @@ class WriterDialectTests(unittest.TestCase):
         self.assertEqual([(n, k) for n, k, _ in sections], [(1, 'business'), (2, None), (3, None)])
         self.assertEqual(W.parse_claim('change(a_b; operating margin)'), {'type': 'change', 'facts': ['a_b'], 'noun': 'operating margin'})
         self.assertEqual(W.parse_claim('compare(a, b)')['facts'], ['a', 'b'])
-        self.assertEqual(W.parse_claim('label')['type'], 'label')
-        self.assertEqual(W.parse_claim('label()')['type'], 'label')
-        for bad in ('Revenue grew', 'shout(a)', 'level()', ''):
+        self.assertEqual(W.parse_claim('values(a, b, c; variant 2; precision 1)'),
+                         {'type': 'values', 'facts': ['a', 'b', 'c'], 'variant': 2, 'precision': 1})
+        self.assertEqual(set(W.CLAIM_TYPES), set(exhibits.CLAIM_TYPES))
+        for bad in ('Revenue grew', 'shout(a)', 'level()', '', 'label', 'label()'):
             self.assertIsNone(W.parse_claim(bad))
 
 
@@ -284,29 +467,37 @@ class KOCatalogTests(unittest.TestCase):
         cls.catalog = exhibits.catalog(cls.inputs, cases=False)
 
     def test_claim_titles(self):
+        # Titles are composed by exhibits.compose_title from the claim; the writer's dialect is type(fact ids).
         record = self.catalog['revenue_profit_indexed']
         change = next(f for f in record.facts if f['kind'] == 'change' and f.get('direction') == 'up')
         title = W.exhibit_title(record, f'change({change["id"]})')
         self.assertTrue(title['ok'], title)
         self.assertIn('rose', title['text'])
-        self.assertFalse(W.exhibit_title(record, 'change(no_such_fact)')['ok'])
-        self.assertIn('label', W.exhibit_title(record, f'level({change["id"]}; wonderful revenue)')['problems'][0])
+        self.assertEqual(title['claim'], {'type': 'change', 'facts': [change['id']]})
+        self.assertIn('no fact', W.exhibit_title(record, 'change(no_such_fact)')['problems'][0])
+        self.assertIn('the noun comes from the facts', ' '.join(W.exhibit_title(record, f'change({change["id"]}; wonderful revenue)')['problems']))
+        self.assertIn('change', ' '.join(W.exhibit_title(record, f'level({change["id"]})')['problems']))
         self.assertFalse(W.exhibit_title(record, 'Revenue rose a lot')['ok'])
+        self.assertFalse(W.exhibit_title(record, 'label()')['ok'])
+        varied = W.exhibit_title(record, f'change({change["id"]}; variant 1)')
+        self.assertEqual(varied['claim'].get('variant'), 1)
         peer = self.catalog['peer_economics']
-        a, b = [f for f in peer.facts if f.get('metric') == 'revenue' and f['kind'] == 'level'][:2]
-        title = W.exhibit_title(peer, f'compare({a["id"]}, {b["id"]}; revenue)')
+        a, b = [f for f in peer.facts if f.get('noun') == 'revenue' and f['kind'] == 'level'][:2]
+        title = W.exhibit_title(peer, f'compare({a["id"]}, {b["id"]})')
         self.assertTrue(title['ok'], title)
         self.assertIn('above' if a['value'] > b['value'] else 'below', title['text'])
+        margin = next(f for f in peer.facts if f.get('noun') == 'operating margin' and f['kind'] == 'level')
+        roic = next(f for f in peer.facts if f.get('noun') == 'ROIC' and f['kind'] == 'level' and f.get('subject') != margin.get('subject'))
+        self.assertFalse(W.exhibit_title(peer, f'compare({margin["id"]}, {roic["id"]})')['ok'])
 
-    def test_label_titles_only_for_tables_of_text(self):
-        record = self.catalog['revenue_profit_indexed']
-        self.assertIn('has figures', W.exhibit_title(record, 'label()')['problems'][0])
-        text_only = exhibits.Exhibit('timeline', 'Timeline', form='table', primitive='table',
-                                     args={'head': ['Year', 'Event'], 'rows': [['1886', 'Founded']]}, facts=[])
-        self.assertEqual(W.exhibit_title(text_only, 'label()')['text'], 'Timeline')
-        loud = exhibits.Exhibit('timeline', 'Sales doubled since 1886', form='table', primitive='table',
-                                args={'head': ['Year'], 'rows': [['1886']]}, facts=[])
-        self.assertFalse(W.exhibit_title(loud, 'label()')['ok'])
+    def test_forecast_titles_are_present_tense_and_titles_round_like_tables(self):
+        summary = self.catalog['summary']
+        change = next(f for f in summary.facts if f['kind'] == 'change' and f.get('tense') == 'present')
+        text = W.exhibit_title(summary, f'change({change["id"]})')['text']
+        self.assertRegex(text, r'\b(?:rises|falls)\b')
+        self.assertNotRegex(text, r'\b(?:rose|fell)\b')
+        self.assertEqual(exhibits._amount('pct', 0.2515), '25.2%')     # the tables print 25.2% too (half away from zero)
+        self.assertEqual(exhibits._amount('pct', 0.2515), exhibits.fmt(0.2515, 'pct1'))
 
     def test_edits_keep_the_frame(self):
         body = ('# T\n\n## 1. The business {#business}\n\n**A claim.** One sentence. Two sentence.\n\n'
@@ -327,13 +518,20 @@ class KOCatalogTests(unittest.TestCase):
         self.assertAlmostEqual(brief['scenarios']['base']['per_share_value'], load('valuation')['scenarios']['base']['per_share_value'], 3)
         self.assertTrue(brief['conventions'])
 
-    def test_adapter_switches_to_the_exhibits_composer(self):
+    def test_adapter_hands_the_claim_to_the_exhibits_composer(self):
+        seen = []
+
         class Composed:
             ok, text, problems = True, 'Composed by the exhibits module', []
+
+        def compose(record, claim):
+            seen.append(claim)
+            return Composed()
         record = self.catalog['revenue_profit_indexed']
-        with mock.patch.object(exhibits, 'compose_title', lambda rec, claim: Composed(), create=True):
-            title = W.exhibit_title(record, 'level(anything)')
+        with mock.patch.object(exhibits, 'compose_title', compose):
+            title = W.exhibit_title(record, 'level(anything; precision 2)')
         self.assertEqual(title['text'], 'Composed by the exhibits module')
+        self.assertEqual(seen, [{'type': 'level', 'facts': ['anything'], 'precision': 2}])
 
     def test_assemble_and_edits(self):
         record = self.catalog['revenue_profit_indexed']
@@ -352,15 +550,24 @@ class KOCatalogTests(unittest.TestCase):
         self.assertEqual(info['ledger'][0]['sources'], ['D1'])
         self.assertEqual([t['ok'] for t in info['titles']], [True, False])
         self.assertNotIn('{ghost}', markdown)
-        pools = quality.trace_pools([], [[47.9e9]])
-        findings = {'F1': {'id': 'F1', 'rule': 'RM5'}, 'F2': {'id': 'F2', 'rule': 'RN2'}}
-        edits = [{'finding': 'F1', 'quote': 'Revenue rose over the record.', 'replacement': 'Revenue rose to $47.9B.'},
+        pool = RT.Pool('Coca-Cola', 2025)
+        for item in self.catalog.available():
+            RT.add_record(pool, item, 2025)
+        pool.add(47.9e9, 'usd', subject='Coca-Cola', years={2025}, noun='revenue', origin='fact revenue')
+        pool.finish()
+        findings = {'F1': {'id': 'F1', 'rule': 'RM10'}, 'F2': {'id': 'F2', 'rule': 'RN2'}, 'F3': {'id': 'F3', 'rule': 'RB3'}}
+        edits = [{'finding': 'F1', 'quote': 'Revenue rose over the record.', 'replacement': 'Revenue rose to $47.9B in 2025.'},
                  {'finding': 'F9', 'quote': 'The filing says', 'replacement': 'x'},
                  {'finding': 'F2', 'quote': 'The filing says so [D1].', 'replacement': 'The filing says so.'},
                  {'finding': 'F2', 'quote': '## 1. The business {#business}', 'replacement': ''},
-                 {'finding': 'F2', 'quote': 'Coca-Cola: a title', 'replacement': 'Coca-Cola: worth $99.9B — a title'},
-                 {'finding': 'F2', 'quote': 'title', 'replacement': 'our price target'}]
-        out, records = W.apply_edits(body, edits, findings, pools)
+                 {'finding': 'F2', 'quote': 'Coca-Cola: a title', 'replacement': 'Coca-Cola: worth more \u2014 a title'},
+                 {'finding': 'F2', 'quote': 'title', 'replacement': 'our price target'},
+                 {'finding': 'F2', 'quote': 'The filing says so [D1].', 'replacement': 'The filing says so [D1], at $12.0B.'},
+                 {'finding': 'F3', 'quote': 'The filing says so [D1].', 'replacement': 'The filing says $88.8B [D1].'},
+                 {'finding': 'F3', 'quote': 'Coca-Cola: a title', 'replacement': 'Coca-Cola: we rate the shares a buy'},
+                 {'finding': 'F3', 'quote': 'Coca-Cola: a title', 'replacement': 'Coca-Cola: our 12-month target is $150'},
+                 {'finding': 'F3', 'quote': 'Coca-Cola: a title', 'replacement': 'Coca-Cola: worth $99.9B'}]
+        out, records = W.apply_edits(body, edits, findings, pool)
         reasons = [r.get('reason') or 'applied' for r in records]
         self.assertEqual(reasons[0], 'applied')
         self.assertIn('names no finding', reasons[1])
@@ -368,10 +575,15 @@ class KOCatalogTests(unittest.TestCase):
         self.assertIn('removes the line', reasons[3])
         self.assertIn('em dash', reasons[4])
         self.assertIn('banned word', reasons[5])
+        self.assertIn('about wording', reasons[6])
+        self.assertIn('citation does not excuse', reasons[7])
+        self.assertIn('banned word', reasons[8])
+        self.assertIn('banned word', reasons[9])
+        self.assertIn('resolve to no fact', reasons[10])
         self.assertIn('$47.9B', out)
         line = '**Exhibit {revenue_profit_indexed}. change(' + change['id'] + ')**'
         out2, rec2 = W.apply_edits(out, [{'finding': 'F1', 'quote': line, 'replacement': '**Exhibit {revenue_profit_indexed}. '
-                                          'level(' + change['id'] + ')**'}], findings, pools)
+                                          'level(' + change['id'] + ')**'}], findings, pool)
         self.assertTrue(rec2[0]['applied'], rec2)
         self.assertTrue(W.computed_text_finding({'current_excerpt': 'Revenue and operating profit, 2010 = 100'}, body))
         self.assertFalse(W.computed_text_finding({'current_excerpt': 'Revenue rose over the record.'}, body))
@@ -525,9 +737,8 @@ def ko_writer(folder):
         for record in catalog['exhibits']:
             if record['status'] != 'available' or record['key'] not in ('summary', 'revenue_profit_indexed', 'signposts'):
                 continue
-            fact = next((f for f in record['facts'] if f['kind'] == 'change' and f.get('direction') in ('up', 'down')), None) or \
-                next(f for f in record['facts'] if f['kind'] == 'level')
-            placed.append(f'**Exhibit {{{record["key"]}}}. {"change" if fact["kind"] == "change" else "level"}({fact["id"]})**')
+            claim = exhibits.candidate_claims(record)[0]['claim']
+            placed.append(f'**Exhibit {{{record["key"]}}}. {claim["type"]}({", ".join(claim["facts"])})**')
         lines += [placed[0] if placed else '', '', '## 1. The business earns its profit from brands {#business}', '',
                   '**Coca-Cola earns its profit from concentrate and brands.** Added margin is the rise in margin. '
                   'We set out the evidence below.', ''] + placed[1:2] + \
@@ -581,7 +792,8 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertIn('report_edits_1', call.stages)
             self.assertIn('initiating coverage', call.prompts['report_draft'])
             self.assertIn('{#key_variable}', call.prompts['report_draft'])
-            self.assertIn('compare_growth', call.prompts['report_draft'])
+            self.assertIn('growth_rate', call.prompts['report_draft'])
+            self.assertIn('table F1', call.prompts['report_draft'])
             checks = json.loads((folder / 'report-checks.json').read_text())
             ids = {c['id'] for c in checks['checks']}
             self.assertIn('evidence-unsourced', ids)          # the writer's bad table
@@ -591,9 +803,23 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertIn('Exhibit 1', html)
             self.assertIn('model.xlsx', html)
             md = (folder / 'report.md').read_text()
-            self.assertNotIn('[D', md)
+            self.assertNotRegex(md, r'\[[SD]\d+')
             self.assertIn('## Financial appendix', md)
-            self.assertIn('Every case in the model', md)
+            self.assertIn('The cases in the model', md)
+            for table in ('Income statement', 'Balance sheet', 'Cash flow', 'cost of capital'):
+                self.assertIn(table, md)
+            self.assertNotRegex(md, r'house rule|end of the search|as a diagnostic|engine')
+            self.assertFalse(record['final'])                    # outline-missing and the bad table stay open
+            self.assertIn('Not final', md)
+            self.assertEqual(checks['status'], 'not_final')
+            sources = json.loads((folder / 'report-sources.json').read_text())
+            groups = {g['group']: g['items'] for g in sources}
+            self.assertTrue(any('PepsiCo' in item['text'] or 'Pepsico' in item['text'] for item in groups['Competitors']))
+            self.assertTrue(any('Damodaran' in item['text'] for item in groups['Market data, rates and other sources']))
+            self.assertTrue(all(item.get('url', '').startswith('https://') for item in groups['Competitors']))
+            self.assertIn(f'run {folder.name}', md)
+            self.assertIn('anthropic/claude-opus-5.5', md)
+            self.assertEqual(record['cost_estimate']['writer_output_tokens'], R.writer_output_tokens())
             self.assertIn('We argue it from the record in section 1.', record['draft']['body'])
             computed = json.loads((folder / 'report-computed-text-findings.json').read_text())
             self.assertEqual([f['id'] for f in computed['findings']], ['F2'])
@@ -606,59 +832,159 @@ class KOStageEndToEndTests(unittest.TestCase):
 
 
 class PipelineWiringTests(unittest.TestCase):
-    """A run in report mode on the synthetic plan of test_full_pipeline: the stage is called, its files written."""
+    """A run in report mode on the synthetic plan of test_full_pipeline: a run whose dossier and history cannot be
+    collected stops before any paid call (rule 1: no report from financial tables alone)."""
 
-    def test_report_mode_run(self):
+    def test_report_mode_run_stops_before_any_paid_call_without_its_dossier(self):
         from tests.public_runner import test_full_pipeline as T
         stages = []
 
         class Router(T.FakeRouter):
             def complete(self, stage, model, prompt, max_tokens=6000, web=False, prefix=None, **kw):
                 stages.append(stage)
-                if stage.startswith('valuation_plan'):
-                    value = T.plan()
-                    value['peers'] = [{'ticker': 'PEP', 'reason': 'beverages'}, {'ticker': 'NOPE1', 'reason': 'x'}]
-                    self.ledger.append({'stage': stage, 'model': model, 'status': 'complete', 'charged_or_reserved_usd': .01})
-                    return json.dumps(value)
-                if stage.startswith('report_draft'):
-                    body = '# T\n' + ''.join(f'\n## {n}. S {{#business}}\n\n**A claim sentence for the test.** Text.\n' for n in range(1, 6))
-                    return '<<<REPORT\n' + body + '\nREPORT>>>'
-                if stage.startswith('report_fix') or stage.startswith('report_edits'):
-                    return json.dumps({'edits': []})
-                if stage.startswith('report_review'):
-                    return json.dumps({'verdict': 'pass', 'findings': []})
                 return super().complete(stage, model, prompt, max_tokens, web, prefix)
         test = T.FullPipelineTests(next(name for name in dir(T.FullPipelineTests) if name.startswith('test')))
         test.setUp()
         try:
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pipeline.core, 'Router', Router), \
                     mock.patch.dict(pipeline.DEFAULT_OUTPUTS, {'memo': False, 'report': True}):
-                directory = {'0': {'cik_str': 1, 'ticker': 'PEP', 'title': 'PepsiCo'}}
-                collector = R.SavedCollector({}, directory=directory)
-                folder = pipeline.run('MSFT', 'sk-or-v1-dummy', directory=tmp, report_collector=collector, pdf=False,
-                                      max_revisions=1)
-                state = json.loads((Path(folder) / 'state.json').read_text())
-                self.assertEqual(state['plan_peers'][0]['ticker'], 'PEP')
-                self.assertNotIn('peers', state['plan'])
-                report = state['report']
-                self.assertEqual(report['peers']['tickers'], ['PEP'])
-                self.assertEqual(report['peers']['refused'][0]['ticker'], 'NOPE1')
-                self.assertEqual(report['inputs']['dossier']['status'], 'failed')
-                self.assertTrue((Path(folder) / 'report.md').is_file())
-                self.assertFalse((Path(folder) / 'memo.md').exists() and 'full_draft' in stages)
-                self.assertIn('report_draft', stages)
-                self.assertNotIn('full_draft', stages)
-                self.assertNotIn('evidence_synthesis', [s for s in stages if s == 'evidence_synthesis' and False])
-                preflight = json.loads((Path(folder) / 'budget-preflight.json').read_text())
-                self.assertIn('report_draft', [row['stage'] for row in preflight['stages']])
-                self.assertNotIn('full_draft', [row['stage'] for row in preflight['stages']])
-                self.assertEqual(state['outputs'], {'memo': False, 'report': True})
-                checks = json.loads((Path(folder) / 'report-checks.json').read_text())
-                self.assertIn('model-checks', [c['id'] for c in checks['checks']])        # no history, so no workbook
-                computed = json.loads((Path(folder) / 'report-computed-text-findings.json').read_text())
-                self.assertIn('model-checks', [f['id'] for f in computed['findings']])    # never sent to a paid edit
+                collector = R.SavedCollector({}, directory={'0': {'cik_str': 1, 'ticker': 'PEP', 'title': 'PepsiCo'}})
+                with self.assertRaises(R.ReportStageError) as raised:
+                    pipeline.run('MSFT', 'sk-or-v1-dummy', directory=tmp, report_collector=collector, pdf=False, max_revisions=1)
+                self.assertIn('Nothing paid has run', str(raised.exception))
+                self.assertEqual(stages, [])
+                folder = next(Path(tmp).rglob('state.json')).parent
+                state = json.loads((folder / 'state.json').read_text())
+                self.assertEqual(state['report']['status'], 'collection_failed')
+                self.assertEqual(state['report']['inputs']['dossier']['status'], 'failed')
+                self.assertFalse(state['ledger'])
         finally:
             test.tearDown()
+
+
+class StageStopsTests(unittest.TestCase):
+    """The writer is never paid without a workbook whose checks pass, and a draft the writer twice returns unreadable
+    is not cached for the next run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name) / 'KO'
+        self.folder.mkdir()
+        for name in ('valuation', 'assumptions', 'sources'):
+            (self.folder / f'{name}.json').write_text(json.dumps(load(name)))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ctx(self, call, state):
+        return {'folder': self.folder, 'state': state, 'ticker': 'KO', 'plan': load('assumptions'), 'result': load('valuation'),
+                'call': call, 'strong': 'anthropic/claude-opus-5.5', 'reviewer': 'openai/gpt-6.2-sol', 'max_revisions': 1,
+                'pdf': False, 'collector': R.SavedCollector({})}
+
+    def test_no_writer_call_without_a_passing_workbook(self):
+        calls = []
+        state = {'ticker': 'KO', 'report': {'inputs': {}, 'iteration': 0, 'reviews': [], 'status': 'collecting'}}
+        for status in ({'status': 'not_built', 'reason': 'the history or the peer comparison was not collected'},
+                       {'status': 'built_with_failing_checks', 'failing_checks': ['Master check: ERROR']}):
+            def build(folder, st, catalog, progress=None, status=status):
+                st['report']['model'] = dict(status)
+                return None, None, {}
+            with mock.patch.object(R, 'collect_after_plan', lambda *a, **k: None), \
+                    mock.patch.object(R, 'build_catalog', lambda *a, **k: (None, None)), mock.patch.object(R, 'build_model', build):
+                with self.assertRaises(R.ReportStageError) as raised:
+                    R.run(self.ctx(lambda *a, **k: calls.append(a[0]), state))
+            self.assertIn('The writer was not called', str(raised.exception))
+            self.assertEqual(calls, [])
+            self.assertIn(state['report']['status'], ('model_not_built', 'model_checks_fail'))
+
+    def test_writer_text_unreadable_twice_is_not_reused(self):
+        state = {'ticker': 'KO', 'stages': {'report_draft:abc': 'junk', 'report_draft_format:def': 'junk', 'other:1': 'x'},
+                 'report': {'inputs': {}, 'iteration': 0, 'reviews': [], 'status': 'collecting'}}
+        material = mock.Mock()
+        with mock.patch.object(R, 'collect_after_plan', lambda *a, **k: None), \
+                mock.patch.object(R, 'build_catalog', lambda *a, **k: (mock.Mock(dossier={'documents': []}, name='KO',
+                                                                                records={}), mock.Mock())), \
+                mock.patch.object(R, 'build_model', lambda f, st, c, p=None: (st['report'].__setitem__('model', {'status': 'built'}) or
+                                                                            ({}, {'cases': []}, {}))), \
+                mock.patch.object(R, 'financial_appendix', lambda *a: {'tables': []}), \
+                mock.patch.object(R, 'valuation_text', lambda *a: '{}'), \
+                mock.patch.object(W, 'writer_prompt', lambda **k: ('prefix', 'prompt')), \
+                mock.patch('investmentideas.dossier.reading_copy', lambda d, n: {'text': 'The dossier text.'}):
+            with self.assertRaises(R.ReportStageError) as raised:
+                R.run(self.ctx(lambda *a, **k: 'not a report', state))
+        self.assertIn('run the same command again', str(raised.exception))
+        self.assertEqual(sorted(state['stages']), ['other:1'])
+        self.assertEqual(state['report']['status'], 'writer_format_failed')
+
+
+class PredecessorTests(unittest.TestCase):
+    def test_history_reaches_back_through_predecessors(self):
+        seen = []
+
+        def collect(predecessors=()):
+            seen.append(tuple(predecessors))
+            years = 13 if not predecessors else 16
+            return {'fiscal_years': [{'fiscal_year': 2026 - i} for i in range(years)], 'gaps': []}
+        value = R.history_with_predecessors(1652044, collect, None, lambda: [])
+        self.assertEqual(seen, [(1288776,)])                      # Alphabet: Google Inc.
+        self.assertEqual(len(value['fiscal_years']), 16)
+        seen.clear()
+        value = R.history_with_predecessors(2115436, collect, {'predecessor': {'cik': 34088}}, lambda: [])
+        self.assertEqual(seen, [(34088,)])                         # a succession the dossier followed
+        seen.clear()
+        value = R.history_with_predecessors(1730168, collect, None, lambda: [1649338])
+        self.assertEqual(seen, [(), (1649338,)])                   # the SEC record's 8-K12B registrant
+        seen.clear()
+        value = R.history_with_predecessors(99, collect, None, lambda: [])
+        self.assertEqual(seen, [()])
+        self.assertIn('13 fiscal years of the 16', value['gaps'][-1]['reason'])   # the shortfall is stated
+
+
+class WebAndRerenderTests(unittest.TestCase):
+    def test_completed_report_run_is_shown_and_downloads(self):
+        from investmentideas import web
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ('assumptions.json', 'valuation.json', 'sources.json', 'cashflows.csv', 'sensitivity.csv', 'report.md',
+                         'report.html', 'model.xlsx', 'report-draft.json'):
+                (folder / name).write_text(name)
+            state = {'version': 'full-1', 'complete': True, 'quality_status': 'reviewed_draft', 'ledger': [], 'sources': [],
+                     'outputs': {'memo': False, 'report': True}}
+            state['completed_artifact_hashes'] = pipeline._delivered_artifact_hashes(folder, state)
+            self.assertIsNone(state['completed_artifact_hashes']['report.pdf'])     # no Chrome: bound as absent
+            (folder / 'state.json').write_text(json.dumps(state))
+            meta = web._result_metadata(folder, full=True)
+            self.assertNotIn('artifact_integrity_error', meta)
+            for name in ('report.html', 'model.xlsx', 'report.md'):
+                self.assertIn(name, meta['downloads'])
+                got = web._result_metadata(folder, full=True, target=name)
+                self.assertNotIn('artifact_integrity_error', got)
+                self.assertEqual(got['_download_sha256'], state['completed_artifact_hashes'][name])
+            (folder / 'report.html').write_text('changed')
+            self.assertIn('report.html', web._result_metadata(folder, full=True)['artifact_integrity_error'])
+            (folder / 'report.html').write_text('report.html')
+            (folder / 'report.pdf').write_text('appeared later')
+            self.assertIn('report.pdf', web._result_metadata(folder, full=True)['artifact_integrity_error'])
+
+    def test_rerender_without_a_saved_model_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'run'
+            folder.mkdir()
+            (folder / 'state.json').write_text(json.dumps({'report': {'draft': {'body': '# T\n'}}}))
+            with self.assertRaises(R.ReportStageError) as raised:
+                R.rerender(folder, Path(tmp) / 'out', pdf=False, model=False)
+            self.assertIn('no saved model.xlsx', str(raised.exception))
+
+
+class CostTests2(unittest.TestCase):
+    def test_estimate_rests_on_the_reports_own_length(self):
+        tokens = R.writer_output_tokens()
+        self.assertEqual(tokens, int(11000 * R.TOKENS_PER_WORD * (1 + R.EVIDENCE_SHARE)) + 8000)
+        est = R.estimate_run({'prefix': 360000, 'writer': 60000}, 3)
+        self.assertIn("report's own length", est['basis'])
+        writer = next(row for row in est['stages'] if row['stage'] == 'report_draft')
+        self.assertEqual(writer['completion_tokens'], tokens)
+        self.assertGreater(est['with_all_rounds_usd'], est['first_pass_usd'])
 
 
 if __name__ == '__main__':

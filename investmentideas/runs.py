@@ -144,7 +144,16 @@ def summarize(folder):
             'complete': bool(state.get('complete')), 'started': when, 'updated': updated,
             'cost': cost_of(folder), **headline(folder),
             'memo': memo if memo.is_file() else None, 'html': html if html.is_file() else None,
-            **_report_files(folder)}
+            **_report_files(folder), **_report_status(state)}
+
+
+def _report_status(state):
+    """Whether the run's report is final: written, reviewed and with no blocking finding open."""
+    record = state.get('report') if isinstance(state.get('report'), dict) else None
+    if not record or not record.get('draft'):
+        return {}
+    return {'report_final': bool(record.get('final')), 'report_open': list(record.get('open_findings') or [])[:12],
+            'report_status': record.get('status')}
 
 
 def _report_files(folder):
@@ -210,7 +219,9 @@ def final_summary(folder, *, budget=None, stopped=None):
         lines.append(value)
     lines.append(cost_line(row['cost'], budget))
     if row.get('report') or row.get('report_md'):
-        lines.append(f'Report: {(row.get("report") or row["report_md"]).resolve()}')
+        final = '' if row.get('report_final') else (' (NOT FINAL: open ' + (', '.join(row.get('report_open') or []) or
+                                                                           str(row.get('report_status'))) + ')')
+        lines.append(f'Report: {(row.get("report") or row["report_md"]).resolve()}{final}')
     if row.get('pdf'):
         lines.append(f'PDF: {row["pdf"].resolve()}')
     if row.get('model'):
