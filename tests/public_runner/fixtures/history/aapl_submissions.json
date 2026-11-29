@@ -1,0 +1,37 @@
+{
+"cik": "0000320193",
+"name": "Apple Inc.",
+"filings": {
+"recent": {
+"accessionNumber": [
+"0001193125-15-356351",
+"0001193125-14-383437"
+],
+"filingDate": [
+"2015-10-28",
+"2014-10-27"
+],
+"reportDate": [
+"2015-09-26",
+"2014-09-27"
+],
+"form": [
+"10-K",
+"10-K"
+],
+"primaryDocument": [
+"d17062d10k.htm",
+"d783162d10k.htm"
+],
+"isXBRL": [
+1,
+1
+],
+"isInlineXBRL": [
+0,
+0
+]
+},
+"files": []
+}
+}
