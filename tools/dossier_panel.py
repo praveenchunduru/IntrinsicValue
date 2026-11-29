@@ -96,6 +96,31 @@ def doc_key(doc):
     return doc['role'] + (f"-{doc['exhibit']}" if doc.get('exhibit') else '')
 
 
+def doc_name(doc):
+    """The name of one document among several of a role: quarterly_report@2026-10-29, earlier_annual_report@2021-02-26,
+    annual_report@2026-02-13-EX-13."""
+    return f"{doc['role']}@{doc.get('filing_date')}" + (f"-{doc['exhibit']}" if doc.get('exhibit') else '')
+
+
+def target_doc(entry, docs):
+    """The document an expected entry names: by ``doc_key`` or ``doc_name``; a proxy entry recorded in the annual
+    report ("doc": "annual_report") is the 10-K's Part III, read as the proxy."""
+    wanted = entry.get('doc', entry['role'])
+    found = next((doc for doc in docs if doc_key(doc) == wanted or doc_name(doc) == wanted), None)
+    if found is None and entry['role'] == 'proxy' and wanted == 'annual_report':
+        found = next((doc for doc in docs if str(doc.get('form', '')).startswith('10-K')), None)
+    if found is None and '@' not in wanted:
+        # The latest document of a role when the entry names the role only (several 10-Qs, the newest first).
+        found = next((doc for doc in docs if doc_key(doc) == wanted.split('@')[0]), None) if wanted == entry['role'] else None
+    return found
+
+
+# The five verdicts of the fix-4 measure: what each panel verdict means for the writer.
+FIVE = {'at boundary': 'at boundary', 'expected gap': 'correct gap', 'wrong': 'wrong, no gap',
+        'given where none': 'wrong, no gap', 'truncated': 'truncated, no gap', 'stated gap': 'wrongly gapped',
+        'gapped correct': 'wrongly gapped', 'missing': 'wrongly gapped', 'no text': 'no text', 'bad anchor': 'bad anchor'}
+
+
 # ---------------------------------------------------------------------------
 # Collection
 
@@ -161,9 +186,12 @@ def between_is_furniture(text, low, high):
     """True when ``text[low:high]`` holds only page furniture: page numbers, short running headers, blank lines."""
     if high < low:
         return False
-    for line in text[low:high].split('\n'):
-        line = ' '.join(line.split())
-        if not line or D._is_furniture(line, text):
+    offset = low
+    for raw in text[low:high].split('\n'):
+        line, line_start, offset = ' '.join(raw.split()), offset, offset + len(raw) + 1
+        # Page furniture: running headers and footers, page numbers, and the numbered footer lines the page layout
+        # reads as page breaks ("45 Honeywell International Inc.").
+        if not line or D._is_furniture(line, text) or D._is_page_break(text, line_start):
             continue
         if len(line.split()) > 14 or re.search(r'[.;:!?]$', line) and len(line.split()) > 3:
             return False
@@ -180,11 +208,19 @@ def judge(entry, dossier, texts):
                 for doc, section in sections]
     gaps = [gap for gap in dossier['gaps'] if gap['role'] == role and gap.get('section') == key]
     if entry.get('gap'):
-        if sections:
-            doc, section = sections[0]
+        named = target_doc(entry, docs) if entry.get('doc') else None
+        own = [(doc, section) for doc, section in sections if named is None or doc is named]
+        if own:
+            doc, section = own[0]
             return 'given where none', f"{section['words']} words from {section['title'][:60]!r}"
         return 'expected gap', gaps[0]['reason'][:120] if gaps else 'no section (no gap recorded)'
-    target = next((doc for doc in docs if doc_key(doc) == entry.get('doc', role)), None)
+    target = target_doc(entry, docs)
+    if target is not None and sum(1 for doc in docs if not doc.get('exhibit')) > 1:
+        # A role with several documents (10-Qs, earlier annual reports): only the named document and its exhibits count.
+        family = {target['doc_id'], target.get('parent_doc_id')} | {doc['doc_id'] for doc in docs
+                                                                    if doc.get('parent_doc_id') == target['doc_id']}
+        sections = [(doc, section) for doc, section in sections if doc['doc_id'] in family]
+        gaps = [gap for gap in gaps if gap.get('doc_id') in family or gap.get('doc_id') is None]
     if target is None:
         if sections:
             return 'wrong', f"expected in {entry.get('doc', role)}, given in {doc_key(sections[0][0])}"
@@ -228,15 +264,23 @@ def judge(entry, dossier, texts):
         if sections:
             return 'wrong', f"given in {doc_key(sections[0][0])}, expected in {doc_key(target)}"
         return ('stated gap' if gaps else 'missing'), (gaps[0]['reason'][:200] if gaps else 'no section and no gap')
-    details = []
+    details, short = [], []
     for start, end, part in expected:
         section = next((section for section in mine if section['start_char'] <= start + 5 and
                         section['full_end_char'] > start), None) or \
-            next((section for section in mine if abs(section['start_char'] - start) < 2000), mine[0])
+            next((section for section in mine if abs(section['start_char'] - start) < 2000), None)
+        if section is None and part.get('contains') and not part.get('end') and key == 'board_tenure':
+            section = mine[0]  # a statement may be given wherever the filing states it
+        if section is None:
+            # An expected part with no section near it: the text given is short of the section.
+            short.append(f"part at {start} {norm(text[start:start + 60])!r} not given")
+            continue
         problems = []
         # A statement (board tenure) may be given wherever the filing states it: it must hold the figure, be short
         # and say average or median; where it starts is not compared.
-        loose = part.get('contains') and not part.get('end')
+        loose = part.get('contains') and not part.get('end') and key == 'board_tenure'
+        if part.get('contains') and not part.get('end') and key != 'board_tenure':
+            end = None  # an opening (an MD&A overview): its start, what it holds and its size are compared
         if not loose and section['start_char'] != start and \
                 not between_is_furniture(text, min(start, section['start_char']), max(start, section['start_char'])):
             problems.append(f"starts at {section['start_char']} {norm(text[section['start_char']:section['start_char'] + 60])!r},"
@@ -246,16 +290,21 @@ def judge(entry, dossier, texts):
             problems.append('names no average or median')
         if part.get('contains') and norm(part['contains']).lower() not in held.lower():
             problems.append(f"does not hold {part['contains']!r}")
+        early = False
         if end is not None:
             full_end = section['full_end_char']
             if full_end > end or not between_is_furniture(text, full_end, end):
-                problems.append(f"ends at {full_end} before {norm(text[full_end:full_end + 60])!r}, expected {end} before "
-                                f"{norm(text[end:end + 60])!r}")
+                early = not problems and full_end < end
+                (short if early else problems).append(
+                    f"ends at {full_end} before {norm(text[full_end:full_end + 60])!r}, expected {end} before "
+                    f"{norm(text[end:end + 60])!r}")
         if part.get('max_words') and section['full_words'] > part['max_words']:
             problems.append(f"{section['full_words']} words, over {part['max_words']}")
         details.extend(problems)
     if details:
-        return 'wrong', '; '.join(details)[:600]
+        return 'wrong', '; '.join(details + short)[:600]
+    if short:
+        return 'truncated', '; '.join(short)[:600]
     return 'at boundary', f"{len(mine)} part(s)"
 
 
@@ -269,6 +318,8 @@ def compare(expected, out_dir, texts_dir):
         texts = {}
         for doc in dossier['documents']:
             file = texts_dir / ticker / f'{doc_key(doc)}.txt'
+            if not file.exists() or doc['role'] in ('quarterly_report', 'earlier_annual_report'):
+                file = texts_dir / ticker / f'{doc_name(doc)}.txt'
             if file.exists():
                 text = file.read_text(encoding='utf-8')
                 # A run made before a cleaning change that maps one character to one (the hyphens of 2026-11-29)
