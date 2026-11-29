@@ -342,10 +342,14 @@ def build_checks(b):
         s.v('E', r, a, fmt)
         s.v('F', r, bb, fmt)
         s.v('G', r, '=E%d-F%d' % (r, r), fmt)
-        s.v('H', r, I.link(tol), TOLF[tol])
+        if tol == 'zero':
+            # A test of the check settings cannot take its tolerance from a setting it tests.
+            s.v('H', r, '=0', F_CNT)
+        else:
+            s.v('H', r, I.link(tol), TOLF[tol])
+            b.tol_use[tol] = b.tol_use.get(tol, 0) + 1
         s.put('I%d' % r, '=IF(ABS(G%d)<=H%d,"OK","%s")' % (r, r, word), h='center')
         (eng if word == 'DIFFERS' else b.check_rows).append(r)
-        b.tol_use[tol] = b.tol_use.get(tol, 0) + 1
         return r
     blk = b.blocks
     dk = b.dcf.k
@@ -380,39 +384,47 @@ def build_checks(b):
                              ('rate_out', 'Rates, premiums, debt costs and tax inside their bounds', None),
                              ('settings_out', 'Check settings inside their own bounds', 'A tolerance widened past its bound turns this')):
         if key in I.k:
-            test(label, 'count', I.link(key), I.link('none'), 'tol_c', F_CNT, note)
+            test(label, 'count', I.link(key), I.link('none'), 'zero' if key == 'settings_out' else 'tol_c', F_CNT,
+                 'Tolerance fixed at nil, not a setting' if key == 'settings_out' else note)
     for c in b.cases['cases']:
-        if c.get('target') is not None and c['kind'] != 'alias':
+        if c.get('target') is not None and c['kind'] != 'alias' and c.get('proof_of'):
+            # A margin solved by formula on Cases: exact for any inputs, so it is model integrity.
             r = b.proof_rows[c['key']]
-            if c.get('proof_of'):
-                test('Proof, case %d: the solved margin gives the figure it was solved for, where the solve is exact' % c['number'],
-                     '$', '=Cases!$I$%d' % r, I.link('none'), 'tol_ps', F_PS,
-                     'A margin that leaves less than the R&D share is outside the linear solve (Cases, column H)')
-            else:
+            test('Proof, case %d: the solved margin gives the figure it was solved for, where the solve is exact' % c['number'],
+                 '$', '=Cases!$I$%d' % r, I.link('none'), 'tol_ps', F_PS,
+                 'A margin that leaves less than the R&D share is outside the linear solve (Cases, column H)')
+
+    def solved_proofs():
+        # Inputs the engine solved by search, typed on Inputs: they reproduce their figures only at the inputs as
+        # saved, so after a deliberate change they read DIFFERS with the engine match, not ERROR.
+        word = 'DIFFERS'
+        for c in b.cases['cases']:
+            if c.get('target') is not None and c['kind'] != 'alias' and not c.get('proof_of'):
+                r = b.proof_rows[c['key']]
                 test('Proof, case %d: value at the solved input gives the figure it was solved for' % c['number'], '$',
-                     '=Cases!$E$%d' % r, '=Cases!$F$%d' % r, 'tol_ps', F_PS, c.get('note'))
-    for which in ('implied', 'required'):
-        if 'weighted_' + which in b.proof_rows:
-            r = b.proof_rows['weighted_' + which]
-            test('Proof: the weighted %s rate gives the figure it was solved for' % ('price' if which == 'implied' else 'house'), '$', '=Cases!$E$%d' % r,
-                 '=Cases!$F$%d' % r, 'tol_ps', F_PS)
-            test('The scenarios left out of that proof carry no weight', '%', Cs.link('omit_' + which), I.link('none'), 'tol_r', F_PCT)
-    for key, r in getattr(b, 'irr_rows', {}).items():
-        test('Proof: %s gives a present value of nil' % I.ws['B%d' % b.engine_rows[key]].value.lower(), '%', '=Cases!$E$%d' % r, I.link('none'),
-             'tol_rel', '0.0000%_)')
-    if 'scan_low' in Cs.k:
-        if 'rate_history_lowest' in blk:
-            test('Lowest-value month: its full block equals the lowest of the month scan', '$', '=Cases!$E$%d' % blk['rate_history_lowest']['vps'],
-                 Cs.link('scan_low'), 'tol_ps', F_PS, 'Tests the month the engine chose')
-        if 'rate_history_highest' in blk:
-            test('Highest-value month: its full block equals the highest of the month scan', '$', '=Cases!$E$%d' % blk['rate_history_highest']['vps'],
-                 Cs.link('scan_high'), 'tol_ps', F_PS)
-        test('The month scan values every month on History', 'count', Cs.link('scan_n'), H.link('m_count', 'S') if 'm_count' in H.k else
-             '=%d' % len(b.month_rows) if False else Cs.link('scan_n'), 'tol_c', F_CNT) if False else None
+                     '=Cases!$E$%d' % r, '=Cases!$F$%d' % r, 'tol_ps', F_PS, c.get('note'), word=word)
+        for which in ('implied', 'required'):
+            if 'weighted_' + which in b.proof_rows:
+                r = b.proof_rows['weighted_' + which]
+                test('Proof: the weighted %s rate gives the figure it was solved for' % ('price' if which == 'implied' else 'house'),
+                     '$', '=Cases!$E$%d' % r, '=Cases!$F$%d' % r, 'tol_ps', F_PS, word=word)
+                test('The scenarios left out of that proof carry no weight', '%', Cs.link('omit_' + which), I.link('none'),
+                     'tol_r', F_PCT, word=word)
+        for key, r in getattr(b, 'irr_rows', {}).items():
+            test('Proof: %s gives a present value of nil' % I.ws['B%d' % b.engine_rows[key]].value.lower(), '%',
+                 '=Cases!$E$%d' % r, I.link('none'), 'tol_rel', '0.0000%_)', word=word)
+        if 'scan_low' in Cs.k:
+            if 'rate_history_lowest' in blk:
+                test('Lowest-value month: its full block equals the lowest of the month scan', '$',
+                     '=Cases!$E$%d' % blk['rate_history_lowest']['vps'], Cs.link('scan_low'), 'tol_ps', F_PS,
+                     'Tests the month the engine chose', word=word)
+            if 'rate_history_highest' in blk:
+                test('Highest-value month: its full block equals the highest of the month scan', '$',
+                     '=Cases!$E$%d' % blk['rate_history_highest']['vps'], Cs.link('scan_high'), 'tol_ps', F_PS, word=word)
     s.gap()
     s.sec('Typed figures on History, Peers and Inputs: these feed the master check')
     if b.history_lines_reconcile:
-        test('Gross profit less operating expenses equals operating income', '$m', H.link('gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
+        test('Gross profit less operating expenses equals operating income', '$m', H.link('gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'All fifteen years')
     if getattr(b, 'segment_oi_ties', False):
         test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
     if 'eps_gap_max' in H.k:
@@ -517,6 +529,9 @@ def build_checks(b):
     eng_sec = s.r
     s.sec('Match with the engine: for the inputs as saved')
     engine_tests(b, s, test)
+    s.gap()
+    s.sec('Match with the engine: inputs it solved reproduce their figures, at the inputs as saved')
+    solved_proofs()
     s.gap()
     er = s.row('engine', 'Match with the engine\'s figures', None, None, 'DIFFERS is expected once an input is changed')
     s.put('I%d' % er, '=IF(COUNTIF(I%d:I%d,"OK")=COUNTA(I%d:I%d),"OK","DIFFERS")' % (eng[0], eng[-1], eng[0], eng[-1]), h='center')

@@ -9,8 +9,8 @@ to the numbers LibreOffice or Excel compute from the same formulas.
 Only the part of the formula language the house standard allows is supported
 (model-style.md rule 5.4): arithmetic, comparison and string literals; cell and
 range references, on the same sheet or another; SUM, SUMPRODUCT, PRODUCT, INDEX,
-MATCH, CHOOSE, IF, IFERROR, AND, OR, ABS, MIN, MAX, ROUND, COUNTIF, COUNTA,
-ISERROR, AVERAGE, MEDIAN, DATE, YEAR, MONTH, DAY. Arrays follow Excel: an
+MATCH, CHOOSE, IF, IFERROR, AND, OR, ABS, MIN, MAX, ROUND, COUNT, COUNTIF, COUNTA,
+SUMIF, ISERROR, AVERAGE, MEDIAN, DATE, YEAR, MONTH, DAY. Arrays follow Excel: an
 operator or ABS, ISERROR or a comparison applied to a range works element by
 element, and SUMPRODUCT, SUM, MIN, MAX, AVERAGE and MEDIAN reduce them. Errors
 are values (``XLError``) and propagate as Excel's do. Anything else raises
@@ -614,6 +614,45 @@ class Evaluator(object):
             elif v is not None:
                 count += 1
         return float(count)
+
+    def _f_COUNT(self, args):
+        """Numbers only: text (a labeled gap, "n.a."), blanks, booleans and errors in a reference are skipped."""
+        count = 0
+        for v in self._all(args):
+            items = v.flat() if isinstance(v, _Array) else [v]
+            count += sum(1 for item in items if isinstance(item, (int, float, _dt.date)) and not isinstance(item, bool))
+        return float(count)
+
+    def _f_SUMIF(self, args):
+        rng, crit = self.eval(args[0]), _scalar(self.eval(args[1]))
+        total = self.eval(args[2]) if len(args) > 2 else rng
+        items = rng.flat() if isinstance(rng, _Array) else [rng]
+        values = total.flat() if isinstance(total, _Array) else [total]
+        if len(values) != len(items):
+            return VALUE
+        out = []
+        for item, value in zip(items, values):
+            if self._criterion(item, crit) and isinstance(value, (int, float)) and not isinstance(value, bool):
+                out.append(float(value))
+        return math.fsum(out)
+
+    @staticmethod
+    def _criterion(item, crit):
+        op, target = '=', crit
+        if isinstance(crit, str):
+            for prefix in ('<=', '>=', '<>', '<', '>', '='):
+                if crit.startswith(prefix):
+                    op, target = prefix, crit[len(prefix):]
+                    break
+            try:
+                target = float(target)
+            except ValueError:
+                pass
+        if isinstance(item, XLError) or item is None:
+            return False
+        if isinstance(target, str):
+            return isinstance(item, str) and _compare(op, item, target) is True
+        return not isinstance(item, str) and _compare(op, item, target) is True
 
     def _f_COUNTIF(self, args):
         rng, crit = self.eval(args[0]), _scalar(self.eval(args[1]))

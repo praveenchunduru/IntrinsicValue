@@ -35,6 +35,26 @@ def _adjusted(history, line):
     return {int(k): v for k, v in (data.get('values_split_adjusted') or {}).items()}
 
 
+def gap_reason(history, line, fy):
+    """History's own reason for a missing line-year, or a plain one."""
+    for g in ((history.get('annual') or {}).get('gaps') or []):
+        if g.get('line') == line and int(g.get('fiscal_year') or 0) == fy:
+            return g.get('reason')
+    return 'no figure in the history for fiscal %d' % fy
+
+
+def gap_note(history, line, years):
+    """The note for a row with labeled gaps: the years, and history's reason where one reason covers them."""
+    reasons = {gap_reason(history, line, fy) for fy in years}
+    head = 'n.a. in fiscal %s' % _year_list(years)
+    if len(reasons) == 1:
+        reason = reasons.pop()
+        reason = re.sub(r' for (\d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d|fiscal \d{4})\.?$', '', reason or '').rstrip('.')
+        if reason and len(head) + len(reason) < 120:
+            return '%s: %s' % (head, reason[0].lower() + reason[1:])
+    return head + ': no figure history could tie to the filings'
+
+
 def _year_list(fys):
     """2015 to 2021 and 2011: runs of consecutive years as ranges."""
     out, run = [], []
@@ -45,7 +65,9 @@ def _year_list(fys):
         run.append(fy)
     if run:
         out.append(run)
-    parts = ['%d to %d' % (r[0], r[-1]) if len(r) > 2 else ' and '.join(str(x) for x in r) for r in out]
+    parts = []
+    for r in out:
+        parts += ['%d to %d' % (r[0], r[-1])] if len(r) > 2 else [str(x) for x in r]
     return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
 
 
@@ -86,10 +108,14 @@ def build_history(b):
             values = _adjusted(h, line) or values
         if not values and not required:
             return None
+        missing = [fy for fy in years.fy if values.get(fy) is None]
+        if missing and not note:
+            note = gap_note(h, line, missing)
         row = s.row(key, label, unit, src, note)
         for fy, c in years.col.items():
             v = values.get(fy)
             if v is None:
+                s.na(c, row, gap_reason(h, line, fy))
                 continue
             v = scale(v) if scale else v
             s.v(c, row, sign * v, fmt)
@@ -150,7 +176,7 @@ def build_history(b):
              note=('Nil in every year: the lines explain operating income' if b.history_lines_reconcile else
                    'Charges and credits the filing data does not tag on their own lines'))
     s.one('gap_sum', 'Sum of the differences, all years', '$m', None,
-          '=SUMPRODUCT(ABS(E%d:S%d))' % (k['gap'], k['gap']), F_M, column='S')
+          '=SUMIF(E%d:S%d,">0")-SUMIF(E%d:S%d,"<0")' % (k['gap'], k['gap'], k['gap'], k['gap']), F_M, column='S')
     hist_row('pretax', 'Income before income taxes', '$m', 'pretax_income')
     hist_row('tax', 'Income taxes', '$m', 'income_tax_expense', sign=-1, note='An outflow, so negative')
     hist_row('def_tax', 'of which deferred tax', '$m', 'deferred_tax_expense', sign=-1)
@@ -163,7 +189,7 @@ def build_history(b):
     eps_v, eps_data = _values(h, 'diluted_eps')
     missing = [fy for fy in years.fy if shares_v.get(fy) is None]
     hist_row('sh_rep', 'Diluted shares, as reported', 'm shares', 'diluted_shares', fmt=F_SH, required=True,
-             note=('Blank in fiscal %s: no annual report tags the total, only counts by share class' % _year_list(missing))
+             note=('n.a. in fiscal %s: no annual report tags the total, only counts by share class' % _year_list(missing))
              if missing else None)
     splits = (h.get('annual') or {}).get('splits') or []
 
@@ -191,13 +217,13 @@ def build_history(b):
         s.v(c, r, round(factors[fy], 6), '0.000_)')
     s.series('sh', 'Diluted shares, on today\'s basis', 'm shares', None, HC,
              lambda c, i: ('=%s%d*%s%d' % (c, k['sh_rep'], c, k['split'])) if years.fy[i] not in missing else
-             '=IF(COUNTA(%s%d)>0,%s%d*%s%d,"")' % (c, k['sh_rep'], c, k['sh_rep'], c, k['split']), F_SH)
+             '=IF(COUNT(%s%d)>0,%s%d*%s%d,"n.a.")' % (c, k['sh_rep'], c, k['sh_rep'], c, k['split']), F_SH)
     eps_missing = [fy for fy in years.fy if eps_v.get(fy) is None]
     hist_row('eps_rep', 'Diluted earnings per share, as reported', '$', 'diluted_eps', fmt=F_PS, scale=None)
     if 'eps_rep' in k:
         s.series('eps', 'Diluted earnings per share, on today\'s basis', '$', None, HC,
                  lambda c, i: ('=%s%d/%s%d' % (c, k['eps_rep'], c, k['split'])) if years.fy[i] not in eps_missing else
-                 '=IF(COUNTA(%s%d)>0,%s%d/%s%d,"")' % (c, k['eps_rep'], c, k['eps_rep'], c, k['split']), F_PS)
+                 '=IF(COUNT(%s%d)>0,%s%d/%s%d,"n.a.")' % (c, k['eps_rep'], c, k['eps_rep'], c, k['split']), F_PS)
         b.eps_years = [fy for fy in years.fy if fy not in missing and fy not in eps_missing]
     s.series('growth', 'Revenue growth', '%', None, HC[1:], lambda c, i: '=%s%d/%s%d-1' % (c, k['rev'], HC[i], k['rev']),
              F_PCT, italic=True)
@@ -252,10 +278,14 @@ def returns_block(b, s, years, signs):
         values = [rows_in.get(fy, {}).get(field) for fy in years.fy]
         if not always and all(v is None for v in values):
             return None
+        missing = [fy for fy in years.fy if rows_in.get(fy, {}).get(field) is None]
+        if missing and not note:
+            note = 'n.a. counts as nil here, as roic.py treats an untagged line (fiscal %s)' % _year_list(missing)
         row = s.row(key, label, unit, 'HS', note)
         for fy, c in years.col.items():
             v = rows_in.get(fy, {}).get(field)
             if v is None:
+                s.na(c, row, 'untagged; nil for returns, as roic.py', nil=True)
                 continue
             s.v(c, row, sign * (scale(v) if scale else v), fmt)
         if cls:
@@ -272,11 +302,11 @@ def returns_block(b, s, years, signs):
     for i, c in enumerate(HC):
         prev = HC[i - 1] if i else None
         if prev:
-            s.v(c, r, '=IF(AND(COUNTA(%s%d)>0,COUNTA(%s%d)>0),%s%d*IF(COUNTA(%s%d)>0,AVERAGE(%s%d,%s%d),%s%d),0)' % (
+            s.v(c, r, '=IF(AND(COUNT(%s%d)>0,COUNT(%s%d)>0),%s%d*IF(COUNT(%s%d)>0,AVERAGE(%s%d,%s%d),%s%d),0)' % (
                 c, k['ret_lease'], c, k['ret_lrate'], c, k['ret_lrate'], prev, k['ret_lease'], prev, k['ret_lease'],
                 c, k['ret_lease'], c, k['ret_lease']), F_M)
         else:
-            s.v(c, r, '=IF(AND(COUNTA(%s%d)>0,COUNTA(%s%d)>0),%s%d*%s%d,0)' % (
+            s.v(c, r, '=IF(AND(COUNT(%s%d)>0,COUNT(%s%d)>0),%s%d*%s%d,0)' % (
                 c, k['ret_lease'], c, k['ret_lrate'], c, k['ret_lrate'], c, k['ret_lease']), F_M)
     if opening_lease is not None and rows_in.get(years.fy[0], {}).get('operating_lease_rate') is not None:
         raise WorkbookError('the first year has a lease rate and an opening lease liability; extend the history')
@@ -289,10 +319,13 @@ def returns_block(b, s, years, signs):
         prov, dfr, pre = '(-%s%d)' % (c, k['tax']), '(-%s%d)' % (c, k['def_tax']) if 'def_tax' in k else '0', '%s%d' % (c, k['pretax'])
         cash = '(%s-%s)/%s' % (prov, dfr, pre)
         eff = '%s/%s' % (prov, pre)
-        has_def = 'COUNTA(%s%d)>0' % (c, k['def_tax']) if 'def_tax' in k else 'FALSE'
-        s.v(c, r, '=IF(%s>0,IF(AND(%s,%s>=0,%s<=%s),%s,IF(AND(%s>=0,%s<=%s),%s,%s)),%s)' % (
-            pre, has_def, cash, cash, s.ref('ret_tax_cap'), cash, eff, eff, s.ref('ret_tax_cap'), eff,
-            s.ref('ret_tax_fb'), s.ref('ret_tax_fb')), F_PCT, italic=True)
+        has_def = 'COUNT(%s%d)>0' % (c, k['def_tax']) if 'def_tax' in k else 'FALSE'
+        known = 'AND(COUNT(%s%d)=1,COUNT(%s%d)=1)' % (c, k['tax'], c, k['pretax'])
+        cap, fb = s.ref('ret_tax_cap'), s.ref('ret_tax_fb')
+        # Nested so a gap in deferred tax is never read: Excel's AND evaluates every argument.
+        effective = 'IF(AND(%s>=0,%s<=%s),%s,%s)' % (eff, eff, cap, eff, fb)
+        s.v(c, r, '=IF(%s,IF(%s>0,IF(%s,IF(AND(%s>=0,%s<=%s),%s,%s),%s),%s),%s)' % (
+            known, pre, has_def, cash, cash, cap, cash, effective, effective, fb, fb), F_PCT, italic=True)
     s.series('nopat', 'Operating profit after tax (NOPAT)', '$m', None, HC,
              lambda c, i: '=%s%d*(1-%s%d)' % (c, k['ebita'], c, k['ret_rate']), F_M, bold=True)
     typed('ic_assets', 'Total assets', 'assets', cls='pos')
@@ -653,7 +686,7 @@ def segments_block(b, s, years, signs):
         if m in rev_rows:
             rr = rev_rows[m][1]
             s.series('seg_om%d' % i, s.ws['B%d' % rr].value.replace(': revenue', ': operating margin'), '%', None, HC,
-                     lambda c, j, rr=rr, r=r: '=IF(%s%d>0,%s%d/%s%d,0)' % (c, rr, c, r, c, rr), F_PCT, italic=True)
+                     lambda c, j, rr=rr, r=r: '=IF(%s%d>0,%s%d/%s%d,"n.a.")' % (c, rr, c, r, c, rr), F_PCT, italic=True)
     b.segments = out
     if 'revenue' in out:
         tie = (seg.get('tie_out') or {}).get('operating_income') or {}
@@ -667,9 +700,11 @@ def segments_block(b, s, years, signs):
             s.series('seg_ties', 'Segment note reconciles to operating income (1 = yes)', 'count', 'HG', HC,
                      lambda c, i: 1 if ties[years.fy[i]] else 0, F_CNT,
                      note='0 where the reconciling items are not all tagged, or the note restates the reported year')
+        if 'seg_total' in k:
+            s.series('seg_diff', 'Segments less reported, years that reconcile', '$m', None, HC,
+                     lambda c, i: '=%s%d*(%s%d-%s%d)' % (c, k['seg_ties'], c, k['seg_total'], c, k['opinc']), F_M)
         s.one('seg_gap_sum', 'Operating income from the segments less reported, years that reconcile', '$m', None,
-              '=SUMPRODUCT(E%d:S%d,ABS(E%d:S%d-E%d:S%d))' % (k['seg_ties'], k['seg_ties'], k['seg_total'], k['seg_total'],
-                                                            k['opinc'], k['opinc'])
+              '=SUMIF(E%d:S%d,">0")-SUMIF(E%d:S%d,"<0")' % (k['seg_diff'], k['seg_diff'], k['seg_diff'], k['seg_diff'])
               if 'seg_total' in k else '=0', F_M, column='S',
               note='Must be nil: each reconciling year rebuilt from its segments')
         b.segment_oi_ties = 'seg_total' in k and any(ties.values())
@@ -860,10 +895,16 @@ def build_peers(b):
     def rival_row(key, label, unit, fmt, subject_value, getter, src='PP', note=None, italic=False, median=True, cls=None):
         r = s.row(key, label, unit, src, note, italic=italic)
         s.v('E', r, subject_value, fmt, italic=italic)
+        missing = []
         for c, rec in zip(pc[1:], rivals):
             v = getter(rec)
             if v is not None:
                 s.v(c, r, v, fmt, italic=italic)
+            else:
+                s.na(c, r, peer_gap_reason(rec, key))
+                missing.append(b.peer_name(rec))
+        if missing and not note:
+            s.note(r, 'n.a. for %s: no figure in the peer record; left out of the median' % ', '.join(missing))
         if median and rivals:
             s.v(med, r, '=MEDIAN(%s%d:%s%d)' % (pc[1], r, pc[-1], r), fmt, italic=italic)
         if cls:
@@ -913,6 +954,7 @@ def build_peers(b):
               ('Capital expenditure, fifteen fiscal years', 'cx15', 'capital_expenditure', 'capex', F_M, 'neg'),
               ('NOPAT, fifteen fiscal years', 'np15', 'nopat', 'nopat', F_M, None),
               ('Average invested capital, fifteen fiscal years', 'ic15', 'average_invested_capital', None, F_M, 'pos')]
+    block_gaps = {}
     for title, key, field, hkey, fmt, cls in blocks:
         s.gap()
         s.sec(title)
@@ -936,8 +978,14 @@ def build_peers(b):
                 if len(rows) > j and rows[j].get(field) is not None:
                     v = rows[j][field]
                     s.v(c, r, (-mm(v) if field == 'capital_expenditure' else mm(v)), fmt)
+                else:
+                    s.na(c, r, (rows[j].get('status') if len(rows) > j else None) or 'no figure in the peer record')
+                    block_gaps.setdefault(key, set()).add(b.peer_name(rec))
             if cls:
                 signs[cls].append(r)
+        if key in block_gaps and key != 'ic15':
+            s.note(k['%s_0' % key], 'n.a. where the peer record has no figure (%s); left out of the medians'
+                   % ', '.join(sorted(block_gaps[key])))
         if field == 'average_invested_capital':
             # The subject's average capital from History's year-end figures.
             for j in range(15):
@@ -960,7 +1008,7 @@ def build_peers(b):
                     s.v(c, r, '=' + HIST + '!$%s$%d' % (HC[j], H.k['roic']), fmt, italic=True)
                     continue
                 n, d = '%s%d' % (c, k['%s_%d' % (num, j)]), '%s%d' % (c, k['%s_%d' % (den, j)])
-                s.v(c, r, '=IF(AND(COUNTA(%s)>0,COUNTA(%s)>0),%s%s/%s,"")' % (n, d, '-' if scale else '', n, d), fmt, italic=True)
+                s.v(c, r, '=IF(AND(COUNT(%s)=1,COUNT(%s)=1),%s%s/%s,"n.a.")' % (n, d, '-' if scale else '', n, d), fmt, italic=True)
             s.v(med, r, '=MEDIAN(%s%d:%s%d)' % (pc[1], r, pc[-1], r), fmt, italic=True)
         if key in ('m15', 'c15'):
             # Each year's move from the year before, only where both years have both figures, so a rival's
@@ -973,8 +1021,8 @@ def build_peers(b):
                 r = s.row('%s_mv%d' % (key, j), lab, '%', None, italic=True)
                 for c in pc:
                     cells = ['%s%d' % (c, k['%s_%d' % (x, jj)]) for x in (num, den) for jj in (j, j - 1)]
-                    s.v(c, r, '=IF(AND(%s),ABS(%s%d-%s%d),"")' % (
-                        ','.join('COUNTA(%s)>0' % x for x in cells), c, k['%s_%d' % (key, j)], c, k['%s_%d' % (key, j - 1)]),
+                    s.v(c, r, '=IF(AND(%s),ABS(%s%d-%s%d),"n.a.")' % (
+                        ','.join('COUNT(%s)=1' % x for x in cells), c, k['%s_%d' % (key, j)], c, k['%s_%d' % (key, j - 1)]),
                         F_PTS, italic=True)
     for c in pc:
         s.v(c, avg_row, '=AVERAGE(%s%d:%s%d)' % (c, k['r15_10'], c, k['r15_14']), F_PCT)
@@ -984,6 +1032,12 @@ def build_peers(b):
     s.error_count()
     s.paper = 'letter'
     return s
+
+
+def peer_gap_reason(rec, field):
+    """The peer record's own reason for a missing figure, or a plain one."""
+    fig = (rec.get('figures') or {}).get(field) or {}
+    return fig.get('reason') or fig.get('status') or 'no figure in the peer record for %s' % field
 
 
 def market_block(b, s, subject, rivals, pc, med, signs):
@@ -1000,6 +1054,8 @@ def market_block(b, s, subject, rivals, pc, med, signs):
             v = (rec['figures'].get(field) or {}).get('value')
             if v is not None:
                 s.v(c, r, sign * (v if unit == '$' else mm(v)), fmt)
+            else:
+                s.na(c, r, peer_gap_reason(rec, field))
         if cls:
             signs[cls].append(r)
         return r
@@ -1015,9 +1071,12 @@ def market_block(b, s, subject, rivals, pc, med, signs):
     mk('mk_min', 'Noncontrolling interests and preferred stock', '$m', F_M, 'noncontrolling_interests', I.link('claims_other'),
        sign=-1, cls='neg')
     for c, rec in zip(pc[1:], rivals):
-        pref = (rec['figures'].get('preferred_stock') or {}).get('value') or 0
-        nci = (rec['figures'].get('noncontrolling_interests') or {}).get('value') or 0
-        s.v(c, k['mk_min'], -mm(nci + pref), F_M)
+        pref = (rec['figures'].get('preferred_stock') or {}).get('value')
+        nci = (rec['figures'].get('noncontrolling_interests') or {}).get('value')
+        if pref is None or nci is None:
+            s.na(c, k['mk_min'], peer_gap_reason(rec, 'preferred_stock' if pref is None else 'noncontrolling_interests'))
+        else:
+            s.v(c, k['mk_min'], -mm(nci + pref), F_M)
     r = s.row('mk_net', 'Net of debt, leases, cash and other claims', '$m', None, None, bold=True)
     for c in pc:
         s.v(c, r, '=SUM(%s%d:%s%d)' % (c, k['mk_debt'], c, k['mk_min']), F_M, bold=True)
@@ -1061,7 +1120,7 @@ def peers_tests(b, s, pc, med, signs):
           '=COUNTA(%s)' % ','.join('B%d' % r for r in sorted(set(signs['pos'] + signs['neg']))), F_CNT)
     pe = 'E%d:%s%d' % (k['mk_pe'], last, k['mk_pe'])
     s.one('pe_out', 'Price over earnings outside the bounds', 'count', None,
-          '=SUMPRODUCT(--(%s<E%d))+SUMPRODUCT(--(%s>E%d))' % (pe, k['pe_lo'], pe, k['pe_hi']), F_CNT,
+          '=COUNTIF(%s,"<"&E%d)+COUNTIF(%s,">"&E%d)' % (pe, k['pe_lo'], pe, k['pe_hi']), F_CNT,
           note='Catches a price or a share count typed in the wrong unit; a loss-making rival is excluded by the bound')
     s.one('cx_steps', 'Moves in capex over revenue beyond the bound', 'count', None,
           '=COUNTIF(E%d:%s%d,">"&E%d)' % (k['c15_mv1'], last, k['c15_mv14'], k['cx_b']),

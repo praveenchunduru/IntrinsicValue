@@ -104,7 +104,7 @@ def lint(formula):
 
 
 ALLOWED_FUNCTIONS = {'SUM', 'SUMPRODUCT', 'PRODUCT', 'INDEX', 'MATCH', 'CHOOSE', 'IF', 'IFERROR', 'AND', 'OR', 'ABS',
-                     'MIN', 'MAX', 'ROUND', 'COUNTIF', 'COUNTA', 'ISERROR', 'AVERAGE', 'MEDIAN', 'YEARFRAC', 'DATE',
+                     'MIN', 'MAX', 'ROUND', 'COUNT', 'COUNTIF', 'COUNTA', 'SUMIF', 'ISERROR', 'AVERAGE', 'MEDIAN', 'YEARFRAC', 'DATE',
                      'YEAR', 'MONTH', 'DAY'}
 
 
@@ -211,6 +211,12 @@ class Sheet(object):
     def note(self, r, text, wrap=True):
         self.put('%s%d' % (self.notecol, r), text, size=9, note=True, wrap=wrap)
 
+    def na(self, column, r, reason=None, nil=False):
+        """A labeled gap: the figure history or peers could not supply, typed as n.a. (never nil or blank)."""
+        from .workbook_gaps import GAP
+        self.put('%s%d' % (column, r), GAP, kind='in', h='right')
+        self.b.gap_cells.append((self.name, r, column, reason, nil))
+
     def v(self, column, r, value, fmt, **kw):
         if value is None:
             return None
@@ -294,11 +300,18 @@ class Builder(object):
         self.extras = extras or {}
         self.built = built or dt.date.today()
         self.wb = xlsx.Workbook()
-        for name in SHEETS:
+        # The writer starts with one sheet: it becomes the Cover, so the book holds the twelve sheets only.
+        self.wb.active.title = SHEETS[0]
+        for name in SHEETS[1:]:
             self.wb.create_sheet(name)
         self.wb._default_font = self.wb._intern(Font(name='Arial', size=10, family=2), Font)
         self.cited = set()
         self.text_cells = set()
+        # Every string in the inputs that starts with "=": text from a filing, a run or a peer record that the
+        # builder writes (alone or at the start of a label) must stay text, never become a formula.
+        self.data_text = _equals_strings((run.plan, run.val, run.sources, history, peers, peers_latest, extras),
+                                         extra=(run.entity, run.ticker, getattr(run, 'name', None)))
+        self.gap_cells = []      # (sheet, row, column, reason, nil): labeled gaps (workbook_gaps)
         self.src = {}
         self.input_files = {}
         self.formulas = 0
@@ -314,7 +327,8 @@ class Builder(object):
         cell = ws[ref]
         if isinstance(value, float) and not math.isfinite(value):
             raise WorkbookError('%s!%s: not a finite number' % (ws.title, ref))
-        is_formula = isinstance(value, str) and value.startswith('=') and kind != 'text'
+        is_formula = (isinstance(value, str) and value.startswith('=') and kind != 'text' and
+                      not any(value.startswith(text) for text in self.data_text))
         if isinstance(value, str) and not is_formula:
             # Text the builder writes is stored as text, never read as a formula (xlsx.Cell.set_text).
             cell.set_text(value)
@@ -545,6 +559,26 @@ class Run(object):
                                 'revalue the run first' % mismatch[0])
 
 
+def _equals_strings(docs, extra=()):
+    """Strings in the input documents (and their plain-label forms) that begin with "="."""
+    found = set()
+
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(k)
+                walk(v)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                walk(v)
+        elif isinstance(x, str) and x.lstrip().startswith('='):
+            s = x.strip()
+            found.update({s, s.replace('_', ' '), s[:1] + s[1:2].upper() + s[2:].replace('_', ' ')})
+    walk(docs)
+    walk(list(extra))
+    return frozenset(x for x in found if len(x) > 1)
+
+
 def _json(path):
     with open(path, encoding='utf-8') as handle:
         return json.load(handle)
@@ -699,6 +733,11 @@ def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None,
     workbook_report.build_sources(b)
     workbook_report.build_cover(b)
     workbook_report.build_checks(b)
+    from . import workbook_gaps
+    try:
+        workbook_gaps.guard(b)
+    except ValueError as error:
+        raise WorkbookError(str(error))
     for name in SHEETS:
         finish_sheet(b.s[name])
     b.wb.active = 0
@@ -725,6 +764,13 @@ def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None,
         json.dump(keys, handle, indent=1, sort_keys=True)
     summary['out'] = str(out)
     summary['formulas'] = b.formulas
+    # A gap stops at the analysis sheets: no cell of Inputs, WACC, DCF, Cases or Checks may say n.a.
+    reached = sorted('%s!%s%d' % (sh, L(c), r) for (sh, r, c), v in values.items()
+                     if v == workbook_gaps.GAP and sh not in workbook_gaps.SHEETS)
+    summary['gaps'] = {'typed': len(b.gap_cells), 'formulas_guarded': getattr(b, 'gap_wrapped', 0),
+                       'valuation_cells_showing_na': reached}
+    if strict and reached:
+        raise WorkbookError('a labeled gap reaches the valuation: %s' % ', '.join(reached[:8]))
     summary['print'] = {name: {'scale': b.s[name].print_scale, 'paper': b.s[name].print_paper,
                                'breaks': len(b.s[name].page_breaks)} for name in SHEETS}
     return summary
