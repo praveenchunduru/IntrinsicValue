@@ -1276,6 +1276,14 @@ FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|I
                                r'Derivative|FairValue|Guarantee|Proceeds|Repayment|Payments|Deferred|Accrued|Covenant|Ratio|'
                                r'Percent|Rate|MaturitiesRepayment|RepaymentsOfPrincipal|Extinguish|Collateral|Deposit')
 FACE_LEASE_ONLY = re.compile(r'^(?:FinanceLease|CapitalLease)')
+# Face lines that already hold current maturities of long-term debt (a current-debt total, the current portion, or a
+# long-term total that includes it).
+FACE_CURRENT_COVER = re.compile(r'^DebtCurrent$|LongTerm\w*Current|CurrentMaturit|CurrentPortion|^LongTermDebt$|'
+                                r'IncludingCurrentMaturities|^DebtAndCapitalLeaseObligations$|^DebtLongtermAndShorttermCombinedAmount$')
+FACE_NOTE_CURRENT = ('LongTermDebtCurrent', 'LongTermDebtAndCapitalLeaseObligationsCurrent')
+# Face lines that already hold short-term borrowings.
+FACE_SHORT_COVER = re.compile(r'^DebtCurrent$|ShortTerm|CommercialPaper|LinesOfCredit|LineOfCredit|NotesPayableCurrent|'
+                              r'BankLoans|LoansPayableCurrent|NotesAndLoansPayable|BankOverdraft|FederalFunds|OtherBorrowings')
 FACE_CASH = re.compile(r'^(?:Cash|CashAndCashEquivalents\w*|CashCashEquivalents\w*|CashAndDueFromBanks|CashEquivalents\w*)$')
 FACE_CURRENT_INVESTMENT = re.compile(r'ShortTerm\w*Investment|Investments?Current|SecuritiesCurrent|MarketableSecurities|^Investments$|'
                                      r'AvailableForSale|HeldToMaturity|TradingSecurities|DebtSecurities|TimeDeposits|'
@@ -1376,7 +1384,42 @@ def face_debt(face, day, *, leases=True):
     lines = [line for line in debt_like if line['section'] == 'liabilities' and
              (leases or not FACE_LEASE_ONLY.search(_local(line['concept'])))]
     record = _face_sum(face, 'balance', lines, (None, day), 'debt')
-    if record['status'] == 'read' and not record['lines']:
+    if record['status'] != 'read':
+        return record
+    # Debt the statement holds inside a broader line: current maturities within accrued expenses (Amazon), finance
+    # leases within other liabilities (Costco). The instance tags them on the date without a dimension; they are
+    # added where no face line covers their category, and marked.
+    presented = [_local(item['concept']) for item in record['lines']] + [_local(line['concept']) for line in lines]
+    index = face['_index']
+    added = []
+    if not any(FACE_CURRENT_COVER.search(local) for local in presented):
+        for concept in FACE_NOTE_CURRENT:
+            found = index.plain.get(('us-gaap:' + concept, (None, day)))
+            if found and found[0]:
+                added.append({'concept': 'us-gaap:' + concept, 'value': _plain(found[0]), 'within_another_line': True})
+                break
+    if not any(FACE_SHORT_COVER.search(local) for local in presented):
+        for group in (('ShortTermBorrowings',), ('CommercialPaper', 'OtherShortTermBorrowings'), ('CommercialPaper',)):
+            found = [(concept, index.plain.get(('us-gaap:' + concept, (None, day)))) for concept in group]
+            if all(item for _, item in found):
+                added += [{'concept': 'us-gaap:' + concept, 'value': _plain(item[0]), 'within_another_line': True}
+                          for concept, item in found if item[0]]
+                break
+    if leases and not any(re.search(r'Lease', local) for local in presented):
+        total = index.plain.get(('us-gaap:FinanceLeaseLiability', (None, day)))
+        parts = [('us-gaap:' + concept, index.plain.get(('us-gaap:' + concept, (None, day))))
+                 for concept in ('FinanceLeaseLiabilityCurrent', 'FinanceLeaseLiabilityNoncurrent')]
+        if total and total[0]:
+            added.append({'concept': 'us-gaap:FinanceLeaseLiability', 'value': _plain(total[0]), 'within_another_line': True})
+        else:
+            added += [{'concept': concept, 'value': _plain(found[0]), 'within_another_line': True}
+                      for concept, found in parts if found and found[0]]
+    if added:
+        record['lines'] = record['lines'] + added
+        record['value'] = _plain(Decimal(str(record['value'])) + sum(Decimal(str(item['value'])) for item in added))
+        record['note'] = ('Added from the filing\'s notes, inside another balance-sheet line: ' +
+                          ', '.join(f'{item["concept"]} {item["value"]:,}' for item in added) + '.')
+    if not record['lines']:
         record['note'] = 'The balance sheet presents no debt, borrowing or finance lease line on this date.'
     return record
 
