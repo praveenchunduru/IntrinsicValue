@@ -25,13 +25,32 @@ What it adds to openpyxl:
 * Data validation shows its error alert by default, so a list refuses an entry
   that is not on it. (openpyxl's default lets any entry through.)
 * Byte-identical output for the same workbook: fixed zip timestamps and part
-  order, and no creation time unless one is set.
-* Functions newer than Excel 2007 (IFNA, XLOOKUP, STDEV.S and so on) get the
-  ``_xlfn.`` prefix the file format requires, so they do not open as #NAME?.
+  order, and no creation time unless one is set. (The deflate stream comes from
+  zlib, so a different zlib build, such as zlib-ng, gives other bytes for the
+  same parts.)
+* Functions Excel added after the original file format (IFNA, XLOOKUP, LET,
+  STDEV.S and the rest of Microsoft's future-function list) get the prefix the
+  file format requires: ``_xlfn.``, ``_xlfn._xlws.`` for FILTER and SORT, and
+  ``_xlpm.`` on the names a LET or LAMBDA declares. Without it Excel reads
+  #NAME?. Functions that spill an array (FILTER, SORT, UNIQUE, SEQUENCE, VSTACK
+  and the like) are refused in cell formulas, because a spilled result needs a
+  dynamic-array cell, which this module does not write.
 
-Text is XML-escaped and characters that XML 1.0 forbids are dropped. Strings go
-in a shared-string table, which is how Excel itself stores them. Reading
-workbooks is not supported.
+Text and formulas. As in openpyxl, a string that starts with "=" is a formula.
+Before it is accepted it is checked, and text that cannot be a formula (for
+example "=> see note" or "= 15% of sales") is refused with the cell named,
+because Excel would otherwise repair the file and drop the cell. Text that must
+be stored as written, whatever it starts with, goes through ``cell.set_text(s)``
+or ``ws.cell(row, column, s, data_type="s")``: it is never read as a formula or an
+error code, and text that starts with "=" also gets the quote prefix, so it
+stays text when edited in Excel. A builder should use that path for every
+string it did not write itself, such as notes and source titles from a model.
+
+Text is XML-escaped and characters that XML 1.0 forbids are dropped. Lengths
+are counted as Excel counts them, in UTF-16 units. Strings go in a shared-string
+table, which is how Excel itself stores them. Reading workbooks is not supported.
+The sheet name "History", which Excel's user interface reserves for change
+tracking, is accepted: the file format does not reserve it.
 """
 import datetime as _dt
 import io
@@ -52,13 +71,19 @@ __all__ = [
     "Outline", "SheetView", "Pane", "Selection", "Break", "RowBreak", "ColBreak",
     "CalcProperties", "DocumentProperties", "get_column_letter", "column_index_from_string",
     "coordinate_to_tuple", "range_boundaries", "quote_sheetname", "install_as_openpyxl",
+    "escape_header_footer",
 ]
 
 MAX_ROW = 1048576
 MAX_COLUMN = 16384
-MAX_STRING = 32767           # characters in one cell
-MAX_FORMULA = 8192           # characters in one formula
+MAX_STRING = 32767           # UTF-16 units in one cell
+MAX_FORMULA = 8192           # UTF-16 units in one formula
 MAX_BREAKS = 1026            # manual page breaks per sheet
+MAX_CELL_FORMATS = 65490     # distinct cell formats in a workbook
+MAX_NUMBER_FORMATS = 250     # custom number formats in a workbook (200 to 250, by language)
+MAX_URL = 2079               # characters in a hyperlink target
+MAX_LINKS = 65530            # hyperlinks on one sheet
+MAX_OUTLINE = 7              # outline (group) levels
 ERROR_CODES = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")
 
 _NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -88,25 +113,55 @@ _XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
 _EXCEL_ESCAPE = re.compile("_(x[0-9A-Fa-f]{4}_)")
 
 
+def _s(text):
+    """A plain str. A str subclass (a str-valued Enum, numpy.str_) gives its characters, not its name."""
+    return str.__str__(text) if isinstance(text, str) else str(text)
+
+
 def _clean(text):
     """Drop the characters XML 1.0 does not allow."""
     return _XML_ILLEGAL.sub("", text)
 
 
+def _len16(text):
+    """Length as Excel counts it: UTF-16 code units, so a character outside the BMP counts twice."""
+    if text.isascii():
+        return len(text)
+    return len(text) + sum(1 for ch in text if ord(ch) > 0xFFFF)
+
+
+def _xml_escape(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#13;")
+
+
+def _plain(text):
+    """Escape text for element content outside SpreadsheetML (relationships, document properties)."""
+    return _xml_escape(_clean(_s(text)))
+
+
 def _esc(text):
-    """Escape text for element content."""
-    return (_clean(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            .replace("\r", "&#13;"))
+    """Escape SpreadsheetML text (ST_Xstring), which Excel decodes: XML escapes, and a literal
+    _xHHHH_ written as _x005F_xHHHH_ so it is shown as typed rather than decoded."""
+    return _xml_escape(_EXCEL_ESCAPE.sub(r"_x005F_\1", _clean(_s(text))))
+
+
+def _quote(escaped):
+    return escaped.replace('"', "&quot;").replace("\n", "&#10;").replace("\t", "&#9;")
 
 
 def _att(text):
-    """Escape text for an attribute value."""
-    return (_esc(str(text)).replace('"', "&quot;").replace("\n", "&#10;").replace("\t", "&#9;"))
+    """Escape SpreadsheetML text for an attribute value."""
+    return _quote(_esc(text))
+
+
+def _att_plain(text):
+    """Escape text for an attribute value outside SpreadsheetML."""
+    return _quote(_plain(text))
 
 
 def _cell_text(text):
     """Element text of a string cell: escaped, with a literal _xHHHH_ protected from decoding."""
-    return _esc(_EXCEL_ESCAPE.sub(r"_x005F_\1", text))
+    return _esc(text)
 
 
 def _t(text):
@@ -118,17 +173,55 @@ def _t(text):
 
 
 def _num(v):
-    """A number as the file stores it: integers without a decimal point, floats in shortest form."""
+    """A number as the file stores it: integers without a decimal point, floats in shortest form.
+
+    An int subclass (IntEnum, IntFlag, numpy integers) is written as its value on every Python version."""
     if isinstance(v, bool):
         return "1" if v else "0"
-    if isinstance(v, int):
-        return str(v)
-    f = float(v)
-    if not math.isfinite(f):
-        raise ValueError("Excel cannot store %r" % (v,))
+    if isinstance(v, numbers.Integral):
+        whole = int(v)
+        _float(whole)
+        return str(whole)
+    f = _float(v)
     if f.is_integer() and abs(f) < 1e15:
         return str(int(f))
     return repr(f)
+
+
+def _float(v):
+    """float(v), refusing what a double cannot hold with a ValueError."""
+    try:
+        f = float(v)
+    except OverflowError:
+        f = math.inf
+    if not math.isfinite(f):
+        raise ValueError("Excel cannot store %r" % (v,))
+    return f
+
+
+def _int_in(label, v, lo, hi):
+    """An integer setting: None, an int or a string of digits, from lo to hi."""
+    if v is None:
+        return None
+    if isinstance(v, str) and re.match(r"^\s*-?\d+\s*$", v):
+        v = int(v)
+    if isinstance(v, bool) or not isinstance(v, numbers.Integral) or not lo <= v <= hi:
+        raise ValueError("%s must be a whole number from %d to %d: %r" % (label, lo, hi, v))
+    return int(v)
+
+
+def _measure(label, v, lo, hi):
+    """A size setting (points, characters): None, a number or a numeric string, from lo to hi."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        try:
+            v = float(v)
+        except ValueError:
+            raise ValueError("%s must be a number from %s to %s: %r" % (label, lo, hi, v))
+    if isinstance(v, bool) or not isinstance(v, (numbers.Real, Decimal)) or not lo <= float(v) <= hi:
+        raise ValueError("%s must be a number from %s to %s: %r" % (label, lo, hi, v))
+    return v
 
 
 def _bool(v):
@@ -139,7 +232,9 @@ _EPOCH = _dt.datetime(1899, 12, 30)
 
 
 def _serial(v):
-    """Excel's 1900-system serial number for a date, datetime or time."""
+    """Excel's 1900-system serial number for a date, datetime or time, or a timedelta in days."""
+    if isinstance(v, _dt.timedelta):
+        return v.days + (v.seconds + v.microseconds / 1e6) / 86400.0
     if isinstance(v, _dt.time):
         if v.tzinfo is not None:
             raise ValueError("times with a time zone cannot be stored; convert to local time first")
@@ -159,44 +254,307 @@ def _serial(v):
     return days
 
 
-# Functions added after Excel 2007 are stored with a prefix, or Excel reads #NAME?.
-_FUTURE_FUNCTIONS = sorted("""
-AGGREGATE BETA.DIST BETA.INV BINOM.DIST BINOM.INV CEILING.MATH CEILING.PRECISE CHISQ.DIST
-CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CONCAT CONFIDENCE.NORM CONFIDENCE.T
-COVARIANCE.P COVARIANCE.S DAYS EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FLOOR.MATH
-FLOOR.PRECISE FORECAST.LINEAR GAMMA.DIST GAMMA.INV GAMMALN.PRECISE HYPGEOM.DIST IFNA IFS
-ISOWEEKNUM LOGNORM.DIST LOGNORM.INV MAXIFS MINIFS MODE.MULT MODE.SNGL NEGBINOM.DIST
-NETWORKDAYS.INTL NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV PERCENTILE.EXC PERCENTILE.INC
-PERCENTRANK.EXC PERCENTRANK.INC POISSON.DIST QUARTILE.EXC QUARTILE.INC RANK.AVG RANK.EQ
-STDEV.P STDEV.S SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TEXTJOIN VAR.P VAR.S
-WEIBULL.DIST WORKDAY.INTL XLOOKUP XMATCH XOR
-""".split(), key=len, reverse=True)
-_FUTURE_RE = re.compile(r"(?<![A-Za-z0-9_.])(%s)(?=\s*\()" % "|".join(re.escape(n) for n in _FUTURE_FUNCTIONS),
-                        re.IGNORECASE)
-_QUOTED_RE = re.compile(r"(\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*')")
+# Future functions: every function Excel added after the original file format's function list
+# (ECMA-376 1st edition, ISO/IEC 29500 18.17.7) is stored with a prefix, or Excel reads #NAME?.
+# The list is Microsoft's future-function table ([MS-XLSX] 2.2.2, Formulas), as XlsxWriter 3.2.9
+# reproduces it, with ENCODEURL, which that copy leaves out, and the Excel 365 functions released
+# after it. NETWORKDAYS.INTL, WORKDAY.INTL and ISO.CEILING are in the original list and take no prefix.
+_XLFN_2010_2019 = """
+ACOT ACOTH AGGREGATE ARABIC BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT
+BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST
+COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S CSC CSCH DAYS DECIMAL ENCODEURL
+ERF.PRECISE ERFC.PRECISE EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FILTERXML FLOOR.MATH FLOOR.PRECISE
+FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR FORMULATEXT GAMMA
+GAMMA.DIST GAMMA.INV GAMMALN.PRECISE GAUSS HYPGEOM.DIST IFNA IFS IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH
+IMTAN ISFORMULA ISOWEEKNUM LOGNORM.DIST LOGNORM.INV MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT NEGBINOM.DIST
+NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC PERCENTRANK.EXC
+PERCENTRANK.INC PERMUTATIONA PHI POISSON.DIST QUARTILE.EXC QUARTILE.INC QUERYSTRING RANK.AVG RANK.EQ RRI SEC
+SECH SHEET SHEETS SKEW.P STDEV.P STDEV.S SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TEXTJOIN
+UNICHAR UNICODE VAR.P VAR.S WEBSERVICE WEIBULL.DIST XOR Z.TEST
+"""
+_XLFN_365 = """
+ANCHORARRAY ARRAYTOTEXT BYCOL BYROW CHOOSECOLS CHOOSEROWS DROP EXPAND HSTACK IMAGE ISOMITTED LAMBDA LET
+MAKEARRAY MAP RANDARRAY REDUCE SCAN SEQUENCE SINGLE SORTBY TAKE TEXTAFTER TEXTBEFORE TEXTSPLIT TOCOL TOROW
+UNIQUE VALUETOTEXT VSTACK WRAPCOLS WRAPROWS XLOOKUP XMATCH
+COPILOT DETECTLANGUAGE FIELDVALUE GROUPBY PERCENTOF PIVOTBY REGEXEXTRACT REGEXREPLACE REGEXTEST STOCKHISTORY
+TRANSLATE TRIMRANGE
+"""
+_XLWS = "FILTER SORT"                    # stored as _xlfn._xlws.FILTER and _xlfn._xlws.SORT
+_FUTURE = dict.fromkeys((_XLFN_2010_2019 + _XLFN_365).split(), "_xlfn.")
+_FUTURE.update(dict.fromkeys(_XLWS.split(), "_xlfn._xlws."))
+_FUTURE_FUNCTIONS = sorted(_FUTURE, key=len, reverse=True)
+# Functions whose result spills over neighbouring cells. A spilled result needs a dynamic-array cell
+# (the cm attribute and a metadata part), which this module does not write; without one, Excel 365
+# shows the formula with an implicit-intersection @ and a single value.
+_SPILLING = frozenset("""
+ANCHORARRAY BYCOL BYROW CHOOSECOLS CHOOSEROWS DROP EXPAND FILTER GROUPBY HSTACK MAKEARRAY MAP PIVOTBY
+RANDARRAY SCAN SEQUENCE SORT SORTBY STOCKHISTORY TAKE TEXTSPLIT TOCOL TOROW TRIMRANGE UNIQUE VSTACK WRAPCOLS
+WRAPROWS
+""".split())
+
+# A formula as tokens. Every character lands in exactly one token, so joining the tokens gives
+# back the text unchanged.
+_TOKEN_RE = re.compile(r"""
+    (?P<str>"(?:[^"]|"")*")
+  | (?P<badstr>".*)
+  | (?P<sheet>'(?:[^']|'')*')
+  | (?P<badsheet>'.*)
+  | (?P<arr>\{(?:"(?:[^"]|"")*"|[^"{}])*\})
+  | (?P<ws>\s+)
+  | (?P<err>\#(?:NULL!|DIV/0!|VALUE!|REF!|NAME\?|NUM!|N/A|GETTING_DATA|SPILL!|CALC!|FIELD!|BLOCKED!|UNKNOWN!
+              |BUSY!|CONNECT!|PYTHON!))
+  | (?P<num>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)
+  | (?P<name>(?:[^\W\d]|[\\$])(?:[\w.$?\\!]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*)
+  | (?P<op><=|>=|<>|[-+*/^&=<>%:,;(){}@#!])
+  | (?P<other>.)
+""", re.VERBOSE | re.DOTALL | re.IGNORECASE)
+_BINARY_OPS = frozenset(("+", "-", "*", "/", "^", "&", "=", "<", ">", "<=", ">=", "<>", ":"))
+_OPERANDS = frozenset(("str", "sheet", "arr", "err", "num", "name"))
+
+
+def _tokens(text):
+    """(kind, text) pairs; a quoted sheet name, '!' and the reference after it become one name."""
+    out, pos, n = [], 0, len(text)
+    while pos < n:
+        m = _TOKEN_RE.match(text, pos)
+        out.append((m.lastgroup, m.group()))
+        pos = m.end()
+    merged = []
+    for kind, tok in out:
+        if merged and merged[-1][0] == "sheet!" and kind == "name":
+            merged[-1] = ("name", merged[-1][1] + tok)
+        elif merged and merged[-1][0] == "sheet" and tok == "!":
+            merged[-1] = ("sheet!", merged[-1][1] + tok)
+        else:
+            merged.append((kind, tok))
+    return [("name", t) if k == "sheet!" else (k, t) for k, t in merged]
+
+
+def _function_name(tok):
+    """The function a name token calls, upper case and without a future-function prefix."""
+    upper = tok.upper()
+    for prefix in ("_XLFN._XLWS.", "_XLFN."):
+        if upper.startswith(prefix):
+            return upper[len(prefix):]
+    return upper
+
+
+def _bare(tok):
+    """A name with no sheet, no $ and no brackets, so it can be a LET or LAMBDA name."""
+    return not any(ch in tok for ch in "!$[]'")
+
+
+def _translate(toks):
+    """Prefix future functions and LET/LAMBDA names in a token list; returns the stored text."""
+    texts = [t for _, t in toks]
+    close, stack = {}, []
+    for i, (kind, tok) in enumerate(toks):
+        if tok == "(" and kind == "op":
+            stack.append(i)
+        elif tok == ")" and kind == "op" and stack:
+            close[stack.pop()] = i
+
+    def nxt(i, end):
+        i += 1
+        while i < end and toks[i][0] == "ws":
+            i += 1
+        return i
+
+    def args(open_, end):
+        """Token ranges of the arguments between a '(' and its ')'."""
+        out, depth, start = [], 0, open_ + 1
+        for i in range(open_ + 1, end):
+            tok = toks[i][1] if toks[i][0] == "op" else None
+            if tok == "(":
+                depth += 1
+            elif tok == ")":
+                depth -= 1
+            elif tok == "," and depth == 0:
+                out.append((start, i))
+                start = i + 1
+        out.append((start, end))
+        return out
+
+    def param(span, func, k):
+        """Prefix the LET or LAMBDA name in an argument; return it upper case."""
+        idx = [i for i in range(*span) if toks[i][0] != "ws"]
+        if len(idx) != 1 or toks[idx[0]][0] != "name" or not _bare(toks[idx[0]][1]):
+            raise ValueError("argument %d of %s must be a name" % (k + 1, func))
+        name = toks[idx[0]][1]
+        if name.lower().startswith("_xlpm."):
+            name = name[6:]
+        if not _NAME_RE.match(name) or _CELL_RE.match(name) or _R1C1_RE.match(name):
+            raise ValueError("%r cannot be a %s name" % (name, func))
+        texts[idx[0]] = "_xlpm." + name
+        return name.upper()
+
+    def is_lambda(span):
+        idx = [i for i in range(*span) if toks[i][0] != "ws"]
+        return len(idx) > 1 and toks[idx[0]][0] == "name" and _function_name(toks[idx[0]][1]) == "LAMBDA" \
+            and toks[idx[1]] == ("op", "(")
+
+    def walk(start, end, scope):
+        """scope maps each LET or LAMBDA name in force to whether it can be called: a LAMBDA
+        parameter, or a LET name bound to a LAMBDA. Another LET name followed by '(' is the
+        function of that name (LET(rate, 5%, RATE(...)) calls RATE)."""
+        i = start
+        while i < end:
+            kind, tok = toks[i]
+            if kind != "name":
+                i += 1
+                continue
+            j = nxt(i, end)
+            call = j < end and toks[j] == ("op", "(") and j in close
+            local = tok[6:] if tok.lower().startswith("_xlpm.") else tok
+            if _bare(tok) and local.upper() in scope and (scope[local.upper()] or not call):
+                texts[i] = "_xlpm." + local
+                i += 1
+                continue
+            if not call:
+                i += 1
+                continue
+            func = _function_name(tok)
+            if func in _FUTURE and _bare(tok):
+                texts[i] = _FUTURE[func] + func
+            if func in ("LET", "LAMBDA") and _bare(tok):
+                spans = args(j, close[j])
+                inner = dict(scope)
+                if func == "LET":
+                    if len(spans) < 3 or len(spans) % 2 == 0:
+                        raise ValueError("LET takes pairs of a name and a value, then a calculation")
+                    for k in range(0, len(spans) - 1, 2):
+                        name = param(spans[k], "LET", k)
+                        walk(spans[k + 1][0], spans[k + 1][1], inner)
+                        inner[name] = is_lambda(spans[k + 1])
+                    walk(spans[-1][0], spans[-1][1], inner)
+                else:
+                    for k, span in enumerate(spans[:-1]):
+                        inner[param(span, "LAMBDA", k)] = True
+                    walk(spans[-1][0], spans[-1][1], inner)
+                i = close[j] + 1
+                continue
+            i += 1
+
+    walk(0, len(toks), {})
+    return "".join(texts)
 
 
 def _formula(text):
-    """A formula as stored: no leading '=', newer functions prefixed, string literals untouched."""
+    """A formula as stored: no leading '=', future functions prefixed, LET and LAMBDA names prefixed
+    with _xlpm., string literals and quoted sheet names untouched."""
+    text = _s(text)
     if text.startswith("="):
         text = text[1:]
-    parts = _QUOTED_RE.split(text)
-    for i in range(0, len(parts), 2):
-        parts[i] = _FUTURE_RE.sub(lambda m: "_xlfn." + m.group(1).upper(), parts[i])
-    return "".join(parts)
+    return _translate(_tokens(text))
+
+
+def _formula_problem(toks):
+    """Why a token list cannot be a formula Excel reads, or None. Deliberately conservative: it
+    refuses only what no formula can be, such as text with a stray operator, an unclosed bracket or
+    a number followed by a word."""
+    if all(k == "ws" for k, _ in toks):
+        return "there is nothing after the '='"
+    # parens holds one entry per open bracket: True for a function's argument list, where an
+    # argument may be empty, False for grouping, where ',' is the union operator.
+    parens, expect, left, prev, sig_kind = [], "operand", None, None, None
+    for i, (kind, tok) in enumerate(toks):
+        if kind == "ws":
+            continue
+        spaced = i > 0 and toks[i - 1][0] == "ws"
+        if kind in ("badstr", "badsheet"):
+            return "a quote is never closed"
+        if kind == "other" or tok in (";", "{", "}", "!"):
+            return "%r cannot appear outside a string" % tok
+        if kind == "name" and (tok.endswith("!") or "!!" in tok):
+            return "%r names a sheet but no cell" % tok
+        if expect == "operand":
+            if kind in _OPERANDS:
+                expect, left = "operator", ("value" if kind in ("num", "str", "err", "arr") else "ref")
+            elif tok == "(":
+                parens.append(False)
+            elif tok in ("+", "-", "@"):
+                pass
+            elif tok in (",", ")") and prev in ("(", ",") and parens and parens[-1]:
+                if tok == ")":                                    # an empty argument list or argument
+                    parens.pop()
+                    expect, left = "operator", "ref"
+            else:
+                return "%r comes where a value should be" % tok if prev is not None else "it starts with %r" % tok
+        else:
+            if kind in _OPERANDS or tok == "(":
+                if tok == "(" and not spaced and (prev == ")" or sig_kind == "name"):
+                    parens.append(True)                           # a function call, or LAMBDA(...)(...)
+                    expect = "operand"
+                elif spaced and left == "ref" and (kind == "name" or tok == "("):
+                    if tok == "(":                                # an intersection: A1:B5 (B2:C6)
+                        parens.append(False)
+                        expect = "operand"
+                    else:
+                        left = "ref"
+                else:
+                    return "%r follows %r with no operator between them" % (tok, prev)
+            elif tok in _BINARY_OPS:
+                expect = "operand"
+            elif tok == "%":
+                left = "value"
+            elif tok == "#":
+                pass                                              # a spill reference, A1#
+            elif tok == ")":
+                if not parens:
+                    return "a ')' has no matching '('"
+                parens.pop()
+                left = "ref"
+            elif tok == ",":
+                if not parens:
+                    return "a ',' outside brackets cannot join a cell formula"
+                expect = "operand"
+            else:
+                return "%r follows %r with no operator between them" % (tok, prev)
+        prev, sig_kind = tok, kind
+    if parens:
+        return "a '(' is never closed"
+    if expect == "operand":
+        return "it ends with %r" % prev
+    return None
+
+
+def _cell_formula(coordinate, text):
+    """The stored text of a cell formula, after refusing what Excel cannot read or what needs a
+    dynamic-array cell."""
+    toks = _tokens(text[1:])
+    problem = _formula_problem(toks)
+    if problem:
+        raise ValueError("%s: %r is not a formula Excel can read (%s). To store it as text, use "
+                         "cell.set_text() or ws.cell(row, column, value, data_type='s')." % (coordinate, text, problem))
+    sig = [(k, t) for k, t in toks if k != "ws"]
+    for i, (kind, tok) in enumerate(sig):
+        if kind == "name" and i + 1 < len(sig) and sig[i + 1] == ("op", "(") and _bare(tok) \
+                and _function_name(tok) in _SPILLING:
+            raise NotImplementedError("%s: %s returns an array that spills into neighbouring cells, which needs a "
+                                      "dynamic-array cell that this module does not write" % (coordinate, tok))
+        if (kind, tok) == ("op", "#"):
+            raise NotImplementedError("%s: a spill reference (A1#) needs dynamic arrays, which this module does "
+                                      "not write" % coordinate)
+        if (kind, tok) == ("op", "@"):
+            raise NotImplementedError("%s: the @ operator is not supported; a formula without it already "
+                                      "returns one value" % coordinate)
+    try:
+        return _translate(toks)
+    except ValueError as e:
+        raise ValueError("%s: %s" % (coordinate, e))
 
 
 # ---------------------------------------------------------------- references
 
 _COLUMNS = [""]
 for _i in range(1, MAX_COLUMN + 1):
-    _n, _s = _i, ""
+    _n, _letters = _i, ""
     while _n:
         _n, _r = divmod(_n - 1, 26)
-        _s = chr(65 + _r) + _s
-    _COLUMNS.append(_s)
+        _letters = chr(65 + _r) + _letters
+    _COLUMNS.append(_letters)
 _COLUMN_INDEX = {s: i for i, s in enumerate(_COLUMNS) if s}
-del _i, _n, _s, _r
+del _i, _n, _letters, _r
 
 _CELL_RE = re.compile(r"^\$?([A-Za-z]{1,3})\$?([0-9]+)$")
 _COLS_RE = re.compile(r"^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$")
@@ -229,18 +587,44 @@ def coordinate_to_tuple(coordinate):
     return row, col
 
 
-def range_boundaries(range_string):
-    """'A1:C4' to (min_col, min_row, max_col, max_row); a single cell is a one-cell range."""
+def _parse_range(range_string):
+    """(min_col, min_row, max_col, max_row, kind): kind is 'cells', 'cols' ('A:C') or 'rows' ('1:3')."""
     text = range_string.strip() if isinstance(range_string, str) else ""
+    m = _COLS_RE.match(text)
+    if m:
+        a, b = column_index_from_string(m.group(1)), column_index_from_string(m.group(2))
+        return min(a, b), 1, max(a, b), MAX_ROW, "cols"
+    m = _ROWS_RE.match(text)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        if not (1 <= a <= MAX_ROW and 1 <= b <= MAX_ROW):
+            raise ValueError("row out of range: %r" % (range_string,))
+        return 1, min(a, b), MAX_COLUMN, max(a, b), "rows"
     first, _, last = text.partition(":")
     r1, c1 = coordinate_to_tuple(first)
     r2, c2 = coordinate_to_tuple(last) if last else (r1, c1)
-    return min(c1, c2), min(r1, r2), max(c1, c2), max(r1, r2)
+    return min(c1, c2), min(r1, r2), max(c1, c2), max(r1, r2), "cells"
+
+
+def range_boundaries(range_string):
+    """'A1:C4' to (min_col, min_row, max_col, max_row); a single cell is a one-cell range.
+    As in openpyxl, whole columns ('A:C') have no rows (None) and whole rows ('1:3') no columns."""
+    c1, r1, c2, r2, kind = _parse_range(range_string)
+    if kind == "cols":
+        return c1, None, c2, None
+    if kind == "rows":
+        return None, r1, None, r2
+    return c1, r1, c2, r2
+
+
+def _bounds(range_string):
+    """(min_col, min_row, max_col, max_row) with whole columns and rows filled out to the sheet's edge."""
+    return _parse_range(range_string)[:4]
 
 
 def _range_text(range_string):
-    """Normalise one range to 'A1' or 'A1:C4'."""
-    c1, r1, c2, r2 = range_boundaries(range_string)
+    """Normalise one range to 'A1' or 'A1:C4' (whole columns and rows written out, as a sqref needs)."""
+    c1, r1, c2, r2 = _bounds(range_string)
     a = "%s%d" % (_COLUMNS[c1], r1)
     return a if (c1, r1) == (c2, r2) else "%s:%s%d" % (a, _COLUMNS[c2], r2)
 
@@ -256,7 +640,11 @@ def _sqref(text):
 
 
 def _absolute(range_string):
-    c1, r1, c2, r2 = range_boundaries(range_string)
+    c1, r1, c2, r2, kind = _parse_range(range_string)
+    if kind == "cols":
+        return "$%s:$%s" % (_COLUMNS[c1], _COLUMNS[c2])
+    if kind == "rows":
+        return "$%d:$%d" % (r1, r2)
     a = "$%s$%d" % (_COLUMNS[c1], r1)
     return a if (c1, r1) == (c2, r2) else "%s:$%s$%d" % (a, _COLUMNS[c2], r2)
 
@@ -277,6 +665,7 @@ class _Value(object):
     """A style value. Once a cell holds it, it is frozen; .copy(**changes) makes a new one."""
 
     _frozen = False
+    _ALIASES = {}                # openpyxl's other names for an argument, mapped to the one _kwargs uses
 
     def __setattr__(self, name, value):
         if self._frozen:
@@ -305,8 +694,13 @@ class _Value(object):
         return self if self._frozen else type(self)(**self._kwargs())._freeze()
 
     def copy(self, **changes):
+        """A new value with some arguments changed; openpyxl's short names (b=, sz=, ...) work too."""
         kw = self._kwargs()
-        kw.update(changes)
+        for name, value in changes.items():
+            canonical = self._ALIASES.get(name, name)
+            if canonical != name and canonical in changes:
+                raise TypeError("%s.copy() got both %s and %s" % (type(self).__name__, name, canonical))
+            kw[canonical] = value
         return type(self)(**kw)
 
     def __eq__(self, other):
@@ -326,20 +720,25 @@ class _Value(object):
 class Color(_Value):
     """An RGB, theme or indexed colour. 'RRGGBB' gets an opaque alpha: 'FFRRGGBB'."""
 
+    _ALIASES = {"index": "indexed"}
+
     def __init__(self, rgb=None, indexed=None, auto=None, theme=None, tint=0.0, index=None, type=None):
         if index is not None and indexed is None:
             indexed = index
+        indexed = _int_in("indexed colour", indexed, 0, 65)
+        theme = _int_in("theme colour", theme, 0, 11)
         if rgb is None and indexed is None and theme is None and not auto:
             rgb = "FF000000"
         if rgb is not None:
-            text = str(rgb).lstrip("#").upper()
+            text = _s(rgb).lstrip("#").upper()
             if len(text) == 6:
                 text = "FF" + text
             if len(text) != 8 or re.search("[^0-9A-F]", text):
                 raise ValueError("colour must be 6 or 8 hex digits: %r" % (rgb,))
             rgb = text
+        tint = _measure("tint", tint or 0.0, -1, 1)
         self.rgb, self.indexed, self.theme = rgb, indexed, theme
-        self.auto, self.tint = bool(auto) if auto is not None else None, float(tint or 0.0)
+        self.auto, self.tint = bool(auto) if auto is not None else None, float(tint)
         self._freeze()
 
     def _kwargs(self):
@@ -377,9 +776,19 @@ _UNDERLINES = ("single", "double", "singleAccounting", "doubleAccounting")
 class Font(_Value):
     """Cell font. Same arguments and aliases as openpyxl (size/sz, bold/b, italic/i, underline/u)."""
 
+    _ALIASES = {"sz": "size", "b": "bold", "i": "italic", "u": "underline", "strikethrough": "strike"}
+
     def __init__(self, name=None, sz=None, b=None, i=None, charset=None, u=None, strike=None, color=None,
                  scheme=None, family=None, size=None, bold=None, italic=None, strikethrough=None,
                  underline=None, vertAlign=None, outline=None, shadow=None, condense=None, extend=None):
+        if name is not None:
+            name = _s(name)
+            if not name or _len16(name) > 31 or _clean(name) != name:
+                raise ValueError("font name must be 1 to 31 characters: %r" % (name,))
+        if scheme not in (None, "major", "minor"):
+            raise ValueError("font scheme must be major or minor: %r" % (scheme,))
+        family = _int_in("font family", family, 0, 14)
+        charset = _int_in("font charset", charset, 0, 255)
         self.name = name
         size = size if size is not None else sz
         if size is not None:
@@ -455,6 +864,8 @@ _PATTERNS = ("none", "solid", "darkDown", "darkGray", "darkGrid", "darkHorizonta
 class PatternFill(_Value):
     """Cell fill. PatternFill("solid", start_color="D9E1F2") as in openpyxl; start_color is fgColor."""
 
+    _ALIASES = {"fill_type": "patternType", "start_color": "fgColor", "end_color": "bgColor"}
+
     def __init__(self, patternType=None, fgColor=None, bgColor=None, fill_type=None, start_color=None,
                  end_color=None):
         pattern = fill_type if fill_type is not None else patternType
@@ -491,6 +902,8 @@ _BORDER_STYLES = ("dashDot", "dashDotDot", "dashed", "dotted", "double", "hair",
 class Side(_Value):
     """One edge of a cell border."""
 
+    _ALIASES = {"border_style": "style"}
+
     def __init__(self, style=None, color=None, border_style=None):
         style = border_style if border_style is not None else style
         if style is not None and style not in _BORDER_STYLES:
@@ -517,6 +930,8 @@ class Side(_Value):
 
 class Border(_Value):
     """Cell border. Missing edges are empty Side() objects, so border.top.style reads None."""
+
+    _ALIASES = {"start": "left", "end": "right"}
 
     def __init__(self, left=None, right=None, top=None, bottom=None, diagonal=None, diagonal_direction=None,
                  vertical=None, horizontal=None, diagonalUp=False, diagonalDown=False, outline=True,
@@ -566,6 +981,8 @@ _VERTICAL = ("top", "center", "bottom", "justify", "distributed")
 class Alignment(_Value):
     """Cell alignment, with openpyxl's names (wrap_text, shrink_to_fit, text_rotation, indent)."""
 
+    _ALIASES = {"text_rotation": "textRotation", "wrap_text": "wrapText", "shrink_to_fit": "shrinkToFit"}
+
     def __init__(self, horizontal=None, vertical=None, textRotation=0, wrapText=None, shrinkToFit=None, indent=0,
                  relativeIndent=0, justifyLastLine=None, readingOrder=0, text_rotation=None, wrap_text=None,
                  shrink_to_fit=None, mergeCell=None):
@@ -573,17 +990,17 @@ class Alignment(_Value):
             raise ValueError("horizontal alignment must be one of %s: %r" % (_HORIZONTAL, horizontal))
         if vertical not in (None,) + _VERTICAL:
             raise ValueError("vertical alignment must be one of %s: %r" % (_VERTICAL, vertical))
-        rotation = text_rotation if text_rotation is not None else textRotation
-        if not (0 <= int(rotation or 0) <= 180 or int(rotation) == 255):
+        rotation = _int_in("text rotation", text_rotation if text_rotation is not None else textRotation or 0, 0, 255)
+        if 180 < rotation < 255:
             raise ValueError("text rotation must be 0 to 180, or 255: %r" % (rotation,))
-        if not 0 <= int(indent or 0) <= 250:
-            raise ValueError("indent must be 0 to 250: %r" % (indent,))
+        indent = _int_in("indent", indent or 0, 0, 250)
         self.horizontal, self.vertical = horizontal, vertical
-        self.textRotation = int(rotation or 0)
+        self.textRotation = rotation
         self.wrapText = bool(wrap_text if wrap_text is not None else wrapText)
         self.shrinkToFit = bool(shrink_to_fit if shrink_to_fit is not None else shrinkToFit)
-        self.indent, self.relativeIndent = int(indent or 0), int(relativeIndent or 0)
-        self.justifyLastLine, self.readingOrder = bool(justifyLastLine), int(readingOrder or 0)
+        self.indent, self.relativeIndent = indent, _int_in("relative indent", relativeIndent or 0, -250, 250)
+        self.justifyLastLine = bool(justifyLastLine)
+        self.readingOrder = _int_in("reading order", readingOrder or 0, 0, 2)
 
     wrap_text = _alias("wrapText")
     shrink_to_fit = _alias("shrinkToFit")
@@ -667,7 +1084,9 @@ class DifferentialStyle(_Value):
 # every other code is written out, so it shows exactly as given.
 _BUILTIN_FORMATS = {"General": 0, "0": 1, "0.00": 2, "#,##0": 3, "#,##0.00": 4, "0%": 9, "0.00%": 10,
                     "0.00E+00": 11, "# ?/?": 12, "# ??/??": 13, "@": 49}
-_DATE_FORMATS = {_dt.datetime: "yyyy-mm-dd h:mm:ss", _dt.date: "yyyy-mm-dd", _dt.time: "h:mm:ss"}
+_DATE_FORMATS = {_dt.datetime: "yyyy-mm-dd h:mm:ss", _dt.date: "yyyy-mm-dd", _dt.time: "h:mm:ss",
+                 _dt.timedelta: "[hh]:mm:ss"}
+_DATE_TYPES = (_dt.datetime, _dt.date, _dt.time, _dt.timedelta)
 
 
 # ---------------------------------------------------------------- cells
@@ -681,18 +1100,20 @@ class Hyperlink(object):
 
 
 class Cell(object):
-    """One cell. value may be a number, string, bool, date, None or a formula string starting with '='.
+    """One cell. value may be a number, string, bool, date, time, timedelta, None or a formula string
+    starting with '='. A formula is checked when it is set; set_text() stores any string as text.
 
-    cached_value is the formula's computed result, stored beside it (set it after the formula)."""
+    cached_value is the formula's computed result, stored beside it (set it after the formula; a new
+    value clears it). On a cell without a formula it is not written, since the value is the result."""
 
-    __slots__ = ("parent", "row", "column", "_value", "data_type", "_font", "_fill", "_border", "_alignment",
-                 "_number_format", "_hyperlink", "cached_value")
+    __slots__ = ("parent", "row", "column", "_value", "_data_type", "_font", "_fill", "_border", "_alignment",
+                 "_number_format", "_hyperlink", "_cached", "_ftext", "_quote")
 
     def __init__(self, worksheet, row, column, value=None):
         self.parent, self.row, self.column = worksheet, row, column
-        self._value, self.data_type = None, "n"
+        self._value, self._data_type, self._ftext, self._quote = None, "n", None, None
         self._font = self._fill = self._border = self._alignment = self._number_format = None
-        self._hyperlink = self.cached_value = None
+        self._hyperlink = self._cached = None
         if value is not None:
             self.value = value
 
@@ -712,36 +1133,92 @@ class Cell(object):
 
     @value.setter
     def value(self, v):
-        self.cached_value = None
+        self._set(v, False)
+
+    def set_text(self, text):
+        """Store text exactly as given. It is never read as a formula, an error code or a number, even
+        when it starts with '=' or is '#N/A'; text that starts with '=' also gets the quote prefix, so it
+        stays text when edited in Excel. Use it for any string the builder did not write itself."""
+        if not isinstance(text, str):
+            raise TypeError("%s: set_text() takes a string, not %s" % (self.coordinate, type(text).__name__))
+        self._set(text, True)
+        return self
+
+    def _set(self, v, as_text):
+        ftext, fmt = None, None
+        if v is not None and self.parent._covered(self.row, self.column):
+            raise ValueError("%s is inside a merged range; only its top-left cell can hold a value" % self.coordinate)
         if v is None:
-            self._value, self.data_type = None, "n"
+            kind = "n"
         elif isinstance(v, bool):
-            self._value, self.data_type = v, "b"
+            kind = "b"
         elif isinstance(v, str):
-            if len(v) > 1 and v[0] == "=":
-                if len(v) - 1 > MAX_FORMULA:
+            v = _s(v)
+            if not as_text and len(v) > 1 and v[0] == "=":
+                if _len16(v) - 1 > MAX_FORMULA:
                     raise ValueError("%s: formula longer than %d characters" % (self.coordinate, MAX_FORMULA))
-                self.data_type = "f"
-            elif v in ERROR_CODES:
-                self.data_type = "e"
+                ftext, kind = _cell_formula(self.coordinate, v), "f"
+            elif not as_text and v in ERROR_CODES:
+                kind = "e"
             else:
-                if len(v) > MAX_STRING:
+                if _len16(v) > MAX_STRING:
                     raise ValueError("%s: text longer than %d characters" % (self.coordinate, MAX_STRING))
-                self.data_type = "s"
-            self._value = v
-        elif isinstance(v, (_dt.datetime, _dt.date, _dt.time)):
+                kind = "s"
+        elif isinstance(v, _DATE_TYPES):
             _serial(v)                      # refuses what Excel cannot store
-            self._value, self.data_type = v, "d"
+            kind = "d"
             if self._number_format is None:
-                kind = _dt.datetime if isinstance(v, _dt.datetime) else (
-                    _dt.date if isinstance(v, _dt.date) else _dt.time)
-                self._number_format = _DATE_FORMATS[kind]
+                fmt = _DATE_FORMATS[next(t for t in _DATE_TYPES if isinstance(v, t))]
         elif isinstance(v, (numbers.Real, Decimal)):
-            if not math.isfinite(float(v)):
+            try:
+                _num(v)
+            except ValueError:
                 raise ValueError("%s: Excel cannot store %r" % (self.coordinate, v))
-            self._value, self.data_type = v, "n"
+            kind = "n"
         else:
             raise TypeError("%s: cannot store a value of type %s" % (self.coordinate, type(v).__name__))
+        self._value, self._data_type, self._ftext, self._cached = v, kind, ftext, None
+        if fmt is not None:
+            self._number_format = fmt
+
+    @property
+    def data_type(self):
+        """'n' number or empty, 's' text, 'f' formula, 'b' boolean, 'e' error code, 'd' date or time."""
+        return self._data_type
+
+    @data_type.setter
+    def data_type(self, kind):
+        if kind == self._data_type:
+            return
+        if kind == "s" and isinstance(self._value, str):
+            self._set(self._value, True)            # as openpyxl: keep a formula or error code as text
+            return
+        raise ValueError("%s: data_type can be changed only to 's', for a string value: %r" % (self.coordinate, kind))
+
+    @property
+    def quotePrefix(self):
+        """Whether Excel keeps the cell as text when it is edited. Text starting with '=' gets it
+        unless it is set to False."""
+        if self._quote is not None:
+            return self._quote
+        return self._data_type == "s" and self._value[:1] == "="
+
+    @quotePrefix.setter
+    def quotePrefix(self, value):
+        self._quote = None if value is None else bool(value)
+
+    @property
+    def cached_value(self):
+        return self._cached
+
+    @cached_value.setter
+    def cached_value(self, value):
+        if value is not None:
+            try:
+                _cached(value)
+            except (TypeError, ValueError) as e:
+                raise type(e)("%s: %s" % (self.coordinate, e))
+        self._cached = value
 
     def _book(self):
         return self.parent.parent
@@ -818,7 +1295,7 @@ class Cell(object):
     @property
     def has_style(self):
         return any(x is not None for x in (self._font, self._fill, self._border, self._alignment,
-                                           self._number_format))
+                                           self._number_format, self._quote))
 
     def offset(self, row=0, column=0):
         return self.parent.cell(self.row + row, self.column + column)
@@ -829,29 +1306,62 @@ class Cell(object):
 
 # ---------------------------------------------------------------- sheet settings
 
-class RowDimension(object):
+class _Dimension(object):
+    """What rows and columns share: hidden, collapsed and an outline level from 0 to 7."""
+
+    @property
+    def outline_level(self):
+        return self._level
+
+    @outline_level.setter
+    def outline_level(self, value):
+        self._level = _int_in("%s outline level" % self._label(), value or 0, 0, MAX_OUTLINE)
+
+    outlineLevel = property(lambda s: s.outline_level, lambda s, v: setattr(s, "outline_level", v))
+
+
+class RowDimension(_Dimension):
     """Height (points), hidden and outline level of one row."""
 
     def __init__(self, index=0, height=None, hidden=False, outline_level=0, collapsed=False):
         self.index, self.height, self.hidden = index, height, hidden
         self.outline_level, self.collapsed = outline_level, collapsed
 
+    def _label(self):
+        return "row %s" % (self.index,)
+
+    @property
+    def height(self):
+        return self._height
+
+    @height.setter
+    def height(self, value):
+        self._height = _measure("row %s height (points)" % (self.index,), value, 0, 409)
+
     ht = property(lambda s: s.height, lambda s, v: setattr(s, "height", v))
-    outlineLevel = property(lambda s: s.outline_level, lambda s, v: setattr(s, "outline_level", v))
 
     @property
     def customHeight(self):
         return self.height is not None
 
 
-class ColumnDimension(object):
+class ColumnDimension(_Dimension):
     """Width (characters), hidden and outline level of one column. An unset width reads None."""
 
     def __init__(self, index="A", width=None, hidden=False, outline_level=0, collapsed=False, bestFit=False):
         self.index, self.width, self.hidden = index, width, hidden
         self.outline_level, self.collapsed, self.bestFit = outline_level, collapsed, bestFit
 
-    outlineLevel = property(lambda s: s.outline_level, lambda s, v: setattr(s, "outline_level", v))
+    def _label(self):
+        return "column %s" % (self.index,)
+
+    @property
+    def width(self):
+        return self._width
+
+    @width.setter
+    def width(self, value):
+        self._width = _measure("column %s width (characters)" % (self.index,), value, 0, 255)
 
     @property
     def customWidth(self):
@@ -1000,19 +1510,36 @@ class PrintOptions(object):
         self.headings, self.gridLines, self.gridLinesSet = headings, gridLines, gridLinesSet
 
 
+def escape_header_footer(text):
+    """Text for a header or footer with every '&' doubled, so it prints as written: Excel reads
+    '&T' as the time and '&D' as the date, so 'AT&T' or 'R&D' would not survive unescaped."""
+    return _s(text).replace("&", "&&")
+
+
 class _HeaderFooterPart(object):
+    """One third of a header or footer. text may hold Excel's codes (&P page, &N pages, &A sheet,
+    &F file, &D date, &T time); pass literal text through escape_header_footer() first."""
+
     def __init__(self, text=None, font=None, size=None, color=None):
         self.text, self.font, self.size, self.color = text, font, size, color
 
     def __str__(self):
         fmt = []
         if self.font:
-            fmt.append('&"%s"' % self.font)
+            font = _s(self.font)
+            if '"' in font:
+                raise ValueError("a header or footer font cannot contain a double quote: %r" % (font,))
+            fmt.append('&"%s"' % font)
         if self.size:
-            fmt.append("&%s " % self.size)
+            fmt.append("&%d " % _int_in("header or footer font size", self.size, 1, 409))
         if self.color:
-            fmt.append("&K%s" % self.color)
-        return "".join(fmt + [self.text or ""])
+            color = _s(self.color).lstrip("#").upper()
+            if len(color) == 8:
+                color = color[2:]
+            if not re.match(r"^[0-9A-F]{6}$", color):
+                raise ValueError("a header or footer colour must be 6 hex digits: %r" % (self.color,))
+            fmt.append("&K%s" % color)
+        return "".join(fmt + [_s(self.text or "")])
 
 
 class _HeaderFooterItem(object):
@@ -1044,16 +1571,22 @@ class Break(object):
 
 class RowBreak(object):
     _tag, _limit = "rowBreaks", MAX_COLUMN - 1
+    _id_limit, _what = MAX_ROW - 1, "row"
 
     def __init__(self, brk=()):
-        self.brk = list(brk)
+        self.brk = []
+        for b in brk:
+            self.append(b)
+
+    def _check(self, brk):
+        if not isinstance(brk, Break):
+            raise TypeError("expected a Break: %r" % (brk,))
+        if isinstance(brk.id, bool) or not isinstance(brk.id, numbers.Integral) or not 1 <= brk.id <= self._id_limit:
+            raise ValueError("a page break goes after %s 1 to %d: id=%r" % (self._what, self._id_limit, brk.id))
 
     def append(self, brk=None):
         brk = brk if brk is not None else Break(id=len(self.brk) + 1)
-        if not isinstance(brk, Break):
-            raise TypeError("expected a Break: %r" % (brk,))
-        if isinstance(brk.id, bool) or not isinstance(brk.id, numbers.Integral) or brk.id < 1:
-            raise ValueError("a page break goes after row or column 1 or later: id=%r" % (brk.id,))
+        self._check(brk)
         self.brk.append(brk)
 
     def __len__(self):
@@ -1068,6 +1601,7 @@ class RowBreak(object):
 
 class ColBreak(RowBreak):
     _tag, _limit = "colBreaks", MAX_ROW - 1
+    _id_limit, _what = MAX_COLUMN - 1, "column"
 
 
 PageBreak = RowBreak
@@ -1095,7 +1629,7 @@ class DataValidation(object):
             raise ValueError("errorStyle must be stop, warning or information: %r" % (errorStyle,))
         for name, text, limit in (("errorTitle", errorTitle, 32), ("promptTitle", promptTitle, 32),
                                   ("error", error, 255), ("prompt", prompt, 255)):
-            if text is not None and len(text) > limit:
+            if text is not None and _len16(_s(text)) > limit:
                 raise ValueError("%s longer than %d characters, which Excel refuses" % (name, limit))
         self.type, self.operator, self.formula1, self.formula2 = type, operator, formula1, formula2
         self.showErrorMessage, self.showInputMessage = showErrorMessage, showInputMessage
@@ -1234,7 +1768,7 @@ class ConditionalFormattingList(object):
 
 # ---------------------------------------------------------------- defined names
 
-_NAME_RE = re.compile(r"^[A-Za-z_\\][A-Za-z0-9_.\\?]*$")
+_NAME_RE = re.compile(r"^(?:[^\W\d]|\\)[\w.\\?]*$")         # a letter (any script), _ or \ first
 _R1C1_RE = re.compile(r"^[RrCc]$|^[Rr][0-9]*[Cc][0-9]*$")
 
 
@@ -1249,6 +1783,8 @@ class DefinedName(object):
             raise ValueError("not a valid defined name: %r" % (name,))
         if _CELL_RE.match(name) or _R1C1_RE.match(name):
             raise ValueError("a defined name cannot look like a cell reference: %r" % (name,))
+        if name.upper() in ("TRUE", "FALSE"):
+            raise ValueError("a defined name cannot be TRUE or FALSE: %r" % (name,))
         self.name, self.comment, self.localSheetId, self.hidden = name, comment, localSheetId, hidden
         self.attr_text = attr_text if attr_text is not None else value
         self.description, self.function = description, function
@@ -1278,7 +1814,7 @@ _SHEET_TITLE_BAD = re.compile(r"[\\/?*\[\]:]")
 
 
 def _check_title(title):
-    if not isinstance(title, str) or not title or len(title) > 31:
+    if not isinstance(title, str) or not title or _len16(title) > 31:
         raise ValueError("sheet name must be 1 to 31 characters: %r" % (title,))
     if _SHEET_TITLE_BAD.search(title) or title[0] == "'" or title[-1] == "'":
         raise ValueError("sheet name cannot contain \\ / ? * [ ] : or start or end with an apostrophe: %r"
@@ -1324,7 +1860,11 @@ class Worksheet(object):
         self.conditional_formatting = ConditionalFormattingList()
         self.data_validations = _DataValidationList()
         self.defined_names = DefinedNameDict()
-        self._merged = []
+        self._merged = []                   # merged ranges as text, in the order they were made
+        self._merged_bounds = []            # the same ranges as (min_col, min_row, max_col, max_row)
+        self._merged_rows = {}              # row -> merges that cover it, for ranges up to _TALL rows
+        self._merged_tall = []              # merges taller than that
+        self._max_row = self._max_col = 0
         self._sheet_state = "visible"
         self._print_area = None
         self._print_rows = None
@@ -1354,17 +1894,41 @@ class Worksheet(object):
         self._sheet_state = value
 
     # -- cells
-    def cell(self, row, column, value=None):
-        """The cell at row and column (both from 1), created if new; value is set when not None."""
+    def cell(self, row, column, value=None, data_type=None):
+        """The cell at row and column (both from 1), created if new; value is set when not None.
+        data_type='s' stores a string as text even when it starts with '=' (see Cell.set_text)."""
+        if data_type not in (None, "s"):
+            raise ValueError("data_type must be None or 's' (text): %r" % (data_type,))
         key = (_row_key(row), column)
         c = self._cells.get(key)
         if c is None:
             if isinstance(column, bool) or not isinstance(column, numbers.Integral) or not 1 <= column <= MAX_COLUMN:
                 raise ValueError("column must be 1 to %d: %r" % (MAX_COLUMN, column))
             c = self._cells[key] = Cell(self, key[0], int(column))
+            if key[0] > self._max_row:
+                self._max_row = key[0]
+            if c.column > self._max_col:
+                self._max_col = c.column
         if value is not None:
-            c.value = value
+            if data_type == "s":
+                c.set_text(value)
+            else:
+                c.value = value
         return c
+
+    _TALL = 1000
+
+    def _covered(self, row, column):
+        """Whether a cell lies inside a merged range without being its top-left cell."""
+        if not self._merged_bounds:
+            return False
+        for c1, r1, c2, r2 in self._merged_rows.get(row, ()):
+            if c1 <= column <= c2:
+                return (row, column) != (r1, c1)
+        for c1, r1, c2, r2 in self._merged_tall:
+            if c1 <= column <= c2 and r1 <= row <= r2:
+                return (row, column) != (r1, c1)
+        return False
 
     def __getitem__(self, key):
         if isinstance(key, numbers.Integral) and not isinstance(key, bool):
@@ -1388,7 +1952,7 @@ class Worksheet(object):
 
     @property
     def max_row(self):
-        return max(k[0] for k in self._cells) if self._cells else 1
+        return self._max_row or 1
 
     @property
     def min_column(self):
@@ -1396,7 +1960,7 @@ class Worksheet(object):
 
     @property
     def max_column(self):
-        return max(k[1] for k in self._cells) if self._cells else 1
+        return self._max_col or 1
 
     def calculate_dimension(self):
         if not self._cells:
@@ -1421,31 +1985,50 @@ class Worksheet(object):
 
     def append(self, iterable):
         """Write values into the row after the last used one, from column A."""
-        r = self.max_row + 1 if self._cells else 1
+        r = self._max_row + 1
         for c, v in enumerate(iterable, 1):
             self.cell(r, c, v)
 
     # -- merged cells
     def merge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
-        """Merge a range. The cells other than the top-left lose their values, as in openpyxl."""
+        """Merge a range. The cells other than the top-left lose their values, as in openpyxl, and
+        refuse a value from then on."""
         if range_string is None:
             range_string = "%s%d:%s%d" % (_COLUMNS[start_column], start_row, _COLUMNS[end_column], end_row)
-        c1, r1, c2, r2 = range_boundaries(range_string)
+        box = c1, r1, c2, r2 = _bounds(range_string)
         if (c1, r1) == (c2, r2):
             raise ValueError("a merge needs more than one cell: %r" % (range_string,))
-        for other in self._merged:
-            o1, p1, o2, p2 = range_boundaries(other)
+        for other, (o1, p1, o2, p2) in zip(self._merged, self._merged_bounds):
             if c1 <= o2 and o1 <= c2 and r1 <= p2 and p1 <= r2:
                 raise ValueError("%s overlaps the merged range %s" % (range_string, other))
         self._merged.append(_range_text(range_string))
-        for (r, c), cell in self._cells.items():
-            if r1 <= r <= r2 and c1 <= c <= c2 and (r, c) != (r1, c1):
+        self._merged_bounds.append(box)
+        if r2 - r1 < self._TALL:
+            for r in range(r1, r2 + 1):
+                self._merged_rows.setdefault(r, []).append(box)
+        else:
+            self._merged_tall.append(box)
+        if (r2 - r1 + 1) * (c2 - c1 + 1) <= len(self._cells):
+            cells = (self._cells.get((r, c)) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1))
+        else:
+            cells = (cell for (r, c), cell in self._cells.items() if r1 <= r <= r2 and c1 <= c <= c2)
+        for cell in list(cells):
+            if cell is not None and (cell.row, cell.column) != (r1, c1):
                 cell.value = None
 
     def unmerge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
         if range_string is None:
             range_string = "%s%d:%s%d" % (_COLUMNS[start_column], start_row, _COLUMNS[end_column], end_row)
-        self._merged.remove(_range_text(range_string))
+        i = self._merged.index(_range_text(range_string))
+        del self._merged[i]
+        box = self._merged_bounds.pop(i)
+        if box in self._merged_tall:
+            self._merged_tall.remove(box)
+        else:
+            for r in range(box[1], box[3] + 1):
+                self._merged_rows[r].remove(box)
+                if not self._merged_rows[r]:
+                    del self._merged_rows[r]
 
     @property
     def merged_cells(self):
@@ -1462,30 +2045,31 @@ class Worksheet(object):
 
     @freeze_panes.setter
     def freeze_panes(self, top_left_cell):
-        """Freeze the rows above and the columns left of a cell, as openpyxl does (selection included)."""
+        """Freeze the rows above and the columns left of a cell, with the selections Excel writes:
+        one per pane, the active cell kept on the active pane. Setting it again, or to None or 'A1'
+        (no freeze), rebuilds them, so the sheet view stays valid."""
         if isinstance(top_left_cell, Cell):
             top_left_cell = top_left_cell.coordinate
+        view = self.sheet_view
+        active = view.pane.activePane if view.pane is not None else None
+        keep = [s for s in view.selection if (s.pane or "topLeft") == (active or "topLeft")]
+        keep = keep[-1] if keep else (view.selection[-1] if view.selection else Selection())
         if not top_left_cell or top_left_cell == "A1":
-            self.sheet_view.pane = None
+            view.pane = None
+            view.selection = [Selection(activeCell=keep.activeCell, activeCellId=keep.activeCellId, sqref=keep.sqref)]
             return
         row, column = coordinate_to_tuple(top_left_cell)
-        view = self.sheet_view
-        view.pane = Pane(topLeftCell=top_left_cell, activePane="topRight", state="frozen")
-        view.selection[0].pane = "topRight"
-        if column > 1:
-            view.pane.xSplit = column - 1
-        if row > 1:
-            view.pane.ySplit = row - 1
-            view.pane.activePane = "bottomLeft"
-            view.selection[0].pane = "bottomLeft"
-            if column > 1:
-                view.selection[0].pane = "bottomRight"
-                view.pane.activePane = "bottomRight"
         if row > 1 and column > 1:
-            sel = list(view.selection)
-            sel.insert(0, Selection(pane="topRight", activeCell=None, sqref=None))
-            sel.insert(1, Selection(pane="bottomLeft", activeCell=None, sqref=None))
-            view.selection = sel
+            panes = ["topRight", "bottomLeft", "bottomRight"]
+        elif column > 1:
+            panes = ["topRight"]
+        else:
+            panes = ["bottomLeft"]
+        view.pane = Pane(xSplit=column - 1 if column > 1 else None, ySplit=row - 1 if row > 1 else None,
+                         topLeftCell=top_left_cell, activePane=panes[-1], state="frozen")
+        view.selection = [Selection(pane=p, activeCell=None, sqref=None) for p in panes[:-1]]
+        view.selection.append(Selection(pane=panes[-1], activeCell=keep.activeCell, activeCellId=keep.activeCellId,
+                                        sqref=keep.sqref))
 
     # -- print
     @property
@@ -1501,7 +2085,12 @@ class Worksheet(object):
             return
         if isinstance(value, str):
             value = [v for v in re.split(r"[\s,]+", value) if v]
-        self._print_area = [_range_text(v.split("!")[-1].replace("$", "")) for v in value]
+        areas = []
+        for v in value:
+            text = v.split("!")[-1].replace("$", "")
+            kind = _parse_range(text)[4]
+            areas.append(text.upper() if kind != "cells" else _range_text(text))
+        self._print_area = areas
 
     @property
     def print_title_rows(self):
@@ -1715,16 +2304,30 @@ class Workbook(object):
 
     # -- output
     def save(self, filename):
-        """Write the workbook to a path (replaced atomically) or a binary file object."""
+        """Write the workbook to a path (replaced atomically) or a binary file object. The bytes go to
+        a temporary file of a name no other save uses, which is removed if the write fails."""
         data = _write_workbook(self)
         if hasattr(filename, "write"):
             filename.write(data)
             return
         path = os.fspath(filename)
-        tmp = path + ".tmp-xlsx"
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
+        folder, base = os.path.split(os.path.abspath(path))
+        tmp = None
+        try:
+            while True:
+                tmp = os.path.join(folder, ".%s.%d.%s.tmp" % (base, os.getpid(), os.urandom(4).hex()))
+                try:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
+                    break
+                except FileExistsError:
+                    continue
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+            tmp = None
+        finally:
+            if tmp is not None and os.path.exists(tmp):
+                os.unlink(tmp)
 
     def to_bytes(self):
         """The .xlsx file as bytes."""
@@ -1750,8 +2353,8 @@ class _StyleTable(object):
         normal = wb._named_styles.get("Normal") or NamedStyle()
         self.normal = (self.numfmt_id(normal.number_format), self.font_id(normal.font), self.fill_id(normal.fill),
                        self.border_id(normal.border), self._align(normal.alignment))
-        self.xf_ix[(0, 0, 0, 0, None)] = 0
-        self.xfs.append((0, 0, 0, 0, None))
+        self.xf_ix[(0, 0, 0, 0, None, False)] = 0
+        self.xfs.append((0, 0, 0, 0, None, False))
 
     @staticmethod
     def _add(obj, items, index):
@@ -1791,11 +2394,13 @@ class _StyleTable(object):
     def xf_id(self, cell):
         align = self._align(cell._alignment)
         key = (self.numfmt_id(cell._number_format), self.font_id(cell._font), self.fill_id(cell._fill),
-               self.border_id(cell._border), None if align is None else align.key())
+               self.border_id(cell._border), None if align is None else align.key(), cell.quotePrefix)
         found = self.xf_ix.get(key)
         if found is None:
+            if len(self.xfs) >= MAX_CELL_FORMATS:
+                raise ValueError("more than %d distinct cell formats, which Excel refuses" % MAX_CELL_FORMATS)
             found = self.xf_ix[key] = len(self.xfs)
-            self.xfs.append(key[:4] + (align,))
+            self.xfs.append(key[:4] + (align, key[5]))
         return found
 
     def dxf_id(self, dxf):
@@ -1817,6 +2422,9 @@ class _StyleTable(object):
 
     def xml(self):
         dxfs = [self._dxf_xml(d) for d in self.dxfs]      # may add number formats
+        if len(self.numfmts) > MAX_NUMBER_FORMATS:
+            raise ValueError("%d custom number formats; Excel allows %d at most" % (len(self.numfmts),
+                                                                                    MAX_NUMBER_FORMATS))
         out = [_XML_HEAD, '<styleSheet xmlns="%s">' % _NS_MAIN]
         if self.numfmts:
             out.append('<numFmts count="%d">' % len(self.numfmts))
@@ -1831,8 +2439,10 @@ class _StyleTable(object):
         out.append('<cellStyleXfs count="1"><xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d"%s</cellStyleXfs>'
                    % (n, fo, fi, bo, (">%s</xf>" % al._xml()) if al is not None else "/>"))
         out.append('<cellXfs count="%d">' % len(self.xfs))
-        for n, fo, fi, bo, al in self.xfs:
+        for n, fo, fi, bo, al, quote in self.xfs:
             a = '<xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d" xfId="0"' % (n, fo, fi, bo)
+            if quote:
+                a += ' quotePrefix="1"'
             if n:
                 a += ' applyNumberFormat="1"'
             if fo:
@@ -1878,12 +2488,14 @@ def _cached(value):
         return ' t="b"', _bool(value)
     if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
         return "", _num(_serial(value))
+    if isinstance(value, _dt.timedelta):
+        return "", _num(_serial(value))
     if isinstance(value, (numbers.Real, Decimal)):
         return "", _num(value)
     if isinstance(value, str):
         if value in ERROR_CODES:
             return ' t="e"', value
-        if len(value) > MAX_STRING:
+        if _len16(_s(value)) > MAX_STRING:
             raise ValueError("cached text longer than %d characters" % MAX_STRING)
         return ' t="str"', _cell_text(value)
     raise TypeError("cannot store a cached value of type %s" % type(value).__name__)
@@ -1901,7 +2513,7 @@ def _cell_xml(cell, s, sst):
     if kind == "n":
         return "<c%s><v>%s</v></c>" % (a, _num(v))
     if kind == "f":
-        f = "<f>%s</f>" % _esc(_formula(v))
+        f = "<f>%s</f>" % _esc(cell._ftext if cell._ftext is not None else _formula(v))
         if cell.cached_value is None:
             return "<c%s>%s</c>" % (a, f)
         t, text = _cached(cell.cached_value)
@@ -1921,6 +2533,63 @@ def _attrs(obj, order, names=None):
             continue
         a += ' %s="%s"' % ((names or {}).get(name, name), _bool(v) if isinstance(v, bool) else _att(_num(v) if isinstance(v, numbers.Number) else v))
     return a
+
+
+_PANES = ("topLeft", "topRight", "bottomLeft", "bottomRight")
+
+
+def _check_view(ws):
+    """Refuse a sheet view Excel would repair: more than four selections, two for one pane, or a
+    selection or active pane naming a pane the split does not make."""
+    v = ws.sheet_view
+    exists = {"topLeft"}
+    if v.pane is not None:
+        x, y = v.pane.xSplit or 0, v.pane.ySplit or 0
+        if x:
+            exists.add("topRight")
+        if y:
+            exists.add("bottomLeft")
+        if x and y:
+            exists.add("bottomRight")
+        if (v.pane.activePane or "topLeft") not in exists:
+            raise ValueError("%s: the active pane %r does not exist with this split" % (ws.title, v.pane.activePane))
+    if len(v.selection) > 4:
+        raise ValueError("%s: %d selections; a sheet view holds at most four" % (ws.title, len(v.selection)))
+    seen = set()
+    for sel in v.selection:
+        pane = sel.pane or "topLeft"
+        if pane not in _PANES or pane not in exists:
+            raise ValueError("%s: a selection names the %r pane, which this sheet view does not have" % (ws.title, pane))
+        if pane in seen:
+            raise ValueError("%s: two selections name the %r pane" % (ws.title, pane))
+        seen.add(pane)
+
+
+_CELLIS_OPERATORS = ("lessThan", "lessThanOrEqual", "equal", "notEqual", "greaterThanOrEqual", "greaterThan",
+                     "between", "notBetween")
+
+
+def _check_rule(ws, cf, rule):
+    """Refuse a conditional-formatting rule Excel cannot use: a cellIs rule without an operator or with
+    the wrong number of formulas, an expression rule without exactly one formula."""
+    where = "%s: the %s rule on %s" % (ws.title, rule.type, cf.sqref)
+    if rule.type == "cellIs":
+        if rule.operator not in _CELLIS_OPERATORS:
+            raise ValueError("%s needs an operator (one of %s), not %r" % (where, ", ".join(_CELLIS_OPERATORS),
+                                                                           rule.operator))
+        need = 2 if rule.operator in ("between", "notBetween") else 1
+        if len(rule.formula) != need:
+            raise ValueError("%s with operator %s takes %d formula%s, not %d" % (
+                where, rule.operator, need, "s" if need > 1 else "", len(rule.formula)))
+    elif rule.type == "expression" and len(rule.formula) != 1:
+        raise ValueError("%s takes one formula, not %d" % (where, len(rule.formula)))
+
+
+def _uri(target):
+    """A hyperlink target as a relationship stores it: spaces and the other characters a URI cannot
+    hold percent-encoded, as Excel writes them, and an existing %XX escape left alone."""
+    target = re.sub(r"%(?![0-9A-Fa-f]{2})", "%25", _s(target))
+    return re.sub(r'[\s"<>{}|\\^`]', lambda m: "".join("%%%02X" % b for b in m.group().encode("utf-8")), target)
 
 
 def _sheet_xml(ws, styles, sst, active):
@@ -2002,6 +2671,7 @@ def _sheet_xml(ws, styles, sst, active):
                 raise ValueError("%s: zoom must be 10 to 400: %r" % (ws.title, val))
             a += ' %s="%d"' % (name, int(val))
     a += ' workbookViewId="%d"' % (v.workbookViewId or 0)
+    _check_view(ws)
     inner = ""
     if v.pane is not None:
         p = v.pane
@@ -2055,6 +2725,7 @@ def _sheet_xml(ws, styles, sst, active):
     for cf in ws.conditional_formatting:
         body = []
         for rule in cf.rules:
+            _check_rule(ws, cf, rule)
             dxf_id = styles.dxf_id(rule.dxf) if rule.dxf is not None else rule.dxfId
             a = ' type="%s"' % rule.type
             if dxf_id is not None:
@@ -2073,6 +2744,8 @@ def _sheet_xml(ws, styles, sst, active):
     if dvs:
         out.append('<dataValidations count="%d">' % len(dvs))
         for dv in dvs:
+            if dv.type and dv.formula1 is None:
+                raise ValueError("%s: the %s validation on %s has no formula1" % (ws.title, dv.type, dv.sqref))
             a = ""
             if dv.type:
                 a += ' type="%s"' % dv.type
@@ -2114,7 +2787,11 @@ def _sheet_xml(ws, styles, sst, active):
             continue
         a = ' ref="%s"' % ws._cells[key].coordinate
         if link.target:
-            rels.append(('rId%d' % (len(rels) + 1), _REL_LINK, link.target, True))
+            target = _uri(link.target)
+            if len(target) > MAX_URL:
+                raise ValueError("%s!%s: a hyperlink target longer than %d characters, which Excel refuses"
+                                 % (ws.title, ws._cells[key].coordinate, MAX_URL))
+            rels.append(('rId%d' % (len(rels) + 1), _REL_LINK, target, True))
             a += ' r:id="%s"' % rels[-1][0]
         if link.location:
             a += ' location="%s"' % _att(link.location)
@@ -2123,6 +2800,8 @@ def _sheet_xml(ws, styles, sst, active):
         if link.display:
             a += ' display="%s"' % _att(link.display)
         links.append("<hyperlink%s/>" % a)
+    if len(links) > MAX_LINKS:
+        raise ValueError("%s: %d hyperlinks; Excel allows %d on a sheet" % (ws.title, len(links), MAX_LINKS))
     if links:
         out.append("<hyperlinks>%s</hyperlinks>" % "".join(links))
 
@@ -2139,7 +2818,7 @@ def _sheet_xml(ws, styles, sst, active):
     for name in ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter"):
         text = str(getattr(hf, name))
         if text:
-            if len(text) > 255:
+            if _len16(text) > 255:
                 raise ValueError("%s: %s longer than 255 characters, which Excel refuses" % (ws.title, name))
             parts += "<%s>%s</%s>" % (name, _esc(text), name)
     hfa = _attrs(hf, ("differentOddEven", "differentFirst", "scaleWithDoc", "alignWithMargins"))
@@ -2150,6 +2829,10 @@ def _sheet_xml(ws, styles, sst, active):
             continue
         by_id = {}
         for b in breaks:
+            try:
+                breaks._check(b)
+            except (TypeError, ValueError) as e:
+                raise type(e)("%s: %s" % (ws.title, e))
             by_id[int(b.id)] = b
         if len(by_id) > MAX_BREAKS:
             raise ValueError("%s: more than %d manual page breaks" % (ws.title, MAX_BREAKS))
@@ -2176,7 +2859,7 @@ def _rels_xml(rels):
     items = []
     for rid, kind, target, external in rels:
         items.append('<Relationship Id="%s" Type="%s" Target="%s"%s/>' % (
-            rid, kind, _att(target), ' TargetMode="External"' if external else ""))
+            rid, kind, _att_plain(target), ' TargetMode="External"' if external else ""))
     return '%s<Relationships xmlns="%s">%s</Relationships>' % (_XML_HEAD, _NS_PKG_REL, "".join(items))
 
 
@@ -2199,7 +2882,7 @@ def _core_xml(p):
                       ("dc:identifier", "identifier"), ("dc:language", "language"), ("cp:version", "version")):
         v = getattr(p, name)
         if v is not None:
-            items.append("<%s>%s</%s>" % (tag, _esc(str(v)), tag))
+            items.append("<%s>%s</%s>" % (tag, _plain(v), tag))
     for tag, name in (("dcterms:created", "created"), ("dcterms:modified", "modified")):
         v = getattr(p, name)
         if v is not None:
@@ -2216,7 +2899,7 @@ def _app_xml(wb):
     # LibreOffice lays out a file whose Application starts with "Microsoft" as Excel does (row heights in
     # whole pixels); without it, a row set to 20 points prints half a point taller than Excel shows it.
     # openpyxl and XlsxWriter name the application the same way for the same reason.
-    titles = "".join("<vt:lpstr>%s</vt:lpstr>" % _esc(t) for t in wb.sheetnames)
+    titles = "".join("<vt:lpstr>%s</vt:lpstr>" % _plain(t) for t in wb.sheetnames)
     n = len(wb.sheetnames)
     return ('%s<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"'
             ' xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
@@ -2245,6 +2928,10 @@ def _defined_names_xml(wb):
             a += ' localSheetId="%d"' % local
         if hidden:
             a += ' hidden="1"'
+        try:
+            _formula(str(text))
+        except ValueError as e:
+            raise ValueError("defined name %r: %s" % (name, e))
         items.append("<definedName%s>%s</definedName>" % (a, _esc(_formula(str(text)))))
 
     for dn in wb.defined_names.values():
@@ -2279,6 +2966,11 @@ def _write_workbook(wb):
     if wb.active.sheet_state != "visible":
         raise ValueError("the active sheet %r is hidden; make a visible sheet active" % wb.active.title)
     styles, sst = _StyleTable(wb), _SharedStrings()
+    for ws in wb._sheets:                     # every rule's format first, so an explicit dxfId can name any
+        for cf in ws.conditional_formatting:
+            for rule in cf.rules:
+                if rule.dxf is not None:
+                    styles.dxf_id(rule.dxf)
     parts = {}
     n = len(wb._sheets)
     for i, ws in enumerate(wb._sheets):
