@@ -196,6 +196,7 @@ class Printed:
             last = min(body, key=lambda ln: ln['y'])
             self.assertLess(last['size'], 10.6, (k + 1, last['text']))
             self.assertNotRegex(last['text'].strip(), r'(?i)^exhibit \d+$', k + 1)
+            self.assertNotRegex(last['text'].strip(), r'(?i)^appendix [a-z]$', k + 1)     # a heading is never split from its label
         self.assertEqual(self.result.printed.get('stranded'), [])
 
     allow_gaps = False
@@ -437,6 +438,133 @@ class PageNumberSourceTests(unittest.TestCase):
         self.assertTrue(again['floats'] or again['shrink'] or again['page_of'][1] == 2, again)
         self.assertIsNone(rh._correction(blocks, plan, page, {'sections': {}, 'exhibits': {1: 1}}))
 
+
+
+SCROLL_JS = r"""<script>window.addEventListener('load',function(){var d=document.documentElement;
+parent.postMessage(JSON.stringify({w:innerWidth,sw:d.scrollWidth,cw:d.clientWidth}),'*');});</script>"""
+SCROLL_OUTER = """<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}iframe{border:0;display:block}</style></head><body>%s
+<pre id="__o"></pre><script>var got=[];window.addEventListener('message',function(e){got.push(JSON.parse(e.data));
+document.getElementById('__o').textContent=JSON.stringify(got);});</script></body></html>"""
+
+
+def scroll_widths(page, widths=(375, 768, 1280)):
+    """{css width: (document scroll width, client width)} for a page in Chrome. Headless Chrome opens no window under
+    500 px, so each width is an iframe of that width: the page's media queries see it as a phone's browser would."""
+    import html as _h
+    import json
+    exe = rh.find_chrome()
+    inner = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>', '', page).replace('</body>', SCROLL_JS + '</body>', 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        frames = []
+        for w in widths:
+            f = Path(tmp) / ('inner-%d.html' % w)
+            f.write_text(inner, encoding='utf-8')
+            frames.append('<iframe src="%s" width="%d" height="600"></iframe>' % (f.as_uri(), w))
+        outer = Path(tmp) / 'outer.html'
+        outer.write_text(SCROLL_OUTER % ''.join(frames), encoding='utf-8')
+        proc = rh._run_chrome(rh._chrome_cmd(exe, str(Path(tmp) / 'profile'), True, 5000) + ['--window-size=1400,2000', '--dump-dom', outer.as_uri()], 180)
+    m = re.search(r'<pre id="__o">(.*?)</pre>', proc.stdout or '', re.S)
+    got = json.loads(_h.unescape(m.group(1))) if m and m.group(1).strip() else []
+    return {g['w']: (g['sw'], g['cw']) for g in got}
+
+
+class ScrollTests(unittest.TestCase):
+    """Review render-4, MAJOR 3: no reading copy scrolls sideways at 375, 768 or 1280 px, whatever its hidden data tables
+    and long words hold (measured in Chrome; skipped without it)."""
+
+    def test_no_page_scrolls_sideways(self):
+        if not rh.find_chrome():
+            self.skipTest('no Chrome or Chromium on this machine')
+        fix, body = long_body()
+        ex = g.exhibits(fix)
+        wide = rc.line_chart(['FY%d' % y for y in range(2012, 2027)], [{'name': 'A very long segment name, Europe, Middle East and Africa', 'values': list(range(15))},
+                                                                     {'name': 'Another long segment name, Latin America', 'values': list(range(15, 0, -1))}],
+                             {'label': 'Operating margin by segment, fifteen fiscal years, with a long caption for the hidden table ' * 3})
+        key = next(k for k, v in ex.items() if isinstance(v, rc.Chart) and v.kind == 'svg')
+        ex[key] = wide
+        long_word = 'https://www.sec.gov/Archives/edgar/data/104169/000010416926000021/wmt-20260131-exhibit-ninety-nine.htm'
+        body = body.replace('## ', '## %s ' % long_word, 1) + '\n\n' + long_word + '\n'
+        page = str(rh.render_report(body, ex, tiles=fix['tiles'], excel='Walmart-model.xlsx', appendix=g.build_appendix(fix), strict=False))
+        got = scroll_widths(page)
+        self.assertEqual(sorted(got), [375, 768, 1280], got)
+        for w, (sw, cw) in got.items():
+            self.assertLessEqual(sw, cw, (w, sw, cw))
+
+
+class FontPrintTests(unittest.TestCase):
+    """Review render-4, MAJOR 4: the print says which face it is set in. Tests never reach the network: a print here is
+    offline, or asks for the fonts with the font hosts blocked, and must then say the fallback was used."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.exe = rh.find_chrome()
+        if not cls.exe:
+            raise unittest.SkipTest('no Chrome or Chromium on this machine')
+
+    def print_short(self, **kw):
+        ex, appendix = short_exhibits()
+        report = rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', '')], appendix=appendix, excel='Northwind-model.xlsx')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        html = Path(tmp.name) / 'report.html'
+        html.write_text(str(report), encoding='utf-8')
+        return rh.print_pdf(html, Path(tmp.name) / 'report.pdf', chrome=self.exe, timeout=240, **kw)
+
+    def test_an_offline_print_says_it_is_in_the_fallback_serif(self):
+        res = self.print_short()
+        self.assertTrue(res.ok, res.note)
+        self.assertFalse(res.fonts['requested'])
+        self.assertFalse(res.fonts['house_embedded'])
+        self.assertTrue(res.fonts['embedded'])
+        self.assertIn('printed offline, so the PDF is set in the fallback serif in place of Spectral', res.note)
+
+    def test_fonts_that_cannot_load_are_never_dropped_silently(self):
+        real = rh.FONT_HOSTS
+        rh.FONT_HOSTS = ()                       # the font hosts blocked too: the fonts cannot load, and nothing leaves the machine
+        try:
+            res = self.print_short(fonts=True)
+        finally:
+            rh.FONT_HOSTS = real
+        self.assertTrue(res.ok, res.note)
+        self.assertTrue(res.fonts['requested'])
+        self.assertFalse(res.fonts['house_embedded'])
+        self.assertEqual(res.fonts['loaded'], [])
+        self.assertIn('Spectral could not be loaded from Google Fonts, so the PDF is set in the fallback serif', res.note)
+
+    def test_the_font_rule_blocks_every_other_host(self):
+        """With the font hosts let through, a request to any other host still fails: a local server sees no request."""
+        import http.server
+        import threading
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                page = Path(tmp) / 'p.html'
+                page.write_text('<!doctype html><html><body><p>x</p><img src="http://probe.localhost:%d/probe.png"></body></html>' % port)
+                for fonts, want in ((False, 0), (True, 0)):
+                    cmd = rh._chrome_cmd(self.exe, str(Path(tmp) / ('profile-%s' % fonts)), True, 3000, fonts) + ['--dump-dom', page.as_uri()]
+                    rh._run_chrome(cmd, 120)
+                    self.assertEqual(len(hits), want, (fonts, hits))
+                # The control: the same rule with the probe's host let through (and every other host still blocked) lets
+                # the request arrive, so the zero hits above are the rule's doing.
+                cmd = [a + ', EXCLUDE probe.localhost' if a.startswith('--host-resolver-rules=') else a
+                       for a in rh._chrome_cmd(self.exe, str(Path(tmp) / 'profile-control'), True, 3000)] + ['--dump-dom', page.as_uri()]
+                rh._run_chrome(cmd, 120)
+                self.assertEqual(len(hits), 1, hits)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 if __name__ == '__main__':
     unittest.main()

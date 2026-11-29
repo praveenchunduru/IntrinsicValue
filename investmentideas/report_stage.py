@@ -812,8 +812,11 @@ def check_material(material, draft, info, evidence, printed=None, body_pages=Non
             'key_variable': draft.get('key_variable') or {}, 'printed': printed, 'body_pages': body_pages}
 
 
-def render(material, draft, *, pdf=True, progress=lambda m: None):
-    """Write report.md, report.html, report.pdf and the side files; return (checks, info, print result)."""
+def render(material, draft, *, pdf=True, fonts=False, progress=lambda m: None):
+    """Write report.md, report.html, report.pdf and the side files; return (checks, info, print result).
+
+    fonts=True (a real run) lets the PDF printer fetch the house face, Spectral, from Google Fonts and nothing else;
+    without it the PDF is printed offline in the fallback serif, and the print note says so."""
     from . import report_html
     folder = material.folder
     markdown, info, rendered, evidence = assemble(material, draft)
@@ -838,7 +841,7 @@ def render(material, draft, *, pdf=True, progress=lambda m: None):
     result = None
     if pdf:
         progress('Report: printing the PDF')
-        result = report_html.print_pdf(folder / 'report.html', folder / 'report.pdf')
+        result = report_html.print_pdf(folder / 'report.html', folder / 'report.pdf', fonts=fonts)
         if result.get('ok'):
             printed = result.get('printed') or {}
             sections = printed.get('sections') or {}
@@ -1007,10 +1010,13 @@ def run(ctx):
         checkpoint()
     max_revisions = int(ctx.get('max_revisions', 3))
     pdf = ctx.get('pdf', True)
+    # A real run (the live collector) prints in Spectral, fetched from Google Fonts; a run given its own collector (an
+    # offline run, a replay, a test) keeps the network off.
+    fonts = ctx.get('fonts', ctx.get('collector') is None)
     while True:
         iteration = record['iteration']
         draft = record['draft']
-        checks, info, printed = render(material, draft, pdf=pdf, progress=progress)
+        checks, info, printed = render(material, draft, pdf=pdf, fonts=fonts, progress=progress)
         fixable = [c for c in checks if c['severity'] in ('blocker', 'major') and c['id'] not in
                    ('page-count', 'words-per-page', 'white-space', 'render-problems') and c['id'] not in CODE_ONLY_CHECKS]
         fixed = record.setdefault('fixed', [])
@@ -1029,7 +1035,7 @@ def run(ctx):
             record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
             _save(folder / 'reviews' / f'report-fix-{iteration}.json', {'checks': [c['id'] for c in fixable], 'edits': applied})
             checkpoint()
-            checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress)
+            checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress)
             draft = record['draft']
         visible = info['review_copy']
         deterministic = [{'id': c['id'], 'severity': c['severity'], 'issue': c['issue'] + (
@@ -1073,6 +1079,9 @@ def run(ctx):
     record['checks'] = [{'id': c['id'], 'severity': c['severity'], 'count': len(c.get('items') or [])} for c in checks]
     record['outputs'] = {name: (folder / name).is_file() for name in OUTPUT_FILES}
     record['print'] = (printed or {}).get('note') if printed else 'PDF not printed'
+    face = (printed or {}).get('fonts') or {}
+    if face.get('requested') and not face.get('house_embedded'):
+        record.setdefault('notes', []).append('The PDF is set in the fallback serif: Spectral could not be loaded from Google Fonts.')
     checkpoint()
     return record
 

@@ -711,5 +711,180 @@ class ReviewThreeTruth(Truth):
             self.assertEqual(row[1:], ['%.2fx' % p['x'], '%d%%' % p['y']])
 
 
+
+class EndLabelTests(Truth):
+    """Review render-4, MAJOR 1: an end label stays level with its own line's end, or a leader joins them."""
+
+    def labels(self, chart, series, spec=None, mini=False):
+        import chart_geometry as cg
+        labs = cg.end_labels(chart, series, spec, mini)
+        for lab in labs:
+            self.assertIsNotNone(lab['dist'], lab)
+            self.assertTrue(lab['dist'] <= cg.END_DISTANCE or lab['joined'], lab)
+        return labs
+
+    def test_lines_that_end_on_one_value_are_labelled_in_the_order_they_arrive(self):
+        """Five series end at 10%, arriving from 30, 20, 10, 0 and -10 (given in another order): the labels run down the
+        column in the order the lines come in, so the top label names the line that arrives from the top."""
+        arrive = {'C': 10.0, 'A': 30.0, 'E': -10.0, 'B': 20.0, 'D': 0.0}
+        series = [{'name': 'Company %s' % k, 'values': [v, v, 10.0]} for k, v in arrive.items()]
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['FY2024', 'FY2025', 'FY2026'], series, {'fmt': '{:.0f}%', 'value_fmt': '{:.1f}%', 'width': width})
+            labs = sorted(self.labels(chart, series, {'fmt': '{:.0f}%'}), key=lambda lab: lab['centre'])
+            self.assertEqual([lab['text'].split()[1] for lab in labs], ['A', 'B', 'C', 'D', 'E'], width)
+            self.assertGreaterEqual(sum(lab['joined'] for lab in labs), 4, width)
+
+    def test_close_ends_get_leaders_and_a_hidden_end_dot_shows_as_a_ring(self):
+        """Eight close series (the review's L05): every label is level with its end or joined to it; a dot that a later dot
+        would hide is drawn as a ring around it."""
+        series = [{'name': 'Series %d' % k, 'values': [float(k), 0.4 + 0.9 * k]} for k in range(8)]
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['2025', '2026'], series, {'width': width, 'value_fmt': '{:.1f}'})
+            self.assertEqual(len(self.labels(chart, series)), 8)
+            self.clean(chart)
+        same = [{'name': 'Base', 'values': [1, 5], 'role': 'subject'}, {'name': 'Peer', 'values': [3, 5], 'role': 'context'}]
+        chart = rc.line_chart(['2025', '2026'], same, {'y_min': 0, 'y_max': 6})
+        rings = re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)" fill="none" stroke="(#[0-9a-f]+)"', str(chart))
+        self.assertEqual(len(rings), 1, rings)
+        self.assertEqual(rings[0][3], rc.GREY)                # the context line is drawn first, so its dot is the ring
+        self.assertGreater(float(rings[0][2]), 4.0)
+        self.clean(chart)
+
+    def test_a_reference_label_moved_off_its_line_is_joined_to_it(self):
+        series = [{'name': 'Base case', 'values': [20, 31.5], 'role': 'subject'}, {'name': 'Pessimistic', 'values': [20, 25.2], 'role': 'context'}]
+        spec = {'fmt': '{:.0f}%', 'value_fmt': '{:.1f}%', 'refs': [{'value': 32.7, 'label': 'The price, 15% at August 2021 rates 32.7%'},
+                                                                 {'value': 28.7, 'label': 'Highest reported, 2025: 28.7%'}]}
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['2025', '2035'], series, dict(spec, width=width))
+            labs = self.labels(chart, series, spec)
+            self.assertEqual(sorted(lab['owner'] for lab in labs), ['ref', 'ref', 'series', 'series'])
+            self.clean(chart)
+
+    def test_mini_line_labels_spread_apart_keep_their_leaders_and_the_panel(self):
+        series = [{'name': 'Walmart', 'values': [4.0, 5.1], 'color': '#c9caca'}, {'name': 'Costco Wholesale', 'values': [3.0, 5.0], 'role': 'dark'}]
+        chart = rc.mini_line(['14 years earlier', 'Latest year'], series, {'grid': [0, 4, 8], 'fmt': '{:.0f}%', 'value_fmt': '{:.1f}%', 'y_min': 0, 'y_max': 8})
+        labs = self.labels(chart, series, {'grid': [0, 4, 8], 'fmt': '{:.0f}%'}, mini=True)
+        self.assertEqual(len(labs), 2)
+        self.assertTrue(any(lab['joined'] for lab in labs))
+        self.clean(chart)
+
+
+class BoundaryTests(unittest.TestCase):
+    """Review render-4, MINOR 11: a direct test at each boundary its mutants moved without a test noticing."""
+
+    def test_an_explicit_tick_the_format_cannot_state_gains_decimals(self):
+        """Ticks of a third: '0.33' does not state 1/3 (it is off by a hundredth of the step), so the axis format gains
+        decimals until it does, to a part in a million of the step."""
+        thirds = [0, 1 / 3.0, 2 / 3.0, 1]
+        self.assertFalse(rc.states_exactly(rc.formatter('{:.2f}'), thirds, 1 / 3.0))
+        f = rc.tick_formatter('{:.2f}', thirds, 1 / 3.0)
+        self.assertGreaterEqual(len(f(1 / 3.0).split('.')[1]), 6, f(1 / 3.0))
+        self.assertTrue(rc.states_exactly(rc.formatter('{:.2f}'), [0, 0.25, 0.5], 0.25))
+        self.assertEqual(rc.tick_formatter('{:.2f}', [0, 0.25, 0.5], 0.25)(0.25), '0.25')
+
+    def test_the_final_check_catches_a_near_overlap(self):
+        """Labels drawn by hand, past placement, two units into each other or one unit into a bar: collisions() reports
+        each, and finish() refuses the chart."""
+        cv = rc._Canvas(300, 100, 'probe')
+        w = rc.text_width('AAAA', 12)
+        cv.text(10, 50, 'AAAA', 12)
+        cv.text(10 + w - 2.0, 50, 'BBBB', 12)
+        self.assertIn(('overlap', 'AAAA', 'BBBB'), cv.collisions())
+        cv = rc._Canvas(300, 100, 'probe')
+        box = cv.text(10, 50, 'CCCC', 12)
+        cv.rect(box[2] - 1.0, box[3] - 1.0, 40, 30, rc.BLUE)
+        self.assertIn(('on a mark', 'CCCC'), cv.collisions())
+        with self.assertRaises(rc.ChartError):
+            cv.finish(['', 'x'], [['a', '1']], 'probe')
+
+    def test_a_mini_line_y_min_that_would_cut_data_is_widened(self):
+        chart = rc.mini_line(['a', 'b', 'c'], [{'name': 's', 'values': [1.0, 5.0, 3.0]}], {'y_min': 3})
+        self.assertTrue([n for n in chart.notes if 'would cut off' in n], chart.notes)
+        floor = max(float(y) for y in re.findall(r'<line x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="\1" stroke="%s"' % rc.ZERO, str(chart)))
+        pts = [float(p.split(',')[1]) for p in re.search(r'<polyline points="([^"]+)"', str(chart)).group(1).split()]
+        self.assertLessEqual(max(pts), floor + 0.05)
+
+    def test_a_stack_total_one_unit_of_its_last_decimal_off_is_refused(self):
+        parts = [{'name': 'x', 'value': 3.0}, {'name': 'y', 'value': 4.5}]
+        rc.stacked_bars([{'label': 'A', 'parts': parts, 'total': '$7.5B'}], {'fmt': '${:,.1f}B'})
+        with self.assertRaises(rc.ChartError):
+            rc.stacked_bars([{'label': 'A', 'parts': parts, 'total': '$7.6B'}], {'fmt': '${:,.1f}B'})
+        near = [{'name': 'x', 'value': 3.0}, {'name': 'y', 'value': 4.54}]        # 7.54 prints 7.5: within half a unit
+        rc.stacked_bars([{'label': 'A', 'parts': near, 'total': '$7.5B'}], {'fmt': '${:,.1f}B'})
+
+    def test_a_grid_cell_at_the_threshold_is_bold(self):
+        grid = rc.heat_grid(['a'], ['x', 'y', 'z'], [[38, 37.99, 39]], {'threshold': 38, 'fmt': '{:.2f}'})
+        self.assertIn('<strong>38.00</strong>', grid)
+        self.assertIn('<strong>39.00</strong>', grid)
+        self.assertNotIn('<strong>37.99</strong>', grid)
+
+    def test_an_infinite_value_is_refused_by_every_primitive(self):
+        inf = float('inf')
+        calls = [lambda: rc.hbar_chart([{'label': 'a', 'value': inf}, {'label': 'b', 'value': 1}]),
+                 lambda: rc.waterfall([{'label': 'a', 'value': 1, 'kind': 'total'}, {'label': 'b', 'value': inf}]),
+                 lambda: rc.column_chart(['a', 'b'], [{'name': 's', 'values': [1, -inf]}]),
+                 lambda: rc.line_chart(['a', 'b'], [{'name': 's', 'values': [1, inf]}]),
+                 lambda: rc.stacked_bars([{'label': 'A', 'parts': [{'name': 'x', 'value': inf}]}]),
+                 lambda: rc.dot_pair_chart([{'label': 'a', 'start': 1, 'end': inf}]),
+                 lambda: rc.scatter([{'label': 'a', 'x': inf, 'y': 1}, {'label': 'b', 'x': 1, 'y': 2}]),
+                 lambda: rc.mini_bars([{'label': 'a', 'value': inf}]),
+                 lambda: rc.mini_line(['a', 'b'], [{'name': 's', 'values': [1, inf]}])]
+        for k, call in enumerate(calls):
+            with self.assertRaises(rc.ChartError, msg=k):
+                call()
+
+
+class MinorFourTests(Truth):
+    """Review render-4, chart minors: ticks that stop short of the data, unchecked indices, wide scripts, a marker beside
+    the axis, and a note without a dot."""
+
+    def test_given_ticks_short_of_the_data_are_carried_on(self):
+        chart = rc.line_chart(['a', 'b', 'c'], [{'name': 's', 'values': [1, 12, 5]}], {'y_ticks': [0, 2, 4, 6]})
+        self.assertTrue([n for n in chart.notes if 'stop short of the data' in n], chart.notes)
+        labels = re.findall(r'text-anchor="end">([\d.]+)</text>', str(chart))
+        self.assertIn('12', labels)                          # a labelled gridline at or above the highest value
+        col = rc.column_chart(['a', 'b'], [{'name': 's', 'values': [5, 50]}], {'y_ticks': [0, 10, 20]})
+        self.assertIn('50', re.findall(r'text-anchor="end">([\d.]+)</text>', str(col)))
+        with self.assertRaises(rc.ChartError):
+            rc.line_chart(['a', 'b'], [{'name': 's', 'values': [1, 12]}], {'y_ticks': [0, 1, 5]})
+        self.clean(chart)
+        self.clean(col)
+
+    def test_indices_and_spots_are_checked(self):
+        line = lambda spec: rc.line_chart(['a', 'b', 'c'], [{'name': 's', 'values': [1, 2, 3]}], spec)
+        for bad in ({'annotations': [{'x': 3, 'y': 1, 'text': 'late'}]}, {'annotations': [{'x': -1, 'y': 1, 'text': 'where'}]},
+                    {'annotations': [{'x': 1.5, 'y': 1, 'text': 'half'}]}, {'refs': [{'value': 2, 'label': 'r', 'at': 5}]}):
+            with self.assertRaises(rc.ChartError, msg=bad):
+                line(bad)
+        self.clean(line({'annotations': [{'x': 2, 'y': 3, 'text': 'last', 'dot': True}], 'refs': [{'value': 2, 'label': 'r', 'at': 0}]}))
+        with self.assertRaises(rc.ChartError):
+            rc.scatter([{'label': 'a', 'x': 1, 'y': 2, 'label_pos': 'sideways'}, {'label': 'b', 'x': 2, 'y': 3}])
+        with self.assertRaises(rc.ChartError):
+            rc.scatter([{'label': 'a', 'x': 1, 'y': 2}, {'label': 'b', 'x': 2, 'y': 3}], {'curves': [{'points': [(1, 'two')]}]})
+
+    def test_wide_scripts_count_a_full_em(self):
+        self.assertAlmostEqual(rc.text_width('阿里巴巴', 10), 4 * 10 * rc.WIDTH_FACTOR)
+        self.assertGreater(rc.text_width('🚀', 10), 10 * rc.WIDTH_FACTOR)
+        self.assertAlmostEqual(rc.text_width('é', 10), rc.text_width('e', 10))
+
+    def test_a_numbered_marker_never_sits_left_of_the_value_axis(self):
+        pts = [{'label': 'Same %d' % k, 'x': 2, 'y': 3} for k in range(5)] + [{'label': 'Apart', 'x': 8, 'y': 1}]   # the review's P02
+        chart = rc.scatter(pts, {})
+        left = min(float(x) for x in re.findall(r'<line x1="([\d.]+)" y1="[\d.]+" x2="[\d.]+" y2="[\d.]+" stroke="%s"' % rc.GRID, str(chart)))
+        for x, anchor, t in re.findall(r'<text x="([\d.]+)" y="[\d.]+" font-size="11" fill="#363737" text-anchor="(\w+)" font-weight="600">(\d+)</text>', str(chart)):
+            box = rc.text_box(float(x), 0, t, 11, anchor, 600)
+            self.assertGreaterEqual(box[0], left - 0.01, (t, box))
+        self.clean(chart)
+
+    def test_a_note_without_a_dot_marks_its_point_and_stays_on_its_x(self):
+        series = [{'name': 'A', 'values': [50, 40, 42, 45]}, {'name': 'B', 'values': [30, 31, 35, 38]}]
+        chart = rc.line_chart(['FY2012', 'FY2013', 'FY2014', 'FY2015'], series, {'annotations': [{'x': 1, 'y': 55, 'text': 'Basis change'}],
+                                                                                'y_min': 0, 'y_max': 60})
+        tick = re.search(r'<line x1="([\d.]+)" y1="([\d.]+)" x2="\1" y2="([\d.]+)" stroke="%s" stroke-width="1"/>' % rc.MUTED, str(chart))
+        self.assertIsNotNone(tick)
+        note = re.search(r'<text x="([\d.]+)" y="[\d.]+" font-size="11.5" fill="#363737" text-anchor="(\w+)">Basis change</text>', str(chart))
+        self.assertEqual((note.group(1), note.group(2)), (tick.group(1), 'middle'))
+        self.clean(chart)
+
 if __name__ == '__main__':
     unittest.main()

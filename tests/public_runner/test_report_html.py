@@ -154,7 +154,8 @@ class PageTests(unittest.TestCase):
         self.assertIn('chart', figs[0]['classes'])
         self.assertEqual(figs[1]['cells'][1], ['Acme', 'Advertising', '1'])
         self.assertEqual([e['number'] for e in self.page.exhibits], [1, 2, 3])
-        self.assertIn('<table class="sr-only"', self.page)          # the chart's data table for screen readers
+        self.assertIn('<div class="sr-only"><table class="sr-data"', self.page)   # the chart's data table for screen readers, in a box that clips it
+        self.assertNotIn('<table class="sr-only"', self.page)       # a table box does not clip its own content: it would widen the page
         self.assertIn('<strong>$140</strong>', self.page)            # the grid marks the cell that reaches the price
 
     def test_head_fonts_and_safety(self):
@@ -611,6 +612,7 @@ class PrintCssTests(unittest.TestCase):
         p = self.print_block()
         self.assertIn('.exhibit{break-inside:avoid', p)
         self.assertIn('.exhibit.long{break-inside:auto}', p)
+        self.assertIn('break-after:avoid;break-inside:avoid}', p)          # a heading is never split, nor left above a break
         self.assertIn('thead{display:table-header-group', p)
         self.assertIn('@bottom-center{content:counter(page)', p)
         self.assertIn('font-variant-ligatures:none', p)
@@ -680,7 +682,9 @@ class FlowLayoutTests(unittest.TestCase):
         plan = rh.plan_layout(blocks, self.PAGE)
         self.assertTrue(all(px >= 240.0 - 1e-6 for px in plan['shrink'].values()))
 
-    def test_print_copy_carries_flow_breaks_and_contents_pages(self):
+    def test_print_copy_carries_flowing_tables_and_contents_pages(self):
+        """A table that flows breaks between rows and keeps its first FLOW_MIN_ROWS rows together; where the plan predicts it
+        starts a page (flow_breaks), the print copy forces no break: Chrome places it."""
         page = str(render())
         head, lines, tail = rh._split_main(page)
         h2 = [i for i, ln in enumerate(lines) if ln.startswith('<h2 id="')]
@@ -689,7 +693,8 @@ class FlowLayoutTests(unittest.TestCase):
                 'page_of': {i: 3 + k for k, i in enumerate(h2)}}
         out = rh.print_copy(page, plan)
         self.assertIn('[data-pb="%d"]{break-inside:auto!important}' % tbl, out)
-        self.assertIn('[data-pb="%d"]{break-before:page}' % tbl, out)
+        self.assertIn('[data-pb="%d"] tbody>tr:nth-child(-n+%d){break-after:avoid}' % (tbl, rh.FLOW_MIN_ROWS - 1), out)
+        self.assertNotIn('break-before:page', out)
         nav = re.search(r'<nav[^>]*class="toc".*?</nav>', out).group(0)
         self.assertNotIn('class="pg"', nav)                    # never the plan's prediction: print_pdf reads the pages from the PDF
         ids = [re.match(r'^<h2 id="([^"]+)"', lines[i]).group(1) for i in h2]
@@ -930,9 +935,14 @@ class HeadingKeepTests(unittest.TestCase):
                 flow = {i for i, b in enumerate(blocks) if rh._is_table(b) and len(b['rows']) > 15}
                 self.check(blocks, rh.simulate(blocks, page_h, flow=flow))
                 plan = rh.plan_layout(blocks, page_h)
-                sim = rh.simulate(blocks, page_h, plan['shrink'], plan['floats'], plan['clears'], plan['order'], plan['compact'], plan['flow'])
+                sim = rh.simulate(blocks, page_h, plan['shrink'], plan['floats'], plan['clears'], plan['order'], plan['compact'], plan['flow'],
+                                  plan['keeps'], plan['keep_next'])
                 self.check(blocks, sim, plan['order'], set(plan['floats']))
                 self.assertEqual(sorted(sim['head_breaks']), plan['head_breaks'])
+                for g in plan['keeps']:                  # a group is short: moving it whole leaves at most KEEP_MAX of a page
+                    tall = sum(blocks[j]['h'] for j in g) + sum(max(blocks[a]['mb'], blocks[c]['mt']) for a, c in zip(g, g[1:]))
+                    self.assertLessEqual(tall, rh.KEEP_MAX * page_h + 1e-6, g)
+                    self.assertEqual(len(set(sim['page_of'][j] for j in g)), 1, g)
                 checked += 1
         self.assertEqual(checked, 180)
 
@@ -947,12 +957,21 @@ class HeadingKeepTests(unittest.TestCase):
         self.assertEqual([sim['page_of'][i] for i in range(3)], [1, 2, 2])
         self.assertEqual((sim['head_breaks'], sim['flow_breaks']), ([1], []))   # the page break goes before the heading, not the table
 
-    def test_the_print_copy_opens_a_page_with_each_moved_heading(self):
+    def test_the_print_copy_forces_no_break_from_the_prediction(self):
+        """A heading the plan predicts will open a page (head_breaks) gets no forced break: a forced break placed from a
+        prediction leaves a near-blank page when Chrome breaks a block differently. Only a heading the printed PDF showed alone
+        at a page's foot (plan['forced']) opens a page; the heading and the short block it introduces are kept together."""
         page = str(render())
         _, lines, _ = rh._split_main(page)
         h = next(i for i, ln in enumerate(lines) if ln.startswith('<h2 id="financial-appendix"'))
-        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'head_breaks': [h]}
-        self.assertIn('[data-pb="%d"]{break-before:page}' % h, rh.print_copy(page, plan))
+        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'head_breaks': [h], 'flow_breaks': [h + 1]}
+        self.assertNotIn('break-before:page', rh.print_copy(page, plan))
+        self.assertIn('[data-pb="%d"]{break-before:page}' % h, rh.print_copy(page, dict(plan, forced=[h])))
+        out = rh.print_copy(page, dict(plan, keeps=[[h, h + 1]], keep_next=[h]))
+        self.assertIn('<div class="pb-keep pb-next"><h2 data-pb="%d"' % h, out)
+        self.assertIn('.pb-keep{break-inside:avoid}.pb-next{break-after:avoid}', out)
+        self.assertEqual(re.sub(r' data-pb="\d+"|<div class="pb-keep[^"]*">|</div>(?=\n|$)', '', '\n'.join(rh._split_main(out)[1])).count('<h2'),
+                         page.count('<h2'))
 
     def test_the_read_back_finds_a_heading_alone_at_a_page_foot(self):
         bottom = rh.PAGE['bottom_mm'] / 25.4 * 72
@@ -983,7 +1002,7 @@ class HeadingKeepTests(unittest.TestCase):
         finally:
             rh._PrintedPDF = real
         self.assertEqual(read['stranded'], ['financial-appendix'])
-        self.assertEqual(rh._print_score(read)[0], 1)                      # a print with a stranded heading scores worse
+        self.assertEqual(rh._print_score(read)[1], 1)                      # a print with a stranded heading scores worse
         self.assertEqual(rh._heading_blocks(str(render()), {'financial-appendix'}),
                          {i for i, ln in enumerate(rh._split_main(str(render()))[1]) if ln.startswith('<h2 id="financial-appendix"')})
 
@@ -1029,6 +1048,127 @@ class ChromeLaunchTests(unittest.TestCase):
                 rh.CHROME_LOCK = real
             self.assertEqual(log.read_text().split(), ['start', 'end'] * 3)
 
+
+
+class RenderFourTests(unittest.TestCase):
+    """Review render-4: no sideways scroll, no forced break from a prediction, the house face in print, and a direct
+    test at each boundary whose mutant no test noticed."""
+    PAGE = 1000.0
+
+    # MAJOR 3: the reading copy never scrolls sideways
+    def test_hidden_tables_sit_in_a_box_that_clips_them(self):
+        page = str(render())
+        self.assertNotIn('<table class="sr-only"', page)
+        self.assertEqual(page.count('<div class="sr-only"><table class="sr-data"'), page.count('class="sr-data"'))
+        css = rh.page_css()
+        self.assertRegex(css, r'\.sr-only\{position:absolute!important;width:1px;height:1px;[^}]*overflow:hidden')
+        self.assertRegex(css, r'h1,h2,h3,p,li,[^{]*\{overflow-wrap:anywhere\}')
+        self.assertIn('table:not(.sr-only):not(.sr-data) tbody tr', rh.MEASURE_JS)   # the layout pass measures only visible rows
+
+    # MAJOR 2: keep groups, no forced break from the plan
+    def test_a_heading_is_grouped_with_the_short_block_it_introduces(self):
+        H = lambda: block('h2', 40, mt=27, mb=12)
+        blocks = [para(10), H(), fig(200), para(10), H(), para(2), fig(150), para(10), H(), para(14), H(), fig(500)]
+        groups = rh._keep_groups(blocks, self.PAGE)
+        self.assertIn([1, 2], groups)                     # heading and exhibit
+        self.assertIn([4, 5, 6], groups)                  # heading, a two-line lead-in and the exhibit it introduces
+        self.assertFalse([g for g in groups if 8 in g])   # a 14-line paragraph may break: break-after:avoid keeps three lines
+        self.assertFalse([g for g in groups if 10 in g])  # a group taller than KEEP_MAX of a page is never formed
+        for g in groups:
+            tall = sum(blocks[j]['h'] for j in g) + sum(max(blocks[a]['mb'], blocks[c]['mt']) for a, c in zip(g, g[1:]))
+            self.assertLessEqual(tall, rh.KEEP_MAX * self.PAGE)
+        self.assertEqual(rh._keep_groups(blocks, self.PAGE, floats={2}), [[4, 5, 6]])   # a floated exhibit is never grouped
+
+    def test_a_lead_in_above_a_flowing_table_stays_with_its_first_rows(self):
+        blocks = [para(40), block('h2', 40, mt=27, mb=12), para(1), table_block(60, appx=True)]
+        groups = rh._keep_groups(blocks, self.PAGE, flow={3})
+        self.assertEqual(groups, [[1, 2]])
+        self.assertEqual(rh._lead_into_flow(blocks, groups, flow={3}), {1})
+        sim = rh.simulate(blocks, self.PAGE, flow={3}, keeps=groups, keep_next={1})
+        self.assertEqual({sim['page_of'][i] for i in (1, 2, 3)}, {sim['page_of'][3]})
+
+    def test_a_forced_break_that_leaves_a_near_blank_page_is_dropped(self):
+        page = '<html><head></head><body><main>\n<p>a</p>\n<h2 id="s2">B</h2>\n<p>c</p>\n</main></body></html>'
+        read = {'sections': {'s2': 3}, 'gaps': [0.05, 0.40, 0.1]}
+        self.assertEqual(rh._blank_before(page, [1], read), {1})
+        self.assertEqual(rh._blank_before(page, [1], dict(read, gaps=[0.05, 0.30, 0.1])), set())
+        near = {'empty': [(2, 0.4)], 'stranded': [], 'pages': 3, 'gaps': [0.05, 0.4, 0.1]}
+        strand = {'empty': [(2, 0.25)], 'stranded': ['s2'], 'pages': 3, 'gaps': [0.05, 0.25, 0.1]}
+        self.assertLess(rh._print_score(strand), rh._print_score(near))   # a near-blank page scores worse than a stranded heading
+
+    def test_only_long_tables_flow(self):
+        """An 11-row table with tall rows is taller than half a page but is never split (review MINOR 7)."""
+        tall_rows = table_block(11, row_h=55.0)
+        plan = rh.plan_layout([para(30), tall_rows, para(10)], self.PAGE)
+        self.assertNotIn(1, plan['flow'])
+        plan = rh.plan_layout([para(20), table_block(30), para(10)], self.PAGE)
+        self.assertIn(1, plan['flow'])
+
+    # MAJOR 4: the house face in print, the network only for the two font hosts
+    def test_the_font_hosts_and_no_other(self):
+        cmd = rh._chrome_cmd('chrome', '/tmp/p', True, 1000, fonts=True)
+        rule = [a for a in cmd if a.startswith('--host-resolver-rules=')]
+        self.assertEqual(rule, ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE fonts.googleapis.com, EXCLUDE fonts.gstatic.com'])
+        self.assertEqual([a for a in rh._chrome_cmd('chrome', '/tmp/p', True, 1000) if a.startswith('--host')], ['--host-resolver-rules=MAP * ~NOTFOUND'])
+        self.assertIn("font-src https://fonts.gstatic.com", rh.CSP)
+        self.assertEqual(rh.HOUSE_SERIF, 'Spectral')
+        for face in ('"16px Spectral"', '"600 16px Spectral"', '"italic 16px Spectral"', 'fs.ready'):
+            self.assertIn(face, rh.MEASURE_JS)
+
+    def test_the_pdf_font_list_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / 'f.pdf'
+            pdf.write_bytes(b'%PDF-1.4\n1 0 obj\n<</Type /Font /BaseFont /AAAAAA+Spectral-Regular>>\nendobj\n'
+                            b'2 0 obj\n<</Type /FontDescriptor /FontName /BAAAAA+.SFNS-Regular>>\nendobj\n'
+                            b'3 0 obj\n<</Type /Font /BaseFont /CAAAAA+Iowan#20Old>>\nendobj\n')
+            self.assertEqual(rh._PrintedPDF(pdf).font_names(), ['.SFNS-Regular', 'Iowan Old', 'Spectral-Regular'])
+
+    # MINOR 4: control characters
+    def test_bidi_and_control_characters_are_removed(self):
+        page = str(render(BODY.replace('And they grow.', 'Revenue\u202e 12.5% and \u2066x\u2069 \x01y.')))
+        self.assertIn('Revenue 12.5% and x y.', page)
+        chart = rc.line_chart(['a', 'b'], [{'name': 'Revenue\u202e\x01', 'values': [1, 2]}])
+        import xml.etree.ElementTree as ET
+        ET.fromstring(str(chart))                          # well-formed XML
+        self.assertNotIn('\u202e', str(chart))
+
+    # MINOR 11: the boundaries the mutants moved
+    def test_a_link_needs_a_host(self):
+        for bad in ('http:x', 'https:///x', 'http://'):
+            self.assertIsNone(rh._safe_href(bad), bad)
+        self.assertEqual(rh._safe_href('https://www.sec.gov/x'), 'https://www.sec.gov/x')
+        page = str(render(BODY.replace('And they grow.', 'See [this](http:x).')))
+        self.assertNotIn('href="http:x"', page)
+
+    def test_attribute_values_escape_quotes(self):
+        page = str(render(lang='en" data-x="1'))
+        self.assertIn('<html lang="en&quot; data-x=&quot;1">', page)
+        page = str(render(excel='Q"uote.xlsx'))
+        self.assertNotIn('Q"uote', page)
+
+    def test_a_table_of_sixteen_rows_is_long_and_fifteen_is_not(self):
+        def page_with(n):
+            body = BODY.replace('[[table:grid]]', '[[table:big]]')
+            ex = dict(exhibits(), **{'table:big': {'head': ['Year', 'Value'], 'rows': [['%d' % (2000 + k), '%d' % k] for k in range(n)]}})
+            return str(rh.render_report(body, ex, tiles=TILES, excel='Acme-model.xlsx', appendix=APPENDIX))
+        self.assertRegex(page_with(16), r'<figure class="exhibit tbl[^"]*\blong\b')
+        self.assertNotRegex(page_with(15), r'<figure class="exhibit tbl[^"]*\blong\b')
+
+    def test_a_page_a_quarter_empty_mid_section_is_reported(self):
+        blocks = [para(37), fig(300), para(30)]           # the exhibit does not fit after 740 px: page 1 is 26% empty
+        sim = rh.simulate(blocks, self.PAGE)
+        self.assertEqual([p for p, _ in rh.empty_pages(sim, blocks, self.PAGE)], [1])
+        self.assertEqual(rh.MAX_EMPTY, 0.20)              # the house standard: no page but a section's last more than a fifth empty
+
+    def test_hold_markers_in_the_body_are_text(self):
+        page = str(render(BODY.replace('And they grow.', 'Held \ue0000\ue001 here and [a link](https://example.com/a).')))
+        self.assertEqual(page.count('href="https://example.com/a"'), 1)
+        self.assertNotIn('\ue000', page)
+        self.assertIn('Held 0 here', page)
+
+    def test_an_http_workbook_shows_its_file_name(self):
+        shown, href = rh._excel_link({'name': '/Users/someone/Private Folder/model.xlsx', 'href': 'https://example.com/m.xlsx'})
+        self.assertEqual((shown, href), ('model.xlsx', 'https://example.com/m.xlsx'))
 
 if __name__ == '__main__':
     unittest.main()
