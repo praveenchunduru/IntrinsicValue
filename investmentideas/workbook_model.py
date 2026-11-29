@@ -716,6 +716,15 @@ def bridge_inputs(b, s):
     sub('claims_other', 'Other claims: noncontrolling interests and the like',
         [k[key] for key, _, _, _, kind in b.bridge if kind == 'claim' and key != 'leases'])
     sub('nonop_all', 'Non-operating investments', kinds.get('nonop'))
+    # The engine's own split, so net debt and other claims are each tested against it (proposed rule R12):
+    # a balance moved from one to the other passes a test of the total.
+    # The engine's net debt is its debt lines less cash; finance leases outside net debt are other claims.
+    debt_rows = kinds.get('debt', []) + kinds.get('cash', [])
+    claim_rows = kinds.get('claim', [])
+    s.one('netdebt', 'Net debt as the engine states it: its debt lines less cash', '$m', None,
+          ('=-(%s)' % '+'.join('E%d' % r for r in debt_rows)) if debt_rows else '=0', F_M)
+    s.one('claims_pos', 'Other claims as the engine states them, finance leases outside net debt included', '$m', None,
+          ('=-(%s)' % '+'.join('E%d' % r for r in claim_rows)) if claim_rows else '=0', F_M)
     s.one('sign_ok', 'Cash not negative, no claim positive (1 = yes)', 'count', None,
           '=IF(AND(MIN(%s)>=0,MAX(%s)<=0),1,0)' % (
               ','.join('E%d' % r for r in kinds.get('cash', []) + kinds.get('nonop', [])),
