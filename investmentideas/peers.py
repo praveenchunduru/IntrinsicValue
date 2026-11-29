@@ -529,7 +529,16 @@ def history(payload, *, as_of, years=YEARS, cik=None, issuer=None, faces=None):
             continue
         _, inputs_row, measure = by_end[period['end']]
         start, end, currency, year = period['start'], period['end'], period['currency'], period['index']
-        revenue = period['revenue']
+        # Revenue is history.annual_record's for the period (the face-checked reading), so the two modules agree; where
+        # that record does not carry it (a note figure, an implausible restatement), neither does this row.
+        revenue_line = lines['revenue']
+        revenue_reason = None
+        if year in revenue_line['values']:
+            revenue = revenue_line['values'][year]
+        elif year in revenue_line.get('not_carried', {}):
+            revenue, revenue_reason = None, revenue_line['not_carried'][year]['reason']
+        else:
+            revenue = period['revenue']
         operating = lines['operating_income']['values'].get(year)
         check = lines['operating_income'].get('checks', {}).get(year)
         capex = lines['capital_expenditure']['values'].get(year)
@@ -538,9 +547,14 @@ def history(payload, *, as_of, years=YEARS, cik=None, issuer=None, faces=None):
         preferred_stock = lines['preferred_stock']['values'].get(year)
         prior = slots.get(offset + 1)
         growth = None
-        if prior and roic._consecutive({'fiscal_year_end': prior['end']}, {'fiscal_year_end': end}) and prior['revenue'] > 0:
-            growth = (revenue - prior['revenue']) / prior['revenue']
-        sources = {'revenue': _fact(period['row'], period['revenue_concept'], cik, url, currency)}
+        prior_revenue = (revenue_line['values'].get(prior['index']) if prior and prior['index'] in revenue_line['values'] else
+                         None if prior and prior['index'] in revenue_line.get('not_carried', {}) else
+                         prior['revenue'] if prior else None)
+        if prior and roic._consecutive({'fiscal_year_end': prior['end']}, {'fiscal_year_end': end}) and prior_revenue and \
+                prior_revenue > 0 and revenue is not None:
+            growth = (revenue - prior_revenue) / prior_revenue
+        sources = {'revenue': (_line_source(revenue_line, year, period, cik, url, currency) if year in revenue_line['values']
+                               else _fact(period['row'], period['revenue_concept'], cik, url, currency))}
         for name in ('operating_income', 'capital_expenditure', 'net_income', 'preferred_dividends'):
             source = _line_source(lines[name], year, period, cik, url, currency)
             if source is not None:
@@ -568,6 +582,8 @@ def history(payload, *, as_of, years=YEARS, cik=None, issuer=None, faces=None):
                                      '(Mauboussin and Callahan, 2022)',
                                      _roic_sources(gaap, period, inputs_row, as_of, cik, url)),
         }
+        if revenue_reason:
+            row['revenue_status'], row['revenue_reason'] = 'n.a.', revenue_reason
         if check and check['status'] != 'consistent':
             row['operating_income_check'] = check
         if operating is None and year in lines['operating_income'].get('not_carried', {}):
@@ -1458,10 +1474,13 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         return _exclusion(record, f'Files annual reports on Form {filing["form"]} (latest filed {filing["filed"]}){detail} '
                                   'as a foreign private issuer; the comparison needs a 10-K in US dollars.')
     gaap_all = (payload.get('facts') or {}).get('us-gaap') or {}
-    issuer = _history.issuer_kind(gaap_all, record.get('sic'), valuation_date)
+    faces, record['face_statements'] = _faces(cik, submissions, valuation_date, documents)
+    # The category needs the latest balance sheet as presented (a captive finance arm shown as a member).
+    latest_face = max((face for face in faces.values() if face.get('status') == 'read' and 'balance' in face['statements']),
+                      key=lambda face: face.get('filed') or '', default=None)
+    issuer = _history.issuer_kind(gaap_all, record.get('sic'), valuation_date, face=latest_face)
     record['issuer_kind'] = issuer
     financial = _history.financial_reason(issuer)
-    faces, record['face_statements'] = _faces(cik, submissions, valuation_date, documents)
     hist = history(payload, as_of=valuation_date, years=years, cik=cik, issuer=issuer, faces=faces)
     if hist is None:
         taxonomy, currency = _reporting_currency(payload)
@@ -1681,7 +1700,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                                        'enterprise value has one date.')
     face = _face_on(faces, sheet_date) if sheet_date else None
     record['face_statements']['balance_sheet'] = _face_guard(lines, face, sheet_date, gaap, valuation_date, cik, record,
-                                                            financial)
+                                                            financial, (figures.get('preferred_dividends') or {}).get('value'))
     if shares:
         shares = _check_shares(shares, gaap, payload, valuation_date, faces, cik, record)
     record['balance_sheet'] = {
@@ -1696,10 +1715,16 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
     for key in ('debt', 'operating_lease_liabilities', 'cash', 'noncontrolling_interests', 'preferred_stock'):
         line = lines.get(key)
         figures[key] = (_figure(line['value'], 'USD', line['source'], as_of=sheet_date, basis=line.get('basis'),
-                                **{name: line[name] for name in ('face_check', 'status', 'reason') if line.get(name)})
+                                **{name: line[name] for name in ('face_check', 'status', 'reason', 'captive_finance_debt',
+                                                                 'claim_note', 'zero_basis', 'not_added', 'preference_refused')
+                                   if line.get(name)})
                         if line else _figure(None, 'USD', _computed('not available; see notes'), as_of=sheet_date))
     _check_preferred_claim(figures, gaap, sheet_date, valuation_date, cik, record)
     _equity_figures(figures, gaap, sheet_date, day, valuation_date, cik, url, record)
+    if shares is None:
+        shares = _face_class_shares(faces, gaap, basis, sheet_date, cik, record)
+        if shares:
+            record['balance_sheet'].update(shares_date=shares[2], shares_basis=shares[3])
     if shares is None:
         link = timeseries_url(ticker, valuation_date)
         try:
@@ -1727,6 +1752,20 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         'market value + debt + noncontrolling interests + preferred stock - cash'))
     figures['enterprise_value'] = _figure(excluding + (leases or 0) if excluding is not None else None, 'USD',
                                           _computed(RULES['enterprise_value']))
+    if issuer.get('category') == 'captive_finance' and not financial:
+        captive = (lines.get('debt') or {}).get('captive_finance_debt') or {}
+        amount = captive.get('value')
+        reason = ('Not comparable: consolidated debt includes the captive finance arm\'s' +
+                  (f' ({_number(amount):,} of {_number(debt):,})' if amount and debt else '') +
+                  ', which funds finance receivables rather than the operating business, so enterprise value over '
+                  'operating earnings, sales or capital measures the finance arm. ' + (issuer.get('category_basis') or ''))
+        figures['enterprise_value']['captive_finance'] = {'debt': amount, 'members': captive.get('members'),
+                                                          'basis': issuer.get('category_basis'), 'note': reason}
+        figures['enterprise_value_excluding_operating_leases']['captive_finance'] = figures['enterprise_value']['captive_finance']
+        if amount is not None and figures['enterprise_value'].get('value') is not None:
+            figures['enterprise_value']['excluding_captive_finance_debt'] = figures['enterprise_value']['value'] - amount
+        record['captive_finance'] = {'debt': amount, 'members': captive.get('members'), 'reason': reason}
+        record['notes'].append(reason)
     if financial:
         for name in EV_FIGURES + FINANCIAL_CLAIMS:
             if name in figures:
@@ -1751,6 +1790,11 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         if (figures.get('market_value') or {}).get('status') == 'n.a.' and numerator in ('market_value', 'enterprise_value',
                                                                                          'enterprise_value_excluding_operating_leases'):
             record['multiples'][name]['reason'] = figures['market_value'].get('reason')
+        if record.get('captive_finance') and name in EV_MULTIPLES and record['multiples'][name]['status'] == 'ok':
+            # Kept for the reader, out of the medians: the multiple measures the captive finance arm too.
+            record['multiples'][name] = dict(record['multiples'][name], status='n.m.', comparable=False,
+                                             value_including_captive_finance=record['multiples'][name]['value'], value=None,
+                                             reason=record['captive_finance']['reason'])
     record['history_agreement'] = history_agreement(record, payload, annual, valuation_date, cik, faces)
     if stale and role == 'peer':
         record.update(status='excluded', reason=(
@@ -1786,7 +1830,7 @@ FACE_LINES = {'debt': ('debt', lambda face, day: _history.face_debt(face, day, l
               'preferred_stock': ('preferred stock', _history.face_preferred)}
 
 
-def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None):
+def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None, preferred_dividends=None):
     """Debt, cash and preferred stock taken from and tied to the balance sheet the filing itself presents on ``day``.
 
     Each line's reading (the package bridge, the peer-reading rules, the later
@@ -1818,13 +1862,33 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None):
             if not financial:
                 record['notes'].append(f'{label.capitalize()} not available: {found["reason"]}')
             continue
+        if key == 'preferred_stock' and found.get('liquidation_preference') is not None and \
+                float(found.get('carrying_value') or 0) * 100 < float(found['value']) and not (preferred_dividends or 0) > 0:
+            # As history: a preference a hundred times the carrying amount needs the year's preferred dividends to confirm
+            # it (Bristol-Myers tags $50m for 2,953 shares of $2 convertible preferred worth $50 a share).
+            found = dict(found, value=found.get('carrying_value') or 0, liquidation_preference=None, preference_refused=(
+                f'A liquidation preference of {_number(found["value"]):,} is tagged, far above the carrying amount of '
+                f'{_number(found.get("carrying_value") or 0):,}, with no preferred dividends in the year: not confirmed '
+                'as the claim; the carrying amount stands.'))
         value = float(found['value'])
         tied = old is not None and abs(float(old) - value) <= max(1.0, .0005 * abs(value))
         status = 'tied' if tied else 'replaced' if old is not None else 'face_only'
         summary['lines'][key] = status
         check = {'status': status, 'filing': face['accession'], 'statement': summary['statement']}
+        extra = {}
+        if key == 'debt':
+            captive = _history.captive_finance_debt(found)
+            if captive:
+                extra['captive_finance_debt'] = captive
+        if key == 'preferred_stock' and value and found.get('liquidation_preference') is None:
+            extra['claim_note'] = ('Carried at its carrying amount; no liquidation preference is tagged, so the claim ahead '
+                                   'of common equity may differ.')
+        for name in ('zero_basis', 'not_added', 'preference_refused'):
+            if found.get(name):
+                extra[name] = found[name]
         if tied:
             lines[key]['face_check'] = check
+            lines[key].update(extra)
             continue
         facts = [dict({'kind': 'sec_filing', 'concept': item['concept'], 'value': item['value'], 'accession': face['accession'],
                        'form': face['form'], 'filed': face['filed'], 'instant': day,
@@ -1838,7 +1902,7 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None):
         if old is not None:
             check.update(previous_reading=_number(old), previous_basis=line.get('basis'))
         lines[key] = {'value': value, 'source': _computed(formula, facts), 'concepts': [item['concept'] for item in found['lines']],
-                      'basis': 'face_statement', 'face_check': check}
+                      'basis': 'face_statement', 'face_check': check, **extra}
         if old is not None and not financial:
             record['notes'].append(f'{label.capitalize()} on {day}: the balance sheet presents {_number(value):,}'
                                    f' ({", ".join(item["concept"] for item in found["lines"]) or "no line"}); the '
@@ -1886,6 +1950,54 @@ def _check_preferred_claim(figures, gaap, day, as_of, cik, record):
               f'{_number(dividends):,}: that is par value, not the claim, and no liquidation preference is tagged on the date.')
     figures['preferred_stock'] = dict(preferred, value=None, status='n.a.', reason=reason, previous_reading=_number(value))
     record['notes'].append(reason + ' Enterprise value and book multiples are not given.')
+
+
+def _face_class_shares(faces, gaap, basis, sheet_date, cik, record):
+    """(count, source, date, basis) from the cover count a filing tags only by class of stock, or None.
+
+    Hyatt's and Comcast's covers give each class's count and companyfacts carries
+    none; the classes are added where each class earns the same per share (one
+    figure, or equal figures by class) and the sum ties to the latest weighted
+    diluted shares (history._class_count's rule). On the latest basis the latest
+    filing's cover; on the fiscal-year basis the 10-K's.
+    """
+    candidates = [face for face in faces.values() if face.get('status') == 'read' and
+                  (basis == 'latest' or face.get('form') in DOMESTIC_ANNUAL)]
+    for face in sorted(candidates, key=lambda item: item.get('filed') or '', reverse=True):
+        by_class, when = {}, None
+        for (concept, period), cells in face['_index'].dimensioned.items():
+            if concept != 'dei:EntityCommonStockSharesOutstanding' or period[0] is not None:
+                continue
+            for dims, (value, unit) in cells.items():
+                if len(dims) == 1 and re.search(r'ClassOfStock', next(iter(dims))[0]) and unit == 'shares':
+                    if when is None or period[1] >= when:
+                        if period[1] != when:
+                            by_class = {}
+                        when = period[1]
+                        by_class[next(iter(dims))[1]] = value
+        if not by_class:
+            continue
+        eps = _history.class_earnings_per_share(face, face.get('report_date') or sheet_date)
+        if len({round(float(value), 2) for value in eps.values()}) > 1:
+            record['notes'].append('The cover gives shares only by class, and the classes earn different amounts per share; '
+                                   'they are not added into one count.')
+            return None
+        total = float(sum(by_class.values()))
+        reference = _diluted_reference(gaap, face.get('filed') or sheet_date)
+        miss = _history.share_tie(total, {'weighted_diluted': {'value': reference['count'], 'accession': reference['filed']}}
+                                  if reference else {})
+        if miss or not reference:
+            record['notes'].append('The cover gives shares only by class; their sum ' + (miss or 'cannot be checked') + '.')
+            return None
+        facts = [{'kind': 'sec_filing', 'concept': 'dei:EntityCommonStockSharesOutstanding', 'member': member,
+                  'value': _number(value), 'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+                  'instant': when, 'filing_index': _filing_index(cik, face['accession'])} for member, value in sorted(by_class.items())]
+        record['notes'].append(f'Shares outstanding are the cover count of {face.get("form")} {face["accession"]} by class '
+                               f'({", ".join(_history._local(member) for member in sorted(by_class))}), added: each class '
+                               'earns the same per share.')
+        return (total, _computed('cover count by class of stock, added (one share each: equal earnings per share)', facts),
+                when, 'cover count by class (latest filing)' if basis == 'latest' else 'annual-report cover count by class')
+    return None
 
 
 def _check_shares(shares, gaap, payload, as_of, faces, cik, record):
@@ -1995,8 +2107,10 @@ def _market_value(record, figures, shares, sheet_date, ticker, valuation_date, g
             count = count * factor
             record['notes'].append(f'Share count adjusted x{factor:g} for splits after {basis_day}, to the valuation '
                                    'date\'s basis.')
+    unexplained = None
     if price and count and shares:
         count, count_source = _basic_check(count, count_source, shares, gaap, valuation_date, chart, today, record)
+        unexplained = record.pop('_unexplained_share_gap', None)
     figures['shares_outstanding'] = _figure(count, 'shares', count_source, as_of=shares[2] if shares else None,
                                             basis=shares[3] if shares else None)
     if count and shares and _history._trailing_zeros(shares[0]) >= 5:
@@ -2042,6 +2156,7 @@ def _market_value(record, figures, shares, sheet_date, ticker, valuation_date, g
         figures['price'] = _figure(None, 'USD/share', _computed(price_reason or 'no price'))
         record['notes'].append(price_reason or 'No price.')
     price_value, count_value = figures['price']['value'], figures['shares_outstanding']['value']
+    refused = refused or unexplained
     if refused:
         figures['market_value'] = _figure(None, 'USD', _computed('price x shares outstanding'), status='n.a.', reason=refused)
         record['notes'].append(refused)
@@ -2092,6 +2207,13 @@ def _basic_check(count, source, shares, gaap, as_of, chart, today, record):
                                    _fact(basic, 'us-gaap:WeightedAverageNumberOfSharesOutstandingBasic', None, None)])
     record['notes'].append(f'The share count ({_number(count):,}) is {gap:+.1%} from the basic weighted shares of the quarter to '
                            f'{basic["end"]} ({_number(reference):,}); no trust or treasury share line explains it.')
+    if abs(gap) > _history.SHARE_TIE_TOLERANCE:
+        # Tesla's cover count is 22% above the quarter's basic shares: unvested restricted award shares, outstanding in
+        # law but not in earnings per share. A count that far from every reference is not a basis for market value.
+        record['_unexplained_share_gap'] = (
+            f'The share count ({_number(count):,}) is {gap:+.1%} from the basic weighted shares of the quarter to {basic["end"]} '
+            f'({_number(reference):,}), more than {_history.SHARE_TIE_TOLERANCE:.0%}, and nothing in the filing explains '
+            'the difference (unvested or newly issued shares may be in it): no market value is given.')
     return count, source
 
 
@@ -2331,7 +2453,7 @@ class _SECCache:
 
 def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch_text=None, years=YEARS,
                   balance_sheet='latest', one_time_items=None, fallback_count=5, now=None, cache_dir=None,
-                  cache_max_age_hours=24, fetch_document=None, statements=None):
+                  cache_max_age_hours=24, fetch_document=None, statements=None, max_document_bytes=None):
     """The peer comparison for ``subject`` against ``peers`` at ``valuation_date``.
 
     ``peers`` is the explicit list (the forecast plan's). Only when it is None does
@@ -2357,7 +2479,9 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
     recorded replay, which holds no filing documents). ``fetch_document(url)``
     returns the bytes of one sec.gov document (default history.fetch_sec);
     documents are kept under ``cache_dir`` (indefinitely, as filings never change)
-    or in a temporary folder removed at the end.
+    or in a temporary folder removed at the end. ``max_document_bytes`` raises the
+    20 MB limit on one filing document, as history.collect_history's does (the
+    largest 10-Ks run past it; their face statements are otherwise not read).
     """
     day = _day(valuation_date)
     if day is None:
@@ -2382,7 +2506,8 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
         else:
             temporary = tempfile.TemporaryDirectory()
             folder = Path(temporary.name)
-        documents = _history._Retriever(folder, fetch=fetch_document)
+        limit = max_document_bytes or _history.MAX_SOURCE_BYTES
+        documents = _history._Retriever(folder, fetch=fetch_document or (lambda url: _history.fetch_sec(url, limit)), max_bytes=limit)
     try:
         return _collect(subject, peers, valuation_date, fetch_json, fetch_text, years, balance_sheet, one_time_items,
                         fallback_count, now, cache_dir, cache_max_age_hours, documents)

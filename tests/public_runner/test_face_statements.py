@@ -203,7 +203,9 @@ class FaceRuleTests(unittest.TestCase):
         self.assertEqual(history.face_debt(statement, D)['value'], 6491 * MILLION)
 
     def test_a_debt_line_read_outside_the_liabilities_is_a_gap(self):
-        statement = face([('us-gaap:Assets', ASSETS, 'totalLabel'), ('us-gaap:LongTermDebtNoncurrent', ASSETS, None)],
+        # Inside the assets section (above its total); a line hung from the assets abstract below the total is a
+        # liability (Mosaic, test_data_review_3).
+        statement = face([('us-gaap:LongTermDebtNoncurrent', ASSETS, None), ('us-gaap:Assets', ASSETS, 'totalLabel')],
                          [('us-gaap:Assets', D, 17e9, None), ('us-gaap:LongTermDebtNoncurrent', D, 5e9, None)])
         debt = history.face_debt(statement, D)
         self.assertEqual(debt['status'], 'gap')
