@@ -1722,6 +1722,8 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
     _equity_figures(figures, gaap, sheet_date, day, valuation_date, cik, url, record)
     if shares is None:
         shares = _face_class_shares(faces, gaap, basis, sheet_date, cik, record)
+        if shares:
+            record['balance_sheet'].update(shares_date=shares[2], shares_basis=shares[3])
     if shares is None:
         link = timeseries_url(ticker, valuation_date)
         try:

@@ -202,6 +202,38 @@ class CountedOnce(unittest.TestCase):
         debt = history.face_debt(statement, D)
         self.assertEqual(debt['value'], 9426 * MILLION)
 
+    def test_current_maturities_inside_a_short_term_debt_line_are_not_added(self):
+        # IBM's 'Short-term debt' (5,089) holds its current maturities (5,059, tagged in the notes) and commercial paper.
+        statement = balance([('us-gaap:ShortTermBorrowings', LIABCUR, None), ('us-gaap:LongTermDebtNoncurrent', LIAB, None)],
+                            [('us-gaap:ShortTermBorrowings', D, 5089e6, None), ('us-gaap:LongTermDebtNoncurrent', D, 49884e6, None),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', D, 5059e6, None)])
+        debt = history.face_debt(statement, D)
+        self.assertEqual(debt['value'], (5089 + 49884) * MILLION)
+        self.assertIn('within the presented short-term debt line', debt['not_added'][0])
+
+    def test_note_amounts_inside_the_presented_total_are_not_added(self):
+        # McDonald's classes current maturities and commercial paper in long-term debt: the notes' LongTermDebt total
+        # (39,973, beside a rounded '$40.0 billion' duplicate) equals the presented line.
+        statement = balance([('us-gaap:AccruedLiabilitiesCurrent', LIABCUR, None), ('us-gaap:LongTermDebtNoncurrent', LIAB, None)],
+                            [('us-gaap:LongTermDebtNoncurrent', D, 39973e6, None), ('us-gaap:LongTermDebt', D, 40000e6, None),
+                             ('us-gaap:LongTermDebtCurrent', D, 725e6, None), ('us-gaap:CommercialPaper', D, 798e6, None)])
+        statement['_index'] = history.FaceIndex(
+            [dict(fact, decimals=-8) if fact['value'] == Decimal(str(40000e6)) else fact for fact in [
+                {'concept': concept, 'dims': {}, 'start': None, 'end': day, 'instant': True, 'value': Decimal(str(value)),
+                 'decimals': -6, 'unit': 'USD'} for concept, day, value in (
+                    ('us-gaap:LongTermDebt', D, 40000e6), ('us-gaap:LongTermDebt', D, 39973e6),
+                    ('us-gaap:LongTermDebtNoncurrent', D, 39973e6), ('us-gaap:LongTermDebtCurrent', D, 725e6),
+                    ('us-gaap:CommercialPaper', D, 798e6), ('us-gaap:Assets', D, 59e9), ('us-gaap:Liabilities', D, 61e9),
+                    ('us-gaap:CashAndCashEquivalentsAtCarryingValue', D, 774e6), ('us-gaap:StockholdersEquity', D, -2e9))]])
+        self.assertEqual(history.face_debt(statement, D)['value'], 39973 * MILLION)
+
+    def test_liabilities_other_than_long_term_debt_are_not_debt(self):
+        # Duke and FedEx present 'Total other long-term liabilities' as us-gaap:LiabilitiesOtherThanLongtermDebtNoncurrent.
+        statement = balance([('us-gaap:LongTermDebtNoncurrent', LIAB, None), ('us-gaap:LiabilitiesOtherThanLongtermDebtNoncurrent', LIAB, 'totalLabel')],
+                            [('us-gaap:LongTermDebtNoncurrent', D, 80108e6, None),
+                             ('us-gaap:LiabilitiesOtherThanLongtermDebtNoncurrent', D, 41562e6, None)])
+        self.assertEqual(history.face_debt(statement, D)['value'], 80108 * MILLION)
+
     def test_a_term_loan_from_a_bank_is_debt(self):
         # M5: Salesforce fiscal 2014 presents its term loan as us-gaap:LongTermLoansFromBank.
         statement = balance([('us-gaap:ConvertibleNotesPayableCurrent', LIABCUR, None), ('us-gaap:LoansPayableToBankCurrent', LIABCUR, None),

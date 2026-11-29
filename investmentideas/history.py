@@ -1561,7 +1561,7 @@ FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|I
                                r'Derivative|FairValue|Guarantee|Proceeds|Repayment|Payments|Deferred|Accrued|Covenant|Ratio|'
                                r'Percent|Rate|MaturitiesRepayment|RepaymentsOfPrincipal|Extinguish|Collateral|Deposit|'
                                r'Commitment|Remaining|Unused|Available|Maximum|Capacity|Fees?$|Expense|Income|Gain|Loss|'
-                               r'Reserve|Esop|Undrawn|LettersOfCredit|LetterOfCredit|Guarant')
+                               r'Reserve|Esop|Undrawn|LettersOfCredit|LetterOfCredit|Guarant|OtherThan|^Liabilities')
 FACE_LEASE_ONLY = re.compile(r'^(?:FinanceLease|CapitalLease)')
 # Face lines that already hold current maturities of long-term debt: a current-debt total, the current portion,
 # a current convertible or other current debt line (Salesforce's ConvertibleDebtCurrent), or a long-term total
@@ -3759,6 +3759,10 @@ def reconciling_name(member):
     words = _words(key)
     if 'shared' in words and 'services' in words:
         words = [word for word in words if word != 'services']
+    if len(words) >= 2 and words[-1] in ('eliminations', 'elimination', 'intersegment', 'reconciling') and \
+            words[-2] not in RECONCILING_WORDS:
+        # A group's own eliminations ('NBCUniversal Eliminations'): a reconciling item whatever names the group.
+        return True
     return bool(words) and any(word in RECONCILING_STRONG or _strong_glued(word) for word in words) and all(
         _reconciling_word(word) for word in words)
 
@@ -4300,6 +4304,11 @@ def _set_aside_members(line, concept, members, totals):
             decimals = [obs['decimals']] + [members[other][year]['decimals'] for other, _ in others]
             tolerance = _tolerance(decimals, len(others) + 1)
             subset = _subset_tie(others, value, tolerance)
+            words = _words(key)
+            if (not subset or len(subset) < 2) and words and words[-1] in ('segments', 'group', 'groups'):
+                # A group of segments named as such ('NBCUniversal Segments'): its parts add up to it within the group's
+                # own eliminations, a few percent.
+                subset = _subset_tie(others, value, max(tolerance, abs(value) * Decimal('0.03')))
             if not subset or len(subset) < 2:
                 continue
             target = next((totals[name][year][0] for name in [concept] + ['us-gaap:' + local for local in SEGMENT_LINES[line][3]]

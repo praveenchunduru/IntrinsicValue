@@ -259,7 +259,7 @@ DEBT_RULES = (  # (name, pattern on the concept's local name): presented lines l
     ('a dividend or distribution payable is not debt', re.compile(r'Dividend|Distribution')),
     ('policyholder and customer funds are an insurer\'s or broker\'s operating liabilities', re.compile(r'Policyholder|Customer|Brokers|Dealers')),
     ('commitments and contingencies are not balances', re.compile(r'Commitment|Contingenc')),
-    ('totals of all liabilities are not debt', re.compile(r'^Liabilities(?:Current|Noncurrent)?$|^LiabilitiesAndStockholdersEquity$|OtherLiabilit')),
+    ('totals of liabilities are not debt', re.compile(r'^Liabilities|OtherLiabilit|OtherThan')),
     ('repurchase agreements and securities lending are a bank\'s or broker\'s funding', re.compile(r'Repurchase|SecuritiesLoaned|SecuritiesSold')),
 )
 CASH_WORDS = re.compile(r'Cash|ShortTermInvest|MarketableSecurit|TimeDeposit|CertificatesOfDeposit|AvailableForSale\w*Current|'
@@ -269,7 +269,8 @@ CASH_RULES = (
     ('noncurrent or long-term securities are not short-term investments', re.compile(r'Noncurrent|LongTerm')),
     ('equity stakes are investments, not cash', re.compile(r'EquitySecurities|EquityMethod')),
     ('collateral, segregated and customer cash belong to others', re.compile(r'Collateral|Segregated|Customer|Pledged|Escrow|Trust|Fiduciary|Settlement')),
-    ('cash of a disposal group or a VIE section is part of another line', re.compile(r'Disposal|Discontinued|HeldForSale(?!$)|VariableInterest')),
+    ('cash of a disposal group or a VIE section is part of another line',
+     re.compile(r'^(?!\w*IncludingDisposal)\w*(?:Disposal|Discontinued)|HeldForSale(?!$)|VariableInterest')),
     ('cash surrender value, flows and dividends are not balances', re.compile(r'SurrenderValue|Flow|Dividend|Paid|Received|Proceeds')),
     ('liabilities named for cash are not cash', re.compile(r'Payable|Liabilit|Overdraft|Obligation')),
     ('an unclassified balance sheet\'s securities are not short-term investments', None),
@@ -596,6 +597,20 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
     if name in ('total_debt', 'cash_and_current_investments') and not _near(total, value):
         checks.fail('face_value', name, year, f'{value:,} is not the sum of its face lines ({total})')
         return
+    # Every line in the figure is of its kind: no total of liabilities, lease, interest or receivable in debt.
+    words, rules = {'total_debt': (DEBT_WORDS, DEBT_RULES[:4] + DEBT_RULES[5:]),
+                    'cash_and_current_investments': (re.compile(CASH_WORDS.pattern + r'|AvailableForSale|HeldToMaturity|Securities|'
+                                                                r'Investments?$|InvestmentsCurrent'), CASH_RULES[2:])}.get(name, (None, ()))
+    for item in items:
+        local = _local(item['concept'])
+        if words is None or _dec(item['value']) <= 0:
+            continue
+        rule = next((label for label, pattern in rules if pattern is not None and pattern.search(local)), None)
+        if not words.search(local) or rule:
+            checks.fail('of_its_kind', name, year, f'{item["concept"]} ({item["value"]:,}) is in the figure but is not '
+                                                    + (f'of its kind: {rule}' if rule else 'named for it'))
+        else:
+            checks.ok()
     for item in items:
         concept = item['concept']
         if item.get('within_another_line'):
@@ -877,7 +892,9 @@ def recheck_history(ticker, cache, out):
         for cik in [company['cik']] + list(company['predecessors']):
             try:
                 _, filings = history.annual_filings(cik, retriever, earliest=earliest)
-                rows.update({row['accession']: dict(row, cik=cik) for row in filings})
+                for row in filings:
+                    # A joint filing is the registrant's own (Alphabet and Google Inc., fiscal 2015), as collect_history reads it.
+                    rows.setdefault(row['accession'], dict(row, cik=cik))
             except history.HistoryUnavailable:
                 pass
         for summary in result.get('face_statements') or []:
@@ -988,8 +1005,7 @@ def export_fixtures(target, cache, slice_spec=SLICE):
                     if page_url in seen:
                         rows += history._submission_rows(json.loads(retriever.get(page_url, mutable=True)))
                 if url.endswith(f'CIK{company["cik"]:010d}.json'):
-                    rows = [row for row in rows if row['accession'] in accessions or (row['filed'] <= (as_of or '9999') and
-                                                                                    row['report_date'] and row['report_date'] >= first)]
+                    rows = [row for row in rows if row['accession'] in accessions]
                     keys = ('accessionNumber', 'filingDate', 'reportDate', 'form', 'primaryDocument', 'isXBRL', 'isInlineXBRL')
                     recent = {key: [] for key in keys}
                     for row in rows:
