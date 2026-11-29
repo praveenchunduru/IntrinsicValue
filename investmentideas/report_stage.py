@@ -44,7 +44,7 @@ HISTORY_YEARS = 16                   # the workbook reads sixteen: the first is 
 KEY = 'report'
 OUTPUT_FILES = ('report.md', 'report.html', 'report.pdf', 'model.xlsx', 'model.xlsx.keys.json', 'report-sources.json',
                 'report-ledger.json', 'report-checks.json', 'exhibits.json', 'report-draft.json')
-# The line at the foot of page 1 (v0.9: "a small line at the foot of page 1"): what wrote the report and which run.
+# The line at the foot of page 1 (v0.10: "a small line at the foot of page 1"): what wrote the report and which run.
 DISCLOSURE = ('*{company}, run {run}, {date}. Written by {writer} from the filings and our model, checked by code, '
               'reviewed by {reviewer}. Valuation research, not investment advice.*')
 NOT_FINAL = ('*Not final: {count} blocking finding{s} open ({ids}){model}; see report-checks.json.*')
@@ -1219,13 +1219,14 @@ def evidence_text(tables):
     return out
 
 
-def assemble(material, draft, *, status=None, open_ids=()):
+def assemble(material, draft, *, status=None, open_ids=(), debate_second=False):
     """(markdown, info, exhibits for render_report, evidence records) for one draft."""
     evidence = evidence_records(material.inputs, draft.get('evidence_tables'))
     records = material.records(evidence)
     model = ((material.state.get(KEY) or {}).get('model') or {}).get('master')
     disclosure = disclosure_line(material.inputs, material.state, material.folder, status, open_ids, model)
-    markdown, info = W.assemble(draft, records, meta_line=meta_line(material.inputs, material.state), disclosure=disclosure)
+    markdown, info = W.assemble(draft, records, meta_line=meta_line(material.inputs, material.state), disclosure=disclosure,
+                                debate_second=debate_second)
     market = market_line(material.inputs)
     if market:
         markdown = markdown.replace('\n[[tiles]]\n', '\n[[tiles]]\n\n' + market + '\n', 1)
@@ -1320,10 +1321,17 @@ def check_material(material, draft, info, evidence, printed=None, body_pages=Non
             'signposts': signposts, 'key_variable': draft.get('key_variable') or {}, 'printed': printed,
             'body_pages': body_pages, 'placement': placement or {},
             'tables': [t['number'] for t in (appendix or {}).get('tables') or []],
-            'code_texts': code_texts(material, info, appendix, tiles_row)}
+            'code_texts': code_texts(material, info, appendix, tiles_row), 'headline': headline(material.inputs)}
 
 
-def _placement(pdf_path, report, draft, disclosure):
+def headline(inputs):
+    """The standard method's values per share: the base case (the headline) and the pessimistic and optimistic cases
+    (its range)."""
+    return {name: inputs.v.num('scenarios', scenario, 'per_share_value')
+            for name, scenario in (('value', 'base'), ('low', 'bear'), ('high', 'bull'))}
+
+
+def _placement(pdf_path, report, draft, disclosure, page=None):
     """{part: page} for the debate, the disclosure line, the contents and the summary financials, read from the PDF."""
     from . import report_html
     try:
@@ -1344,7 +1352,7 @@ def _placement(pdf_path, report, draft, disclosure):
     first = draft.split('\n## ', 1)[0]
     debate = re.search(r'^### The debate.*?^\*\*Exhibit \{([a-z0-9_]+)\}', first, re.M | re.S)
     numbers = {e.get('key'): e.get('number') for e in getattr(report, 'exhibits', []) or [] if isinstance(e, dict)}
-    printed_exhibits = (report_html.read_print(pdf_path, str(report)) or {}).get('exhibits') or {}
+    printed_exhibits = (report_html.read_print(pdf_path, page or str(report)) or {}).get('exhibits') or {}
     for part, key in (('debate', debate.group(1) if debate else None), ('summary', 'summary')):
         number = numbers.get(key)
         if number is not None and number in printed_exhibits:
@@ -1352,11 +1360,25 @@ def _placement(pdf_path, report, draft, disclosure):
     return out
 
 
-def render(material, draft, *, pdf=True, progress=lambda m: None, status=None, open_ids=()):
-    """Write report.md, report.html, report.pdf and the side files; return (checks, info, print result)."""
+_DEBATE_HEAD = re.compile(r'<h3 id="([^"]*)">(The debate\b)')
+
+
+def debate_opens_page_two(page):
+    """The page with the debate opening page 2 and the contents list following it there (house style v0.10: the
+    debate opens page 2 when the answer fills page 1). Unchanged when the page has no debate."""
+    page, found = _DEBATE_HEAD.subn(r'<h3 id="\1" style="break-before:page">\2', page, count=1)
+    if found:
+        page = page.replace('<nav class="toc"', '<nav class="toc" style="break-before:auto"', 1)
+    return page
+
+
+def _write_copy(material, draft, *, status, open_ids, debate_second):
+    """Assemble and write report.md, the review copy and report.html; (markdown, info, evidence, report, page, appendix,
+    sources, tiles row)."""
     from . import report_html
     folder = material.folder
-    markdown, info, rendered, evidence = assemble(material, draft, status=status, open_ids=open_ids)
+    markdown, info, rendered, evidence = assemble(material, draft, status=status, open_ids=open_ids,
+                                                  debate_second=debate_second)
     appendix = financial_appendix(material.keys, material.values, material.inputs)
     sources = source_list(info['cited'], material.inputs.records.get('sources'), material.dossier, material.inputs, info['placed'])
     tiles_row = tiles(material.inputs, material.catalog)
@@ -1368,29 +1390,56 @@ def render(material, draft, *, pdf=True, progress=lambda m: None, status=None, o
                                        excel='model.xlsx' if (folder / 'model.xlsx').is_file() else None,
                                        appendix=appendix, sources=sources, title=title,
                                        kicker=f'{material.inputs.name}: valuation research', strict=False)
-    reading = markdown.replace('[[financial-appendix]]', '')
+    page = debate_opens_page_two(str(report)) if debate_second else str(report)
     copy_md = _markdown_copy(markdown, sources, appendix)
     (folder / 'report.md').write_text(copy_md, encoding='utf-8')
-    records = material.records(evidence)
-    info['review_copy'] = review_copy(copy_md, records)
+    info['review_copy'] = review_copy(copy_md, material.records(evidence))
     (folder / 'report-review-copy.md').write_text(info['review_copy'], encoding='utf-8')
-    (folder / 'report.html').write_text(str(report), encoding='utf-8')
-    info['reading'] = reading
+    (folder / 'report.html').write_text(page, encoding='utf-8')
+    info['reading'] = markdown.replace('[[financial-appendix]]', '')
     info['render_problems'] = list(info.get('render_problems') or []) + list(getattr(report, 'problems', []) or [])
+    info['debate_second'] = debate_second
+    return markdown, info, evidence, report, page, appendix, sources, tiles_row
+
+
+def _print(material, report, page, draft, info, progress):
+    """Print report.pdf; (print result, printed summary, body pages, placement)."""
+    from . import report_html
+    folder = material.folder
+    progress('Report: printing the PDF')
+    result = report_html.print_pdf(folder / 'report.html', folder / 'report.pdf')
     printed, body_pages, placement = None, None, {}
-    result = None
+    if result.get('ok'):
+        printed = result.get('printed') or {}
+        sections = printed.get('sections') or {}
+        appendix_page = min((p for sid, p in sections.items() if str(sid).startswith(('appendix', 'financial'))),
+                            default=None)
+        body_pages = (appendix_page - 1) if appendix_page else printed.get('pages')
+        placement = _placement(folder / 'report.pdf', report, draft['body'], info.get('disclosure'), page)
+    elif (folder / 'report.pdf').exists():
+        (folder / 'report.pdf').unlink()
+    return result, printed, body_pages, placement
+
+
+def render(material, draft, *, pdf=True, progress=lambda m: None, status=None, open_ids=(), debate_second=None):
+    """Write report.md, report.html, report.pdf and the side files; return (checks, info, print result).
+
+    The debate prints on page 1 when it fits there with the disclosure line below it; when the print shows either on
+    page 2, the copy is written again with the disclosure at the foot of page 1 and the debate opening page 2.
+    ``debate_second`` True or False fixes the layout (a re-render of a copy already printed) and prints once."""
+    folder = material.folder
+    markdown, info, evidence, report, page, appendix, sources, tiles_row = _write_copy(
+        material, draft, status=status, open_ids=open_ids, debate_second=bool(debate_second))
+    printed, body_pages, placement, result = None, None, {}, None
     if pdf:
-        progress('Report: printing the PDF')
-        result = report_html.print_pdf(folder / 'report.html', folder / 'report.pdf')
-        if result.get('ok'):
-            printed = result.get('printed') or {}
-            sections = printed.get('sections') or {}
-            appendix_page = min((page for sid, page in sections.items() if str(sid).startswith(('appendix', 'financial'))),
-                                default=None)
-            body_pages = (appendix_page - 1) if appendix_page else printed.get('pages')
-            placement = _placement(folder / 'report.pdf', report, draft['body'], info.get('disclosure'))
-        elif (folder / 'report.pdf').exists():
-            (folder / 'report.pdf').unlink()
+        result, printed, body_pages, placement = _print(material, report, page, draft, info, progress)
+        spilled = placement and (placement.get('debate', 1) != 1 or placement.get('disclosure', 1) != 1)
+        if debate_second is None and spilled and re.search(r'^### The debate\b', draft['body'].split('[[contents]]', 1)[0], re.M):
+            first = placement
+            markdown, info, evidence, report, page, appendix, sources, tiles_row = _write_copy(
+                material, draft, status=status, open_ids=open_ids, debate_second=True)
+            result, printed, body_pages, placement = _print(material, report, page, draft, info, progress)
+            info['placement_first_print'] = first
     info['placement'] = placement
     checks = quality.report_checks(check_material(material, draft, info, evidence, printed, body_pages, appendix, tiles_row,
                                                  placement))
@@ -1413,7 +1462,8 @@ def render(material, draft, *, pdf=True, progress=lambda m: None, status=None, o
     _save(folder / 'report-sources.json', sources)
     _save(folder / 'report-ledger.json', info['ledger'])
     _save(folder / 'report-checks.json', {'checks': checks, 'titles': info['titles'], 'print': (result or {}).get('note'),
-                                          'placement': placement, 'status': status or 'in_review'})
+                                          'placement': placement, 'debate_opens_page_two': bool(info.get('debate_second')),
+                                          'status': status or 'in_review'})
     _save(folder / 'report-draft.json', dict(draft, schema=W.SCHEMA))
     return checks, info, result
 
@@ -1671,7 +1721,7 @@ def run(ctx):
         final, record['final'] = False, False
         record['open_findings'] = sorted(dict.fromkeys(still))
         checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status='not_final',
-                                       open_ids=record['open_findings'])
+                                       open_ids=record['open_findings'], debate_second=info.get('debate_second'))
     record['checks'] = [{'id': c['id'], 'severity': c['severity'], 'count': len(c.get('items') or [])} for c in checks]
     record['outputs'] = {name: (folder / name).is_file() for name in OUTPUT_FILES}
     record['print'] = (printed or {}).get('note') if printed else 'PDF not printed'
@@ -1747,8 +1797,9 @@ def rerender(folder, out_dir=None, *, pdf=True, model=True, progress=lambda m: N
 
     ``out_dir`` (default: the run folder) receives the outputs: the run's valuation files, report inputs, state and,
     with ``model=False``, its saved model.xlsx and keys are copied there first when it is another folder, so a saved
-    run is never changed. ``model=False`` keeps the saved workbook and stops when the run has none. Returns
-    {'checks', 'outputs', 'print', 'folder'}.
+    run is never changed. ``model=False`` keeps the saved workbook and stops when the run has none. A copy the run
+    called final that now fails a blocking check is printed as not final. Returns
+    {'checks', 'status', 'final', 'open_findings', 'outputs', 'print', 'folder', 'model'}.
     """
     source = Path(folder)
     state = _read(source / 'state.json')
@@ -1781,7 +1832,14 @@ def rerender(folder, out_dir=None, *, pdf=True, model=True, progress=lambda m: N
     status = 'final' if record.get('final') else 'not_final' if record.get('status') else 'review'
     checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status=status,
                                    open_ids=record.get('open_findings') or ())
-    return {'checks': checks, 'outputs': {name: (target / name).is_file() for name in OUTPUT_FILES},
+    still = sorted(dict.fromkeys(c['id'] for c in checks if c['severity'] in ('blocker', 'major')))
+    if still and status == 'final':
+        # The rebuilt copy (another code version, or now printed) has a blocking finding the run did not: it says so.
+        checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status='not_final',
+                                       open_ids=still, debate_second=info.get('debate_second'))
+        status = 'not_final'
+    return {'checks': checks, 'status': status, 'final': status == 'final', 'open_findings': still,
+            'outputs': {name: (target / name).is_file() for name in OUTPUT_FILES},
             'print': (printed or {}).get('note') if printed else 'PDF not printed', 'folder': str(target),
             'model': 'kept' if not model else (state.get(KEY) or {}).get('model', {}).get('status')}
 

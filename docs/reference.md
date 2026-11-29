@@ -133,7 +133,7 @@ to resume.
 
 ## The research report
 
-A full run writes a long-form research report to `house-style/report-style.md` (v0.9) beside
+A full run writes a long-form research report to `house-style/report-style.md` (v0.10) beside
 the valuation: `report.md`, `report.html` (the primary copy), `report.pdf` when Chrome or
 Chromium is installed, and `model.xlsx` (the workbook of `tools/build_workbook.py`, with its
 keys file). `report-sources.json` is the linked source list, `report-ledger.json` the citations
@@ -188,8 +188,11 @@ printed figure tied by `report_trace` to one fact of the run with its unit, its 
 period, at the precision printed (an exhibit fact or cell, a workbook line or case, the valuation,
 the peer comparison, or the cited document that prints it in a sentence on the same line; a citation
 alone traces nothing); quoted rates against the model's own rates; superlatives against the extreme,
-since, only and every-year facts of the record; the outline and v0.9's first two pages, read from
-the printed PDF; empty sections and the timeline appendix; signposts outside their noise band; one
+since, only and every-year facts of the record; the title leading with the standard method's value
+per share and the answer box giving that value with its range beside it (the owner's decision of
+29 November 2026); the outline and v0.10's first two pages, read from the printed PDF (the debate
+prints on page 1 when it fits and otherwise opens page 2, the disclosure line stays at the foot of
+page 1, and the contents and summary financials are on page 2); empty sections and the timeline appendix; signposts outside their noise band; one
 definition of the key variable, measured one way; and, once printed, page count, words a page and
 white space. Blocking findings (blocker and major) go to the fix call and keep the report from
 passing; the copy the run leaves says "Not final" on page 1 and in its title while any is open.

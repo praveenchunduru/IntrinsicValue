@@ -1426,7 +1426,7 @@ def inspect_memo(memo, sources, valuation=None):
 
 
 # ================================================================ the research report's free checks
-# The long-form report (house-style/report-style.md v0.9) is written by a model and checked here
+# The long-form report (house-style/report-style.md v0.10) is written by a model and checked here
 # before any paid review and after every edit. Each check is a fact about the text, so its findings
 # are never sent to a model for a verdict; the reviewer receives them as deterministic diagnostics.
 # ``report_checks(material)`` returns one issue per failing check: {'id', 'severity', 'issue', 'fix',
@@ -2050,6 +2050,7 @@ def report_checks(material):
     signposts      the catalog's signposts record (dict) or None; key_variable: {'term', 'definition'}
     tables         the financial appendix's table numbers (F1, F2, ...)
     printed        report_html's printed summary, when a PDF was printed; body_pages; placement ({part: page})
+    headline       {'value', 'low', 'high'}: the standard method's base, pessimistic and optimistic values per share
     """
     from . import report_html, report_trace as RT
     draft = material.get('draft') or ''
@@ -2208,6 +2209,7 @@ def report_checks(material):
         issues.append(_report_issue('section-empty', 'blocker', 'A section or appendix with no text and no exhibit (rule B4).',
                                     'Write the section, place its exhibit, or remove the heading.', empty))
     issues += _outline_issues(material, draft)
+    issues += _headline_issues(material, draft)
     issues += _signpost_issues(material, draft)
     issues += _key_variable_issues(material, draft)
     issues += _print_issues(material, prose)
@@ -2360,7 +2362,7 @@ def empty_sections(draft):
 
 
 def _outline_issues(material, draft):
-    """The outline of report-style v0.9: the required sections in order, the first page, the closing parts."""
+    """The outline of report-style v0.10: the required sections in order, the first page, the closing parts."""
     out = []
     kinds = [kind for _, kind, _ in material.get('sections') or []]
     required = list(material.get('required') or [])
@@ -2395,22 +2397,26 @@ def _outline_issues(material, draft):
     if '[[contents]]' not in first:
         page_one.append('the contents list ([[contents]]) on page 2')
     if not re.search(r'^### The debate\b', page1, re.M):
-        page_one.append('the debate on page 1, before [[contents]] (v0.9: the answer, the key figures and the debate on '
-                        'page 1)')
+        page_one.append('the debate before [[contents]] (v0.10: the debate on page 1, or opening page 2 when the answer '
+                        'fills page 1)')
     if not re.search(r'\{summary\}', page2):
         page_one.append('the summary financials (Exhibit {summary}) after [[contents]], on page 2')
     if '[[excel]]' not in draft and '[[excel]]' not in (material.get('reading') or ''):
         page_one.append('the link to the Excel model ([[excel]])')
     placement = material.get('placement') or {}
-    for part, want in (('debate', 1), ('disclosure', 1), ('contents', 2), ('summary', 2)):
+    # v0.10: the debate prints on page 1, or opens page 2 when the answer fills page 1; the disclosure is at the foot of
+    # page 1; the contents and the summary financials are on page 2.
+    for part, want in (('debate', (1, 2)), ('disclosure', (1,)), ('contents', (2,)), ('summary', (2,))):
         page = placement.get(part)
-        if page is not None and page != want:
-            page_one.append(f'the {part} prints on page {page}, not page {want}: shorten the answer box, the findings or the '
-                            f'debate so that page 1 holds them')
+        if page is not None and page not in want:
+            page_one.append(f'the {part} prints on page {page}, not page {" or ".join(map(str, want))}: shorten the answer '
+                            f'box, the findings, the debate or its table so that page 1 holds the answer and page 2 the '
+                            f'contents and the summary financials')
     if page_one:
-        out.append(_report_issue('first-page', 'major', 'The first pages lack what rule 4 and v0.9 put there.',
-                                 'Page 1: the title, the answer box, the tiles, four findings, what would change our view '
-                                 'and the debate; page 2: the contents and the summary financials.', page_one))
+        out.append(_report_issue('first-page', 'major', 'The first pages lack what rule 4 and v0.10 put there.',
+                                 'Page 1: the title, the answer box, the tiles, four findings, what would change our view, '
+                                 'the debate when it fits, and the disclosure line at its foot; page 2: the debate when it '
+                                 'did not fit, the contents and the summary financials.', page_one))
     if not re.search(r'^## Appendix A\.\s+\S', draft, re.M):
         out.append(_report_issue('appendix-missing', 'major', 'The timeline appendix (Appendix A) is missing.',
                                  'Add "## Appendix A. Timeline" with the dated record.'))
@@ -2418,6 +2424,64 @@ def _outline_issues(material, draft):
         out.append(_report_issue('appendix-missing', 'major', 'The financial appendix generated from the model is not '
                                  'placed.', 'Place [[financial-appendix]] after the appendices.'))
     return out
+
+
+def _headline_issues(material, draft):
+    """The title's first figure is the standard method's value per share, and the answer box gives that value with the
+    range beside it (owner decision, 29 November 2026; the settled rule that the headline is the standard method's value
+    with its range). The figures are traced like every other; this check reads where they stand."""
+    from . import report_trace as RT
+    head = material.get('headline') or {}
+    value = head.get('value')
+    if not isinstance(value, (int, float)):
+        return []
+    low, high = head.get('low'), head.get('high')
+
+    def matches(figure, target):
+        return (isinstance(target, (int, float)) and 'usd_ps' in figure.units and figure.scale == 1.0 and
+                abs(figure.number - target) <= 0.5 * 10 ** -figure.decimals + 1e-9)
+
+    def money(x):
+        return f'${x:,.0f}' if abs(x) >= 10 else f'${x:,.2f}'
+    items = []
+    title = re.search(r'^# (.+)$', draft, re.M)
+    if title:
+        text = strip_citations(title.group(1)).replace('**', '')
+        figures = sorted(RT.figures(text), key=lambda f: f.start)
+        first = figures[0] if figures else None
+        if first is None or not matches(first, value):
+            items.append(f'the title\'s first figure is {first.display if first else "missing"}: lead with the standard '
+                         f'method\'s value per share, {money(value)} a share, then the governing thought')
+        elif not re.match(r'\s+(?:a|per)\s+share\b', text[first.end:]):
+            items.append(f'the title leads with {first.display} but does not say "a share"')
+    page1 = draft.split('\n## ', 1)[0].split('[[contents]]', 1)[0]
+    box = [ln[1:].strip() for ln in page1.split('\n') if ln.lstrip().startswith('>')]
+    paragraphs, current = [], []
+    for ln in box + ['']:
+        if ln:
+            current.append(ln)
+        elif current:
+            paragraphs.append(strip_citations(' '.join(current)).replace('**', ''))
+            current = []
+    targets = [t for t in (value, low, high) if isinstance(t, (int, float))]
+
+    def holds(paragraph):
+        free = sorted(RT.figures(paragraph), key=lambda f: f.start)
+        for target in targets:
+            hit = next((f for f in free if matches(f, target)), None)
+            if hit is None:
+                return False
+            free.remove(hit)
+        return True
+    if box and not any(holds(p) for p in paragraphs):
+        rng = f' with its range, {money(low)} to {money(high)},' if len(targets) == 3 else ''
+        items.append(f'the answer box does not give {money(value)} a share on the standard method{rng} in one paragraph')
+    if not items:
+        return []
+    return [_report_issue('headline-value', 'major', 'The headline is the standard method\'s value per share: the title '
+                          'leads with it and the answer box gives it with its range beside it.',
+                          'Open the title with the value per share ("$36 a share"), then the governing thought; in the '
+                          'answer box, give the value with the pessimistic and optimistic values beside it.', items)]
 
 
 def _signpost_issues(material, draft):

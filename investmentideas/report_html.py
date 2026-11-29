@@ -513,7 +513,7 @@ def tiles_html(tiles):
         if isinstance(t, dict):
             t = (t.get('value', ''), t.get('label', ''), t.get('note', ''))
         cells.append('<div class="tile"><div class="tv">%s</div><div class="tl">%s</div><div class="ts">%s</div></div>' % tuple(_esc(x) for x in (list(t) + ['', '', ''])[:3]))
-    # Up to six tiles share one row (v0.9: the key figures on page 1); more wrap to a second.
+    # Up to six tiles share one row (v0.10: the key figures on page 1); more wrap to a second.
     n = min(len(cells), 6)
     return ('<div class="tiles%s" style="--tiles:%d">%s</div>' % (' many' if n >= 5 else '', n, ''.join(cells))) if cells else ''
 
@@ -1114,13 +1114,16 @@ footer{font-size:8pt}
 """
 
 
-# The report's first two pages (v0.9): the key figures in one row, and the contents list opens page 2.
+# The report's first two pages (v0.10): the key figures in one row; the contents list opens page 2 (after the debate,
+# when the debate opens page 2), in two columns so that the debate and the summary financials fit beside it.
 REPORT_CSS = (
     '.tiles{grid-template-columns:repeat(var(--tiles,3),minmax(0,1fr))}'
     '@media (max-width:600px){.tiles{grid-template-columns:repeat(2,1fr)}}'
     '@media print{.tiles{grid-template-columns:repeat(var(--tiles,3),minmax(0,1fr))}.tiles.many{gap:4pt;margin:6pt 0 8pt}'
     '.tiles.many .tile{padding:4pt 5pt}.tiles.many .tv{font-size:10.5pt;white-space:nowrap}.tiles.many .tl{font-size:7.2pt}'
-    '.tiles.many .ts{font-size:7pt;line-height:1.2}nav.toc{break-before:page}}')
+    '.tiles.many .ts{font-size:7pt;line-height:1.2}nav.toc{break-before:page}'
+    '.toc{margin:8pt 0 2pt;padding-top:7pt}.toc ol{columns:2;column-gap:14pt;font-size:7.8pt;line-height:1.25}'
+    '.toc li{padding-right:2.2em;margin-bottom:1pt}}')
 
 
 def page_css():

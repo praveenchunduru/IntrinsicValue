@@ -31,11 +31,14 @@ def issue(issues, identifier):
 
 # A minimal well-formed body: page 1 (the answer, the tiles, the findings, what would change the view, the debate),
 # page 2 (the contents and the summary financials), two numbered sections and the closing parts.
-GOOD_PAGE_ONE = '''# Acme (ACME): the price needs a margin of at least 30%, and we forecast 20%
+GOOD_PAGE_ONE = '''# Acme (ACME): $36 a share; the price needs a margin of at least 30%, and we forecast 20%
 
 **The answer**
 
 > **The price needs a margin of at least 30% by 2035, held from then on.** That floor uses generous terms.
+>
+> **Our base case is worth $36 a share on our standard method.** The pessimistic and optimistic cases are worth $21
+> and $44.
 
 [[tiles]]
 
@@ -61,7 +64,11 @@ What would change our view (section 1): a margin on the price's path.
 PAGE_ONE_FACTS = ((0.30, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin the share price requires',
                                  'origin': 'fact floor'}),
                   (0.20, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin', 'scenario': 'base',
-                                 'origin': 'fact forecast'}))
+                                 'origin': 'fact forecast'}),
+                  (36.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'base', 'origin': 'case base'}),
+                  (21.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'bear', 'origin': 'case bear'}),
+                  (44.0, 'usd_ps', {'subject': 'Acme', 'noun': 'value per share', 'scenario': 'bull', 'origin': 'case bull'}))
+HEADLINE = {'value': 36.0, 'low': 21.0, 'high': 44.0}
 
 
 def acme_pool(*facts, texts=None):
@@ -79,7 +86,8 @@ def material(draft, **extra):
     base = {'draft': draft, 'reading': draft + '\nModel: [[excel]].', 'titles': [], 'evidence': [], 'placed': ['summary'],
             'available': ['summary'], 'sections': W.numbered_sections(draft), 'required': (), 'pool': acme_pool(),
             'record': {'first': 2011, 'last': 2025}, 'facts': [], 'signposts': None, 'tables': ['F1', 'F2'],
-            'key_variable': {'term': 'added margin', 'definition': 'Added margin is the rise in margin.'}, 'printed': None}
+            'key_variable': {'term': 'added margin', 'definition': 'Added margin is the rise in margin.'}, 'printed': None,
+            'headline': HEADLINE}
     base.update(extra)
     return base
 
@@ -227,6 +235,81 @@ class ReportChecksTests(unittest.TestCase):
         for identifier in ('outline-missing', 'outline-order', 'first-page', 'appendix-missing', 'outline-numbering'):
             self.assertIsNone(issue(issues, identifier), identifier)
 
+    def test_placement_to_v010(self):
+        """The debate prints on page 1 or opens page 2; the disclosure stays on page 1; contents and summary on page 2."""
+        good = self.body('## 1. B {#business}\n\n**Claim sentence with enough words.**')
+        for placement in ({'debate': 1, 'disclosure': 1, 'contents': 2, 'summary': 2},
+                          {'debate': 2, 'disclosure': 1, 'contents': 2, 'summary': 2}):
+            self.assertIsNone(issue(quality.report_checks(material(good, placement=placement)), 'first-page'), placement)
+        for placement, part in (({'debate': 2, 'disclosure': 2, 'contents': 3, 'summary': 3}, 'disclosure prints on page 2'),
+                                ({'debate': 3, 'disclosure': 1, 'contents': 3, 'summary': 3}, 'debate prints on page 3'),
+                                ({'debate': 2, 'disclosure': 1, 'contents': 2, 'summary': 3}, 'summary prints on page 3')):
+            items = ' '.join(issue(quality.report_checks(material(good, placement=placement)), 'first-page')['items'])
+            self.assertIn(part, items)
+
+    def test_headline_value_leads_the_title_and_the_answer_box(self):
+        """Owner decision, 29 November 2026: the title's first figure is the standard method's value per share, and the
+        answer box gives it with the range beside it."""
+        good = self.body('## 1. B {#business}\n\n**Claim sentence with enough words.**')
+        self.assertIsNone(issue(quality.report_checks(material(good)), 'headline-value'))
+        cases = {'# Acme (ACME): the price needs': ('# Acme (ACME): $36 a share; the price needs', "first figure is 30%"),
+                 '# Acme (ACME): $44 a share; the price needs': ('# Acme (ACME): $36 a share; the price needs', 'first figure is $44'),
+                 '# Acme (ACME): $36; the price needs': ('# Acme (ACME): $36 a share; the price needs', 'does not say "a share"'),
+                 'The cases differ.': ('The pessimistic and optimistic cases are worth $21\n> and $44.', 'with its range, $21 to $44')}
+        for new, (old, why) in cases.items():
+            body = good.replace(old, new)
+            self.assertNotEqual(body, good, old)
+            found = issue(quality.report_checks(material(body)), 'headline-value')
+            self.assertIsNotNone(found, new)
+            self.assertIn(why, ' '.join(found['items']), new)
+            self.assertEqual(found['severity'], 'major')
+        # The value with its range in another paragraph of the box does not count: they stand beside each other.
+        apart = good.replace('The pessimistic and optimistic cases are worth $21\n> and $44.', 'It rests on the margin.').replace(
+            'That floor uses generous terms.', 'That floor uses generous terms; the cases give $21 and $44.')
+        self.assertIsNotNone(issue(quality.report_checks(material(apart)), 'headline-value'))
+        # Without a headline value (no valuation), the check has nothing to compare.
+        self.assertIsNone(issue(quality.report_checks(material(good.replace('$36 a share; ', ''), headline={})), 'headline-value'))
+
+    def test_debate_opens_page_two_when_page_one_is_full(self):
+        """v0.10: the disclosure stays at the foot of page 1; the debate then opens page 2, the contents after it."""
+        kw = {'meta_line': '*Meta.*', 'disclosure': '*Disclosure line.*'}
+        md, _ = W.assemble({'body': GOOD_PAGE_ONE}, {}, **kw)
+        self.assertLess(md.index('### The debate'), md.index('*Disclosure line.*'))
+        self.assertLess(md.index('*Disclosure line.*'), md.index('[[contents]]'))
+        md, _ = W.assemble({'body': GOOD_PAGE_ONE}, {}, debate_second=True, **kw)
+        self.assertLess(md.index('What would change our view'), md.index('*Disclosure line.*'))
+        self.assertLess(md.index('*Disclosure line.*'), md.index('### The debate'))
+        self.assertLess(md.index('### The debate'), md.index('[[contents]]'))
+        self.assertEqual(md.count('*Disclosure line.*'), 1)
+        page = '<h3 id="the-debate-x">The debate: x</h3><p>t</p><nav class="toc" aria-label="Contents"></nav>'
+        out = R.debate_opens_page_two(page)
+        self.assertIn('<h3 id="the-debate-x" style="break-before:page">The debate', out)
+        self.assertIn('<nav class="toc" style="break-before:auto"', out)
+        self.assertEqual(R.debate_opens_page_two('<h3 id="a">Other</h3><nav class="toc"></nav>'),
+                         '<h3 id="a">Other</h3><nav class="toc"></nav>')
+
+    def test_title_and_debate_can_be_reworded_by_an_edit(self):
+        body = (GOOD_PAGE_ONE.replace('# Acme (ACME): $36 a share; the price', '# Acme (ACME): the price') +
+                '\n## 1. B {#business}\n\n**Claim sentence with enough words.**\n')
+        findings = {'headline-value': {'id': 'headline-value', 'severity': 'major', 'origin': 'free_check'},
+                    'F2': {'id': 'F2', 'rule': 'RN2'}}
+        title = '# Acme (ACME): the price needs a margin of at least 30%, and we forecast 20%'
+        out, records = W.apply_edits(body, [{'finding': 'headline-value', 'quote': title,
+                                             'replacement': title.replace(': the price', ': $36 a share; the price')}],
+                                     findings, acme_pool())
+        self.assertTrue(records[0]['applied'], records)
+        self.assertIn('# Acme (ACME): $36 a share; the price', out)
+        _, records = W.apply_edits(body, [{'finding': 'headline-value', 'quote': title,
+                                           'replacement': title.replace(': the price', ': $63 a share; the price')}],
+                                   findings, acme_pool())
+        self.assertIn('resolve to no fact', records[0]['reason'])
+        _, records = W.apply_edits(body, [{'finding': 'F2', 'quote': '### The debate: how far the margin rises',
+                                           'replacement': '### The debate: how far and how fast the margin rises'}],
+                                   findings, acme_pool())
+        self.assertTrue(records[0]['applied'], records)
+        _, records = W.apply_edits(body, [{'finding': 'F2', 'quote': title, 'replacement': ''}], findings, acme_pool())
+        self.assertIn('removes the line', records[0]['reason'])
+
     def test_signposts_separate_paths(self):
         def record(apart):
             facts = [{'id': 'noise_band', 'kind': 'level', 'metric': 'noise band in operating margin', 'value': 0.005}]
@@ -335,7 +418,7 @@ class PlantedErrorsTests(unittest.TestCase):
             'initiating: sub-heading': sub('### The debate: how far the margin rises', '### Initiation of coverage: the debate'),
             'initiating: hyphenated': add('This initiating-coverage report starts with the stores.'),
             'initiating: coverage initiation': add('Coverage initiation starts with the stores.'),
-            'initiating: title': sub('# Acme (ACME): the price', '# Acme (ACME), initiating coverage: the price'),
+            'initiating: title': sub('# Acme (ACME): $36', '# Acme (ACME), initiating coverage: $36'),
             'trading: rate a buy': add('We rate the shares a buy.'),
             'trading: 12-month target': add('Our 12-month target is $150.'),
             'trading: upside': add('The shares offer upside of 20% to our value.'),
@@ -348,7 +431,7 @@ class PlantedErrorsTests(unittest.TestCase):
             'trading: re-rate': add('The shares could re-rate to $66 within a year.'),
             'voice: em dash': add('Expenses rose — wages above all.'),
             'voice: em dash in a heading': sub('## 2. The value is $36 a share {#value}', '## 2. The value — $36 a share {#value}'),
-            'voice: em dash in the title': sub('# Acme (ACME): the price', '# Acme (ACME) — the price'),
+            'voice: em dash in the title': sub('# Acme (ACME): $36', '# Acme (ACME) — $36'),
             'voice: en dash': add('Expenses rose – wages above all.'),
             'voice: double hyphen': add('Expenses rose -- wages above all.'),
             'voice: important to note': add('It is important to note that wages rose.'),
@@ -732,7 +815,11 @@ def ko_writer(folder):
     """A small body that uses each construct, its titles composed from the catalog the stage saved."""
     def build():
         catalog = json.loads((Path(folder) / 'exhibits.json').read_text())
-        lines = [GOOD_PAGE_ONE.replace('**Exhibit {summary}. level(fact_one)**', '')]
+        values = {k: v['per_share_value'] for k, v in json.loads((Path(folder) / 'valuation.json').read_text())['scenarios'].items()}
+        page_one = GOOD_PAGE_ONE.replace('**Exhibit {summary}. level(fact_one)**', '').replace('Acme (ACME)', 'Coca-Cola (KO)')
+        for old, scenario in (('$36', 'base'), ('$21', 'bear'), ('$44', 'bull')):
+            page_one = page_one.replace(old, f'${values[scenario]:.0f}')    # the headline: KO's own values
+        lines = [page_one]
         placed = []
         for record in catalog['exhibits']:
             if record['status'] != 'available' or record['key'] not in ('summary', 'revenue_profit_indexed', 'signposts'):
@@ -794,6 +881,7 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertIn('{#key_variable}', call.prompts['report_draft'])
             self.assertIn('growth_rate', call.prompts['report_draft'])
             self.assertIn('table F1', call.prompts['report_draft'])
+            self.assertIn("the title's first figure is that value per share", call.prompts['report_draft'])
             checks = json.loads((folder / 'report-checks.json').read_text())
             ids = {c['id'] for c in checks['checks']}
             self.assertIn('evidence-unsourced', ids)          # the writer's bad table
@@ -824,11 +912,22 @@ class KOStageEndToEndTests(unittest.TestCase):
             review0 = json.loads((folder / 'reviews' / 'report-review-0.json').read_text())
             self.assertIn('F2', [f['id'] for f in review0['computed_text_findings']])   # code text: never a paid edit
             self.assertNotIn('code-text', ids)                     # every figure code printed traces
+            self.assertNotIn('headline-value', ids)                # the title leads with $43 a share, the box has $29 and $50
+            self.assertTrue(md.startswith('# Coca-Cola (KO): $43 a share;'), md[:80])
             self.assertTrue(any(f.get('origin') == 'free_check' for f in review0['findings']))
             # A free rebuild into another folder reproduces the report without a model call.
             (folder / 'state.json').write_text(json.dumps(state, default=str))
             out = R.rerender(folder, Path(tmp) / 'copy', pdf=False, model=False)
             self.assertTrue(out['outputs']['report.html'])
+            self.assertFalse(out['final'])
+            # A saved record that calls itself final while a blocking check fails is rebuilt as not final.
+            forged = json.loads(json.dumps(state, default=str))
+            forged[R.KEY].update(final=True, open_findings=[])
+            (folder / 'state.json').write_text(json.dumps(forged))
+            out = R.rerender(folder, Path(tmp) / 'copy2', pdf=False, model=False)
+            self.assertFalse(out['final'])
+            self.assertIn('outline-missing', out['open_findings'])
+            self.assertIn('Not final', (Path(tmp) / 'copy2' / 'report.md').read_text())
 
 
 class PipelineWiringTests(unittest.TestCase):
