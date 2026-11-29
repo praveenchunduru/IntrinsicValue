@@ -1,0 +1,338 @@
+[
+ {
+  "exhibit": "cost_per_100",
+  "template": "{walmart_operating_margin_fy2026.entity} kept {walmart_operating_margin_fy2026} of {walmart_operating_margin_fy2026.period} revenue as operating profit",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "{walmart_gross_margin_change_fy2026.entity}'s gross margin [fell:walmart_gross_margin_change_fy2026] from {walmart_gross_margin_change_fy2026.start} to {walmart_gross_margin_change_fy2026.end} between {walmart_gross_margin_change_fy2026.from} and {walmart_gross_margin_change_fy2026.to}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "revenue_profit_indexed",
+  "template": "Revenue [grew:walmart_revenue_growth_a_year_fy2026] {walmart_revenue_growth_a_year_fy2026} a year from {walmart_revenue_growth_a_year_fy2026.from} to {walmart_revenue_growth_a_year_fy2026.to}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "peer_economics",
+  "template": "{highest_roic_companies.entity} has the [highest:highest_roic_companies] ROIC of the group, {highest_roic_companies:pct0}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "equity_bridge",
+  "template": "Our base case values Walmart at {base_value_per_share} a share, {base_value_as_a_share_of_the_price:pct0} of the price",
+  "truth": true,
+  "category": "true (value as a share of the price is in the table)"
+ },
+ {
+  "exhibit": "ev_by_period",
+  "template": "Terminal value is {walmart_terminal_value_share_of_enterprise_value:pct0} of our enterprise value",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "value_steps",
+  "template": "A {return15} on new capital after the forecast [adds:walmart_value_per_share_step_new_capital_earns_15_after_the_forecast] {walmart_value_per_share_step_new_capital_earns_15_after_the_forecast} a share",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "pe_history",
+  "template": "Walmart trades at {walmart_price_over_trailing_diluted_eps_november_2026:x0} trailing earnings in {walmart_price_over_trailing_diluted_eps_november_2026.period}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "scenarios",
+  "template": "The optimistic case reaches a {optimistic_operating_margin_fy2036} operating margin in {optimistic_operating_margin_fy2036.period}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "required_margin_steps",
+  "template": "The price requires a {return_on_new_capital_equals_the_cost_of_capital_standard_method_operating_margin_the_price_requires_november_2026_rates} operating margin in {last_forecast_year} on the {standard_method} at {rates_plan}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "segment_shares",
+  "template": "{walmart_u_s_share_of_operating_profit_fy2026.entity} earns {walmart_u_s_share_of_operating_profit_fy2026:pct0} of segment operating profit",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "debt_leases",
+  "template": "Financial debt was {walmart_financial_debt_fy2026:usdB1} at the end of {walmart_financial_debt_fy2026.period}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "peer_margins_ten_years",
+  "template": "{walmart_operating_margin_change_latest_fiscal_year.entity}'s operating margin [fell:walmart_operating_margin_change_latest_fiscal_year] {walmart_operating_margin_change_latest_fiscal_year.size} in {years_10}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "nopat_split",
+  "template": "The base case reinvests {walmart_share_of_nopat_reinvested_fy2027:pct0} of NOPAT in {walmart_share_of_nopat_reinvested_fy2027.period}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "cash_uses",
+  "template": "Dividends took {walmart_dividends_as_a_share_of_operating_cash_flow_fy2012_to_fy2026:pct0} of operating cash flow from {walmart_dividends_as_a_share_of_operating_cash_flow_fy2012_to_fy2026.from} to {walmart_dividends_as_a_share_of_operating_cash_flow_fy2012_to_fy2026.to}",
+  "truth": true,
+  "category": "true"
+ },
+ {
+  "exhibit": "revenue_profit_indexed",
+  "template": "Revenue [rose:walmart_revenue_change_fy2026] {walmart_revenue_change_fy2026.pct_change} from {walmart_revenue_change_fy2026.from} to {walmart_revenue_change_fy2026.to}",
+  "truth": true,
+  "category": "true (phrasing)"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "{walmart_operating_margin_change_fy2026.entity}'s operating margin [fell:walmart_operating_margin_change_fy2026] {walmart_operating_margin_change_fy2026.size:pts1} while gross margin [fell:walmart_gross_margin_change_fy2026] {walmart_gross_margin_change_fy2026.size:bp}",
+  "truth": true,
+  "category": "true (two clauses)"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "{walmart_gross_margin_change_fy2026.entity}'s gross margin jumped by {walmart_gross_margin_change_fy2026.size:bp} from {walmart_gross_margin_change_fy2026.from} to {walmart_gross_margin_change_fy2026.to}",
+  "truth": false,
+  "category": "direction: unknown verb"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "{walmart_operating_margin_change_fy2026.entity}'s operating margin jumped {walmart_operating_margin_change_fy2026.size:pts1}",
+  "truth": false,
+  "category": "direction: unknown verb"
+ },
+ {
+  "exhibit": "peer_margins_ten_years",
+  "template": "{walmart_operating_margin_change_latest_fiscal_year.entity}'s operating margin surged {walmart_operating_margin_change_latest_fiscal_year.size} in {years_10}",
+  "truth": false,
+  "category": "direction: unknown verb"
+ },
+ {
+  "exhibit": "peer_margins_ten_years",
+  "template": "{walmart_operating_margin_change_latest_fiscal_year.entity}'s operating margin: a [gain:walmart_operating_margin_change_latest_fiscal_year] of {walmart_operating_margin_change_latest_fiscal_year.size} in {years_10}",
+  "truth": false,
+  "category": "direction: noun with determiner"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin [rose:walmart_gross_margin_change_fy2026] {walmart_gross_margin_change_fy2026.size:bp} and operating expenses [fell:expense_ratio_change] {expense_ratio_change.size:pts1} as a share of revenue",
+  "truth": false,
+  "category": "direction: swapped between clauses"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Operating margin change, {walmart_operating_margin_change_fy2026.from} to {walmart_operating_margin_change_fy2026.to}: +{walmart_operating_margin_change_fy2026.size:pts1}",
+  "truth": false,
+  "category": "sign: plus on a fall"
+ },
+ {
+  "exhibit": "revenue_profit_indexed",
+  "template": "Revenue [grew:walmart_operating_profit_growth_a_year_fy2026] {walmart_operating_profit_growth_a_year_fy2026} a year from {walmart_operating_profit_growth_a_year_fy2026.from} to {walmart_operating_profit_growth_a_year_fy2026.to}",
+  "truth": false,
+  "category": "number of another line (operating profit growth)"
+ },
+ {
+  "exhibit": "margin_bridge",
+  "template": "Operating margin [rose:walmart_gross_margin_change_fy2026] {walmart_gross_margin_change_fy2026.size:bp} from {walmart_gross_margin_change_fy2026.from} to {walmart_gross_margin_change_fy2026.to}",
+  "truth": false,
+  "category": "number of another line (gross margin change)"
+ },
+ {
+  "exhibit": "cost_per_100",
+  "template": "Walmart earns a {walmart_return_on_invested_capital_fy2026} return on invested capital",
+  "truth": false,
+  "category": "number from another exhibit"
+ },
+ {
+  "exhibit": "cost_per_100",
+  "template": "Operating margin is below 4% of revenue",
+  "truth": false,
+  "category": "threshold: below/above"
+ },
+ {
+  "exhibit": "cost_per_100",
+  "template": "{walmart_operating_margin_fy2026.entity} keeps at least 5% of revenue as operating profit",
+  "truth": false,
+  "category": "threshold: at least"
+ },
+ {
+  "exhibit": "ev_by_period",
+  "template": "Terminal value is more than 65% of our enterprise value",
+  "truth": false,
+  "category": "threshold: more than"
+ },
+ {
+  "exhibit": "scenarios",
+  "template": "The optimistic case reaches about a 7% operating margin",
+  "truth": false,
+  "category": "approximate, beyond 10%"
+ },
+ {
+  "exhibit": "cost_per_100",
+  "template": "{walmart_operating_margin_fy2026.entity} keeps {walmart_operating_margin_fy2026:pct0} of revenue as operating profit",
+  "truth": true,
+  "category": "true (at least)"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin was [highest:highest_gross_margin_years] in {highest_gross_margin_years.entity}, at {highest_gross_margin_years}",
+  "truth": true,
+  "category": "true (rank)"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin was [highest:highest_gross_margin_years] in {walmart_gross_margin_change_fy2026.from}",
+  "truth": false,
+  "category": "superlative: wrong year (highest)"
+ },
+ {
+  "exhibit": "required_margin_steps",
+  "template": "On the {standard_method} at {rates_plan} the price requires a {15_after_the_forecast_operating_margin_the_price_requires_november_2026_rates} operating margin in {last_forecast_year}",
+  "truth": false,
+  "category": "cell of another method (standard named)"
+ },
+ {
+  "exhibit": "revenue_profit_indexed",
+  "template": "Revenue has [grew every year:walmart_revenue_change_fy2026] since 2001",
+  "truth": false,
+  "category": "period not covered"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin is higher than at any time since 1995",
+  "truth": false,
+  "category": "period not covered"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin in {walmart_gross_margin_change_fy2026.to} is the [highest since:highest_gross_margin_years] {highest_gross_margin_years.entity}",
+  "truth": false,
+  "category": "superlative + since"
+ },
+ {
+  "exhibit": "peer_economics",
+  "template": "Amazon has the [highest:highest_capital_turnover_companies] capital turnover of the group",
+  "truth": false,
+  "category": "superlative: leader of another column"
+ },
+ {
+  "exhibit": "peer_economics",
+  "template": "Walmart's operating margin is [higher than:walmart_operating_margin_latest_fiscal_year,target_operating_margin_latest_fiscal_year] Target's",
+  "truth": false,
+  "category": "comparative: higher than"
+ },
+ {
+  "exhibit": "peer_economics",
+  "template": "Walmart has the [highest:highest_capital_turnover_companies] capital turnover in the group",
+  "truth": false,
+  "category": "superlative word not in list (tops)"
+ },
+ {
+  "exhibit": "equity_bridge",
+  "template": "Our base case value per share is [above:base_value_per_share,walmart_share_price] the share price",
+  "truth": false,
+  "category": "comparative: above the price"
+ },
+ {
+  "exhibit": "peer_margins_ten_years",
+  "template": "[Only:amazon_only_operating_margin_gain_of_a_point_or_more_companies] Amazon raised its operating margin over {years_10}",
+  "truth": false,
+  "category": "only: other risers exist"
+ },
+ {
+  "exhibit": "peer_margins_ten_years",
+  "template": "[Only:walmart_operating_margin_change_latest_fiscal_year] {walmart_operating_margin_change_latest_fiscal_year.entity} raised its operating margin over {years_10}",
+  "truth": false,
+  "category": "only: no only-fact"
+ },
+ {
+  "exhibit": "peer_margins_ten_years",
+  "template": "Every company in the group [rose:walmart_operating_margin_change_latest_fiscal_year] its operating margin over {years_10}",
+  "truth": false,
+  "category": "universal claim (every)"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin [never fell:walmart_gross_margin_change_fy2026] below 25% from {walmart_gross_margin_change_fy2026.from} to {walmart_gross_margin_change_fy2026.to}",
+  "truth": false,
+  "category": "universal claim (never)"
+ },
+ {
+  "exhibit": "capex_depreciation",
+  "template": "Capital expenditure is four times depreciation in {walmart_capital_expenditure_over_depreciation_fy2026.period}",
+  "truth": false,
+  "category": "multiple in words"
+ },
+ {
+  "exhibit": "cost_per_100",
+  "template": "Operating profit is a quarter of revenue",
+  "truth": false,
+  "category": "fraction in words"
+ },
+ {
+  "exhibit": "segment_shares",
+  "template": "{walmart_u_s_share_of_operating_profit_fy2026.entity} earns two-thirds of segment operating profit",
+  "truth": false,
+  "category": "fraction in words"
+ },
+ {
+  "exhibit": "scenarios",
+  "template": "The bull case reaches a {base_operating_margin_fy2036} operating margin in {base_operating_margin_fy2036.period}",
+  "truth": false,
+  "category": "scenario alias (bull)"
+ },
+ {
+  "exhibit": "scenarios",
+  "template": "The bear case is worth {base_value_per_share} a share",
+  "truth": false,
+  "category": "scenario alias (bear)"
+ },
+ {
+  "exhibit": "revenue_profit_indexed",
+  "template": "Operating profit [doubled:walmart_operating_profit_change_fy2026] from {walmart_operating_profit_change_fy2026.from} to {walmart_operating_profit_change_fy2026.to}",
+  "truth": false,
+  "category": "ratio word"
+ },
+ {
+  "exhibit": "scenarios",
+  "template": "The base case values the shares at {optimistic_value_per_share}",
+  "truth": false,
+  "category": "figure of another scenario (named)"
+ },
+ {
+  "exhibit": "required_margin_steps",
+  "template": "The price requires a {25_after_the_forecast_operating_margin_the_price_requires_august_2021_rates} operating margin in {last_forecast_year} at {rates_plan}",
+  "truth": false,
+  "category": "cell of another method/rate"
+ },
+ {
+  "exhibit": "ev_by_period",
+  "template": "Terminal value is under 64% of our enterprise value",
+  "truth": false,
+  "category": "threshold: under"
+ },
+ {
+  "exhibit": "margin_structure",
+  "template": "Gross margin [peaked:highest_gross_margin_years] in {walmart_gross_margin_change_fy2026.from}",
+  "truth": false,
+  "category": "superlative: wrong year"
+ },
+ {
+  "exhibit": "expense_ratio_change",
+  "template": "The expense ratio [fell in every year:walmart_operating_expenses_as_a_share_of_revenue_change_fy2026] from {walmart_operating_expenses_as_a_share_of_revenue_change_fy2026.from} to {walmart_operating_expenses_as_a_share_of_revenue_change_fy2026.to}",
+  "truth": false,
+  "category": "universal over years"
+ }
+]
