@@ -21,7 +21,11 @@ What a chart states is what its data says:
 - stack totals are the signed sum of their parts, and negative parts are drawn on the far
   side of zero; a waterfall whose totals do not follow from its steps is refused;
 - a label that finds no clear place is never lost: names and values that cannot sit by their
-  mark go to a numbered key under the plot, which prints with the chart.
+  mark go to a numbered key under the plot, which prints with the chart;
+- a line's end label sits level with its line's end (within END_TOL units); labels that must be
+  spread apart keep the order of their lines (lines that end on one value in the order they
+  arrive), and each one moved further gets a hairline leader to its own end; an end dot that a
+  later one would hide is drawn as a ring around it.
 
 Labels are sized from their text. Text width is estimated from Helvetica's character
 widths with a margin for the system sans-serif faces the page asks for. One rule holds for
@@ -64,6 +68,7 @@ import inspect
 import math
 import re
 import string
+import unicodedata
 
 BLUE = '#2a78d6'
 ORANGE = '#eb6834'
@@ -181,12 +186,23 @@ def _values(values, name):
 
 
 # ---------------------------------------------------------------- text measure and number formats
+def _wide(ch):
+    """Thousandths of an em for a character outside the Helvetica table: a full em for a wide (East Asian) character,
+    a little more for an emoji or other pictograph, 600 for the rest."""
+    o = ord(ch)
+    if o >= 0x1F000 or 0x2600 <= o <= 0x27BF:
+        return 1100
+    if unicodedata.east_asian_width(ch) in ('W', 'F'):
+        return 1000
+    return 600
+
+
 def text_width(text, size=12, weight=None):
     """Estimated advance width of a label in canvas units."""
     units = 0
     for ch in str(text):
         o = ord(ch)
-        units += _W[o - 32] if 32 <= o <= 126 else _SPECIAL.get(ch, 600)
+        units += _W[o - 32] if 32 <= o <= 126 else _SPECIAL.get(ch) or _wide(ch)
     w = units / 1000.0 * size * WIDTH_FACTOR
     if weight and int(weight) >= 600:
         w *= BOLD_FACTOR
@@ -589,14 +605,24 @@ def _value_axis(spec, dmin, dmax, notes, keys=('y_min', 'y_max', 'y_step', 'y_ti
     if hi <= lo:
         raise ChartError('%s must be above %s' % (kmax, kmin))
     if given:
-        tks = [float(t) for t in given]
-        if widened and len(tks) >= 2:
-            d = tks[1] - tks[0]
-            if d > 0 and all(abs((b - a) - d) < 1e-9 * abs(d) for a, b in zip(tks, tks[1:])):
-                while tks[0] - d >= lo - 1e-9 * d:
-                    tks.insert(0, _clean_tick(tks[0] - d, d))
-                while tks[-1] + d <= hi + 1e-9 * d:
-                    tks.append(_clean_tick(tks[-1] + d, d))
+        tks = sorted(float(t) for t in given)
+        d = tks[1] - tks[0] if len(tks) >= 2 else 0.0
+        regular = d > 0 and all(abs((b - a) - d) < 1e-9 * abs(d) for a, b in zip(tks, tks[1:]))
+        short = bool(tks) and (tks[0] > need_lo + eps or tks[-1] < need_hi - eps)
+        if regular and (widened or short):
+            # Ticks that stop short of the data are carried on by their own step until a gridline lies at or past it,
+            # so no value is drawn beyond the last labelled gridline; the axis reaches the outermost tick.
+            while tks[0] - d >= lo - 1e-9 * d or tks[0] > need_lo + eps:
+                tks.insert(0, _clean_tick(tks[0] - d, d))
+            while tks[-1] + d <= hi + 1e-9 * d or tks[-1] < need_hi - eps:
+                tks.append(_clean_tick(tks[-1] + d, d))
+            if short and not widened:
+                notes.append('%s stop short of the data (%s to %s); they are carried on by their step to %s and %s' % (
+                    kticks, _n(float(dmin)), _n(float(dmax)), _n(tks[0]), _n(tks[-1])))
+            lo, hi = min(lo, tks[0]), max(hi, tks[-1])
+        elif short:
+            raise ChartError('%s %s do not cover the data (%s to %s) and are not evenly spaced, so they cannot be carried on; '
+                             'give ticks that span the data' % (kticks, [_n(t) for t in tks], _n(float(dmin)), _n(float(dmax))))
         tks = [t for t in tks if lo - eps <= t <= hi + eps]
         tstep = min((b - a for a, b in zip(tks, tks[1:])), default=step or (hi - lo))
     else:
@@ -649,12 +675,17 @@ def _year_positions(labels):
 
 
 # ---------------------------------------------------------------- canvas: elements, label boxes and placement
+# Control characters (they make an SVG invalid XML) and bidirectional controls (they reverse the figures after a name):
+# removed from every piece of text a chart writes.
+_CONTROL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+
+
 def _esc(s):
-    return html.escape(str(s), quote=False)
+    return html.escape(_CONTROL.sub('', str(s)), quote=False)
 
 
 def _att(s):
-    return html.escape(str(s), quote=True)
+    return html.escape(_CONTROL.sub('', str(s)), quote=True)
 
 
 _COLOR = re.compile(r'^(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|[A-Za-z]{1,30})$')
@@ -747,6 +778,7 @@ class _Canvas:
         self.key, self.notes, self.thinned = [], [], []    # key entries: (number or None, text, swatch color, or _LEAD for a heading)
         self.bottom = 0.0
         self.min_font = None
+        self.plot_left = None   # the plot's left edge, where a chart has a value axis there: no marker sits left of it
 
     # drawing
     def add(self, markup, bottom=None):
@@ -939,6 +971,8 @@ class _Canvas:
             for x, y, anchor in ((px + d, py + 4, 'start'), (px - d, py + 4, 'end'), (px, py - d - 1, 'middle'), (px, py + d + 9, 'middle'),
                                  (px + d - 1, py - d + 2, 'start'), (px - d + 1, py - d + 2, 'end'), (px + d - 1, py + d + 7, 'start'), (px - d + 1, py + d + 7, 'end')):
                 box = text_box(x, y, t, KEY_SIZE, anchor, 600)
+                if self.plot_left is not None and box[0] < self.plot_left:
+                    continue            # beside the axis a number reads as part of a tick label ("1 3" as 13)
                 if self.score(box) == 0:
                     self.text(x, y, t, KEY_SIZE, INK, anchor, 600)
                     return True
@@ -1015,22 +1049,34 @@ def describe(columns, rows, note=None):
 
 
 def data_table_html(title, columns, rows, cls='sr-only', table_id=None):
-    out = ['<table class="%s"%s><caption>%s</caption>' % (_att(cls), (' id="%s"' % _att(table_id)) if table_id else '', _esc(title))]
+    """The data as an HTML table. With cls='sr-only' (the default) the table is for screen readers only: it sits inside a
+    <div class="sr-only">, because a table box does not clip its own content and would widen the page however it is
+    hidden; the table itself then carries the class 'sr-data'."""
+    hidden = cls == 'sr-only'
+    out = ['<table class="%s"%s><caption>%s</caption>' % ('sr-data' if hidden else _att(cls), (' id="%s"' % _att(table_id)) if table_id else '',
+                                                       _esc(title))]
     if columns:
         out.append('<thead><tr>' + ''.join('<th scope="col">%s</th>' % _esc(c) for c in columns) + '</tr></thead>')
     out.append('<tbody>')
     for r in rows:
         out.append('<tr><th scope="row">%s</th>%s</tr>' % (_esc(r[0]), ''.join('<td>%s</td>' % _esc(c) for c in r[1:])))
     out.append('</tbody></table>')
-    return ''.join(out)
+    return ('<div class="sr-only">%s</div>' % ''.join(out)) if hidden else ''.join(out)
+
+
+END_TOL = 3.0         # an end label's first line sits within this of its line's end (canvas units), or a leader joins them; 4 in Chrome
+LEADER_GUTTER = 12.0  # room between the plot and the end labels kept for leaders when any label is moved off its line's end
+LEADER = GREY         # leaders are hairlines in context grey
 
 
 def spread(items, top, bottom, gap):
     """Spread label baselines so that none is closer than its predecessor's height; keep them in [top, bottom].
 
-    items: list of [y, height] in any order; returns the new y values in the same order.
+    items: list of [y, height] or [y, height, tiebreak] in any order; labels keep the order of their y, and labels
+    wanted at one y keep the order of their tiebreak (the y their line arrives from, so the labels of lines that end on
+    one value stack in the order the lines come in). Returns the new y values in the same order as the items.
     """
-    order = sorted(range(len(items)), key=lambda i: items[i][0])
+    order = sorted(range(len(items)), key=lambda i: (items[i][0], items[i][2] if len(items[i]) > 2 else 0.0))
     ys = [items[i][0] for i in order]
     hs = [max(items[i][1], gap) for i in order]
     for k in range(1, len(ys)):
@@ -1047,6 +1093,53 @@ def spread(items, top, bottom, gap):
     for k, i in enumerate(order):
         out[i] = ys[k]
     return out
+
+
+def _approach(values, last, Y):
+    """The y a line arrives at its end from: its last value that differs from the end value (the end itself if none)."""
+    end = values[last]
+    eps = 1e-9 * (abs(end) or 1.0)
+    prev = next((v for v in reversed(values[:last]) if v is not None and abs(v - end) > eps), end)
+    return Y(prev)
+
+
+def _end_labels(want, top, bottom, lh):
+    """Baselines for the end labels (want: [[wanted baseline, height, tiebreak]]) and whether any had to move more than
+    END_TOL from where it was wanted, so that it needs a leader."""
+    ys = spread(want, top, bottom, lh)
+    return ys, any(abs(y - w[0]) > END_TOL for y, w in zip(ys, want))
+
+
+def _draw_end_label(cv, x, yy, lines, size, weight, end_x, end_y, wanted):
+    """An end label at x with its first baseline at yy; one moved more than END_TOL from its line's end (end_x, end_y)
+    gets a hairline leader from that end to the label's first line."""
+    box = cv.lines(x, yy, lines, size, INK, 'start', weight)
+    if abs(yy - wanted) > END_TOL:
+        cv.line(end_x, end_y, x - 2.0, yy - 0.35 * size, LEADER, 0.75)
+    return box
+
+
+RING_STEP = 1.5       # each end dot hidden under a later one is drawn as a ring this much wider than the one inside it
+
+
+def _end_dots(cv, dots, r=4.0, max_ring=8.5):
+    """End dots drawn after the lines. A dot that a later one would hide (centres closer than the radius, so more than
+    half of it is covered) is drawn as a ring around it, a wider ring for each later dot that would hide it, so that
+    every line's end shows; a ring that would touch a label already drawn (a tick label beside the plot's edge) or pass
+    max_ring stays a plain dot."""
+    for k, d in enumerate(dots):
+        x, y, col, tip = (tuple(d) + (None,))[:4]
+        under = sum(1 for d2 in dots[k + 1:] if math.hypot(d2[0] - x, d2[1] - y) < r)
+        rr = r + RING_STEP * under
+        box = (x - rr - 1, y - rr - 1, x + rr + 1, y + rr + 1)
+        clear = rr <= max_ring and not any(min(b[2], box[2]) - max(b[0], box[0]) > MARK_TOL and min(b[3], box[3]) - max(b[1], box[1]) > MARK_TOL
+                                           for b in cv.boxes) and box[0] >= 0 and box[2] <= cv.w and box[1] >= 0
+        if under and clear:
+            cv.add('<circle cx="%.1f" cy="%.1f" r="%s" fill="none" stroke="%s" stroke-width="2">%s</circle>' % (
+                x, y, _n(rr), _color(col), ('<title>%s</title>' % _esc(tip)) if tip else ''), y + rr + 1)
+            cv.obstacles.append(box)
+        else:
+            cv.dot(x, y, col, r, tip)
 
 
 def _bar_value(cv, x_end, x_start, y, text, size, weight, rule_x=None, bar_box=None):
@@ -1187,6 +1280,21 @@ def line_chart(x_labels, series, spec=None):
     _assign_colors(series, LINE_COLORS, strict=bool(spec.get('legend')), overflow=GREY)
     W, H = spec.get('width', 640), spec.get('height', 270)
     refs = [dict(r, value=_num(r.get('value'), 'reference line %r' % r.get('label'), False)) for r in spec.get('refs') or []]
+
+    def position(v, what):
+        """An x position given as an index (a whole number from 0 to n - 1); anything else is refused, never read as
+        another point or an x value."""
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < n:
+            raise ChartError('%s must be an index from 0 to %d, not %r' % (what, n - 1, v))
+        return v
+    for r in refs:
+        if r.get('at') is not None:
+            position(r['at'], 'reference line %r: at' % r.get('label'))
+    for a in spec.get('annotations') or []:
+        if spec.get('x_values'):
+            _num(a.get('x'), 'annotation %r: x' % a.get('text'), False)
+        else:
+            position(a.get('x'), 'annotation %r: x' % a.get('text'))
     vals = [v for s in series for v in s['values'] if v is not None] + [r['value'] for r in refs] + \
         [_num(a.get('y'), 'annotation %r' % a.get('text'), False) for a in spec.get('annotations') or []]
     cv = _Canvas(W, 1, spec.get('label', ''))
@@ -1197,6 +1305,7 @@ def line_chart(x_labels, series, spec=None):
     vfmt = _legible(vfmt, [v for s in series for v in s['values']])
     tick_text = [tf(t) for t in tks]
     L = spec.get('left') or max(30.0, max(text_width(t, 11) for t in tick_text) + 12)
+    cv.plot_left = L
     # x limits: honoured when every position lies inside them, else widened with a note (as the value axis is).
     xlo, xhi = min(xs), max(xs)
     for k, want, cut in (('x_min', lambda v: v > xlo, 'lowest'), ('x_max', lambda v: v < xhi, 'highest')):
@@ -1251,8 +1360,25 @@ def line_chart(x_labels, series, spec=None):
     T = 14 + (18 * _legend_rows(legend_items, W - L) if legend_items else 0) + spec.get('top_extra', 0)
     B = 28
     cv.h = float(H)
-    X = lambda v: L + (v - xlo) * (W - L - R) / float(xhi - xlo)
     Y = lambda v: T + (hi - v) * (H - T - B) / float(hi - lo)
+    # The end column: each label is wanted level with its line's end. Labels that need more room than their ends' spacing
+    # are spread apart (in the order of their ends; lines that end on one value in the order they arrive); a label moved
+    # more than END_TOL gets a leader to its own end, and the plot then gives up LEADER_GUTTER units so the leaders have room.
+    end_ys, gutter = [], 0.0
+    if end_items:
+        want = []
+        for e in end_items:
+            if 'ref' in e:
+                want.append([Y(e['ref']['value']) + 4, lh_end * len(e['lines']), Y(e['ref']['value'])])
+            else:
+                want.append([Y(e['s']['values'][e['i']]) + 4, lh_end * len(e['lines']), _approach(e['s']['values'], e['i'], Y)])
+        end_ys, moved = _end_labels(want, end_top, H - end_floor, lh_end)
+        for e, w in zip(end_items, want):
+            e['wanted'] = w[0]
+        if moved:
+            gutter = LEADER_GUTTER
+    R = R + gutter
+    X = lambda v: L + (v - xlo) * (W - L - R) / float(xhi - xlo)
     base = spec.get('baseline')
     for t, s in zip(tks, tick_text):
         cv.line(L, Y(t), W - R, Y(t), ZERO if (base is not None and abs(t - base) < 1e-9) or (t == 0 and lo < 0) else GRID)
@@ -1288,6 +1414,7 @@ def line_chart(x_labels, series, spec=None):
     # Lines, drawn context first so the subject sits on top.
     order = sorted(series, key=lambda s: {GREY: 0, LIGHT: 0, DARK: 1}.get(color_of(s), 2))
     fdash = spec.get('forecast_dash')
+    end_dots = []
     for s in order:
         col, w, dash = color_of(s), s.get('width', 2), s.get('dash')
         v = s['values']
@@ -1312,7 +1439,7 @@ def line_chart(x_labels, series, spec=None):
         last = max((i for i, val in enumerate(v) if val is not None), default=None)
         end_dot = last is not None and spec.get('dots', True) and s.get('dot', True)
         if end_dot:
-            cv.dot(X(xs[last]), Y(v[last]), col, 4)
+            end_dots.append((X(xs[last]), Y(v[last]), col))
         # A value with no neighbour has no line through it: it gets a dot of its own.
         for i, val in enumerate(v):
             if val is None or (end_dot and i == last):
@@ -1322,23 +1449,23 @@ def line_chart(x_labels, series, spec=None):
         for i in s.get('dots_at', []):
             if 0 <= i < len(v) and v[i] is not None:
                 cv.dot(X(xs[i]), Y(v[i]), col, 4)
+    _end_dots(cv, end_dots)
     # Tick labels and marks are in. The end column first (it sits right of every line), then the labels inside the plot,
     # each where it is clear of every label, mark and line; one with no clear place goes to the key under the chart.
-    if end_items:
-        lh = size * 1.2
-        want = []
-        for e in end_items:
-            yv = e['ref']['value'] if 'ref' in e else e['s']['values'][e['i']]
-            want.append([Y(yv) + 4, lh * len(e['lines'])])
-        ys = spread(want, end_top, H - end_floor, lh)
-        for e, yy in zip(end_items, ys):
-            cv.lines(W - R + 10, yy, e['lines'], size, INK, 'start', 600 if e['bold'] else None)
+    for e, yy in zip(end_items, end_ys):
+        if 'ref' in e:
+            ex, ey = W - R + 1.0, Y(e['ref']['value'])
+        else:
+            ex, ey = X(xs[e['i']]) + 5.0, Y(e['s']['values'][e['i']])
+        _draw_end_label(cv, W - R + 10 + gutter, yy, e['lines'], size, 600 if e['bold'] else None, ex, ey, e['wanted'])
     notes_at = []
     for a in spec.get('annotations') or []:
-        xv = a['x'] if spec.get('x_values') else xs[a['x']]
+        xv = float(a['x']) if spec.get('x_values') else xs[a['x']]
         px, py = X(xv), Y(a['y'])
         if a.get('dot'):
             cv.dot(px, py, a.get('color', BLUE), a.get('r', 4.5))
+        else:
+            cv.line(px, py - 5, px, py + 5, MUTED, 1)        # a short tick marks the point a note without a dot refers to
         notes_at.append((a, px, py))
     if sh and (sh.get('gap_fmt') or sh.get('label')):
         by = {s.get('name'): s['values'] for s in series}
@@ -1365,7 +1492,7 @@ def line_chart(x_labels, series, spec=None):
         cv.place(text, cands, size, INK, 600 if e['bold'] else None, required=False, key_color=color_of(s))
     for r in refs:
         if r.get('label') and r.get('at') is not None:
-            px, py = X(xs[r['at']] if r['at'] < len(xs) else r['at']), Y(r['value'])
+            px, py = X(xs[r['at']]), Y(r['value'])
             room = max(W - R - 4 - px, px - L - 4, 40)
             lines = wrap_hard(r['label'], room, 11)
 
@@ -1378,6 +1505,11 @@ def line_chart(x_labels, series, spec=None):
                  (px, py + 19, 'middle')] + _ring(px, py, 24) + _ring(px, py, 40)
         if a.get('position') == 'above':
             cands = cands[1:2] + cands
+        if not a.get('dot'):
+            # With no dot at its point, a note set off to one side reads as another point's name: it sits on its own x,
+            # centred over or under the tick at its point, or just beside the tick.
+            cands = [(px, py - 9 - 14 * k, 'middle') for k in (0, 1, 2)] + [(px, py + 17 + 14 * k, 'middle') for k in (0, 1, 2)] + \
+                [(px + 5, py + 4, 'start'), (px - 5, py + 4, 'end')]
         cv.place(a['text'], cands, a.get('size', 11.5), INK, 600 if a.get('bold') else None, required=False,
                  number_at=(px, py, a.get('r', 4.5) if a.get('dot') else 2))
     if forecast_label:
@@ -2125,6 +2257,12 @@ def scatter(points, spec=None):
     W, H = spec.get('width', 640), spec.get('height', 320)
     paths = [dict(pth, points=[(_num(a, 'path point x', False), _num(b, 'path point y', False)) for a, b in pth.get('points') or []])
              for pth in spec.get('paths') or []]
+    spec['curves'] = [dict(c, points=[(_num(a, 'curve point x', False), _num(b, 'curve point y', False)) for a, b in c.get('points') or []])
+                      for c in spec.get('curves') or []]
+    spots = ['right', 'left', 'above', 'below', 'upper-right', 'lower-right', 'upper-left', 'lower-left']
+    for p in points:
+        if p.get('label_pos') and p['label_pos'] not in spots:
+            raise ChartError('point %r: label_pos must be one of %s, not %r' % (p.get('label'), ', '.join(spots), p['label_pos']))
     # Paths are part of the data, so the axes cover them; reference curves are clipped to the axes instead.
     xs = [p['x'] for p in points] + [a for pth in paths for a, _ in pth['points']]
     ys = [p['y'] for p in points] + [b for pth in paths for _, b in pth['points']]
@@ -2139,6 +2277,7 @@ def scatter(points, spec=None):
     yf = _as_precise(formatter(spec.get('y_fmt'), '{:,.0f}'), ytf)
     ytxt = [ytf(t) for t in ytk]
     L = spec.get('left') or max(36.0, max(text_width(t, 11) for t in ytxt) + 12)
+    cv.plot_left = L
     R = spec.get('right', 20)
     yt_lines = wrap_hard(spec['y_title'], W - 4 - max(L - 36, 2), 11) if spec.get('y_title') else []
     xt_lines = wrap_hard(spec['x_title'], W - 8, 11) if spec.get('x_title') else []
@@ -2191,7 +2330,7 @@ def scatter(points, spec=None):
             cands = [(px + d, py + 4, 'start'), (px - d, py + 4, 'end'), (px, py - d - 2, 'middle'), (px, py + d + 10, 'middle'),
                      (px + d - 2, py - d, 'start'), (px + d - 2, py + d + 8, 'start'), (px - d + 2, py - d, 'end'), (px - d + 2, py + d + 8, 'end')]
             if ring == 0 and p.get('label_pos'):
-                cands = [cands[['right', 'left', 'above', 'below', 'upper-right', 'lower-right', 'upper-left', 'lower-left'].index(p['label_pos'])]] + cands
+                cands = [cands[spots.index(p['label_pos'])]] + cands
             for c in cands:
                 box = text_box(c[0], c[1], text, 12, c[2], weight)
                 if cv.score(box) == 0 and (ring == 0 or _leader_clear(cv, px, py, box)):
@@ -2291,14 +2430,24 @@ def mini_line(x_labels, series, spec=None):
     xl_lines = [wrap_hard(t, W / 2.0 - 8, 12) if t else [] for t in xl]
     nxl = max([len(ls) for ls in xl_lines] + [1])
     T, B = 10, 22 + 14 * (nxl - 1)
-    end_lines = [wrap_hard(t, R - 9, size, 600) for _, _, t in ends]
-    need = sum(size * 1.2 * len(ln) for ln in end_lines) + B + size + 4
-    if need > H:
-        H = int(math.ceil(need))
-        cv.h = float(H)
     npts = max(len(s['values']) for s in series)
+    # End labels level with their ends where they fit. When they must be spread apart, a label moved more than END_TOL
+    # gets a leader (see line_chart); the leaders' gutter comes out of the label column, never the small plot, so the
+    # labels are wrapped again to the narrower room and the panel grows if they need the height.
+    H0 = H
+    for gutter in (0.0, LEADER_GUTTER):
+        if gutter and R - 9 - gutter < 40:
+            R = gutter + 9 + 40                    # a narrow column widens instead, so a label keeps 40 units
+        end_lines = [wrap_hard(t, R - 9 - gutter, size, 600) for _, _, t in ends]
+        need = sum(size * 1.2 * len(ln) for ln in end_lines) + B + size + 4
+        H = int(math.ceil(need)) if need > H0 else H0
+        Y = lambda v, H=H: T + (hi - v) * (H - T - B) / float(hi - lo)
+        want = [[Y(s['values'][i]) + 4, size * 1.2 * len(ln), _approach(s['values'], i, Y)] for (s, i, _), ln in zip(ends, end_lines)]
+        end_ys, moved = _end_labels(want, ASCENT * size + 1, H - B - 2, size * 1.2) if ends else ([], False)
+        if not moved:
+            break
+    cv.h = float(H)
     X = lambda i: L + i * (W - L - R) / float(max(npts - 1, 1))
-    Y = lambda v: T + (hi - v) * (H - T - B) / float(hi - lo)
     for g in grid:
         cv.line(L, Y(g), W - R, Y(g))
         cv.text(L - 4, Y(g) + 4, gf(g), gsize, MUTED, 'end')
@@ -2316,6 +2465,7 @@ def mini_line(x_labels, series, spec=None):
             raise ChartError('forecast_from must be an index from 1 to %d' % (npts - 1))
         fx = (X(ff - 1) + X(ff)) / 2.0
         cv.line(fx, T, fx, H - B, '#bdbdbd', 1, '3 3')
+    end_dots = []
     for s in sorted(series, key=lambda s: {GREY: 0, LIGHT: 0, '#c9caca': 0}.get(color_of(s), 1)):
         col, w = color_of(s), s.get('width', 2.5)
         v = s['values']
@@ -2330,16 +2480,15 @@ def mini_line(x_labels, series, spec=None):
         idx = [i for i, val in enumerate(v) if val is not None]
         end_dot = bool(idx) and s.get('dot', True)
         if end_dot:
-            cv.dot(X(idx[-1]), Y(v[idx[-1]]), col, 4, '%s: %s' % (s.get('name') or 'Value', vfmt(v[idx[-1]])))
+            end_dots.append((X(idx[-1]), Y(v[idx[-1]]), col, '%s: %s' % (s.get('name') or 'Value', vfmt(v[idx[-1]]))))
         for i in idx:
             if end_dot and i == idx[-1]:
                 continue
             if (i == 0 or v[i - 1] is None) and (i == len(v) - 1 or v[i + 1] is None):
                 cv.dot(X(i), Y(v[i]), col, 3, '%s: %s' % (s.get('name') or 'Value', vfmt(v[i])))
-    lines = [wrap_hard(t, R - 9, size, 600) for _, _, t in ends]
-    ys = spread([[Y(s['values'][i]) + 4, size * 1.2 * len(ln)] for (s, i, _), ln in zip(ends, lines)], ASCENT * size + 1, H - B - 2, size * 1.2)
-    for (s, i, t), ln, yy in zip(ends, lines, ys):
-        cv.lines(X(i) + 7, yy, ln, size, INK, 'start', 600)
+    _end_dots(cv, end_dots, max_ring=5.5)            # the end labels start 7 units right of the last point
+    for (s, i, t), ln, yy, w in zip(ends, end_lines, end_ys, want):
+        _draw_end_label(cv, X(i) + 7 + gutter, yy, ln, size, 600, X(i) + 5.0, Y(s['values'][i]), w[0])
     columns = [''] + [s.get('name') or 'Value' for s in series]
     rows = [[(x_labels[i] if i < len(x_labels) else str(i))] + [vfmt(s['values'][i]) if i < len(s['values']) and s['values'][i] is not None else '' for s in series] for i in range(npts)]
     if len(x_labels) == 2 and npts > 2:

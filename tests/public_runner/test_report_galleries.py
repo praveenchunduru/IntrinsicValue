@@ -78,6 +78,41 @@ class GalleryCollisions(unittest.TestCase):
         self.assertGreaterEqual(checked, 3 * 140)
         self.assertLessEqual(tables, 5)
 
+    def test_end_labels_stay_with_their_lines(self):
+        """Every end label of every gallery line chart (desktop and phone) and mini line sits within END_DISTANCE units of its
+        own line's end, measured from its first line's ink centre with real glyph heights, or a leader joins the two; and the
+        label nearest each line's end is its own, unless a leader joins that end to its own label. Read back from the
+        markup: the end's height from the chart's own tick labels (or a panel's end-dot tooltip), never from its records."""
+        checked, joined, problems = 0, 0, []
+        for ticker, items in sorted(self.galleries.items()):
+            for item in items:
+                a = item['args']
+                if item['primitive'] == 'line_chart':
+                    chart = build(item)
+                    copies = [(chart, a['series'], a.get('spec'), False), (chart.redraw(width=rc.PHONE_WIDTH), a['series'], a.get('spec'), False)]
+                elif item['primitive'] == 'small_multiples':
+                    chart = build(item)
+                    copies = [(c, p['series'], p.get('spec'), True) for p, c in zip(a['panels'], chart.panels) if p.get('kind', 'line') == 'line']
+                else:
+                    continue
+                for c, series, spec, mini in copies:
+                    labs = cg.end_labels(c, series, spec, mini)
+                    for lab in labs:
+                        checked += 1
+                        joined += lab['joined']
+                        where = (ticker, item['key'], c.width, lab['text'][:40])
+                        if lab['dist'] is None:
+                            problems.append(where + ('no end found',))
+                        elif lab['dist'] > cg.END_DISTANCE and not lab['joined']:
+                            problems.append(where + ('%.1f units from its end, no leader' % lab['dist'],))
+                        elif not lab['joined']:
+                            near = min(labs, key=lambda m: abs(m['centre'] - lab['end'][1]))
+                            if near is not lab and abs(near['centre'] - lab['end'][1]) < lab['dist'] - 0.01:
+                                problems.append(where + ('nearer to %r' % near['text'][:30],))
+        self.assertEqual(problems, [], problems[:6])
+        self.assertGreaterEqual(checked, 200)
+        self.assertGreaterEqual(joined, 20)                   # the crowded margin paths and segment charts use leaders
+
     def test_the_review_cases_in_the_galleries(self):
         """Exhibit 1 (cost per $100) on a phone, the 16 margin ticks of value_by_terminal_margin, capex and depreciation
         across the forecast divider, and the iso-return curves of margin_turnover: each drawn clear at 360 units."""

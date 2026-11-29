@@ -1,7 +1,8 @@
 """A geometric collision check on a chart's SVG markup, independent of the chart's own records.
 
-Every text element (value labels, totals, tick labels, end labels, names, keys) is measured with the module's text
-width estimate and checked against every other text element, every mark (bars, columns, dots, data lines, connector
+Every text element (value labels, totals, tick labels, end labels, names, keys) is measured with real glyph widths,
+measured in Chrome in the charts' font (chart_glyphs; never the module's own width estimate, which this check tests), and
+checked against every other text element, every mark (bars, columns, dots, data lines, connector
 and leader lines) and every reference line or divider, and against the canvas edges. Gridlines and the zero line are
 the background and are not checked; a white label drawn inside its own bar is allowed there.
 """
@@ -9,6 +10,8 @@ import re
 import xml.etree.ElementTree as ET
 
 from investmentideas import report_charts as rc
+
+import chart_glyphs
 
 NS = '{http://www.w3.org/2000/svg}'
 BACKGROUND = (rc.GRID, rc.ZERO)
@@ -42,8 +45,8 @@ def elements(svg):
                 walk(ch, dy + (float(m.group(2)) if m else 0.0))
             elif tag == 'text':
                 s = ''.join(ch.itertext())
-                b = rc.text_box(float(ch.get('x')), float(ch.get('y')) + dy, s, float(ch.get('font-size')), ch.get('text-anchor', 'start'),
-                                ch.get('font-weight'))
+                b = chart_glyphs.text_box(float(ch.get('x')), float(ch.get('y')) + dy, s, float(ch.get('font-size')),
+                                          ch.get('text-anchor', 'start'), ch.get('font-weight'))
                 texts.append((b, s, ch.get('fill')))
             elif tag == 'rect':
                 x, y, w, h = (float(ch.get(k)) for k in ('x', 'y', 'width', 'height'))
@@ -137,3 +140,118 @@ def chart_collisions(chart):
     for c in chart.__dict__.get('panels', []):
         out += check(c)
     return out
+
+
+# ---------------------------------------------------------------- end labels against their own line ends
+END_DISTANCE = 4.0        # an end label's first line sits within this of its line's end (ink centre to end), or a leader joins them
+
+
+def _attrs(svg):
+    """Texts (x, y, s, anchor, fill, size, weight), lines (x1, y1, x2, y2, stroke, width, dashed) and circles (cx, cy, r,
+    fill, title) of a chart, translate() of groups applied."""
+    root = ET.fromstring(str(svg))
+    texts, lines, circles = [], [], []
+
+    def walk(el, dy):
+        for ch in el:
+            tag = ch.tag.split('}')[-1]
+            if tag == 'g':
+                m = re.match(r'translate\(([-\d.]+),([-\d.]+)\)', ch.get('transform') or '')
+                walk(ch, dy + (float(m.group(2)) if m else 0.0))
+            elif tag == 'text':
+                texts.append((float(ch.get('x')), float(ch.get('y')) + dy, ''.join(ch.itertext()), ch.get('text-anchor', 'start'), ch.get('fill'),
+                              float(ch.get('font-size')), ch.get('font-weight')))
+            elif tag == 'line':
+                lines.append((float(ch.get('x1')), float(ch.get('y1')) + dy, float(ch.get('x2')), float(ch.get('y2')) + dy, ch.get('stroke'),
+                              float(ch.get('stroke-width') or 1), bool(ch.get('stroke-dasharray'))))
+            elif tag == 'circle':
+                t = ch.find(NS + 'title')
+                circles.append((float(ch.get('cx')), float(ch.get('cy')) + dy, float(ch.get('r')), ch.get('fill'), t.text if t is not None else None))
+    walk(root, 0.0)
+    return texts, lines, circles
+
+
+def _norm(s):
+    return re.sub(r'\s+', '', str(s))
+
+
+def _owner(text, series, refs):
+    best = None
+    for s in series:
+        if s.get('label') is False:
+            continue
+        for cand in (s.get('end_text'), s.get('name')):
+            if cand and _norm(text).startswith(_norm(cand)) and (best is None or len(_norm(cand)) > best[0]):
+                best = (len(_norm(cand)), 'series', s)
+    for r in refs:
+        if r.get('label') and _norm(text) == _norm(r['label']) and (best is None or len(_norm(r['label'])) >= best[0]):
+            best = (len(_norm(r['label'])), 'ref', r)
+    return best
+
+
+def _whole_label(text, series, refs):
+    own = _owner(text, series, refs)
+    if not own:
+        return False
+    if own[1] == 'ref' or (own[2].get('end_text') and _norm(text) == _norm(own[2]['end_text'])):
+        return True
+    return bool(re.search(r'\d', _norm(text)[len(_norm(own[2].get('name', ''))):]))
+
+
+def end_labels(svg, series, spec=None, mini=False):
+    """Each end label of a line chart (or mini line) read back from the markup: its text, owner (a series or a reference
+    line), its first line's ink centre (real glyph heights), its line's end (from the chart's own tick labels and
+    gridlines, or for a panel without ticks from its end dot's tooltip), its distance from that end, and whether a leader
+    joins the two: a context-grey hairline from the end to the label's first line."""
+    spec = spec or {}
+    texts, lines, circles = _attrs(svg)
+    grid = [ln for ln in lines if ln[4] in BACKGROUND and abs(ln[1] - ln[3]) < 0.01]
+    xr = max([max(ln[0], ln[2]) for ln in grid] or [0.0])
+    if mini:
+        xr = max([c[0] for c in circles if c[3] != 'transparent' and c[2] >= 3.9] or [xr])
+    refs = [r for r in spec.get('refs') or [] if r.get('label') and r.get('at') is None]
+    pct = 100.0 if re.search(r'%\}', str(getattr(rc.formatter(spec.get('tick_fmt') or spec.get('fmt')), 'spec', {}).get('fmt', ''))) else 1.0
+    ticks = []
+    for x, y, s, anchor, fill, size, weight in texts:
+        v = rc.label_value(s)
+        if fill == rc.MUTED and anchor == 'end' and v is not None and any(abs(g[1] - (y - 4)) < 0.11 for g in grid):
+            ticks.append((v / pct, y - 4))
+    scale = None
+    if len(set(v for v, _ in ticks)) >= 2:
+        (v1, y1), (v2, y2) = min(ticks), max(ticks)
+        scale = lambda v: y1 + (y2 - y1) * (v - v1) / (v2 - v1)
+    col = [t for t in texts if t[3] == 'start' and t[0] > xr + 5 and t[4] == rc.INK]
+    groups = []
+    for t in col:
+        if groups and abs(t[0] - groups[-1]['x']) < 0.05 and abs(t[1] - groups[-1]['last'] - 1.2 * t[5]) < 0.3 \
+                and not _whole_label(groups[-1]['text'], series, refs):
+            groups[-1]['text'] += ' ' + t[2]
+            groups[-1]['last'] = t[1]
+        else:
+            groups.append({'text': t[2], 'x': t[0], 'y': t[1], 'last': t[1], 'size': t[5], 'weight': t[6]})
+    leaders = [ln for ln in lines if ln[4] == rc.GREY and ln[5] < 1.0]          # hairlines in context grey
+    out = []
+    for gr in groups:
+        own = _owner(gr['text'], series, refs)
+        if own is None:
+            continue
+        item = own[2]
+        if own[1] == 'ref':
+            ex, ey = xr, scale(float(item['value'])) if scale else None
+        else:
+            vals = [None if (v is None or v != v) else float(v) for v in item.get('values') or []]
+            last = max(i for i, v in enumerate(vals) if v is not None)
+            tips = [c for c in circles if c[4] and (c[4].startswith(item.get('name', '') + ', ') or c[4].startswith(item.get('name', '') + ': '))]
+            ex = tips[-1][0] if tips else xr
+            ey = scale(vals[last]) if scale else (tips[-1][1] if tips else None)
+        box = chart_glyphs.text_box(gr['x'], gr['y'], _first_line(col, gr), gr['size'], 'start', gr['weight'])
+        centre = (box[1] + box[3]) / 2.0
+        joined = [ln for ln in leaders if ex - 0.5 <= ln[0] <= ex + 8 and abs(ln[1] - ey) < 0.6 and abs(ln[2] - (gr['x'] - 2)) < 1.0
+                  and box[1] - 1 <= ln[3] <= box[3] + 1] if ey is not None else []
+        out.append({'text': gr['text'], 'owner': own[1], 'end': (ex, ey), 'centre': centre, 'dist': None if ey is None else abs(centre - ey),
+                    'joined': bool(joined)})
+    return out
+
+
+def _first_line(col, gr):
+    return next(t[2] for t in col if abs(t[0] - gr['x']) < 0.05 and abs(t[1] - gr['y']) < 0.01)
