@@ -361,7 +361,7 @@ def feature_workbook():
         "B1": "=CONCAT(A1,A2)", "B2": "=RRI(10,100,200)", "B3": "=TEXTJOIN(\",\",TRUE,A1:A3)",
         "B4": "=XLOOKUP(A1,A1:A3,A1:A3)", "B5": "=LET(x,A1,y,x*2,x+y)", "B6": "=LAMBDA(n,n*2)(A1)",
         "B7": "=NETWORKDAYS.INTL(A15,A15+10)", "B8": "=SUM(A1:A3)", "B9": "=IFS(A1>0,1,TRUE,0)",
-        "B10": "='Model''s view'!H40*2", "B11": "=Values!$A$1+Values!A2", "B12": "=IFNA(1/0,\"_x0041_\")",
+        "B10": "='Model''s view'!H40*2", "B11": "=Values!$A$1+Values!A2", "B12": "=IFNA(1/0,\"none\")",
         "B13": "=SWITCH(A1,1,\"one\",\"other\")", "B14": "=STDEV.S(A1:A4)",
     }
     for ref, f in formulas.items():
@@ -1066,7 +1066,8 @@ def package_problems(book):
                 for f in (f1, dv.find(M + "formula2")):
                     if f is not None and ((f.text or "").startswith("=") or unprefixed_future(f.text)):
                         problems.append("%s: validation formula %r keeps '=' or lacks a prefix" % (tag, f.text))
-                if f1 is not None and (f1.text or "").startswith('"') and len(f1.text) - 2 > 255:
+                # The items as typed: a doubled quote is one character, one outside the BMP two.
+                if f1 is not None and (f1.text or "").startswith('"') and len16(f1.text[1:-1].replace('""', '"')) > 255:
                     problems.append("%s: list validation longer than 255" % tag)
                 for attr, limit in (("errorTitle", 32), ("promptTitle", 32), ("error", 255), ("prompt", 255)):
                     if dv.get(attr) is not None and len16(dv.get(attr)) > limit:
@@ -1646,7 +1647,7 @@ class XlsxFeatureTest(CheckedTest):
         self.assertIsNone(b.cell("Cover", "D1").find(M + "f"))
         self.assertEqual(b.xf("Cover", "D1").get("quotePrefix"), "1")
         self.assertEqual((b.cell("Cover", "D2").get("t"), b.value("Cover", "D2")), ("s", "#N/A"))
-        self.assertIsNone(b.xf("Cover", "D2").get("quotePrefix"))
+        self.assertEqual(b.xf("Cover", "D2").get("quotePrefix"), "1")         # review 3, m6: #N/A stays text
         self.assertEqual((b.value("Cover", "D3"), b.xf("Cover", "D3").get("quotePrefix")), ("==A1", "1"))
         self.assertEqual((b.value("Cover", "D4"), b.xf("Cover", "D4").get("quotePrefix")), ("+5%", "1"))
         self.assertEqual(b.value("Cover", "D5"), "Base case")                     # a str Enum's value, not its name
@@ -1687,7 +1688,7 @@ class XlsxFeatureTest(CheckedTest):
             "B4": "_xlfn.XLOOKUP(A1,A1:A3,A1:A3)", "B5": "_xlfn.LET(_xlpm.x,A1,_xlpm.y,_xlpm.x*2,_xlpm.x+_xlpm.y)",
             "B6": "_xlfn.LAMBDA(_xlpm.n,_xlpm.n*2)(A1)", "B7": "NETWORKDAYS.INTL(A15,A15+10)", "B8": "SUM(A1:A3)",
             "B9": "_xlfn.IFS(A1>0,1,TRUE,0)", "B10": "'Model''s view'!H40*2", "B11": "Values!$A$1+Values!A2",
-            "B12": '_xlfn.IFNA(1/0,"_x005F_x0041_")', "B13": '_xlfn.SWITCH(A1,1,"one","other")',
+            "B12": '_xlfn.IFNA(1/0,"none")', "B13": '_xlfn.SWITCH(A1,1,"one","other")',
             "B14": "_xlfn.STDEV.S(A1:A4)"}
         self.assertEqual({ref: b.formula("Values", ref) for ref in want}, want)
         self.assertEqual((b.cell("Values", "B1").get("t"), b.value("Values", "B1")), ("str", "-5-12345678901234567"))
@@ -1925,9 +1926,10 @@ class XlsxFormulaTest(unittest.TestCase):
             self.assertIn("set_text", str(caught.exception))
         for text in ("=A1 B1", "=SUM(A1:A3) / 2", "=-(A1)", "=IF(A1,,B1)", "=SUM()", "={1,2;3,4}", "=A1:B2 C3:D4",
                      '="a"&"b"', "=TRUE", "=#N/A", "=IFERROR(A1,#REF!)", "=SUMPRODUCT(--ISERROR(A1:A3))", "=1E+5",
-                     "=.5", "=5%", "=A:A", "=1:1", "='My Sheet'!A1:B2", "=Données*2", "=A1\n+B1",
+                     "=.5", "=5%", "=SUM(A:A)", "=SUM(1:1)", "=SUM('My Sheet'!A1:B2)", "=Données*2", "=A1\n+B1",
                      "=Sheet1:Sheet3!A1", "=LAMBDA(x,x*2)(3)", "=LET(f,LAMBDA(x,x*2),f)(3)",
-                     "=IF(A1>0,\"a;b\",'x;y'!A1)", "=XFD1048576", "=$A$1:$XFD$1048576", "=$A:$XFD", "=1:1048576",
+                     "=IF(A1>0,\"a;b\",'x;y'!A1)", "=XFD1048576", "=SUM($A$1:$XFD$1048576)", "=SUM($A:$XFD)",
+                     "=SUM(1:1048576)",
                      "='A1'!B1", '={1,-2.5;"a",TRUE}', "={#N/A,FALSE}", "=A1:B5 (B2:C6)", "=LOG10(100)",
                      "=SUM(Sheet1!A1, 'My Sheet'!$B$2)"):
             ws["C8"] = text
@@ -1947,7 +1949,7 @@ class XlsxFormulaTest(unittest.TestCase):
         for ref in ("A1", "A2", "A3", "A4", "A5"):
             self.assertEqual(ws[ref].data_type, "s", ref)
         self.assertEqual([ws[r].quotePrefix for r in ("A1", "A2", "A3", "A4", "A5", "A6", "A7")],
-                         [True, True, True, False, True, False, False])
+                         [True, True, True, True, True, False, False])
         ws["A1"].quotePrefix = False
         with self.assertRaises(TypeError):
             ws["A8"].set_text(5)
@@ -1983,25 +1985,61 @@ class XlsxFormulaTest(unittest.TestCase):
             wb.to_bytes()
         self.assertIn("Bad", str(caught.exception))
 
-    def test_xstring_text_keeps_a_literal_escape_everywhere(self):
+    def test_xstring_text_keeps_a_literal_escape_where_readers_agree(self):
+        """Cell text and text attributes keep an _xHHHH_ run as typed (escaped as _x005F_), in upper or
+        lower case hex; Excel and LibreOffice decode them alike."""
         wb = Workbook()
         ws = wb.active
-        ws.title = "_x0041_"
-        ws["A1"] = '="_x0042_"'
+        ws["A1"] = "_x0042_ and _x00e9_"
         ws.oddHeader.center.text = "_x0043_"
         dv = DataValidation(type="list", formula1='"a,b"', prompt="_x0044_")
         ws.add_data_validation(dv)
         dv.add("A2")
-        wb.defined_names["N"] = DefinedName("N", attr_text="'_x0041_'!$A$1", comment="_x0045_")
+        wb.defined_names["N"] = DefinedName("N", attr_text="Sheet!$A$1", comment="_x0045_")
         book = Book(wb.to_bytes())
-        self.assertEqual(book.workbook.find(M + "sheets")[0].get("name"), "_x005F_x0041_")
-        root = book.sheets["_x005F_x0041_"]
-        self.assertEqual(book.formula("_x005F_x0041_", "A1"), '"_x005F_x0042_"')
+        root = book.sheets["Sheet"]
+        self.assertEqual(book.value("Sheet", "A1"), "_x005F_x0042_ and _x005F_x00e9_")
         self.assertEqual(child(root, "headerFooter")[0].text, "&C_x005F_x0043_")
         self.assertEqual(next(root.iter(M + "dataValidation")).get("prompt"), "_x005F_x0044_")
-        name = next(book.workbook.iter(M + "definedName"))
-        self.assertEqual((name.text, name.get("comment")), ("'_x005F_x0041_'!$A$1", "_x005F_x0045_"))
-        self.assertIn(b"<vt:lpstr>_x0041_</vt:lpstr>", book.parts["docProps/app.xml"])   # app.xml is not decoded
+        self.assertEqual(next(book.workbook.iter(M + "definedName")).get("comment"), "_x005F_x0045_")
+
+    def test_an_escape_run_is_refused_where_readers_disagree(self):
+        """review 3, m3: LibreOffice does not decode _xHHHH_ in a formula or a cached text value, and
+        decodes it in sheet and defined-name attributes but not in the formulas naming them. So a run in
+        a formula, a cached text value, a sheet name or a defined name is refused, in either case of hex."""
+        wb = Workbook()
+        ws = wb.active
+        for text in ('="_x0042_"', '=LEN("_x0041_")', "='Q_x0031_'!A1+1", "=Note_x0031_", '=IFNA(1/0,"_x00e9_")'):
+            with self.assertRaisesRegex(ValueError, "B1.*_xHHHH_", msg=text):
+                ws["B1"] = text
+        ws["B2"] = '="_"&"x0041_"'                                    # the way round it
+        with self.assertRaisesRegex(ValueError, "B3: cached text.*_xHHHH_"):
+            ws["B3"] = '="a"'
+            ws["B3"].cached_value = "_x0041_"
+        for title in ("Q_x0031_", "_x00e9_"):
+            with self.assertRaisesRegex(ValueError, "sheet name.*_xHHHH_"):
+                ws.title = title
+            with self.assertRaisesRegex(ValueError, "sheet name.*_xHHHH_"):
+                wb.create_sheet(title)
+        with self.assertRaisesRegex(ValueError, "defined name.*_xHHHH_"):
+            DefinedName("Note_x0031_", attr_text="Sheet!$A$1")
+        name = DefinedName("Note", attr_text="Sheet!$A$1")
+        wb.defined_names.add(name)
+        name.name = "Note_x0031_"
+        with self.assertRaisesRegex(ValueError, "defined name.*_xHHHH_"):
+            wb.to_bytes()
+        name.name = "Note"
+        wb.to_bytes()
+        for where, add in (
+                ("a validation", lambda b: b.active.add_data_validation(
+                    DataValidation(type="custom", formula1='"_x0041_"=A1', sqref="C1"))),
+                ("a conditional format", lambda b: b.active.conditional_formatting.add(
+                    "C2", FormulaRule(formula=['C2="_x0041_"'], font=Font(bold=True)))),
+                ("a defined name", lambda b: b.defined_names.add(DefinedName("Text", attr_text='"_x0041_"')))):
+            other = Workbook()
+            add(other)
+            with self.assertRaisesRegex(ValueError, "_xHHHH_", msg=where):
+                other.to_bytes()
 
 
 class XlsxValueTest(CheckedTest):
@@ -2699,8 +2737,10 @@ class XlsxReview2Test(CheckedTest):
     def test_set_text_quotes_what_excel_would_read_as_a_formula_or_number(self):
         wb = Workbook()
         ws = wb.active
-        quoted = ["-5% versus plan", "+ see note", "@risk", "0000104169", "1,234", "12.5", "5%", "1e5", "=x"]
-        plain = ["note", "", "Q1 2026", "#N/A", "'apostrophe"]
+        quoted = ["-5% versus plan", "+ see note", "@risk", "0000104169", "1,234", "12.5", "5%", "1e5", "=x",
+                  # review 3, m6: what Excel reads as a boolean or an error value, in any case
+                  "#N/A", "TRUE", "false", "True", " FALSE ", "#div/0!", "#VALUE!", "#SPILL!"]
+        plain = ["note", "", "Q1 2026", "'apostrophe", "TRUE story", "#N/A here", "#1"]
         for r, text in enumerate(quoted + plain, 1):
             ws.cell(r, 1).set_text(text)
         self.assertEqual([ws.cell(r, 1).quotePrefix for r in range(1, len(quoted + plain) + 1)],
@@ -2716,6 +2756,251 @@ class XlsxReview2Test(CheckedTest):
     def test_the_application_name_has_libreoffice_lay_out_as_excel(self):
         app = Book(Workbook().to_bytes()).xml["docProps/app.xml"]
         self.assertTrue(app.find(EP + "Application").text.startswith("Microsoft"))
+
+
+class XlsxReview3Test(CheckedTest):
+    """The third review's findings (m1 to m9) and the behaviours its surviving mutants showed untested."""
+
+    def test_a_range_where_excel_takes_one_value_is_refused_in_a_cell(self):
+        """m1: written as a plain formula, Excel (and LibreOffice) cut such a range to the cell in the
+        formula's row or column, so the cached value would be one Excel does not compute."""
+        wb = Workbook()
+        ws = wb.active
+        for r, v in enumerate((1, 2, 3), 2):
+            ws.cell(r, 1, v)
+            ws.cell(r, 2, v * 10)
+        refused = ["=SUM(A2:A4*2)", "=A2:A4*2", "=MAX(ABS(A2:A4-5))", "=A2:A4", "=(A2:A4)", "=-A2:A4", "=A2:A4%",
+                   "=2^A2:A4", "=ABS(A2:A4)", "=YEAR(A2:A4)", "=IF(A2:A4>1,1,0)", "=IF(A2:A4,1,0)", "=AND(A2:A4>0)",
+                   "=SUM(IF(A2:A4>1,1,0))", "=IFERROR(A2:A4/B2:B4,0)", "=MATCH(1,(A2:A4=1)*(B2:B4=20),0)",
+                   "=MATCH(A2:A4,B2:B4,0)", "=COUNTIF(A2:A4,B2:B4)", "=ROUND(A:A,0)", "=SUM(2:2*2)",
+                   "=Sheet!A2:A4+1", "=SUM((A2:A4,B2:B4)*2)", "=SUM((A2:A4)*2)", "=OFFSET(A1,1,0,3,1)*2",
+                   "=SUM(A2:A4&\"x\")", "=A2:A4=1", "=_xlfn.IFNA(A2:A4*1,0)", "=SUM(INDEX(B2:B4,1)*A2:A4)",
+                   # Excel's table makes these arrays, but LibreOffice cuts them to one cell
+                   "=INDEX(A2:A4*2,2)", "=SUM(INDEX(A2:A4*2,0))", "=CHITEST(A2:A4*2,B2:B4)", "=SERIESSUM(2,0,1,A2:A4*1)",
+                   # LibreOffice works these out whole; Excel's table does not make them arrays
+                   "=TREND(B2:B4,A2:A4*2,8)", "=LINEST(B2:B4,A2:A4*2)", "=_xlfn.T.TEST(A2:A4*2,B2:B4,2,1)"]
+        for text in refused:
+            with self.assertRaisesRegex(ValueError, "C1: in .*implicit intersection.*SUMPRODUCT", msg=text):
+                ws["C1"] = text
+        accepted = ["=SUMPRODUCT(A2:A4*2)", "=SUMPRODUCT(--(A2:A4>1))", "=SUMPRODUCT(ABS(A2:A4-5))",
+                    "=SUMPRODUCT(--ISERROR(A2:B4))", "=SUMPRODUCT(A2:A4,(1+A2)^-B2:B4)", "=SUM(A2:A4)*2",
+                    "=SUM(A2:A4,B2)", "=SUM((A2:A4))", "=SUM((A2:A4,B2:B4))", "=SUMPRODUCT(INDEX(A2:A4*2,0))",
+                    "=INDEX(B2:B4,MATCH(1,INDEX((A2:A4=1)*(B2:B4=10),0),0))", '=LOOKUP(2,1/(A2:A4<>""),A2:A4)',
+                    "=MMULT(A2:B3*2,A2:A3)", "=ROWS(A2:A4)*2", "=COUNT(A2:A4)=COUNTA(A2:A4)", "=A2:A4 A3",
+                    "=A2:B4 B2:B3", "=IF(COUNT(A2:A4)=3,MAX(A2:A4),\"n.a.\")", "=COUNTIF(A2:A4,\">\"&B2)",
+                    "=SUMIF(A2:A4,\">1\",B2:B4)", "=SUM(OFFSET(A1,1,0,3,1))", "=OFFSET(A1,1,0,1,1)*2",
+                    "=MEDIAN(A2:A4)-MIN(A2:A4)", "=AND(A2>0,A3>0)", "=CORREL(A2:A4*2,B2:B4)", "=A2*2", "=-A2",
+                    "=FORECAST(4,B2:B4,A2:A4*2)", "=_xlfn.AGGREGATE(14,6,A2:A4/(B2:B4>0),1)", "=MODE(A2:A4*0+1)",
+                    "=_xlfn.XLOOKUP(1,(A2:A4>1)*1,B2:B4)", "=TTEST(A2:A4*2,B2:B4,2,1)", "=LINEST(B2:B4,A2:A4)"]
+        for text in accepted:
+            ws["C1"] = text
+            self.assertEqual(ws["C1"].data_type, "f", text)
+        # Outside a cell (a conditional format, a validation, a name) Excel works ranges out its own way.
+        ws.conditional_formatting.add("A2:A4", FormulaRule(formula=["SUM($A$2:$A$4*2)>A2"], font=Font(bold=True)))
+        wb.defined_names.add(DefinedName("Doubled", attr_text="Sheet!$A$2:$A$4*2"))
+        self.assertValidFile(wb.to_bytes())
+
+    def test_formulas_excel_cannot_load_are_refused(self):
+        """m2: argument counts of the functions Excel knows, 255 arguments, 64 levels of nesting and 255
+        characters in a text value: Excel refuses each of these when it reads the file."""
+        ws = Workbook().active
+        refused = {
+            "=IF(1,2,3,4)": "IF takes 2 to 3 arguments, and it is given 4",
+            "=ABS()": "ABS takes 1 argument, and it is given 0",
+            "=ROUND(1.5)": "ROUND takes 2 arguments", "=PI(1)": "PI takes no arguments", "=TODAY(1)": "TODAY takes no",
+            "=_xlfn.IFNA(1)": "IFNA takes 2 arguments", "=xlookup(1,A1:A2)": "xlookup takes 3 to 6 arguments",
+            "=SUM(%s)" % ",".join(["1"] * 256): "SUM is given 256 arguments; Excel allows 255",
+            "=FOO(%s)" % ",".join(["1"] * 256): "FOO is given 256 arguments",
+            "=COUNTIFS(A1:A2)": "COUNTIFS takes at least 2 arguments", "=LET(abs,5,ABS(abs,1))": "ABS takes 1",
+            "=" + "ABS(" * 65 + "1" + ")" * 65: "nested more than 64 deep",
+            '="%s"' % ("a" * 256): "limited to 255 characters and one here has 256",
+            '="%s"' % ("\U0001F600" * 128): "one here has 256",
+            '=IF(A1,{"%s"},0)' % ("b" * 300): "one here has 300",
+        }
+        for text, why in refused.items():
+            with self.assertRaises(ValueError, msg=text[:40]) as caught:
+                ws["B2"] = text
+            self.assertIn("B2: ", str(caught.exception))
+            self.assertIn("is not a formula Excel can read", str(caught.exception))
+            self.assertIn(why, str(caught.exception))
+        accepted = ["=IF(1,2)", "=IF(1,2,3)", "=IF(A1,,)", "=SUM()", "=FIXED(1.5)", "=NOW()", "=CHOOSE(2,1,2,3)",
+                    "=SUM(%s)" % ",".join(["1"] * 255), "=" + "ABS(" * 64 + "1" + ")" * 64,
+                    '="%s"' % ("a" * 255), '="%s"' % ('""' * 255), '="%s"' % ("\U0001F600" * 127 + "x"),
+                    "=FOO(1,2,3)", "=LET(f,LAMBDA(x,x),f(1))", "=LAMBDA(x,y,x+y)(1,2)", "=LET(rate,5%,RATE(3,-1,rate))",
+                    "=LOG10(100)", "=_xlfn.IFNA(1/0,2)", "=" + "(" * 70 + "1" + ")" * 70]
+        for text in accepted:
+            ws["B2"] = text
+            self.assertEqual(ws["B2"].data_type, "f", text[:40])
+        long_text = '"%s"' % ("c" * 256)
+        for where, build in (
+                ("conditional format", lambda wb: wb.active.conditional_formatting.add(
+                    "A1", Rule(type="cellIs", operator="equal", formula=[long_text], dxf=OK_DXF))),
+                ("validation", lambda wb: wb.active.add_data_validation(
+                    DataValidation(type="custom", formula1="IF(A1,%s)=1" % long_text, sqref="A1"))),
+                ("defined name", lambda wb: wb.defined_names.add(DefinedName("Long", attr_text=long_text))),
+                ("arguments in a name", lambda wb: wb.defined_names.add(DefinedName("Odd", attr_text="IF(1,2,3,4)")))):
+            wb = Workbook()
+            build(wb)
+            with self.assertRaisesRegex(ValueError, "is not a formula Excel can read", msg=where):
+                wb.to_bytes()
+
+    def test_settings_are_checked_against_the_schema(self):
+        """m4: enumerations, booleans and references written as attributes."""
+        def refused(build, *words):
+            wb = Workbook()
+            with self.assertRaises(ValueError) as caught:
+                build(wb)
+                wb.to_bytes()
+            for word in words:
+                self.assertIn(word, str(caught.exception))
+
+        def pane(wb):
+            wb.active.freeze_panes = "B2"
+            wb.active.sheet_view.pane.state = "thawed"
+        refused(pane, "Sheet", "state", "thawed")
+        refused(lambda wb: setattr(wb.active.sheet_view.selection[0], "activeCell", "not a cell"), "activeCell")
+        refused(lambda wb: setattr(wb.active.sheet_view.selection[0], "sqref", "A1:??"), "sqref")
+        refused(lambda wb: setattr(wb.active.sheet_view.selection[0], "sqref", "A1,B2"), "sqref")
+        refused(lambda wb: setattr(wb.active.sheet_view.selection[0], "activeCellId", 1), "activeCellId")
+        refused(lambda wb: DataValidation(type="list", formula1='"a"', imeMode="sometimes"), "imeMode")
+        refused(lambda wb: wb.active.conditional_formatting.add(
+            "A1", Rule(type="timePeriod", timePeriod="someday", formula=["TODAY()"], dxf=OK_DXF)), "timePeriod")
+        refused(lambda wb: wb.active.conditional_formatting.add(
+            "A1", Rule(type="containsText", operator="containsText", text="x", dxf=OK_DXF)), "formula")
+        refused(lambda wb: wb.active.conditional_formatting.add("A1", Rule(type="top10", dxf=OK_DXF)), "rank")
+        refused(lambda wb: wb.active.conditional_formatting.add(
+            "A1", Rule(type="aboveAverage", aboveAverage="maybe", dxf=OK_DXF)), "aboveAverage")
+        refused(lambda wb: setattr(wb.calculation, "calcMode", "sometimes"), "calculation", "calcMode")
+        refused(lambda wb: setattr(wb.calculation, "iterateCount", -1), "iterateCount")
+        refused(lambda wb: setattr(wb.active.print_options, "gridLines", "yes"), "gridLines")
+        refused(lambda wb: setattr(wb.active.HeaderFooter, "differentFirst", 2), "differentFirst")
+        refused(lambda wb: setattr(wb.active.sheet_properties, "outlinePr", Outline(summaryBelow="no")), "summaryBelow")
+        refused(lambda wb: setattr(wb.active.sheet_properties.pageSetUpPr, "fitToPage", "yes"), "fitToPage")
+        wb = Workbook()
+        ws = wb.active
+        ws.freeze_panes = "C3"
+        ws.sheet_view.selection[-1].activeCell, ws.sheet_view.selection[-1].sqref = "D4", "D4:E5 G7"
+        ws.sheet_view.selection[-1].activeCellId = 1
+        ws.print_options.gridLines, ws.print_options.headings = 1, "true"
+        wb.calculation.calcMode, wb.calculation.refMode = "manual", "R1C1"
+        ws.add_data_validation(DataValidation(type="list", formula1='"a,b"', imeMode="hiragana", sqref="A1"))
+        ws.conditional_formatting.add("A1", Rule(type="top10", rank=3, percent=False, dxf=OK_DXF))
+        book = self.assertValidFile(wb.to_bytes())
+        sel = book.sheets["Sheet"].find(M + "sheetViews")[0].findall(M + "selection")[-1]
+        self.assertEqual((sel.get("activeCell"), sel.get("sqref"), sel.get("activeCellId")), ("D4", "D4:E5 G7", "1"))
+
+    def test_a_date_in_a_validation_formula_is_written_as_its_serial(self):
+        """m5: a date was written as 2026-01-01, which Excel reads as 2026 - 1 - 1."""
+        wb = Workbook()
+        ws = wb.active
+        for ref, kind, f1, f2 in (("A1", "date", dt.date(2026, 1, 1), None), ("A2", "time", dt.time(12), dt.time(18)),
+                                  ("A3", "date", dt.datetime(2026, 1, 1, 6), None), ("A4", "decimal", 5.0, 0.25),
+                                  ("A5", "whole", Decimal("3"), "=B1")):
+            ws.add_data_validation(DataValidation(type=kind, operator="between" if f2 is not None else "greaterThan",
+                                                  formula1=f1, formula2=f2, sqref=ref))
+        book = self.assertValidFile(wb.to_bytes())
+        got = [[f.text for f in dv if local(f.tag).startswith("formula")]
+               for dv in book.sheets["Sheet"].iter(M + "dataValidation")]
+        self.assertEqual(got, [["46023"], ["0.5", "0.75"], ["46023.25"], ["5", "0.25"], ["3", "B1"]])
+        for bad, error in ((True, TypeError), (object(), TypeError), (dt.date(1899, 1, 1), ValueError),
+                           (float("nan"), ValueError)):
+            wb = Workbook()
+            wb.active.add_data_validation(DataValidation(type="date", operator="greaterThan", formula1=bad, sqref="A1"))
+            with self.assertRaises(error, msg=repr(bad)) as caught:
+                wb.to_bytes()
+            self.assertIn("formula1", str(caught.exception))
+
+    def test_a_typed_list_is_limited_to_255_characters_as_excel_counts_them(self):
+        """m8, and the boundary the third review's mutant M19 moved: the items as typed, with a doubled
+        quote counted once and a character outside the BMP twice."""
+        for items, ok in (("a" * 255, True), ("a" * 256, False), ("a" * 254 + '""', True), ("a" * 255 + '""', False),
+                          ("\U0001F600" * 127 + "x", True), ("\U0001F600" * 128, False)):
+            wb = Workbook()
+            wb.active.add_data_validation(DataValidation(type="list", formula1='"%s"' % items, sqref="A1"))
+            if ok:
+                self.assertValidFile(wb.to_bytes())
+            else:
+                with self.assertRaisesRegex(ValueError, "Sheet: .*a list typed into a validation is limited to 255",
+                                            msg=items[:10]):
+                    wb.to_bytes()
+
+    def test_more_than_512_fonts_are_refused(self):
+        """m9: Excel keeps 512 fonts in a workbook; the default font is one of them."""
+        for count, ok in ((511, True), (512, False)):
+            wb = Workbook()
+            for i in range(count):
+                wb.active.cell(i + 1, 1, i).font = Font(name="Arial", size=1 + i * 0.25)
+            if ok:
+                self.assertEqual(len(self.assertValidFile(wb.to_bytes()).styles.find(M + "fonts")), 512)
+            else:
+                with self.assertRaisesRegex(ValueError, "more than 512 distinct fonts"):
+                    wb.to_bytes()
+
+    def test_the_active_sheet_is_the_selected_tab_by_default(self):
+        """m7 (mutants M07, M08): activeTab names the active sheet, and that sheet alone is selected
+        unless tabSelected is set by hand."""
+        wb = Workbook()
+        for title in ("Two", "Three"):
+            wb.create_sheet(title)
+        wb.active = 1
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual(book.workbook.find(M + "bookViews")[0].get("activeTab"), "1")
+        self.assertEqual([book.sheets[t].find(M + "sheetViews")[0].get("tabSelected")
+                          for t in ("Sheet", "Two", "Three")],
+                         [None, "1", None])
+        wb.active = wb["Three"]
+        wb["Sheet"].sheet_view.tabSelected = True
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertEqual(book.workbook.find(M + "bookViews")[0].get("activeTab"), "2")
+        self.assertEqual([book.sheets[t].find(M + "sheetViews")[0].get("tabSelected")
+                          for t in ("Sheet", "Two", "Three")],
+                         ["1", None, "1"])
+
+    def test_fractions_of_a_second_are_kept(self):
+        """m7 (mutants M20, M62): microseconds in a time and in a duration."""
+        wb = Workbook()
+        ws = wb.active
+        ws["A1"], ws["A2"] = dt.time(12, 0, 0, 500000), dt.timedelta(days=2, seconds=1, microseconds=250000)
+        ws["A3"] = "=A1"
+        ws["A3"].cached_value = dt.time(0, 0, 0, 1000)
+        book = self.assertValidFile(wb.to_bytes())
+        self.assertAlmostEqual(float(book.value("Sheet", "A1")), (43200 + 0.5) / 86400, places=13)
+        self.assertAlmostEqual(float(book.value("Sheet", "A2")), 2 + 1.25 / 86400, places=13)
+        self.assertAlmostEqual(float(book.value("Sheet", "A3")), 0.001 / 86400, places=15)
+        self.assertNotEqual(float(book.value("Sheet", "A3")), 0)
+
+    def test_a_sheet_name_cannot_end_with_an_apostrophe(self):
+        """m7 (mutant M29): Excel refuses a sheet name that starts or ends with an apostrophe."""
+        wb = Workbook()
+        for title in ("'Lead", "Trail'", "'"):
+            with self.assertRaisesRegex(ValueError, "apostrophe", msg=title):
+                wb.active.title = title
+            with self.assertRaisesRegex(ValueError, "apostrophe", msg=title):
+                wb.create_sheet(title)
+        wb.active.title = "Model's view"
+        self.assertValidFile(wb.to_bytes())
+
+
+@unittest.skipUnless(importlib.util.find_spec("xlrd"), "xlrd is not installed")
+class XlrdFunctionTableTest(unittest.TestCase):
+    """The module's function table against the 1997-2003 file format's, as xlrd reproduces it: the same
+    counts and argument kinds for every function both know, but for the changes the table names."""
+
+    CHANGED = {"FIXED", "GETPIVOTDATA", "RTD", "PHONETIC", "LOOKUP", "CHITEST", "SERIESSUM"}
+
+    def test_counts_and_kinds_match_the_biff8_table(self):
+        from xlrd.formula import func_defs
+        seen = 0
+        for name, lo, hi, _flags, _known, _ret, kinds in func_defs.values():
+            if name not in xlsx._FUNCTIONS:
+                continue                                                  # the Thai functions, DBCS and the like
+            seen += 1
+            mine = xlsx._FUNCTIONS[name]
+            width = max(len(kinds), len(mine[2]), 1)
+            expand = lambda k: [(k or "-")[min(i, len(k or "-") - 1)] for i in range(width)]
+            same = (mine[0], mine[1], expand(mine[2])) == (lo, 255 if hi == 30 else hi, expand(kinds.lower()))
+            self.assertEqual(same, name not in self.CHANGED, name)
+        self.assertGreater(seen, 240)
 
 
 class XlsxCheckersCatchBreakage(unittest.TestCase):

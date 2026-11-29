@@ -42,12 +42,23 @@ example "=> see note" or "= 15% of sales") is refused with the cell named,
 because Excel would otherwise repair the file and drop the cell. The formulas
 of validations, conditional formats and defined names get the same checks when
 the file is written, and so does every sheet a formula names: a reference to a
-sheet the workbook does not have, or to another workbook, is refused. Text that
-must be stored as written, whatever it starts with, goes through
+sheet the workbook does not have, or to another workbook, is refused. So is a
+formula Excel would not load: a known function given too few or too many
+arguments, a call with more than 255 arguments, functions nested more than 64
+deep, or a text value longer than 255 characters. In a cell formula, a range
+where Excel takes one value (=SUM(A2:A4*2), =ABS(A2:A4), =A2:A4) is refused too:
+Excel would use only the cell in the formula's own row or column (implicit
+intersection), so the file would hold a cached value Excel does not compute.
+Inside SUMPRODUCT, the vectors of LOOKUP and the other arguments that Excel and
+LibreOffice both work out as arrays, such an expression is accepted. An
+_xHHHH_ run in a formula, a cached text value, a sheet name or a defined name is
+refused, since Excel and LibreOffice decode it differently there; in cell text
+and the other text attributes it is kept as typed. Text that must be stored as written, whatever it starts with, goes through
 ``cell.set_text(s)`` or ``ws.cell(row, column, s, data_type="s")``: it is never
 read as a formula or an error code. Text that starts with "=" gets the quote
 prefix, so it stays text when edited in Excel; on that text path, so does text
-that starts with "+", "-" or "@" or reads as a number (an ID such as a CIK). A
+that starts with "+", "-" or "@", reads as a number (an ID such as a CIK), or is
+TRUE, FALSE or an error code such as #N/A. A
 builder should use that path for every string it did not write itself, such as
 notes and source titles from a model.
 
@@ -98,6 +109,10 @@ MAX_NUMBER_FORMATS = 250     # custom number formats in a workbook (200 to 250, 
 MAX_URL = 2079               # characters in a hyperlink target
 MAX_LINKS = 65530            # hyperlinks on one sheet
 MAX_OUTLINE = 7              # outline (group) levels
+MAX_FONTS = 512              # fonts in a workbook
+MAX_LITERAL = 255            # UTF-16 units in a text value inside a formula
+MAX_ARGUMENTS = 255          # arguments in one function call
+MAX_NESTING = 64             # levels of functions nested inside one another
 ERROR_CODES = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")
 # A formula's cached result may also be one of the error values Excel 365 added.
 _CACHED_ERRORS = ERROR_CODES + ("#GETTING_DATA", "#SPILL!", "#CALC!", "#FIELD!", "#BLOCKED!", "#UNKNOWN!",
@@ -317,6 +332,119 @@ RANDARRAY SCAN SEQUENCE SORT SORTBY STOCKHISTORY TAKE TEXTSPLIT TOCOL TOROW TRIM
 WRAPROWS
 """.split())
 
+# What Excel's formula parser knows of each function: the fewest and most arguments it takes, and what
+# each argument takes, one letter an argument, the last repeating: v one value (a range there is cut to
+# the one cell in the formula's row or column, by implicit intersection), r a reference or a value, as
+# given, a an array (an expression over a range is worked out whole, as in SUMPRODUCT), - no argument.
+# The functions of the 1997-2003 file format follow its function table (BIFF8, as xlrd 2.0 reproduces
+# it), with these changes: the most arguments of a variadic function is 255, as from Excel 2007 (30
+# before); FIXED takes 1 to 3, GETPIVOTDATA and RTD 2 or more, as Excel 2007 and later do; PHONETIC
+# takes a reference. An argument is marked a only where both Excel and LibreOffice work an expression
+# over a range out whole in an ordinary cell: Excel's table marks it an array (or, for the vectors of
+# LOOKUP, Excel documents it so) and LibreOffice 26.2 computes it whole. So CHITEST and the coefficients
+# of SERIESSUM, arrays in Excel's table that LibreOffice cuts to one cell, take r. Functions added
+# later (the Analysis ToolPak, Excel 2007 and the future-function list) take r, except the array
+# arguments of AGGREGATE, COVARIANCE.P and .S, FORECAST.ETS and its SEASONALITY and STAT forms,
+# MODE.MULT, MODE.SNGL, XLOOKUP and XMATCH, which both work out whole. INDEX's first argument is
+# worked out whole when the INDEX is the lookup array of MATCH (MATCH(1,INDEX((A1:A9=1)*(B1:B9=2),0),0)),
+# as both do, but not elsewhere: LibreOffice cuts it. A function not listed is checked only against
+# the 255-argument limit.
+_FUNCTION_TABLE = """
+ABS 1 1 v       ACCRINT 6 8 r       ACCRINTM 3 5 r      ACOS 1 1 v          ACOSH 1 1 v         ACOT 1 1 r
+ACOTH 1 1 r     ADDRESS 2 5 v       AGGREGATE 3 255 vva AMORDEGRC 6 7 r     AMORLINC 6 7 r      AND 1 255 r
+ANCHORARRAY 1 1 r ARABIC 1 1 r      AREAS 1 1 r         ARRAYTOTEXT 1 2 r   ASC 1 1 v           ASIN 1 1 v
+ASINH 1 1 v     ATAN 1 1 v          ATAN2 2 2 v         ATANH 1 1 v         AVEDEV 1 255 r      AVERAGE 1 255 r
+AVERAGEA 1 255 r AVERAGEIF 2 3 r    AVERAGEIFS 3 255 r  BAHTTEXT 1 1 v      BASE 2 3 r          BESSELI 2 2 r
+BESSELJ 2 2 r   BESSELK 2 2 r       BESSELY 2 2 r       BETA.DIST 4 6 r     BETA.INV 3 5 r      BETADIST 3 5 v
+BETAINV 3 5 v   BIN2DEC 1 1 r       BIN2HEX 1 2 r       BIN2OCT 1 2 r       BINOM.DIST 4 4 r    BINOM.DIST.RANGE 3 4 r
+BINOM.INV 3 3 r BINOMDIST 4 4 v     BITAND 2 2 r        BITLSHIFT 2 2 r     BITOR 2 2 r         BITRSHIFT 2 2 r
+BITXOR 2 2 r    BYCOL 1 2 r         BYROW 1 2 r         CEILING 2 2 v       CEILING.MATH 1 3 r  CEILING.PRECISE 1 2 r
+CELL 1 2 vr     CHAR 1 1 v          CHIDIST 2 2 v       CHIINV 2 2 v        CHISQ.DIST 3 3 r    CHISQ.DIST.RT 2 2 r
+CHISQ.INV 2 2 r CHISQ.INV.RT 2 2 r  CHISQ.TEST 2 2 r    CHITEST 2 2 r       CHOOSE 2 255 vr     CHOOSECOLS 2 255 r
+CHOOSEROWS 2 255 r CLEAN 1 1 v      CODE 1 1 v          COLUMN 0 1 r        COLUMNS 1 1 r       COMBIN 2 2 v
+COMBINA 2 2 r   COMPLEX 2 3 r       CONCAT 1 255 r      CONCATENATE 0 255 v CONFIDENCE 3 3 v    CONFIDENCE.NORM 3 3 r
+CONFIDENCE.T 3 3 r CONVERT 3 3 r    CORREL 2 2 a        COS 1 1 v           COSH 1 1 v          COT 1 1 r
+COTH 1 1 r      COUNT 0 255 r       COUNTA 0 255 r      COUNTBLANK 1 1 r    COUNTIF 2 2 rv      COUNTIFS 2 255 r
+COUPDAYBS 3 4 r COUPDAYS 3 4 r      COUPDAYSNC 3 4 r    COUPNCD 3 4 r       COUPNUM 3 4 r       COUPPCD 3 4 r
+COVAR 2 2 a     COVARIANCE.P 2 2 a  COVARIANCE.S 2 2 a  CRITBINOM 3 3 v     CSC 1 1 r           CSCH 1 1 r
+CUBEKPIMEMBER 3 4 r CUBEMEMBER 2 3 r CUBEMEMBERPROPERTY 3 3 r CUBERANKEDMEMBER 3 4 r CUBESET 2 5 r CUBESETCOUNT 1 1 r
+CUBEVALUE 1 255 r CUMIPMT 6 6 r     CUMPRINC 6 6 r      DATE 3 3 v          DATEDIF 3 3 v       DATEVALUE 1 1 v
+DAVERAGE 3 3 r  DAY 1 1 v           DAYS 2 2 r          DAYS360 2 3 v       DB 4 5 v            DCOUNT 3 3 r
+DCOUNTA 3 3 r   DDB 4 5 v           DEC2BIN 1 2 r       DEC2HEX 1 2 r       DEC2OCT 1 2 r       DECIMAL 2 2 r
+DEGREES 1 1 v   DELTA 1 2 r         DEVSQ 1 255 r       DGET 3 3 r          DISC 4 5 r          DMAX 3 3 r
+DMIN 3 3 r      DOLLAR 1 2 v        DOLLARDE 2 2 r      DOLLARFR 2 2 r      DPRODUCT 3 3 r      DROP 2 3 r
+DSTDEV 3 3 r    DSTDEVP 3 3 r       DSUM 3 3 r          DURATION 5 6 r      DVAR 3 3 r          DVARP 3 3 r
+ECMA.CEILING 2 2 r EDATE 2 2 r      EFFECT 2 2 r        ENCODEURL 1 1 r     EOMONTH 2 2 r       ERF 1 2 r
+ERF.PRECISE 1 1 r ERFC 1 1 r        ERFC.PRECISE 1 1 r  ERROR.TYPE 1 1 v    EVEN 1 1 v          EXACT 2 2 v
+EXP 1 1 v       EXPAND 2 4 r        EXPON.DIST 3 3 r    EXPONDIST 3 3 v     F.DIST 4 4 r        F.DIST.RT 3 3 r
+F.INV 3 3 r     F.INV.RT 3 3 r      F.TEST 2 2 r        FACT 1 1 v          FACTDOUBLE 1 1 r    FALSE 0 0 -
+FDIST 3 3 v     FILTER 2 3 r        FILTERXML 2 2 r     FIND 2 3 v          FINDB 2 3 v         FINV 3 3 v
+FISHER 1 1 v    FISHERINV 1 1 v     FIXED 1 3 v         FLOOR 2 2 v         FLOOR.MATH 1 3 r    FLOOR.PRECISE 1 2 r
+FORECAST 3 3 vaa FORECAST.ETS 3 6 raar FORECAST.ETS.CONFINT 3 7 r    FORECAST.ETS.SEASONALITY 2 4 aar
+FORECAST.ETS.STAT 3 6 aar FORECAST.LINEAR 3 3 r   FORMULATEXT 1 1 r FREQUENCY 2 2 r FTEST 2 2 a      FV 3 5 v
+FVSCHEDULE 2 2 r GAMMA 1 1 r        GAMMA.DIST 4 4 r    GAMMA.INV 3 3 r     GAMMADIST 4 4 v     GAMMAINV 3 3 v
+GAMMALN 1 1 v   GAMMALN.PRECISE 1 1 r GAUSS 1 1 r       GCD 1 255 r         GEOMEAN 1 255 r     GESTEP 1 2 r
+GETPIVOTDATA 2 255 rv GROWTH 1 4 rrrv HARMEAN 1 255 r   HEX2BIN 1 2 r       HEX2DEC 1 1 r       HEX2OCT 1 2 r
+HLOOKUP 3 4 vrrv HOUR 1 1 v         HSTACK 1 255 r      HYPERLINK 1 2 v     HYPGEOM.DIST 5 5 r  HYPGEOMDIST 4 4 v
+IF 2 3 vrr      IFERROR 2 2 r       IFNA 2 2 r          IFS 2 255 r         IMABS 1 1 r         IMAGINARY 1 1 r
+IMARGUMENT 1 1 r IMCONJUGATE 1 1 r  IMCOS 1 1 r         IMCOSH 1 1 r        IMCOT 1 1 r         IMCSC 1 1 r
+IMCSCH 1 1 r    IMDIV 2 2 r         IMEXP 1 1 r         IMLN 1 1 r          IMLOG10 1 1 r       IMLOG2 1 1 r
+IMPOWER 2 2 r   IMPRODUCT 1 255 r   IMREAL 1 1 r        IMSEC 1 1 r         IMSECH 1 1 r        IMSIN 1 1 r
+IMSINH 1 1 r    IMSQRT 1 1 r        IMSUB 2 2 r         IMSUM 1 255 r       IMTAN 1 1 r         INDEX 2 4 rvvv
+INDIRECT 1 2 v  INFO 1 1 v          INT 1 1 v           INTERCEPT 2 2 a     INTRATE 4 5 r       IPMT 4 6 v
+IRR 1 2 rv      ISBLANK 1 1 v       ISERR 1 1 v         ISERROR 1 1 v       ISEVEN 1 1 r        ISFORMULA 1 1 r
+ISLOGICAL 1 1 v ISNA 1 1 v          ISNONTEXT 1 1 v     ISNUMBER 1 1 v      ISO.CEILING 1 2 r   ISODD 1 1 r
+ISOMITTED 1 1 r ISOWEEKNUM 1 1 r    ISPMT 4 4 v         ISREF 1 1 r         ISTEXT 1 1 v        JIS 1 1 r
+KURT 1 255 r    LAMBDA 1 255 r      LARGE 2 2 rv        LCM 1 255 r         LEFT 1 2 v          LEFTB 1 2 v
+LEN 1 1 v       LENB 1 1 v          LET 3 255 r         LINEST 1 4 rrvv     LN 1 1 v            LOG 1 2 v
+LOG10 1 1 v     LOGEST 1 4 rrvv     LOGINV 3 3 v        LOGNORM.DIST 4 4 r  LOGNORM.INV 3 3 r   LOGNORMDIST 3 3 v
+LOOKUP 2 3 vaa  LOWER 1 1 v         MAKEARRAY 3 3 r     MAP 2 255 r         MATCH 2 3 vrr       MAX 1 255 r
+MAXA 1 255 r    MAXIFS 3 255 r      MDETERM 1 1 a       MDURATION 5 6 r     MEDIAN 1 255 r      MID 3 3 v
+MIDB 3 3 v      MIN 1 255 r         MINA 1 255 r        MINIFS 3 255 r      MINUTE 1 1 v        MINVERSE 1 1 a
+MIRR 3 3 rvv    MMULT 2 2 a         MOD 2 2 v           MODE 1 255 a        MODE.MULT 1 255 a   MODE.SNGL 1 255 a
+MONTH 1 1 v     MROUND 2 2 r        MULTINOMIAL 1 255 r MUNIT 1 1 r         N 1 1 r             NA 0 0 -
+NEGBINOM.DIST 4 4 r NEGBINOMDIST 3 3 v NETWORKDAYS 2 3 r NETWORKDAYS.INTL 2 4 r NOMINAL 2 2 r     NORM.DIST 4 4 r
+NORM.INV 3 3 r  NORM.S.DIST 2 2 r   NORM.S.INV 1 1 r    NORMDIST 4 4 v      NORMINV 3 3 v       NORMSDIST 1 1 v
+NORMSINV 1 1 v  NOT 1 1 v           NOW 0 0 -           NPER 3 5 v          NPV 2 255 vr        NUMBERVALUE 1 3 r
+OCT2BIN 1 2 r   OCT2DEC 1 1 r       OCT2HEX 1 2 r       ODD 1 1 v           ODDFPRICE 8 9 r     ODDFYIELD 8 9 r
+ODDLPRICE 7 8 r ODDLYIELD 7 8 r     OFFSET 3 5 rvvvv    OR 1 255 r          PDURATION 3 3 r     PEARSON 2 2 a
+PERCENTILE 2 2 rv PERCENTILE.EXC 2 2 r PERCENTILE.INC 2 2 r PERCENTRANK 2 3 rv PERCENTRANK.EXC 2 3 r
+PERCENTRANK.INC 2 3 r
+PERMUT 2 2 v    PERMUTATIONA 2 2 r  PHI 1 1 r           PHONETIC 1 1 r      PI 0 0 -            PMT 3 5 v
+POISSON 3 3 v   POISSON.DIST 3 3 r  POWER 2 2 v         PPMT 4 6 v          PRICE 6 7 r         PRICEDISC 4 5 r
+PRICEMAT 5 6 r  PROB 3 4 aav        PRODUCT 0 255 r     PROPER 1 1 v        PV 3 5 v            QUARTILE 2 2 rv
+QUARTILE.EXC 2 2 r QUARTILE.INC 2 2 r QUOTIENT 2 2 r    RADIANS 1 1 v       RAND 0 0 -          RANDARRAY 0 5 r
+RANDBETWEEN 2 2 r RANK 2 3 vrv      RANK.AVG 2 3 r      RANK.EQ 2 3 r       RATE 3 6 v          RECEIVED 4 5 r
+REDUCE 2 3 r    REPLACE 4 4 v       REPLACEB 4 4 v      REPT 2 2 v          RIGHT 1 2 v         RIGHTB 1 2 v
+ROMAN 1 2 v     ROUND 2 2 v         ROUNDDOWN 2 2 v     ROUNDUP 2 2 v       ROW 0 1 r           ROWS 1 1 r
+RRI 3 3 r       RSQ 2 2 a           RTD 2 255 v         SCAN 2 3 r          SEARCH 2 3 v        SEARCHB 2 3 v
+SEC 1 1 r       SECH 1 1 r          SECOND 1 1 v        SEQUENCE 1 4 r      SERIESSUM 4 4 vvvr  SHEET 0 1 r
+SHEETS 0 1 r    SIGN 1 1 v          SIN 1 1 v           SINGLE 1 1 r        SINH 1 1 v          SKEW 1 255 r
+SKEW.P 1 255 r  SLN 3 3 v           SLOPE 2 2 a         SMALL 2 2 rv        SORT 1 4 r          SORTBY 2 255 r
+SQRT 1 1 v      SQRTPI 1 1 r        STANDARDIZE 3 3 v   STDEV 1 255 r       STDEV.P 1 255 r     STDEV.S 1 255 r
+STDEVA 1 255 r  STDEVP 1 255 r      STDEVPA 1 255 r     STEYX 2 2 a         SUBSTITUTE 3 4 v    SUBTOTAL 2 255 vr
+SUM 0 255 r     SUMIF 2 3 rvr       SUMIFS 3 255 r      SUMPRODUCT 1 255 a  SUMSQ 0 255 r       SUMX2MY2 2 2 a
+SUMX2PY2 2 2 a  SUMXMY2 2 2 a       SWITCH 3 255 r      SYD 4 4 v           T 1 1 r             T.DIST 3 3 r
+T.DIST.2T 2 2 r T.DIST.RT 2 2 r     T.INV 2 2 r         T.INV.2T 2 2 r      T.TEST 4 4 r        TAKE 2 3 r
+TAN 1 1 v       TANH 1 1 v          TBILLEQ 3 3 r       TBILLPRICE 3 3 r    TBILLYIELD 3 3 r    TDIST 3 3 v
+TEXT 2 2 v      TEXTAFTER 2 6 r     TEXTBEFORE 2 6 r    TEXTJOIN 3 255 r    TEXTSPLIT 2 6 r     TIME 3 3 v
+TIMEVALUE 1 1 v TINV 2 2 v          TOCOL 1 3 r         TODAY 0 0 -         TOROW 1 3 r         TRANSPOSE 1 1 a
+TREND 1 4 rrrv  TRIM 1 1 v          TRIMMEAN 2 2 rv     TRUE 0 0 -          TRUNC 1 2 v         TTEST 4 4 aavv
+TYPE 1 1 v      UNICHAR 1 1 r       UNICODE 1 1 r       UNIQUE 1 3 r        UPPER 1 1 v         VALUE 1 1 v
+VALUETOTEXT 1 2 r VAR 1 255 r       VAR.P 1 255 r       VAR.S 1 255 r       VARA 1 255 r        VARP 1 255 r
+VARPA 1 255 r   VDB 5 7 v           VLOOKUP 3 4 vrrv    VSTACK 1 255 r      WEBSERVICE 1 1 r    WEEKDAY 1 2 v
+WEEKNUM 1 2 r   WEIBULL 4 4 v       WEIBULL.DIST 4 4 r  WORKDAY 2 3 r       WORKDAY.INTL 2 4 r  WRAPCOLS 2 3 r
+WRAPROWS 2 3 r  XIRR 2 3 r          XLOOKUP 3 6 raar    XMATCH 2 4 rar      XNPV 3 3 r          XOR 1 255 r
+YEAR 1 1 v      YEARFRAC 2 3 r      YIELD 6 7 r         YIELDDISC 4 5 r     YIELDMAT 5 6 r      Z.TEST 2 3 r
+ZTEST 2 3 rv
+"""
+_FUNCTIONS = {}
+_rows = _FUNCTION_TABLE.split()
+for _i in range(0, len(_rows), 4):
+    _FUNCTIONS[_rows[_i]] = (int(_rows[_i + 1]), int(_rows[_i + 2]), _rows[_i + 3])
+del _rows, _i
+_INDEX_IN_MATCH = (2, 4, "avvv")           # INDEX as the lookup array of MATCH
+
 # A formula as tokens. Every character lands in exactly one token, so joining the tokens gives
 # back the text unchanged.
 _TOKEN_RE = re.compile(r"""
@@ -371,6 +499,11 @@ def _bare(tok):
 
 def _translate(toks):
     """Prefix future functions and LET/LAMBDA names in a token list; returns the stored text."""
+    return "".join(_translated(toks))
+
+
+def _translated(toks):
+    """The tokens' texts as stored: future functions and LET/LAMBDA names prefixed."""
     texts = [t for _, t in toks]
     close, stack = {}, []
     for i, (kind, tok) in enumerate(toks):
@@ -461,7 +594,7 @@ def _translate(toks):
             i += 1
 
     walk(0, len(toks), {})
-    return "".join(texts)
+    return texts
 
 
 def _formula(text):
@@ -476,6 +609,7 @@ def _formula(text):
 _QUOTED_SHEET = re.compile(r"^'((?:[^']|'')*)'!(.*)$", re.DOTALL)
 _REF_COL = re.compile(r"^\$?([A-Za-z]{1,3})$")
 _REF_ROW = re.compile(r"^\$?([0-9]+)$")
+_REF_PART = re.compile(r"^\$?[A-Za-z]{1,3}(?:\$?[0-9]+)?$|^\$?[0-9]+$")   # a cell, a column or a row
 _ARRAY_ITEM = re.compile(r'^\s*(?:"(?:[^"]|"")*"|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|TRUE|FALSE|#N/A|#NULL!'
                          r'|#DIV/0!|#VALUE!|#REF!|#NAME\?|#NUM!)\s*$', re.IGNORECASE)
 
@@ -638,6 +772,173 @@ def _formula_problem(toks, union=False):
     return None
 
 
+class _Frame(object):
+    """One level of brackets while _structure_problem reads a formula: a function's argument list or
+    a bracketed group. elems holds the current argument's (or the group's) operands and operators."""
+
+    __slots__ = ("call", "name", "func", "spec", "start", "base", "array", "kind", "nargs", "elems", "expect",
+                 "numbers")
+
+    def __init__(self, call, name, func, spec, start, base):
+        self.call, self.name, self.func, self.spec, self.start, self.base = call, name, func, spec, start, base
+        self.nargs, self.elems, self.expect, self.numbers = 0, [], True, []
+        self.argument()
+
+    def argument(self):
+        """Start the next argument: what it takes, and whether it is worked out as an array."""
+        kinds = self.spec[2] if self.spec is not None and self.spec[2] != "-" else "r"
+        self.kind = kinds[min(self.nargs, len(kinds) - 1)] if self.call else "r"
+        self.array = self.base or self.kind == "a"
+
+
+def _structure_problem(toks, texts, cell):
+    """Why Excel would not load a formula whose syntax is sound, or, for a cell formula, why it would
+    compute something other than what the formula says. Returns (problem, intersection) or None.
+
+    Excel refuses a text value longer than 255 characters, a call with more than 255 arguments,
+    functions nested more than 64 deep, and a function in _FUNCTIONS given too few or too many
+    arguments. In a cell formula, a range where Excel takes one value is cut to the one cell in the
+    formula's row or column (implicit intersection): a range met by an operator (A2:A4*2, -A2:A4,
+    A2:A4>0), given to an argument that takes one value (ABS(A2:A4)), or making up the whole formula
+    (=A2:A4), unless it lies inside an argument Excel works out as an array (SUMPRODUCT's). Such a
+    problem comes back with intersection True. texts are the tokens as stored (_translated), so a LET
+    or LAMBDA name (_xlpm.) is not taken for the function of the same name."""
+    sig = [i for i, (k, _) in enumerate(toks) if k != "ws"]
+    for i in sig:
+        kind, tok = toks[i]
+        if kind in ("str", "arr"):
+            for lit in [tok] if kind == "str" else re.findall(r'"(?:[^"]|"")*"', tok):
+                length = _len16(lit[1:-1].replace('""', '"'))
+                if length > MAX_LITERAL:
+                    return ("a text value in a formula is limited to %d characters and one here has %d; join "
+                            "shorter pieces with & or keep the text in a cell" % (MAX_LITERAL, length), False)
+
+    def text(a, b):
+        return "".join(t for _, t in toks[sig[a]:sig[b] + 1]).strip()
+
+    def check(f):
+        """Check the current argument of f (or the group f): whether it is exactly one range, and
+        what it does with a range where Excel takes one value."""
+        elems, whole, bad, j = f.elems, False, None, 0
+        while j < len(elems):
+            if elems[j][0] != "atom":
+                j += 1
+                continue
+            s, ops = j, set()
+            while j + 2 < len(elems) and elems[j + 1][0] in ("range", "isect", "union") and elems[j + 2][0] == "atom":
+                ops.add(elems[j + 1][0])
+                j += 2
+            refs = all(elems[x][5] for x in range(s, j + 1, 2))      # not a 3-D reference: Sheet1:Sheet3!A1
+            if "isect" not in ops and (("range" in ops and refs) or "union" in ops or (s == j and elems[s][3])):
+                whole = s == 0 and j == len(elems) - 1
+                if bad is None and cell and not f.array:
+                    before = elems[s - 1] if s else None
+                    after = elems[j + 1] if j + 1 < len(elems) else None
+                    if before is not None and before[0] in ("prefix", "binary"):
+                        bad = "it applies %s to the range %s" % (before[1], text(elems[s][1], elems[j][2]))
+                    elif after is not None and (after[0] == "binary" or after[:2] == ("postfix", "%")):
+                        bad = "it applies %s to the range %s" % (after[1], text(elems[s][1], elems[j][2]))
+                    elif whole and f.kind == "top":
+                        bad = "the whole formula is the range %s" % text(elems[s][1], elems[j][2])
+                    elif whole and f.kind == "v":
+                        bad = "it gives the range %s to argument %d of %s, which takes one value" % (
+                            text(elems[s][1], elems[j][2]), f.nargs + 1, f.name)
+            j += 1
+        return whole, bad
+
+    frames = [_Frame(False, None, None, None, 0, False)]
+    frames[0].kind = "top" if cell else "r"
+    p, n, depth = 0, len(sig), 0                                      # depth: calls open
+    while p < n:
+        i = sig[p]
+        kind, tok = toks[i]
+        op = tok if kind == "op" else None
+        f = frames[-1]
+        if op == "," and f.call:
+            whole, bad = check(f)
+            if bad:
+                return bad, True
+            f.numbers.append(f.elems[0][4] if len(f.elems) == 1 and f.elems[0][0] == "atom" else None)
+            f.nargs += 1
+            f.elems, f.expect = [], True
+            f.argument()
+        elif op == ")" and len(frames) > 1:
+            if f.call:
+                if f.nargs or f.elems:                                # not an empty argument list
+                    whole, bad = check(f)
+                    if bad:
+                        return bad, True
+                    f.numbers.append(f.elems[0][4] if len(f.elems) == 1 and f.elems[0][0] == "atom" else None)
+                    f.nargs += 1
+                name = f.name or "the function it returns"
+                if f.nargs > MAX_ARGUMENTS:
+                    return "%s is given %d arguments; Excel allows %d" % (name, f.nargs, MAX_ARGUMENTS), False
+                if f.spec is not None and not f.spec[0] <= f.nargs <= f.spec[1]:
+                    lo, hi = f.spec[:2]
+                    takes = ("no arguments" if hi == 0 else "%d argument%s" % (lo, "" if lo == 1 else "s") if lo == hi
+                             else "at least %d argument%s" % (lo, "" if lo == 1 else "s") if hi == MAX_ARGUMENTS
+                             else "%d to %d arguments" % (lo, hi))
+                    return "%s takes %s, and it is given %d" % (name, takes, f.nargs), False
+                # OFFSET with a height or width above 1 returns a range.
+                is_range = f.func == "OFFSET" and any(
+                    v is not None and v > 1 for v in f.numbers[3:5])
+            else:
+                is_range, bad = check(f)
+                if bad:
+                    return bad, True
+            depth -= f.call
+            frames.pop()
+            frames[-1].elems.append(("atom", f.start, p, is_range, None, True))
+            frames[-1].expect = False
+        elif op == "," and not f.call:
+            f.elems.append(("union",))                               # the union operator: (A1:A3,C1:C3)
+            f.expect = True
+        elif f.expect:
+            if op in ("+", "-", "@"):
+                f.elems.append(("prefix", tok))
+            elif op == "(":
+                frames.append(_Frame(False, None, None, None, p, f.array))  # a bracketed group
+            elif kind == "name" and p + 1 < n and toks[sig[p + 1]] == ("op", "(") and sig[p + 1] == i + 1:
+                depth += 1
+                if depth > MAX_NESTING:
+                    return "functions are nested more than %d deep, which Excel refuses" % MAX_NESTING, False
+                func = _function_name(texts[i])
+                in_match = func == "INDEX" and f.func == "MATCH" and f.nargs == 1
+                spec = _INDEX_IN_MATCH if in_match else _FUNCTIONS.get(func)
+                frames.append(_Frame(True, tok, func, spec, p, f.array))
+                p += 1                                                # past the '('
+            else:
+                # An operand: (atom, first, last, a range, its number, a reference ':' can join)
+                f.elems.append(("atom", p, p, False, float(tok) if kind == "num" else None,
+                                tok.isdigit() if kind == "num" else
+                                kind == "name" and _REF_PART.match(tok.rpartition("!")[2]) is not None))
+                f.expect = False
+        elif op == ":":
+            f.elems.append(("range",))
+            f.expect = True
+        elif op in _BINARY_OPS:
+            f.elems.append(("binary", tok))
+            f.expect = True
+        elif op in ("%", "#"):
+            f.elems.append(("postfix", tok))
+        elif op == "(" and sig[p - 1] == i - 1 and toks[sig[p - 1]] == ("op", ")"):
+            depth += 1
+            if depth > MAX_NESTING:
+                return "functions are nested more than %d deep, which Excel refuses" % MAX_NESTING, False
+            start = f.elems.pop()[1]                                  # LAMBDA(...)(...): a call on its result
+            frames.append(_Frame(True, None, None, None, start, f.array))
+        else:
+            f.elems.append(("isect",))                                # an operand after a space: A1:B5 B2:C6
+            f.expect = True
+            continue
+        p += 1
+    if len(frames) == 1:
+        whole, bad = check(frames[0])
+        if bad:
+            return bad, True
+    return None
+
+
 def _missing_sheet(toks, sheets):
     """The first sheet a formula names that is not in sheets (lower-case titles), or None."""
     for kind, tok in toks:
@@ -669,21 +970,39 @@ def _outside_formula(where, text, union=True, sheets=None):
     problem = _formula_problem(toks, union)
     if problem:
         raise ValueError("%s: %r is not a formula Excel can read (%s)" % (where, text, problem))
+    _no_escape_run(where, text)
     _no_missing_sheet(where, text, toks, sheets)
     try:
-        return _translate(toks)
+        texts = _translated(toks)
     except ValueError as e:
         raise ValueError("%s: %s" % (where, e))
+    found = _structure_problem(toks, texts, False)
+    if found:
+        raise ValueError("%s: %r is not a formula Excel can read (%s)" % (where, text, found[0]))
+    return "".join(texts)
+
+
+def _no_escape_run(where, text):
+    """Refuse an _xHHHH_ run in a formula, a cached text value, a sheet name or a defined name. Excel
+    decodes the escape in SpreadsheetML text; LibreOffice does not decode it in a formula or a cached
+    text value, and its sheet and defined-name attributes are decoded where the formulas naming them are
+    not, so the two would read different text or names."""
+    m = _EXCEL_ESCAPE.search(_s(text))
+    if m:
+        raise ValueError("%s: %r holds %r, an _xHHHH_ escape that Excel and LibreOffice read differently "
+                         "there; write it another way (in a formula, \"_\"&\"%s\")" % (where, text, m.group(),
+                                                                                       m.group()[1:]))
 
 
 def _cell_formula(coordinate, text):
-    """The stored text of a cell formula, after refusing what Excel cannot read or what needs a
-    dynamic-array cell."""
+    """The stored text of a cell formula, after refusing what Excel cannot read, what needs a
+    dynamic-array cell, and a range where Excel takes one value."""
     toks = _tokens(text[1:])
     problem = _formula_problem(toks)
     if problem:
         raise ValueError("%s: %r is not a formula Excel can read (%s). To store it as text, use "
                          "cell.set_text() or ws.cell(row, column, value, data_type='s')." % (coordinate, text, problem))
+    _no_escape_run(coordinate, text)
     sig = [(k, t) for k, t in toks if k != "ws"]
     for i, (kind, tok) in enumerate(sig):
         if kind == "name" and i + 1 < len(sig) and sig[i + 1] == ("op", "(") and _bare(tok) \
@@ -697,9 +1016,18 @@ def _cell_formula(coordinate, text):
             raise NotImplementedError("%s: the @ operator is not supported; a formula without it already "
                                       "returns one value" % coordinate)
     try:
-        return _translate(toks)
+        texts = _translated(toks)
     except ValueError as e:
         raise ValueError("%s: %s" % (coordinate, e))
+    found = _structure_problem(toks, texts, True)
+    if found and found[1]:
+        raise ValueError("%s: in %r, %s, where Excel takes one value, so Excel would use only the cell in the "
+                         "formula's own row or column (implicit intersection). Work the range out inside "
+                         "SUMPRODUCT, as in =SUMPRODUCT(A2:A4*2), or give each cell its own formula."
+                         % (coordinate, text, found[0]))
+    if found:
+        raise ValueError("%s: %r is not a formula Excel can read (%s)." % (coordinate, text, found[0]))
+    return "".join(texts)
 
 
 # ---------------------------------------------------------------- references
@@ -1297,6 +1625,8 @@ def _numfmt_problem(code):
 
 # Text that Excel reads as a number when the cell is edited: 0000104169, 1,234, 12.5, 5%, 1e5.
 _NUMBER_TEXT = re.compile(r"^\s*(?:[0-9][0-9,]*(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?\s*$")
+# Text that Excel reads as a boolean or an error value when the cell is edited, in any case.
+_LITERAL_TEXT = frozenset(("TRUE", "FALSE") + _CACHED_ERRORS)
 
 
 # ---------------------------------------------------------------- cells
@@ -1349,7 +1679,8 @@ class Cell(object):
         """Store text exactly as given. It is never read as a formula, an error code or a number, even
         when it starts with '=' or is '#N/A'. Text that Excel would read as something else when the cell
         is edited gets the quote prefix, so it stays text: text that starts with '=', '+', '-' or '@',
-        and text that reads as a number, such as a CIK with leading zeros. (For other text, such as a
+        text that reads as a number, such as a CIK with leading zeros, and TRUE, FALSE or an error
+        code such as #N/A, in any case. (For other text, such as a
         date, set cell.quotePrefix = True.) Use it for any string the builder did not write itself."""
         if not isinstance(text, str):
             raise TypeError("%s: set_text() takes a string, not %s" % (self.coordinate, type(text).__name__))
@@ -1411,7 +1742,8 @@ class Cell(object):
     @property
     def quotePrefix(self):
         """Whether Excel keeps the cell as text when it is edited. Text starting with '=' gets it, and
-        text stored with set_text() that Excel would read as a formula or a number (see set_text),
+        text stored with set_text() that Excel would read as a formula, a number, a boolean or an
+        error value (see set_text),
         unless it is set to False."""
         if self._quote is not None:
             return self._quote
@@ -1419,7 +1751,8 @@ class Cell(object):
             return False
         if self._value[0] == "=":
             return True
-        return self._astext and (self._value[0] in "+-@" or _NUMBER_TEXT.match(self._value) is not None)
+        return self._astext and (self._value[0] in "+-@" or _NUMBER_TEXT.match(self._value) is not None
+                                 or self._value.strip().upper() in _LITERAL_TEXT)
 
     @quotePrefix.setter
     def quotePrefix(self, value):
@@ -1887,6 +2220,7 @@ class DataValidation(object):
             raise ValueError("validation operator must be one of %s: %r" % (_DV_OPERATORS, self.operator))
         if self.errorStyle not in (None, "stop", "warning", "information"):
             raise ValueError("errorStyle must be stop, warning or information: %r" % (self.errorStyle,))
+        _check_settings("validation", self, [("imeMode", _IME_MODES)])
         for name, limit in (("errorTitle", 32), ("promptTitle", 32), ("error", 255), ("prompt", 255)):
             text = getattr(self, name)
             if text is not None and _len16(_s(text)) > limit:
@@ -2036,6 +2370,7 @@ class DefinedName(object):
             raise ValueError("a defined name cannot look like a cell reference: %r" % (name,))
         if name.upper() in ("TRUE", "FALSE"):
             raise ValueError("a defined name cannot be TRUE or FALSE: %r" % (name,))
+        _no_escape_run("defined name", name)
         self.name, self.comment, self.localSheetId, self.hidden = name, comment, localSheetId, hidden
         self.attr_text = attr_text if attr_text is not None else value
         self.description, self.function = description, function
@@ -2072,6 +2407,7 @@ def _check_title(title):
                          % (title,))
     if _clean(title) != title:
         raise ValueError("sheet name holds a control character: %r" % (title,))
+    _no_escape_run("sheet name", title)
 
 
 class Worksheet(object):
@@ -2630,7 +2966,11 @@ class _StyleTable(object):
         return found
 
     def font_id(self, font):
-        return 0 if font is None else self._add(font, self.fonts, self.font_ix)
+        if font is None:
+            return 0
+        if len(self.fonts) >= MAX_FONTS and font.key() not in self.font_ix:
+            raise ValueError("more than %d distinct fonts, which Excel cannot keep in one workbook" % MAX_FONTS)
+        return self._add(font, self.fonts, self.font_ix)
 
     def fill_id(self, fill):
         return 0 if fill is None else self._add(fill, self.fills, self.fill_ix)
@@ -2763,7 +3103,8 @@ def _cached(value):
             return ' t="e"', value
         if _len16(_s(value)) > MAX_STRING:
             raise ValueError("cached text longer than %d characters" % MAX_STRING)
-        return ' t="str"', _cell_text(value)
+        _no_escape_run("cached text", value)
+        return ' t="str"', _plain(value)
     raise TypeError("cannot store a cached value of type %s" % type(value).__name__)
 
 
@@ -2779,7 +3120,7 @@ def _cell_xml(cell, s, sst):
     if kind == "n":
         return "<c%s><v>%s</v></c>" % (a, _num(v))
     if kind == "f":
-        f = "<f>%s</f>" % _esc(cell._ftext if cell._ftext is not None else _formula(v))
+        f = "<f>%s</f>" % _plain(cell._ftext if cell._ftext is not None else _formula(v))
         if cell.cached_value is None:
             return "<c%s>%s</c>" % (a, f)
         t, text = _cached(cell.cached_value)
@@ -2802,6 +3143,48 @@ def _attrs(obj, order, names=None):
 
 
 _PANES = ("topLeft", "topRight", "bottomLeft", "bottomRight")
+# The schema's enumerations for the settings written as attributes.
+_PANE_STATES = ("split", "frozen", "frozenSplit")
+_IME_MODES = ("noControl", "off", "on", "disabled", "hiragana", "fullKatakana", "halfKatakana", "fullAlpha",
+              "halfAlpha", "fullHangul", "halfHangul")
+_TIME_PERIODS = ("today", "yesterday", "tomorrow", "last7Days", "thisMonth", "lastMonth", "nextMonth", "thisWeek",
+                 "lastWeek", "nextWeek")
+_CALC_MODES = ("manual", "auto", "autoNoTable")
+_REF_MODES = ("A1", "R1C1")
+
+
+def _check_settings(where, obj, rules):
+    """Refuse a setting the schema does not allow, which Excel would repair. rules pairs each attribute
+    with 'bool' (True or False; 0, 1 and the schema's 'true', 'false', '1', '0' too), 'uint' (a whole
+    number from 0 to 4294967295), 'int', 'number' (zero or more) or a tuple of the allowed strings."""
+    for name, rule in rules:
+        v = getattr(obj, name, None)
+        if v is None:
+            continue
+        number = isinstance(v, (numbers.Real, Decimal)) and not isinstance(v, bool)
+        if rule == "bool":
+            ok = isinstance(v, bool) or (number and v in (0, 1)) or (
+                isinstance(v, str) and v in ("true", "false", "1", "0"))
+            what = "True or False"
+        elif rule == "uint":
+            ok = number and isinstance(v, numbers.Integral) and 0 <= v <= _UINT
+            what = "a whole number from 0 to %d" % _UINT
+        elif rule == "int":
+            ok, what = number and isinstance(v, numbers.Integral) and -2 ** 31 <= v < 2 ** 31, "a whole number"
+        elif rule == "number":
+            ok, what = number and math.isfinite(float(v)) and v >= 0, "a number, zero or more"
+        else:
+            ok, what = isinstance(v, str) and v in rule, "one of %s" % ", ".join(rule)
+        if not ok:
+            raise ValueError("%s: %s must be %s: %r" % (where, name, what, v))
+
+
+def _cell_ref(where, name, text):
+    """Refuse a cell reference attribute (activeCell, topLeftCell) that is not a cell on the sheet."""
+    try:
+        coordinate_to_tuple(text)
+    except (ValueError, TypeError):
+        raise ValueError("%s: %s must be a cell such as A1: %r" % (where, name, text))
 
 
 def _check_view(ws):
@@ -2849,6 +3232,21 @@ def _check_rule(ws, cf, rule):
                 where, rule.operator, need, "s" if need > 1 else "", len(rule.formula)))
     elif rule.type == "expression" and len(rule.formula) != 1:
         raise ValueError("%s takes one formula, not %d" % (where, len(rule.formula)))
+    if rule.type not in _CF_TYPES:
+        raise ValueError("%s: the rule type must be one of %s" % (where, ", ".join(_CF_TYPES)))
+    _check_settings(where, rule, [("stopIfTrue", "bool"), ("aboveAverage", "bool"), ("percent", "bool"),
+                                  ("bottom", "bool"), ("equalAverage", "bool"), ("operator", _CF_OPERATORS),
+                                  ("timePeriod", _TIME_PERIODS), ("rank", "uint"), ("stdDev", "int")])
+    # Excel tests these rules with their formula (it writes NOT(ISERROR(SEARCH("x",A1))) for containsText).
+    if rule.type in ("containsText", "notContainsText", "beginsWith", "endsWith") and (
+            not rule.text or len(rule.formula) != 1):
+        raise ValueError("%s needs the text it looks for and one formula that tests it, such as "
+                         "NOT(ISERROR(SEARCH(\"x\",A1)))" % where)
+    if rule.type == "timePeriod" and (rule.timePeriod is None or len(rule.formula) != 1):
+        raise ValueError("%s needs a timePeriod (one of %s) and one formula that tests it" % (
+            where, ", ".join(_TIME_PERIODS)))
+    if rule.type == "top10" and not rule.rank:
+        raise ValueError("%s needs a rank, the number of items (or percent) to format, from 1" % where)
 
 
 def _uri(target):
@@ -2861,18 +3259,39 @@ def _uri(target):
 def _dv_formula(where, val, is_list, sheets):
     """A validation formula as stored, after the cell-formula checks. A list's source is one quoted
     string of items or one range: a ',' outside quotes would make Excel read a union of names, which
-    a list cannot use, so it is refused with the quoted form to write instead."""
-    text = _s(val)
+    a list cannot use, so it is refused with the quoted form to write instead. Typed into a list, the
+    items take at most 255 characters, as Excel counts them. A date, time or duration is written as its
+    serial number, as Excel stores it, and a number as a cell stores it."""
+    if isinstance(val, bool):
+        raise TypeError("%s: a validation formula is text, a number or a date, not %r" % (where, val))
+    if isinstance(val, _DATE_TYPES):
+        try:
+            text = _num(_serial(val))
+        except ValueError as e:
+            raise ValueError("%s: %s" % (where, e))
+    elif isinstance(val, (numbers.Real, Decimal)):
+        try:
+            text = _num(val)
+        except ValueError as e:
+            raise ValueError("%s: %s" % (where, e))
+    elif isinstance(val, str):
+        text = _s(val)
+    else:
+        raise TypeError("%s: a validation formula is text, a number or a date, not %s" % (where, type(val).__name__))
     if text.startswith("="):
         text = text[1:]
     if is_list:
         depth = 0
-        for kind, tok in _tokens(text):
+        toks = _tokens(text)
+        for kind, tok in toks:
             if kind == "op" and tok in ("(", ")"):
                 depth += 1 if tok == "(" else -1
             elif (kind, tok) == ("op", ",") and depth == 0:
                 raise ValueError('%s: %r is not a list Excel can read; put the items in one quoted string: %s' % (
                     where, text, '"%s"' % text.replace('"', "")))
+        sig = [(kind, tok) for kind, tok in toks if kind != "ws"]
+        if len(sig) == 1 and sig[0][0] == "str" and _len16(sig[0][1][1:-1].replace('""', '"')) > 255:
+            raise ValueError("%s: a list typed into a validation is limited to 255 characters" % where)
     return _outside_formula(where, text, not is_list, sheets)
 
 
@@ -2903,8 +3322,12 @@ def _sheet_xml(ws, styles, sst, active, sheets=None):
         pr += props.tabColor._xml("tabColor")
     o = props.outlinePr
     if o is not None:
+        _check_settings("%s: the outline settings" % ws.title, o, [(k, "bool") for k in (
+            "applyStyles", "summaryBelow", "summaryRight", "showOutlineSymbols")])
         pr += "<outlinePr%s/>" % _attrs(o, ("applyStyles", "summaryBelow", "summaryRight", "showOutlineSymbols"))
     psp = props.pageSetUpPr
+    if psp is not None:
+        _check_settings("%s: the page setup" % ws.title, psp, [("autoPageBreaks", "bool"), ("fitToPage", "bool")])
     if psp is not None and (psp.autoPageBreaks is not None or psp.fitToPage is not None):
         pr += "<pageSetUpPr%s/>" % _attrs(psp, ("autoPageBreaks", "fitToPage"))
     if pr:
@@ -2984,8 +3407,26 @@ def _sheet_xml(ws, styles, sst, active, sheets=None):
     inner = ""
     if v.pane is not None:
         p = v.pane
+        _check_settings("%s: the pane" % ws.title, p, [("xSplit", "number"), ("ySplit", "number"),
+                                                        ("activePane", _PANES), ("state", _PANE_STATES)])
+        if p.topLeftCell is not None:
+            _cell_ref("%s: the pane" % ws.title, "topLeftCell", p.topLeftCell)
         inner += "<pane%s/>" % _attrs(p, ("xSplit", "ySplit", "topLeftCell", "activePane", "state"))
     for sel in v.selection:
+        where = "%s: the selection" % ws.title
+        _check_settings(where, sel, [("activeCellId", "uint")])
+        if sel.activeCell is not None:
+            _cell_ref(where, "activeCell", sel.activeCell)
+        if sel.sqref is not None:
+            try:
+                ranges = [_range_text(r) for r in sel.sqref.split()]
+            except (ValueError, TypeError, AttributeError):
+                ranges = []
+            if not ranges:
+                raise ValueError("%s: sqref must be cells or ranges separated by spaces, such as A1 or B2:C4 E5: %r"
+                                 % (where, sel.sqref))
+            if sel.activeCellId is not None and sel.activeCellId >= len(ranges):
+                raise ValueError("%s: activeCellId %r names a range sqref does not have" % (where, sel.activeCellId))
         inner += "<selection%s/>" % _attrs(sel, ("pane", "activeCell", "activeCellId", "sqref"))
     out.append("<sheetViews><sheetView%s>%s</sheetView></sheetViews>" % (a, inner) if inner else
                "<sheetViews><sheetView%s/></sheetViews>" % a)
@@ -3051,7 +3492,8 @@ def _sheet_xml(ws, styles, sst, active, sheets=None):
             a += ' priority="%d"' % written[(i, j)]
             a += _attrs(rule, ("stopIfTrue", "aboveAverage", "percent", "bottom", "operator", "text", "timePeriod",
                                "rank", "stdDev", "equalAverage"))
-            f = "".join("<formula>%s</formula>" % _esc(_outside_formula(where, x, True, sheets)) for x in rule.formula)
+            f = "".join("<formula>%s</formula>" % _plain(_outside_formula(where, x, True, sheets))
+                        for x in rule.formula)
             body.append("<cfRule%s>%s</cfRule>" % (a, f) if f else "<cfRule%s/>" % a)
         out.append('<conditionalFormatting sqref="%s">%s</conditionalFormatting>' % (cf.sqref, "".join(body)))
 
@@ -3093,10 +3535,7 @@ def _sheet_xml(ws, styles, sst, active, sheets=None):
                 if val is not None:
                     text = _dv_formula("%s: the %s of the %s validation on %s" % (ws.title, tag, dv.type, dv.sqref),
                                        val, dv.type == "list" and tag == "formula1", sheets)
-                    if dv.type == "list" and text.startswith('"') and len(text) - 2 > 255:
-                        raise ValueError("%s: a list typed into a validation is limited to 255 characters"
-                                         % ws.title)
-                    f += "<%s>%s</%s>" % (tag, _esc(text), tag)
+                    f += "<%s>%s</%s>" % (tag, _plain(text), tag)
             out.append("<dataValidation%s>%s</dataValidation>" % (a, f) if f else "<dataValidation%s/>" % a)
         out.append("</dataValidations>")
 
@@ -3134,6 +3573,8 @@ def _sheet_xml(ws, styles, sst, active, sheets=None):
         out.append("<hyperlinks>%s</hyperlinks>" % "".join(links))
 
     # print settings
+    _check_settings("%s: the print options" % ws.title, ws.print_options, [(k, "bool") for k in (
+        "horizontalCentered", "verticalCentered", "headings", "gridLines", "gridLinesSet")])
     po = _attrs(ws.print_options, ("horizontalCentered", "verticalCentered", "headings", "gridLines", "gridLinesSet"))
     if po:
         out.append("<printOptions%s/>" % po)
@@ -3149,6 +3590,8 @@ def _sheet_xml(ws, styles, sst, active, sheets=None):
             if _len16(text) > 255:
                 raise ValueError("%s: %s longer than 255 characters, which Excel refuses" % (ws.title, name))
             parts += "<%s>%s</%s>" % (name, _esc(text), name)
+    _check_settings("%s: the header and footer" % ws.title, hf, [(k, "bool") for k in (
+        "differentOddEven", "differentFirst", "scaleWithDoc", "alignWithMargins")])
     hfa = _attrs(hf, ("differentOddEven", "differentFirst", "scaleWithDoc", "alignWithMargins"))
     if parts or hfa:
         out.append("<headerFooter%s>%s</headerFooter>" % (hfa, parts))
@@ -3250,6 +3693,7 @@ def _defined_names_xml(wb):
         if k in seen:
             raise ValueError("defined name %r is defined twice in the same scope" % name)
         seen.add(k)
+        _no_escape_run("defined name", name)
         a = ' name="%s"' % _att(name)
         if comment:
             a += ' comment="%s"' % _att(comment)
@@ -3261,7 +3705,7 @@ def _defined_names_xml(wb):
         if hidden:
             a += ' hidden="1"'
         stored = _outside_formula("defined name %r" % name, text, True, sheets)
-        items.append("<definedName%s>%s</definedName>" % (a, _esc(stored)))
+        items.append("<definedName%s>%s</definedName>" % (a, _plain(stored)))
 
     for dn in wb.defined_names.values():
         if dn.attr_text is None:
@@ -3283,6 +3727,11 @@ def _workbook_xml(wb):
     sheets = "".join('<sheet name="%s" sheetId="%d"%s r:id="rId%d"/>' % (
         _att(ws.title), i + 1, "" if ws.sheet_state == "visible" else ' state="%s"' % ws.sheet_state, i + 1)
         for i, ws in enumerate(wb._sheets))
+    _check_settings("the workbook's calculation settings", wb.calculation, [
+        ("calcId", "uint"), ("calcMode", _CALC_MODES), ("fullCalcOnLoad", "bool"), ("refMode", _REF_MODES),
+        ("iterate", "bool"), ("iterateCount", "uint"), ("iterateDelta", "number"), ("fullPrecision", "bool"),
+        ("calcCompleted", "bool"), ("calcOnSave", "bool"), ("concurrentCalc", "bool"),
+        ("concurrentManualCount", "uint"), ("forceFullCalc", "bool")])
     calc = _attrs(wb.calculation, CalcProperties._ORDER)
     return ('%s<workbook xmlns="%s" xmlns:r="%s"><workbookPr/><bookViews><workbookView activeTab="%d"/></bookViews>'
             '<sheets>%s</sheets>%s<calcPr%s/></workbook>' % (
