@@ -205,7 +205,7 @@ def _longest_exact_span(memo, excerpt):
     return span if len(span) >= MIN_EXCERPT_ANCHOR else None
 
 
-def parse_review(text, memo=None, *, anchor_embellished=False):
+def parse_review(text, memo=None, *, anchor_embellished=False, rule_severity=None, source_pattern=None):
     """Validate unresolved findings and their logically matching verdict.
 
     When a frozen memo is supplied, material findings must quote bounded wording
@@ -223,7 +223,13 @@ def parse_review(text, memo=None, *, anchor_embellished=False):
     remain explicitly unverified. Location does not establish an allegation's
     truth. Explicitly withdrawn material findings invalidate the review rather
     than being silently dropped, downgraded or converted into approval.
+
+    ``rule_severity`` replaces the memo's rule table (the research report has its own,
+    report_writer.REPORT_RULE_SEVERITY) and ``source_pattern`` the source-id form (the
+    report cites dossier documents, D#, beside the run's S#).
     """
+    rules = RULE_SEVERITY if rule_severity is None else rule_severity
+    source_id = SOURCE_ID if source_pattern is None else source_pattern
     if memo is not None and not isinstance(memo, str):
         raise ValueError('Frozen review memo must be text')
     rendered_memo = _render_normalized_quote(memo) if memo is not None else None
@@ -248,7 +254,7 @@ def parse_review(text, memo=None, *, anchor_embellished=False):
         if severity not in {'blocker', 'major', 'minor'}:
             raise ValueError('Finding severity must be blocker, major or minor')
         refs = finding.get('source_refs')
-        if not isinstance(refs, list) or any(not isinstance(ref, str) or not SOURCE_ID.fullmatch(ref) for ref in refs):
+        if not isinstance(refs, list) or any(not isinstance(ref, str) or not source_id.fullmatch(ref) for ref in refs):
             raise ValueError('Finding source_refs must be a list of source IDs such as S1')
         if finding.get('status', 'open') != 'open':
             raise ValueError('Review findings must describe current unresolved issues only; archived dispositions are excluded')
@@ -289,8 +295,8 @@ def parse_review(text, memo=None, *, anchor_embellished=False):
         rule = finding.get('rule')
         rule = str(rule).strip().upper() if rule is not None and str(rule).strip() else None
         if rule is not None:
-            if rule not in RULE_SEVERITY:
-                raise ValueError('Finding rule must be one of ' + ', '.join(RULE_SEVERITY))
+            if rule not in rules:
+                raise ValueError('Finding rule must be one of ' + ', '.join(rules))
         identifiers.add(identifier)
         parsed = {'id': identifier, 'severity': severity, 'issue': finding['issue'].strip(),
                   'source_refs': list(dict.fromkeys(refs)), 'fix': finding['fix'].strip()}
@@ -307,7 +313,7 @@ def parse_review(text, memo=None, *, anchor_embellished=False):
         raise ValueError('Review verdict contradicts its unresolved blocker/major findings')
     # A finding is graded no higher than the rule it names; the verdict follows.
     for item in findings:
-        cap = RULE_SEVERITY.get(item.get('rule'))
+        cap = rules.get(item.get('rule'))
         if cap and _SEVERITY_RANK[item['severity']] > _SEVERITY_RANK[cap]:
             item['severity_as_reviewed'], item['severity'] = item['severity'], cap
     as_reviewed = verdict
@@ -1417,3 +1423,729 @@ def inspect_memo(memo, sources, valuation=None):
     if unmatched and not expected:
         findings.append(_finding('valuation-model-missing', 'major', 'The memo states explicit per-share values without comparable executable model outputs.', 'Supply and recompute a supported valuation model, or remove unsupported targets.'))
     return findings
+
+
+# ================================================================ the research report's free checks
+# The long-form report (house-style/report-style.md v0.9) is written by a model and checked here
+# before any paid review and after every edit. Each check is a fact about the text, so its findings
+# are never sent to a model for a verdict; the reviewer receives them as deterministic diagnostics.
+# ``report_checks(material)`` returns one issue per failing check: {'id', 'severity', 'issue', 'fix',
+# 'items'}; severities follow REPORT_RUBRIC_RULES (report_writer.py). Rule numbers in the comments are
+# the house style's twelve rules.
+
+REPORT_BOLD_RANGE = (0.05, 0.18)       # per section, sections of 120 words or more (report_html.bold_problems)
+REPORT_BOLD_TARGET = (0.07, 0.14)      # the whole body: "about a tenth of the words" (rule 12)
+REPORT_BOLD_MIN_WORDS = 4              # a shorter bold span is a label or a lone number, never a complete claim
+REPORT_BOLD_LABELS = ('The answer', 'Contents')   # the dialect's own labels, not bold claims
+REPORT_PAGES = (20, 40)                # "about twenty-eight printed pages of body" (What the report is)
+REPORT_WORDS_PER_PAGE = (120, 260)     # "170 to 220 words of prose a page", with room for exhibit-heavy pages
+REPORT_EMPTY_SHARE = 0.20              # report_html.MAX_EMPTY: no page but a section's last more empty than this
+
+# Banned in the reading copy whatever the context: the report never says "initiating coverage"
+# (owner, round 7), carries no rating, target, upside or downside, position advice or scenario
+# probabilities (valuation research only), and no internal words (rule 10).
+REPORT_BANNED = (
+    (r'\binitiat\w*\s+(?:of\s+)?coverage\b', 'the report never uses the words "initiating coverage"'),
+    (r'\b(?:price\s+target|target\s+price|price\s+objective|fair\s+value\s+target)s?\b', 'a price target (valuation research only)'),
+    (r'\b(?:our\s+)?(?:rating|rated|overweight|underweight|outperform|underperform|equal[- ]weight|market[- ]perform)\b',
+     'a rating word (valuation research only)'),
+    (r'\b(?:buy|sell|hold)\s+(?:rating|recommendation|the\s+(?:stock|shares))\b|\bwe\s+(?:recommend|would\s+(?:buy|sell))\b',
+     'position advice (valuation research only)'),
+    (r'\b(?:upside|downside)\b', 'upside or downside (valuation research only: write value / price)'),
+    (r'\bmargin\s+of\s+safety\b|\bentry\s+(?:price|level|point)\b|\bposition\s+siz\w*\b|\bstop[- ]loss\b',
+     'a trading-layer term (valuation research only)'),
+    (r'\b(?:\d{1,3}\s?%|probability|probabilities|likelihood|odds)\s+(?:of|that|on)\s+(?:the\s+)?'
+     r'(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\b|'
+     r'\b(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\s+(?:is\s+)?(?:weighted|has\s+an?\s+'
+     r'(?:\d{1,3}\s?%\s+)?(?:probability|chance|likelihood))\b|\b\d{1,3}\s?%\s+(?:probability|chance|likelihood)\b',
+     'a probability on a scenario (the scenarios carry none)'),
+    (r'\bsaved\s+run\b|\bthe\s+engine\b|\bengine\'s\b|\bPython\b|\bthe\s+prompt\b|\bLLM\b|\blanguage\s+model\b|'
+     r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b',
+     'an internal word in the reading copy (rule 10)'),
+)
+# Relative dates (rule 10: "the quarter to October 2026", never "last quarter", "today" or "now").
+REPORT_RELATIVE_DATES = re.compile(
+    r'\b(?:today|tonight|yesterday|tomorrow|nowadays|currently|recently|at present|at the moment|right now|'
+    r'(?:last|this|next|the past|the coming)\s+(?:quarter|year|month|week|fiscal year|season)|'
+    r'year[- ]to[- ]date(?!\s+(?:to|through|ended)\b)|to date|of late|now)\b', re.I)
+# Fractions in words (rule 10: "13%, never an eighth or nine in ten").
+REPORT_FRACTION_WORDS = re.compile(
+    r'\b(?:(?:a|one|two|three|four|five|seven|nine)\s+(?:thirds?|quarters?|fifths?|sixths?|eighths?|tenths?)\s+of)\b|'
+    r'\b(?:one|two|three|four|five|six|seven|eight|nine)\s+(?:in|out\s+of)\s+(?:three|four|five|six|eight|ten|twenty)\b', re.I)
+# One name for each line (rule 10).
+REPORT_SYNONYMS = (('operating profit', 'operating income'), ('share repurchases', 'buybacks'),
+                   ('net income', 'net earnings'), ('capital expenditure', 'capex'))
+# What does not carry over from the newsletter (rule 12): first person singular, a TL;DR, a counted
+# frame for the whole piece, tilde and plus notation (version 3.2, turned down).
+REPORT_NOT_CARRIED = (
+    (r'(?<![\w.])(?:I|I\'m|I\'d|I\'ve|me|my|mine|myself)(?![\w.])', 'first person singular (the report says "we")'),
+    (r'\btl;?dr\b', 'a TL;DR'),
+    (r'\b(?:let\'s|let us)\s+take\s+this\s+in\b|\bin\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+parts\b',
+     'a counted frame for the whole piece'),
+    (r'~\s?\$?\d', 'tilde notation for "about"'),
+    (r'(?<![\w)(])\+\d[\d.,]*\s?(?:%|x|bp|points?)', 'plus notation in prose'),
+)
+# British spellings (rule 12: American spelling). A short, high-precision list.
+REPORT_BRITISH = re.compile(
+    r'\b(?:organis|recognis|realis|capitalis|normalis|prioritis|optimis|monetis|minimis|maximis|emphasis|summaris|'
+    r'characteris|analys)(?:e|ed|es|ing|ation|ations)\b|'
+    r'\b(?:favour\w*|colour\w*|behaviour\w*|labour\w*|centre[sd]?|programme[sd]?|defence|licence[sd]?|'
+    r'catalogue[sd]?|cheque[sd]?|travell(?:ed|ing)|modell(?:ed|ing)|cancell(?:ed|ing)|fulfil(?:s|ment)?|enrol(?:s|ment)?|'
+    r'artefacts?|ageing|whilst|amongst)\b', re.I)
+
+# ---- the owner's voice tells, ported from the Control Points scripts (logic copied, not files).
+# voice_check.py: frame sentences (one tolerated), banned phrases, internal language, em dashes,
+# the antithesis sweep and bullet cadence. tell_check.py: the stock-phrase fail list, leakage, the
+# author-flagged families, fragment openers and advice language (the fact-memo register); its deep
+# sweep (AI-leaning vocabulary, generic transitions, summary-bow candidates) is kept as review notes.
+VOICE_FRAME_OPENER = re.compile(
+    r"^(?:(?:So|And|But|Now|Here|Yet|Still)\s*,?\s+)?"
+    r"(The\s+(significance|interesting|important|key|real|practical|least|"
+    r"underlying|striking|notable|crucial|critical|main|bigger|broader)\b"
+    r"|The\s+\w+(?:\s+\w+)?\s+(is|are)\s+(the\s+one|what|worth|interesting|significant)"
+    r"|It(?:'s|\s+is)\s+worth\b"
+    r"|What(?:'s|\s+is)\s+(interesting|notable|striking|worth|important)"
+    r"|A\s+(common|frequent|persistent|recurring)\s+(worry|concern|fear|question)"
+    r"|One\s+(thing|point|way)\s+(to|worth)"
+    r"|There(?:'s|\s+is|\s+are)\s+(a|an|two|three|several|something)"
+    r"|This\s+is\s+(the|where|what|why)\s+\w+\s+(matters|worth)"
+    r"|Beyond\s+the\s+headline)", re.I)
+VOICE_FRAME_GRACE = 1
+VOICE_BANNED = (
+    'said the quiet part', 'full stop', 'the tell is', 'the whole story', "it's tempting to read", "the point isn't that",
+    'what this re-prices', 'load-bearing', 'game-chang', 'paradigm shift', 'watershed', 'sea change',
+    'it is worth being precise', "it's worth being precise", 'forces are at work', 'qualifiers decide',
+    'the direction is clear enough', 'that is what matters', 'the structural point holds', 'land in the same place',
+    'not the only route', 'monetize the customer relationship', 'win the customer relationship', 'converting the model lead',
+    'paying for the capital', 'outrunning the returns', 'not depend on the answer', 'run this strategy', 'wasting asset',
+    'structural margin question', 'the cleaner framing', 'writing is on the wall', 'the winners will be those',
+    'this changes everything', 'shape is consistent across', 'conversation about value', 'they are not the same',
+    'the point is not', 'durable economics will accrue', 'price outcome, not a capability')
+VOICE_INTERNAL = (
+    'could not verify', "couldn't verify", 'unable to verify', 'would not open', "wouldn't open", 'the report you sent',
+    'for your consideration', 'chatgpt suggested', 'chatgpt said', 'claude suggested', 'claude said', 'claude flagged',
+    'the reviewer flagged', "reviewer's note", '[citation needed]', '[link]', '[insert ', '[verify', '[todo', '[tk]',
+    '[tbd]', '[placeholder', 'todo:', 'fixme', 'as discussed', 'per our conversation', 'in the previous draft')
+VOICE_FAIL = (
+    (r"it[’']?s important to note|it is important to note", 'stock filler'),
+    (r"\bit[’']?s worth (noting|asking)|\bit is worth (noting|asking)", 'stock filler'),
+    (r'\bwhen it comes to\b', 'stock phrase'),
+    (r"\bwhether you[’']?re\b", 'stock template'),
+    (r'\btestament to\b|\bstands as a\b|\bserves as a\b', 'significance inflation'),
+    (r'\bgame[- ]chang|\bparadigm shift\b|\bseismic\b|\bwatershed\b|\bsupercharg', 'hype'),
+    (r'\bever-evolving\b|\bfast-paced\b', 'stock adjective'),
+    (r'\bdelv(e|es|ed|ing)\b|\btapestry\b|\bkaleidoscope\b', 'AI vocabulary marker'),
+    (r'\bunlock(s|ed|ing)?\b|\bunleash|\bseamless(ly)?\b|\brevolutioniz', 'hype verb'),
+    (r'said the quiet part|, full stop\b|\bthe tell is\b', 'journalist tic'),
+    (r'\bat the end of the day\b|\bthe bottom line is\b', 'filler idiom'),
+    (r'(^|[.!?]\s)\s*(overall|in conclusion|in summary),', 'recap opener'),
+    (r'\bcrucial role\b|\bvital role\b|\bpivotal role\b', 'significance filler'),
+    (r'\bwith receipts\b|\bhandled precisely\b|\bheld, exactly\b', 'self-certifying label'),
+    (r'\bthe honest (slide|answer|version|read)\b', 'self-certifying label'),
+    (r'\bland(s|ed)? in the same place\b|\bcomes? down to\b|\btaken together\b|\bthe upshot\b|\bboils? down\b',
+     'summary bow'),
+    (r'\bruns? through (several|multiple|a few|three|four|five) \w+ at once\b|\b(several|multiple) mechanisms\b',
+     'abstract enumerator setup'),
+    (r'\b(two|three|four|five) (qualifiers|factors|forces|dynamics|things) (decide|determine|shape|drive)\b',
+     'abstract enumerator setup'),
+    (r'\b(monetiz\w*|win\w*|convert\w*|captur\w*|own\w*) the customer relationship', 'consultant verb-noun'),
+    (r'\bconverting the model lead\b|\bmodel lead into\b|\bstructural margin question\b|\bwasting asset\b|\btreadmill\b',
+     'analyst-deck diction'),
+    (r'\bpaying for the capital\b|\boutrunning the returns\b', 'metaphor-as-analysis'),
+    (r'^\s*(now|so) the other side\.|\bworth working out\b|\bpoint is the one that matters\b|\bi keep coming back to\b',
+     'scaffolding sentence'),
+    (r'\b(the|this) (structural|deeper|real|broader) point (holds|stands|is)\b|\bthat is what matters\b|'
+     r'\bthe direction is clear enough\b', 'contentless verdict line'),
+    (r"\bthe key question is this\b|\bhere[’']?s the part that matters\b|\bthe question i keep coming back to\b",
+     'meta-setup'),
+    (r'\bload-bearing\b|\bthe whole story\b', 'critic jargon'),
+    (r'\bas an ai\b|\bas a language model\b|knowledge cutoff|as of my last (update|training)', 'AI self-reference'),
+    (r'\byour instinct\b|\byou dictated\b|\bper your call\b', 'collaborator residue'),
+    (r'\bwe (should|must|recommend)\b|\bshould (acquire|buy|pursue|exit)\b|\binvestors should\b', 'advice language'),
+)
+VOICE_REVIEW = (
+    (r'\blandscape\b|\bnavigat(e|es|ed|ing)\b', 'metaphor use is the tell; literal use is fine'),
+    (r'\bharness(ing|ed)\b|\bharness(es)? the\b', 'verb is the tell'),
+    (r'\brobust\b|\bcrucial\b|\bpivotal\b|\bfoster(s|ed|ing)?\b|\bempower|\bintricate\b', 'AI-leaning vocabulary'),
+    (r'\bunderscor(e|es|ed|ing)\b|\bshowcas(e|es|ed|ing)\b|\bresonat(e|es|ed|ing)\b', 'AI-leaning vocabulary'),
+    (r'(^|[.!?]\s)\s*(moreover|furthermore|additionally),', 'generic transition'),
+    (r'(^|[.!?]\s)\s*(the result|all of this|in short|put differently|which is to say)\b', 'summary-bow candidate'),
+    (r'\bgoverning thought\b|\btitle chain\b|\bpyramid-style\b', 'architecture vocabulary: keep out of the report'),
+)
+VOICE_ANTITHESIS = (r',\s+not\s+[^.;:]{3,60}', r'\bnot\s+only\b[^.;:]{0,60}', r'\bnot\s+just\b[^.;:]{0,60}',
+                    r';\s+(?:they|it)\s+do(?:es)?\s+not\b[^.;:]{0,50}', r'\bdoes?\s+not\s+need\b[^.;:]{0,50}')
+# The published Control Points archive runs 1.5 to 9.1 contrasts per 1,000 words; the draft the owner
+# rejected as machine-written ran 11.6 (voice_check.py, 2026-08-02).
+VOICE_ANTITHESIS_CEILING = 9.1
+VOICE_BULLET_CV_FAIL = 0.25
+VOICE_SENTENCE_CV_NOTE = 0.35
+_FRAGMENT_EXEMPT = re.compile(r'^(slide|form|section|step|part|item|option|exhibit|appendix|table|figure|q|note|source|'
+                              r'update)\b', re.I)
+_VOICE_SPLIT = re.compile(r'(?<=[.!?])\s+(?=[A-Z"“‘(\[$\d])')
+
+
+def _voice_carries_fact(sentence):
+    """voice_check.carries_fact: a sentence that names a number or a proper noun is doing work."""
+    if re.search(r'\d', sentence):
+        return True
+    return bool(re.search(r'\b[A-Z][a-zA-Z][a-zA-Z.&]*\b', ' '.join(sentence.split()[1:])))
+
+
+def _voice_sentences(text):
+    out = []
+    for line in text.split('\n'):
+        line = re.sub(r'\s+', ' ', line).strip()
+        for part in _VOICE_SPLIT.split(line) if line else []:
+            if len(part.split()) >= 3:
+                out.append(part.strip())
+    return out
+
+
+def voice_tells(prose):
+    """(fails, reviews, notes) for the report's prose, by the owner's voice rules.
+
+    ``prose`` is plain paragraphs and list items (no headings, exhibits or tables). Each fail and
+    review is (rule, fragment, why). Fails are mechanical certainties (the newsletter scripts exit
+    1 on them); reviews are the deep sweep, for the reviewer's judgment, never verdicts.
+    """
+    fails, reviews, notes = [], [], []
+    text = prose or ''
+    low = text.lower()
+    sentences = _voice_sentences(text)
+    frames = [s for s in sentences if VOICE_FRAME_OPENER.match(s) and not _voice_carries_fact(s)]
+    if len(frames) > VOICE_FRAME_GRACE:
+        fails += [('frame-sentence', s[:120], 'a sentence that only announces the next one') for s in frames]
+    fails += [('banned-phrase', phrase, 'on the voice file\'s banned list') for phrase in VOICE_BANNED if phrase in low]
+    fails += [('internal-language', phrase, 'research-handoff language must never ship') for phrase in VOICE_INTERNAL
+              if phrase in low]
+    for line in text.split('\n'):
+        if '—' in line:
+            fails.append(('em-dash', line.strip()[:120], 'em dashes are banned in new prose'))
+        for pattern, why in VOICE_FAIL:
+            for match in re.finditer(pattern, line, re.I):
+                fails.append(('voice-tell', match.group(0).strip()[:60], why))
+        for pattern, why in VOICE_REVIEW:
+            for match in re.finditer(pattern, line, re.I):
+                reviews.append(('voice-review', match.group(0).strip()[:60], why))
+        stripped = re.sub(r'^[\s>*#-]+', '', line).strip()
+        opener = re.match(r'^([A-Z][^.!?]{0,30}?[.!?])\s+[A-Z"“]', stripped)
+        if opener and len(opener.group(1).split()) <= 3 and not _FRAGMENT_EXEMPT.match(opener.group(1)) \
+                and not re.search(r'\d', opener.group(1)) and not opener.group(1).startswith('**'):
+            fails.append(('fragment-opener', opener.group(1), 'a fragment opener for rhythm'))
+    contrasts = []
+    for pattern in VOICE_ANTITHESIS:
+        contrasts += [re.sub(r'\s+', ' ', m.group(0)).strip() for m in re.finditer(pattern, text, re.I)]
+    words = max(1, len(text.split()))
+    rate = 1000.0 * len(contrasts) / words
+    if contrasts and rate > VOICE_ANTITHESIS_CEILING:
+        fails += [('antithesis', c[:100], f'{rate:.1f} contrasts per 1,000 words, above the archive ceiling of '
+                                          f'{VOICE_ANTITHESIS_CEILING}') for c in contrasts]
+    elif contrasts:
+        reviews += [('antithesis', c[:100], 'keep a checkable factual negation; rewrite contrast-for-cadence as the claim')
+                    for c in contrasts]
+    bullets = [len(m.group(1).split()) for m in re.finditer(r'(?m)^\s*(?:[-*+]|\d+[.)])\s+(.+)$', text)
+               if len(m.group(1).split()) >= 3]
+    if len(bullets) >= 4:
+        mean = sum(bullets) / len(bullets)
+        cv = (sum((b - mean) ** 2 for b in bullets) / len(bullets)) ** 0.5 / mean if mean else 0
+        if cv < VOICE_BULLET_CV_FAIL:
+            fails.append(('bullet-cadence', f'{len(bullets)} bullets, length CV {cv:.2f}',
+                          'bullets of near-identical length read as machine metre'))
+    lengths = [len(s.split()) for s in sentences]
+    if len(lengths) >= 8:
+        mean = sum(lengths) / len(lengths)
+        cv = (sum((n - mean) ** 2 for n in lengths) / len(lengths)) ** 0.5 / mean if mean else 0
+        if cv < VOICE_SENTENCE_CV_NOTE:
+            notes.append(f'uniform sentence rhythm (CV {cv:.2f}): merge and split until uneven')
+    return fails, reviews, notes
+
+
+# ---- the report's text: what the writer wrote, as opposed to what code fills in
+_EXHIBIT_LINE = re.compile(r'^\*\*Exhibit \{([a-z0-9_]+)\}\.\s+(.+?)\*\*\s*$')
+_CITE = re.compile(r'\s?\[((?:[SD]\d+(?:\s*[§#]\s*[\w.-]+)?)(?:\s*[,;]\s*[SD]\d+(?:\s*[§#]\s*[\w.-]+)?)*)\]')
+_CITE_ID = re.compile(r'\b([SD]\d+)\b')
+
+
+def report_paragraphs(body):
+    """[(section, kind, text)] for each block of the writer's body: kind is heading, exhibit, table, item, quote or p."""
+    out, section, para, kind = [], 'Opening', [], None
+
+    def flush():
+        if para:
+            out.append((section, kind or 'p', ' '.join(para)))
+        para.clear()
+    for raw in (body or '').split('\n'):
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            flush()
+            kind = None
+            continue
+        if stripped.startswith('#'):
+            flush()
+            level = len(stripped) - len(stripped.lstrip('#'))
+            title = stripped.lstrip('#').strip()
+            if level == 2:
+                section = re.sub(r'\s*\{#[a-z_]+\}\s*$', '', title)
+            out.append((section, 'heading', title))
+            kind = None
+            continue
+        if _EXHIBIT_LINE.match(stripped):
+            flush()
+            out.append((section, 'exhibit', stripped))
+            continue
+        if stripped.startswith('|') or stripped.startswith('[['):
+            flush()
+            out.append((section, 'table' if stripped.startswith('|') else 'placeholder', stripped))
+            continue
+        item = re.match(r'^(?:[-*+]|\d+[.)])\s+(.*)$', stripped)
+        if item:
+            flush()
+            out.append((section, 'item', item.group(1)))
+            continue
+        if stripped.startswith('>'):
+            text = stripped.lstrip('>').strip()
+            if kind != 'quote':
+                flush()
+            kind = 'quote'
+            if text:
+                para.append(text)
+            else:
+                flush()
+                kind = 'quote'
+            continue
+        if kind == 'quote':
+            flush()
+        kind = 'p'
+        para.append(stripped)
+    flush()
+    return out
+
+
+def report_prose(body, *, with_citations=False):
+    """The writer's sentences: paragraphs, list items and the answer box; no headings, exhibits, tables or sources."""
+    keep = []
+    for section, kind, text in report_paragraphs(body):
+        if section == 'Sources' or kind not in ('p', 'item', 'quote'):
+            continue
+        if re.match(r'^\*[^*].*\*$', text) or re.match(r'^Sources?:\s', text):
+            continue                                     # a meta line or a source line
+        keep.append(text if with_citations else strip_citations(text))
+    return '\n'.join(keep)
+
+
+def strip_citations(text):
+    """The text without its [S#] and [D#] citations (rule 11: no source keys in the reading copy)."""
+    return _CITE.sub('', text or '')
+
+
+def citations(text):
+    """The source ids a passage cites: S# (run sources) and D# (dossier documents)."""
+    return [identifier for group in _CITE.findall(text or '') for identifier in _CITE_ID.findall(group)]
+
+
+def report_figures_untraced(body, pools, source_texts=None):
+    """(untraced, traced_by_citation): figures in the prose that trace to no model value, fact or evidence cell.
+
+    ``pools`` are trace pools as trace_pools returns them, built from the model (valuation, plan,
+    catalog facts and cells, workbook values, evidence-table cells). A figure that is not there but
+    is in the text of a source its own paragraph cites (``source_texts``: id -> text) is traced by
+    that citation and listed separately: the ledger keeps the proof. Bound titles and tables are
+    code-written and are not read here.
+    """
+    untraced, cited = [], []
+    source_texts = source_texts or {}
+    for section, kind, text in report_paragraphs(body):
+        if section == 'Sources' or kind not in ('p', 'item', 'quote'):
+            continue
+        if re.match(r'^\*[^*].*\*$', text):
+            continue
+        plain = strip_citations(text).replace('**', '')
+        missing = untraced_figures(plain, pools) or []
+        if not missing:
+            continue
+        refs = citations(text)
+        pool_text = [source_texts.get(identifier) or '' for identifier in refs]
+        numbers = set()
+        for chunk in pool_text:
+            _numeric_leaves(chunk, numbers)
+        cited_pool = sorted(numbers | {float(f'{v:.3g}') for v in numbers if v})
+        for figure in missing:
+            if cited_pool and not untraced_figures(figure, (cited_pool, [], cited_pool)):
+                cited.append({'figure': figure, 'sources': refs, 'sentence': plain[:200], 'section': section})
+            else:
+                untraced.append({'figure': figure, 'sentence': plain[:200], 'section': section})
+    return untraced, cited
+
+
+_SUPERLATIVE = re.compile(
+    r'\bthe\s+(?:second[- ])?(?:highest|lowest|best|worst|largest|smallest|biggest|fastest|slowest|most|least)\b[^.;]{0,80}|'
+    r'\b(?:highest|lowest|best|worst)\s+(?:since|in|of|on\s+record)\b[^.;]{0,80}|\brecord\s+(?:highs?|lows?|levels?)\b|'
+    r'\bnever\b|\bfirst\s+time\b|\ball-time\b|\bthe\s+only\b', re.I)
+_WINDOW = re.compile(r'\b(?:in|of|over)\s+(?:the\s+)?(?:last\s+|past\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|'
+                     r'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+years\b|'
+                     r'\bsince\s+(?:FY\s?)?((?:19|20)\d\d)\b', re.I)
+_COUNT_WORDS = {'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+                'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15, 'sixteen': 16,
+                'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20}
+
+
+def superlative_problems(prose, record, extremes=()):
+    """Records and superlatives (rule 10) that are not checked against the full record held.
+
+    ``record`` is {'first': earliest fiscal year the record holds (history and earlier annual
+    reports), 'last': the latest}. A window ("in sixteen years", "since FY2011") must lie inside
+    it. A superlative sentence with a figure must carry the value of an extreme, since, only or
+    every-year fact of the catalog (``extremes``: values); otherwise it is listed for the reviewer.
+    """
+    out = []
+    first, last = (record or {}).get('first'), (record or {}).get('last')
+    for sentence in _voice_sentences(prose or ''):
+        if not _SUPERLATIVE.search(sentence):
+            continue
+        for match in _WINDOW.finditer(sentence):
+            if match.group(2):
+                year = int(match.group(2))
+                if first and year < first:
+                    out.append({'sentence': sentence[:200], 'problem': f'the record held starts in FY{first}, after {year}'})
+            else:
+                count = match.group(1)
+                count = int(count) if count.isdigit() else _COUNT_WORDS.get(count.lower(), 0)
+                if first and last and count > last - first + 1:
+                    out.append({'sentence': sentence[:200],
+                                'problem': f'the record held covers {last - first + 1} years (FY{first} to FY{last}), not {count}'})
+        figures = list(_figures(sentence))
+        if figures and extremes:
+            pool = sorted(set(extremes) | {float(f'{v:.3g}') for v in extremes if v})
+            if untraced_figures(sentence, (pool, [], pool)) == [display for display, *_ in figures]:
+                out.append({'sentence': sentence[:200],
+                            'problem': 'no figure of this superlative is an extreme the record establishes; check it '
+                                       'against the full record'})
+    return out
+
+
+def _report_issue(identifier, severity, issue, fix, items=()):
+    return {'id': identifier, 'severity': severity, 'issue': issue, 'fix': fix, 'items': list(items)[:40]}
+
+
+def report_checks(material):
+    """The report's free checks. ``material`` is a dict (report_stage.check_material builds it):
+
+    draft        the writer's body (citations, exhibit lines with title templates)
+    reading      the assembled reading copy (report_html dialect, citations stripped)
+    titles       [{'key', 'template', 'ok', 'text', 'problems'}] for every exhibit line
+    evidence     [{'key', 'status', 'problems'}] for every evidence table the writer supplied
+    placed       exhibit keys placed in the body; available: keys the catalog holds
+    sections     [(number, kind, heading)] of the numbered sections, kinds from report_writer.SECTION_KINDS
+    required     section kinds the outline requires, in order
+    pools        trace pools of the model (trace_pools form); source_texts: id -> text
+    record       {'first', 'last'} fiscal years the record holds; extremes: values of extreme facts
+    signposts    the catalog's signposts record (dict) or None; key_variable: {'term', 'definition'}
+    printed      report_html.PrintResult.printed, when a PDF was printed; body_pages: pages before the appendices
+    """
+    from . import report_html
+    draft = material.get('draft') or ''
+    reading = material.get('reading') or ''
+    prose = report_prose(draft)
+    issues = []
+    # Bold (rule 12): near a tenth overall, within bounds in each section, complete claims only.
+    share = report_html.bold_share(reading)
+    # The opening carries the answer box and the four findings, bold by design: it counts in the whole only.
+    sections = [p for p in report_html.bold_problems(share, *REPORT_BOLD_RANGE) if not p.startswith('Opening:')]
+    low, high = REPORT_BOLD_TARGET
+    if share['words'] >= 400 and not low <= share['share'] <= high:
+        sections.insert(0, f'the whole body: bold is {100 * share["share"]:.1f}% of {share["words"]} words')
+    if sections:
+        issues.append(_report_issue('bold-share', 'minor', 'Bold is outside a tenth of the words (rule 12).',
+                                    'Bold the governing sentence of each section and the lead sentence of each '
+                                    'parallel point only.', sections))
+    labels = [span for span in re.findall(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', prose)
+              if len(re.sub(r'[*_]', '', span).split()) < REPORT_BOLD_MIN_WORDS and span.strip() not in REPORT_BOLD_LABELS]
+    if labels:
+        issues.append(_report_issue('bold-label', 'minor', 'Bold marks a label, a hedge or a lone number (rule 12).',
+                                    'Bold complete claims only.', labels))
+    # One bold governing sentence opens each numbered section (rule 5).
+    unopened = []
+    current, first_seen = None, False
+    for section, kind, text in report_paragraphs(draft):
+        if kind == 'heading' and re.match(r'^\d+\.\s', text):
+            current, first_seen = section, False
+            continue
+        if current and section == current and not first_seen and kind in ('p', 'item'):
+            first_seen = True
+            if not text.startswith('**'):
+                unopened.append(current)
+    if unopened:
+        issues.append(_report_issue('section-claim', 'major', 'A section does not open with one bold sentence that makes '
+                                    'its claim (rule 5).', 'Open the section with its claim in bold.', unopened))
+    # Banned words: "initiating coverage", rating and target words, internal words (rules 7, 10).
+    reading_prose = report_prose(reading)
+    found = []
+    for pattern, why in REPORT_BANNED:
+        for match in re.finditer(pattern, reading_prose, re.I):
+            found.append(f'{match.group(0)}: {why}')
+    titles_text = ' '.join(t.get('text') or '' for t in material.get('titles') or [])
+    for pattern, why in REPORT_BANNED:
+        for match in re.finditer(pattern, titles_text + '\n' + '\n'.join(
+                text for _, kind, text in report_paragraphs(draft) if kind == 'heading'), re.I):
+            found.append(f'{match.group(0)} (heading or title): {why}')
+    if found:
+        issues.append(_report_issue('banned-words', 'blocker', 'The reading copy uses words the house style bans.',
+                                    'Delete or reword; valuation research carries no rating, target, upside or '
+                                    'downside, and the report never says "initiating coverage".', found))
+    # A speaker's own words are quoted as spoken ("where we are today"); the check reads the report's own sentences.
+    unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', reading_prose)
+    relative = [f'{m.group(0)}: {s[:140]}' for s in _voice_sentences(unquoted) for m in REPORT_RELATIVE_DATES.finditer(s)]
+    if relative:
+        issues.append(_report_issue('relative-date', 'minor', 'Relative dates (rule 10).',
+                                    'Write the date: "the quarter to October 2026", never "last quarter", "today" or "now".',
+                                    relative))
+    fractions = [m.group(0) for m in REPORT_FRACTION_WORDS.finditer(reading_prose)]
+    if fractions:
+        issues.append(_report_issue('fraction-words', 'minor', 'Fractions in words (rule 10).',
+                                    'Write the number: 13%, 90%.', fractions))
+    names = [f'{a} and {b}' for a, b in REPORT_SYNONYMS
+             if re.search(r'\b%s\b' % re.escape(a), reading_prose, re.I) and re.search(r'\b%s\b' % re.escape(b), reading_prose, re.I)]
+    if names:
+        issues.append(_report_issue('two-names', 'minor', 'Two names for one line (rule 10).',
+                                    'Use one name for each line throughout.', names))
+    carried = [f'{m.group(0)}: {why}' for pattern, why in REPORT_NOT_CARRIED for m in re.finditer(pattern, reading_prose, re.I)]
+    british = sorted(set(m.group(0) for m in REPORT_BRITISH.finditer(reading_prose)))
+    if carried or british:
+        issues.append(_report_issue('newsletter-habits', 'minor', 'Newsletter habits that do not carry over, or British '
+                                    'spelling (rule 12).', 'Write "we", no TL;DR or counted frame, words for "about" '
+                                    'and signs, American spelling.', carried + [f'{w}: British spelling' for w in british]))
+    fails, reviews, notes = voice_tells(report_prose(reading))
+    if fails:
+        issues.append(_report_issue('voice-tells', 'minor', 'The owner\'s voice rules fail mechanically (rule 12; '
+                                    'voice_check.py and tell_check.py).', 'Rewrite each line as a plain claim with its '
+                                    'evidence; delete frames, bows and stock phrases.',
+                                    [f'{rule}: {fragment} ({why})' for rule, fragment, why in fails]))
+    if reviews or notes:
+        issues.append(_report_issue('voice-review', 'minor', 'Lines for the reviewer\'s judgment under the voice rules '
+                                    '(not verdicts).', 'Keep factual negations and literal uses; rewrite the rest.',
+                                    [f'{rule}: {fragment} ({why})' for rule, fragment, why in reviews] + notes))
+    # Cross-references: exhibits, sections and appendices named in the prose exist (rule 5).
+    placed = list(material.get('placed') or [])
+    keys = set(placed)
+    refs = set(re.findall(r'\bExhibits?\s+\{([a-z0-9_]+)\}', draft))
+    for group in re.findall(r'\bExhibits\s+((?:\{[a-z0-9_]+\}(?:\s*,\s*|\s+and\s+|\s+to\s+)?)+)', draft):
+        refs |= set(re.findall(r'\{([a-z0-9_]+)\}', group))
+    unknown = sorted(refs - keys)
+    numbered = {int(number) for number, _, _ in material.get('sections') or []}
+    for match in re.finditer(r'\bsections?\s+(\d+)(?:\s*(?:,|and|to)\s*(\d+))*', prose, re.I):
+        for number in re.findall(r'\d+', match.group(0)):
+            if int(number) not in numbered:
+                unknown.append(f'section {number}')
+    appendices = set(re.findall(r'^## Appendix ([A-Z])\b', draft, re.M))
+    for letter in re.findall(r'\bAppendix ([A-Z])\b', prose):
+        if letter not in appendices:
+            unknown.append(f'Appendix {letter}')
+    if unknown:
+        issues.append(_report_issue('cross-reference', 'major', 'References to exhibits, sections or appendices that do '
+                                    'not exist (rule 5).', 'Point each reference at a placed exhibit or an existing section.',
+                                    unknown))
+    available = set(material.get('available') or [])
+    missing = [key for key in placed if key not in available]
+    if missing:
+        issues.append(_report_issue('exhibit-unknown', 'major', 'Exhibits placed that the catalog and the evidence tables '
+                                    'do not hold.', 'Place only keys from the catalog or an accepted evidence table.', missing))
+    repeated = sorted({key for key in placed if placed.count(key) > 1})
+    if repeated:
+        issues.append(_report_issue('exhibit-repeated', 'minor', 'An exhibit placed twice.', 'Place each exhibit once and '
+                                    'refer to it elsewhere.', repeated))
+    unbound = [f'{t["key"]}: {"; ".join(t.get("problems") or [])[:300]}' for t in material.get('titles') or [] if not t.get('ok')]
+    if unbound:
+        issues.append(_report_issue('title-unbound', 'major', 'Exhibit titles whose claim does not compose from the '
+                                    'exhibit\'s facts: a title claims more than its data (rule 10).',
+                                    'Rewrite the claim (type, fact ids, noun phrase from the fact\'s label).', unbound))
+    rejected = [f'{e["key"]}: {"; ".join(e.get("problems") or [])[:300]}' for e in material.get('evidence') or []
+                if e.get('status') != 'available']
+    if rejected:
+        issues.append(_report_issue('evidence-unsourced', 'major', 'Evidence tables with a cell that is not sourced, '
+                                    'quoted or found in its source (rule 11).', 'Give every cell a source id and the '
+                                    'verbatim quote that holds it, or drop the cell.', rejected))
+    untraced, cited = report_figures_untraced(draft, material.get('pools') or ([], [], []), material.get('source_texts'))
+    if untraced:
+        issues.append(_report_issue('number-untraced', 'major', 'Figures in the prose that trace to no model value, '
+                                    'exhibit fact, evidence cell or cited source (rule 9: every value printed is a model case).',
+                                    'Use the figure from an exhibit fact, the model or a sourced evidence cell, cite the '
+                                    'source that holds it, or remove it.',
+                                    [f'{u["figure"]} ({u["section"]}): {u["sentence"]}' for u in untraced]))
+    superlatives = superlative_problems(prose, material.get('record'), material.get('extremes') or ())
+    if superlatives:
+        issues.append(_report_issue('superlative-unchecked', 'major', 'A record or superlative not checked against the '
+                                    'full record held (rule 10).', 'Check the claim against the history and the earlier '
+                                    'annual reports, or state the window it holds in.',
+                                    [f'{s["problem"]}: {s["sentence"]}' for s in superlatives]))
+    empty = empty_sections(draft)
+    if empty:
+        issues.append(_report_issue('section-empty', 'blocker', 'A section or appendix with no text and no exhibit (rule B4).',
+                                    'Write the section, place its exhibit, or remove the heading.', empty))
+    issues += _outline_issues(material, draft)
+    issues += _signpost_issues(material, draft)
+    issues += _key_variable_issues(material, draft)
+    issues += _print_issues(material, prose)
+    for issue in issues:
+        issue['cited_figures'] = len(cited) if issue['id'] == 'number-untraced' else None
+    if cited:
+        issues.append(_report_issue('number-cited-only', 'minor', 'Figures traced only to the text of the source their '
+                                    'paragraph cites, not to the model (listed for the ledger).', 'None needed when the '
+                                    'citation is right; an evidence table makes the figure part of the model.',
+                                    [f'{c["figure"]} [{", ".join(c["sources"])}]: {c["sentence"][:120]}' for c in cited]))
+    return [{k: v for k, v in issue.items() if v is not None} for issue in issues]
+
+
+def empty_sections(draft):
+    """Level-two headings (numbered sections and appendices) followed by nothing before the next level-two heading."""
+    out, current, filled = [], None, False
+    for line in (draft or '').split('\n') + ['## (end)']:
+        stripped = line.strip()
+        if stripped.startswith('## '):
+            if current is not None and not filled:
+                out.append(current)
+            current = re.sub(r'\s*\{#[a-z_]+\}\s*$', '', stripped[3:])
+            filled = False
+            if current in ('(end)', 'Sources', 'Financial appendix'):
+                current = None
+        elif stripped and current is not None and not stripped.startswith('#'):
+            filled = True
+    return out
+
+
+def _outline_issues(material, draft):
+    """The outline of report-style v0.9: the required sections in order, the first page, the closing parts."""
+    out = []
+    kinds = [kind for _, kind, _ in material.get('sections') or []]
+    required = list(material.get('required') or [])
+    missing = [kind for kind in required if kind not in kinds]
+    order = [kind for kind in kinds if kind in required]
+    if missing:
+        out.append(_report_issue('outline-missing', 'major', 'Required sections are missing (What the report is).',
+                                 'Write each required section in the prescribed order.', missing))
+    if order != [kind for kind in required if kind in order]:
+        out.append(_report_issue('outline-order', 'major', 'Sections are out of the prescribed order.',
+                                 'Follow the order of the outline.', order))
+    numbers = [int(number) for number, _, _ in material.get('sections') or []]
+    if numbers and numbers != list(range(1, len(numbers) + 1)):
+        out.append(_report_issue('outline-numbering', 'minor', 'Section numbers are not consecutive from 1.',
+                                 'Number the sections 1, 2, 3 in order.', [str(n) for n in numbers]))
+    first = draft.split('\n## ', 1)[0]
+    page_one = []
+    if not re.search(r'^# \S', first, re.M):
+        page_one.append('a title that states the governing thought')
+    if '[[tiles]]' not in first:
+        page_one.append('the key-figure tiles ([[tiles]])')
+    if not re.search(r'^>\s*\*\*', first, re.M):
+        page_one.append('the answer in bold sentences in the answer box')
+    findings = [text for _, kind, text in report_paragraphs(first) if kind == 'item' and text.startswith('**')]
+    if len(findings) != 4:
+        page_one.append(f'four findings (found {len(findings)})')
+    if not re.search(r'\bwould change our view\b', first, re.I):
+        page_one.append('what would change our view')
+    if '[[contents]]' not in first:
+        page_one.append('the contents list ([[contents]])')
+    if not re.search(r'^### The debate\b', first, re.M):
+        page_one.append('the debate')
+    if not re.search(r'\{summary\}', first):
+        page_one.append('the summary financials (Exhibit {summary})')
+    if '[[excel]]' not in draft and '[[excel]]' not in (material.get('reading') or ''):
+        page_one.append('the link to the Excel model ([[excel]])')
+    if page_one:
+        out.append(_report_issue('first-page', 'major', 'The first pages lack what rule 4 puts there.',
+                                 'Open with the answer, the tiles, four findings, what would change our view, the '
+                                 'debate, the contents and the summary financials.', page_one))
+    if '[[financial-appendix]]' not in draft:
+        out.append(_report_issue('appendix-missing', 'major', 'The financial appendix generated from the model is not '
+                                 'placed.', 'Place [[financial-appendix]] after the appendices.'))
+    return out
+
+
+def _signpost_issues(material, draft):
+    """Signposts separate the paths: every year the signposts exhibit shows is outside its noise band (rule 9)."""
+    record = material.get('signposts')
+    if not record:
+        return []
+    out = []
+    facts = record.get('facts') or []
+    band = next((f['value'] for f in facts if f.get('id') == 'noise_band'), None)
+    if '{signposts}' not in draft:
+        out.append(_report_issue('signposts-missing', 'major', 'The signposts exhibit is not placed: what would change '
+                                 'the view needs years that tell the paths apart (rule 9).',
+                                 'Place Exhibit {signposts} in the section on what would change our view.'))
+    if band is None:
+        return out
+    by_year = {}
+    for fact in facts:
+        if fact.get('metric') in ('operating margin', 'operating margin on the price\'s path') and fact.get('period'):
+            by_year.setdefault(fact['period'], {})[fact.get('entity')] = fact['value']
+    close = []
+    for year, values in by_year.items():
+        base = values.get('Base')
+        paths = [v for k, v in values.items() if k not in ('Base', 'Optimistic', 'Pessimistic')]
+        if base is None:
+            continue
+        spread = min(abs(v - base) for v in paths) if paths else (
+            max(values.values()) - min(values.values()) if len(values) > 1 else 0)
+        if spread + 1e-12 < band:
+            close.append(f'{year}: the paths are {100 * spread:.2f} points apart, inside the {100 * band:.1f}-point noise band')
+    if close:
+        out.append(_report_issue('signposts-noise', 'major', 'A signpost year cannot tell the paths apart.',
+                                 'Show only years where the paths differ by more than the noise band.', close))
+    return out
+
+
+def _key_variable_issues(material, draft):
+    """The thesis's key variable is defined where it is first used, once (rule 7)."""
+    variable = material.get('key_variable') or {}
+    term, definition = (variable.get('term') or '').strip(), (variable.get('definition') or '').strip()
+    if not term:
+        return [_report_issue('key-variable', 'major', 'The thesis\'s key variable is not named.',
+                              'Name the key variable and the sentence that defines it.')]
+    out = []
+    plain = strip_citations(draft).replace('**', '')
+    position = plain.find(strip_citations(definition).replace('**', '')) if definition else -1
+    if position < 0:
+        return [_report_issue('key-variable', 'major', f'The definition of the key variable "{term}" is not in the body.',
+                              'Define the key variable once, where it is first used.', [definition[:200]])]
+    start = plain.rfind('\n\n', 0, position)
+    start = 0 if start < 0 else start
+    pattern = re.compile(r'\b%s\b' % re.escape(term), re.I)
+    before = [m.start() for m in pattern.finditer(plain, 0, start)]
+    title_end = plain.find('\n')
+    before = [p for p in before if p > title_end]
+    if before:
+        snippet = plain[max(0, before[0] - 60):before[0] + 60].replace('\n', ' ')
+        out.append(_report_issue('key-variable', 'major', f'"{term}" is used before the paragraph that defines it.',
+                                 'Define the key variable where it is first used.', [snippet]))
+    definitions = [m.start() for m in re.finditer(r'\b%s\b[^.]{0,40}\b(?:is|means|we define|measures)\b' % re.escape(term),
+                                                   plain, re.I)]
+    if len(definitions) > 1:
+        out.append(_report_issue('key-variable-twice', 'minor', f'"{term}" appears to be defined more than once.',
+                                 'Define it once and refer to the definition.',
+                                 [plain[p:p + 120].replace('\n', ' ') for p in definitions]))
+    return out
+
+
+def _print_issues(material, prose):
+    """Page count, words a page and white space, read from the printed PDF."""
+    printed = material.get('printed')
+    if not printed or not printed.get('pages'):
+        return []
+    out = []
+    pages = material.get('body_pages') or printed['pages']
+    low, high = REPORT_PAGES
+    if not low <= pages <= high:
+        out.append(_report_issue('page-count', 'minor', f'The body prints on {pages} pages; the long form runs about '
+                                 'twenty-eight.', 'Cut or add sections to the outline\'s depth.', [str(pages)]))
+    words = len(prose.split())
+    per_page = words / float(pages) if pages else 0
+    if not REPORT_WORDS_PER_PAGE[0] <= per_page <= REPORT_WORDS_PER_PAGE[1]:
+        out.append(_report_issue('words-per-page', 'minor', f'{per_page:.0f} words of prose a printed page; the style asks '
+                                 'for 170 to 220.', 'Balance prose and exhibits.', [f'{words} words on {pages} pages']))
+    empty = [f'page {page}: {100 * share:.0f}% empty' for page, share in printed.get('empty') or []
+             if share > REPORT_EMPTY_SHARE]
+    if empty:
+        out.append(_report_issue('white-space', 'minor', 'Pages more than a fifth empty mid-section.',
+                                 'Move an exhibit or shorten the block before the break.', empty))
+    return out

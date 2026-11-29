@@ -23,6 +23,24 @@ from investmentideas.valuation import evaluate
 from tests.public_runner.test_stab_memo import PROSE, SOURCES, headline_plan, outside_prose, saved_runs
 from tests.public_runner.test_underwriting_integration import inputs as operating_plan
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+
+
+def tearDownModule():
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 STYLE = memo_style.Style('USD')
 # Fixed wording the audits found printed where it did not apply, or wrong everywhere.
 NEVER = ('less for low-margin', 'The lower rate is the reference', 'gives either the 15% row', 'The earlier rule is',

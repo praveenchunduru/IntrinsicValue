@@ -25,6 +25,13 @@ keeps the saved first plan, and --from review keeps the saved plan and current
 draft so only the free checks, their fix call and the review run. Primary documents are re-derived from their
 archives by the normal per-run refresh, so evidence-extraction changes apply.
 Requires OPENROUTER_API_KEY; no SEC or web collection is repeated.
+
+The replay writes the research report (the default output of a run) and, with --memo, the memo
+too (--memo-only for the memo alone). The report's free inputs (dossier, history, peers, prices)
+are reused from the saved run's report-inputs/ when it has them; --report-inputs DIR names saved
+documents instead (dossier.json, history.json, peers.json, peers-latest.json, and chart.json or
+prices.json), so nothing is fetched; otherwise they are collected from sec.gov and Yahoo, free.
+--no-pdf skips printing the report.
 """
 from __future__ import annotations
 
@@ -114,6 +121,13 @@ def _seed_state(saved, saved_folder, *, start):
                                 '--from plan instead')
         plan = saved['plan']
         state['current_memo'] = saved['current_memo']
+    if isinstance(saved.get('report'), dict) and (saved_folder / 'report-inputs').is_dir():
+        # The free report inputs are reused: their records travel with the files seed() copies.
+        state['report'] = {'inputs': {name: entry for name, entry in (saved['report'].get('inputs') or {}).items()
+                                      if entry.get('status') == 'ok'}, 'iteration': 0, 'reviews': [], 'status': 'collecting',
+                           'collected_before_plan': True}
+    if saved.get('plan_peers'):
+        state['plan_peers'] = copy.deepcopy(saved['plan_peers'])
     if start in ('draft', 'review'):
         if not plan:
             raise ReplayStopped(f'{saved_folder / "state.json"} has no plan to keep; replay it --from plan instead')
@@ -134,6 +148,10 @@ def seed(saved_folder, target, *, start):
         target.mkdir(parents=True)
         if (saved_folder / 'sources_raw').is_dir():
             shutil.copytree(saved_folder / 'sources_raw', target / 'sources_raw')
+        if state.get('report') and (saved_folder / 'report-inputs').is_dir():
+            (target / 'report-inputs').mkdir()
+            for path in (saved_folder / 'report-inputs').glob('*.json'):
+                shutil.copyfile(path, target / 'report-inputs' / path.name)
         core.save(target / 'state.json', state)
         core.save(target / 'run-identity.json', {'id': 'replay'})
     except BaseException:
@@ -631,23 +649,44 @@ def _replay(args, key):
     easy, strong = core.MODELS[args.profile]
     strong = args.strong_model or strong
     reviewer = args.review_model or pipeline._default_reviewer(args.profile, strong)
+    outputs = pipeline._outputs(memo=True if (args.memo or args.memo_only) else None,
+                                report=False if args.memo_only else None)
     try:
         with pipeline._lock(target):
             pipeline._run(target, saved['ticker'], key, easy, strong, args.budget, '', print, args.max_revisions, '', [],
                           None, None, args.review_model, None, None, default_reviewer=reviewer,
-                          plan_samples=pipeline.default_plan_samples(args.profile))
+                          plan_samples=pipeline.default_plan_samples(args.profile), outputs=outputs,
+                          report_collector=report_collector(args.report_inputs), pdf=not args.no_pdf)
     finally:
         try:
             print(scorecard(target))
         except (OSError, ValueError, KeyError, TypeError):
             pass
         try:
-            html = memo_html.write_beside(target)  # the readable copy, as a fresh run writes it
+            html = memo_html.write_beside(target) if (target / 'memo.md').is_file() else None
             if html:
                 print(html)
         except OSError:
             pass
+        if (target / 'report.html').is_file():
+            print(target / 'report.html')
     return target
+
+
+def report_collector(folder):
+    """Saved report inputs as a collector (report_stage.SavedCollector), or None to collect free from the web."""
+    if not folder:
+        return None
+    from investmentideas import report_stage
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise ReplayStopped(f'--report-inputs {folder} is not a folder')
+    names = {'dossier': 'dossier.json', 'history': 'history.json', 'peers': 'peers.json', 'peers_latest': 'peers-latest.json',
+             'chart': 'chart.json'}
+    documents = {key: str(folder / name) for key, name in names.items() if (folder / name).is_file()}
+    if (folder / 'prices.json').is_file() and 'chart' not in documents:
+        documents['prices'] = str(folder / 'prices.json')
+    return report_stage.SavedCollector(documents)
 
 
 def main():
@@ -665,6 +704,10 @@ def main():
                         help='request only the forecast plan N times on the identical prompt and compare the values')
     parser.add_argument('--consensus-only', action='store_true',
                         help='with --plan-samples N: report the consensus of the first N saved samples, with no request')
+    parser.add_argument('--memo', action='store_true', help='also write the memo beside the report')
+    parser.add_argument('--memo-only', action='store_true', help='write the memo only, without the report')
+    parser.add_argument('--report-inputs', metavar='DIR', help='saved report inputs (dossier, history, peers, prices)')
+    parser.add_argument('--no-pdf', action='store_true', help='do not print the report to PDF')
     args = parser.parse_args()
     try:
         if args.consensus_only:

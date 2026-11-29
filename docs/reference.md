@@ -67,8 +67,12 @@ intrinsicvalue --help
 # Once: save your OpenRouter key and your email (for SEC access) in .env in this folder.
 python3 -m intrinsicvalue --setup
 
-# Full memo: Claude Haiku research, Claude Opus analysis (three forecasts), GPT-6.2 Sol review
+# Full research: Claude Haiku research, Claude Opus forecasts and report, GPT-6.2 Sol review
 python3 -m intrinsicvalue AAPL
+
+# The same, with the earlier memo beside the report (or the memo alone)
+python3 -m intrinsicvalue AAPL --memo
+python3 -m intrinsicvalue AAPL --memo-only
 
 # Check inputs and collect evidence for free: no key, no model calls
 python3 -m intrinsicvalue AAPL --dry-run
@@ -98,6 +102,9 @@ python3 tools/replay.py research-output/AAPL/full-RUN_HASH replay-output --from 
 # Measure how far the value moves across four plan samples on the same evidence
 python3 tools/replay.py research-output/AAPL/full-RUN_HASH samples-output --plan-samples 4 --budget 8
 
+# Rebuild a saved report, its Excel model and PDF with the current code, at no cost
+python3 tools/rerender.py research-output/AAPL/full-RUN_HASH rebuilt-report --report
+
 # Rebuild a saved memo with the current rendering code, at no cost
 python3 tools/rerender.py research-output/AAPL/full-RUN_HASH memo-rerendered.md
 
@@ -123,6 +130,93 @@ A run prints plain steps ("Step 4 of 9: writing the forecast (Claude Opus 5.5)")
 time and money so far, and ends with what happened, the base value and value / price, the
 cost, the memo path and the next step. Ctrl+C stops cleanly; run the same command again
 to resume.
+
+## The research report
+
+A full run writes a long-form research report to `house-style/report-style.md` (v0.9) beside
+the valuation: `report.md`, `report.html` (the primary copy), `report.pdf` when Chrome or
+Chromium is installed, and `model.xlsx` (the workbook of `tools/build_workbook.py`, with its
+keys file). `report-sources.json` is the linked source list, `report-ledger.json` the citations
+of every paragraph (the reading copy carries none), `report-checks.json` every free check,
+`exhibits.json` the exhibit catalog and `report-draft.json` the writer's text. `--memo` also
+writes the earlier memo; `--memo-only` writes the memo alone.
+
+How the stage runs (`investmentideas/report_stage.py`, `report_writer.py`):
+
+1. **Free collection before the plan.** The dossier (the annual report by section, the 10-Qs
+   since, the earnings release, the proxy, the annual reports five and ten years back) and the
+   sixteen-year history, from sec.gov through the package's fetchers. A collection that fails is a
+   recorded gap; a missing SEC contact stops the run before any paid call.
+2. **Peers chosen by the plan.** The forecast plan names four to six peers, each with a one-line
+   reason. Python checks each against the SEC issuer directory (not the company itself, no repeat,
+   a reason given) and collects the peer comparison on both balance-sheet bases, the peers'
+   business sections and fiscal-year-end prices. The industry-code fallback runs only when the
+   plan names none that pass.
+3. **The catalog and the model, free.** The exhibit catalog is computed for the run; the
+   workbook is built with every case the exhibits show added as a full recalculation, each
+   tested against the catalog's value by the workbook's Checks (so every value the report may
+   print is a model case). A case the argument needs beyond these is requested in the plan as a
+   named counterfactual.
+4. **The writer.** One call with the dossier's reading copy (36,000 words), each exhibit's facts by
+   id, the model's cases, a compact valuation brief and the source list. It returns the body in a
+   small dialect: claim headings tagged with their place in the outline, exhibit lines whose titles
+   are claims (`change(fact_id; operating margin)`) that Python turns into words, citations
+   (`[S12]`, `[D3]`) that Python moves to the ledger, and evidence tables with a source and a
+   verbatim quote for every cell.
+5. **Free checks, then one fix call.** `quality.report_checks` runs before any paid review and
+   after every edit (list below); a fix call answers the blockers and majors once, and the same
+   problems are not sent again.
+6. **The review loop.** A reviewer from another lab reads the report with every exhibit's numbers
+   written out, against a rubric built from the Walmart prototype's round 9 and 10 reviews; its
+   blockers and majors get a fresh check; the writer answers with quote-and-replace edits, which
+   Python refuses when they add an untraced figure, a banned word or an em dash, drop a citation,
+   or break an exhibit line, heading or placeholder. Findings on text code writes (subtitles,
+   tables, source lines, tiles, the financial appendix) go to
+   `report-computed-text-findings.json` and are never sent to a paid edit.
+
+**Free checks.** Bold near a tenth of the words (5% to 18% a section, 7% to 14% overall) and on
+complete claims only; each section opening with one bold claim; banned words ("initiating
+coverage", ratings, targets, upside or downside, position advice, probabilities on scenarios,
+internal words); relative dates; fractions in words; two names for one line; newsletter habits
+that do not carry over and British spelling; the owner's voice rules, ported from the Control
+Points `voice_check.py` (frame sentences, banned and internal phrases, em dashes, the contrast
+sweep against the archive's ceiling, bullet cadence) and `tell_check.py` (stock phrases, hype and
+AI-vocabulary markers, summary bows, enumerator setups, consultant and analyst-deck diction,
+metaphor-as-analysis, scaffolding and contentless verdict lines, fragment openers, advice
+language, and the deep sweep as review notes); cross-references to exhibits, sections and
+appendices; titles that compose from their facts; evidence cells sourced and found in their
+quote; every figure in the prose traced to a model value, an exhibit fact, an evidence cell or the
+text of the source its paragraph cites; superlatives against the record held; the outline, the
+first page and the financial appendix; empty sections; signposts outside their noise band; the key
+variable defined where first used; and, once printed, page count, words a page and white space.
+
+Rebuild a saved report, its model and PDF for free with `tools/rerender.py RUN OUT --report`;
+`tools/replay.py` writes the report, reuses a saved run's report inputs and takes
+`--report-inputs DIR` for saved documents.
+
+**Cost of the report's calls.** Measured on the offline runs of the five saved companies (prompt
+sizes from the real prompts; the fake writer's and reviewers' outputs replaced by the lengths
+live calls of these models have produced) at the configured models' prices, fitted to the
+provider's own charges on the saved runs of 26 and 27 November 2026 (Claude Opus 5.5: $4 a
+million input tokens, $8 to write the cache, $0.20 to read it, $20 output; GPT-6.2 Sol: $2, $2.50,
+$0.10 and $10):
+
+| Call | Model | Prompt (thousand tokens) | Output | Cost |
+|---|---|---:|---:|---:|
+| Writer | Opus 5.5 | 100 to 110, 95% the cached prefix | about 24,000 tokens with its reasoning | about $1.30 |
+| Fix (free checks) | Opus 5.5 | about 112, the prefix read from the cache | about 3,000 | about $0.13 |
+| First review | GPT-6.2 Sol | about 124, its prefix written | about 6,000 | about $0.36 |
+| Finding check | GPT-6.2 Sol | about 122, prefix read | about 500 | about $0.06 |
+| Each edit round (edits, fix, review, check) | both | prefixes read | | about $0.43 |
+
+So the report adds about $1.85 to a run before any edit, about $2.30 with one round of edits and
+about $3.15 with the three rounds `--max-revisions 3` allows. It replaces the memo's draft,
+review and revisions, which cost $2.63 and $3.43 on the full Alphabet and Apple runs of 27
+November 2026 (their other stages cost $2.14 and $1.07), so a full run stays near $3 to $5. The budget pre-flight prices the report's
+stages as reservations (uncached input at the cache-write price, the full output limit of 56,000
+tokens for the writer): about $3.40 for the first pass and $10.30 with three rounds on Walmart,
+within the default $20. The cached prefix lasts an hour, so a run that pauses longer pays the
+write again.
 
 ## Editable, auditable output
 
