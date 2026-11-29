@@ -477,6 +477,34 @@ class PeersAbsentIsNeverZero(unittest.TestCase):
         self.assertAlmostEqual(figures['noncontrolling_interests']['value'], 55755703 * 235.27, places=0)
         self.assertEqual(figures['noncontrolling_interests']['book_value'], 1055e6)
 
+    def test_claims_between_liabilities_and_equity_are_counted(self):
+        # Optimum 2026-09-30: 528,248k of redeemable preferred units of a subsidiary, tagged
+        # us-gaap:SharesSubjectToMandatoryRedemptionSettlementTermsMaximumAmount, between total liabilities and equity.
+        units = 'us-gaap:SharesSubjectToMandatoryRedemptionSettlementTermsMaximumAmount'
+        lines = BASE + [('us-gaap:LongTermDebtNoncurrent', LIAB, None, 'Long-term debt'),
+                        ('us-gaap:Liabilities', LIAB, 'totalLabel', 'Total liabilities'),
+                        ('us-gaap:CommitmentsAndContingencies', LIAB, None, 'Commitments and contingencies'),
+                        (units, LIAB, None, 'Financial Instrument, Mandatorily Redeemable, Liability Classified'),
+                        ('us-gaap:MinorityInterest', EQ, None, 'Noncontrolling interests'),
+                        ('us-gaap:StockholdersEquity', EQ, 'totalLabel', "Total stockholders' equity")]
+        statement = face({'balance': (lines, None, None)}, BASE_FACTS + [
+            ('us-gaap:LongTermDebtNoncurrent', D, 20e9, None), (units, D, 528248e3, None), ('us-gaap:MinorityInterest', D, 44866e3, None)])
+        found = history.face_temporary_claims(statement, D, {'us-gaap:MinorityInterest'})
+        self.assertEqual(found['value'], 528248e3)
+        self.assertEqual([item['concept'] for item in found['lines']], [units])
+        # Already read as noncontrolling interests or debt: not counted twice.
+        self.assertEqual(history.face_temporary_claims(statement, D, {units})['value'], 0)
+
+    def test_noncontrolling_interests_tagged_in_a_note_are_read_with_the_basis(self):
+        # Cisco 2026-10-24: no noncontrolling-interest line on the balance sheet; 365m tagged in the investments note.
+        statement = balance([], [('us-gaap:MinorityInterest', D, 365e6, None)])
+        found = history.face_noncontrolling(statement, D)
+        self.assertEqual((found['status'], found['value']), ('read', 365e6))
+        self.assertIn('notes', found['basis'])
+        # Tagged only on an axis (an equity statement's column): not read, a gap.
+        statement = balance([], [('us-gaap:MinorityInterest', D, 365e6, {'us-gaap:StatementEquityComponentsAxis': 'x:FundMember'})])
+        self.assertEqual(history.face_noncontrolling(statement, D)['status'], 'gap')
+
     def test_fiscal_years_without_a_revenue_concept_are_anchored_on_net_income(self):
         # Truist: net income tagged, no revenue concept.
         gaap = _rows('NetIncomeLoss', [(K26[0], K26[1], *Y25, 5e9), (K25[0], K25[1], *Y24, 4e9)])

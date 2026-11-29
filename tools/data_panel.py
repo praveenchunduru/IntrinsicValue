@@ -849,6 +849,8 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
             not history.LABEL_NOT_DEBT.search(texts.get(item['concept'], ''))
         if labelled and rule == 'totals of liabilities are not debt':
             rule = None      # a line the label names as a note or debt ('Note payable to DIRECTV', us-gaap:OtherLiabilitiesCurrent)
+        if rule == 'receivables and assets are not debt' and re.search(r'Borrowings?$', local):
+            rule = None      # borrowings of an asset are a liability (Coinbase's crypto asset borrowings, its short-term borrowings)
         if not (words.search(local) or labelled) or rule:
             checks.fail('of_its_kind', name, year, f'{item["concept"]} ({item["value"]:,}) is in the figure but is not '
                                                     + (f'of its kind: {rule}' if rule else 'named for it'))
@@ -1011,7 +1013,10 @@ def _check_covered_layout(checks, name, year, day, source, face):
 
 def _check_complete(checks, name, year, day, source, face, words, rules, sections, financial=False):
     used = {item['concept'] for item in source.get('face_lines') or []}
-    covered = set(source.get('lines_covered_by_a_total') or []) | set(source.get('segment_details_left_out') or [])
+    # Lines the figure states it leaves out: segment details, and extension cash lines beside a standard cash line (Euronet's
+    # cash in ATMs, Coinbase's customer custodial cash), named on the figure as cash_lines_left_out.
+    covered = (set(source.get('lines_covered_by_a_total') or []) | set(source.get('segment_details_left_out') or []) |
+               set(source.get('cash_lines_left_out') or []))
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in _face_lines_of(face))
     lines_all = _face_lines_of(face)
     current_total = next((line['position'] for line in lines_all if line['concept'] == 'us-gaap:AssetsCurrent'), None)
