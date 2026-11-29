@@ -20,6 +20,24 @@ from investmentideas.quality import trace_pools, untraced_figures
 from test_budget_workflow import FullContractTransport, RATES, full_text, instructions, prefix_text
 
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+
+
+def tearDownModule():
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 def major(excerpt, *, rule='M5', identifier='F1', severity='major'):
     finding = {'id': identifier, 'severity': severity, 'issue': 'Synthetic prose defect in the quoted sentence',
                'source_refs': ['S4'], 'current_excerpt': excerpt, 'fix': 'Correct the quoted sentence'}
