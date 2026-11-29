@@ -527,7 +527,7 @@ class LibreOfficeParityTest(unittest.TestCase):
                 f.write(XCU)
             for t in tickers:
                 with self.subTest(t):
-                    summary, b, values, out = build(t, os.path.join(tmp, t))
+                    summary, b, values, out = build(t, os.path.join(tmp, t), extras=load(t, 'extras') if t == 'WMT' else None)
                     outdir = os.path.join(tmp, t, 'lo')
                     done = subprocess.run([_soffice(), '-env:UserInstallation=' + Path(profile).as_uri(), '--headless',
                                            '--convert-to', 'xlsx', '--outdir', outdir, out],

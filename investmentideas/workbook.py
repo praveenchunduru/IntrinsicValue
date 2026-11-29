@@ -101,6 +101,21 @@ def lint(formula):
     for name in re.findall(r'([A-Z][A-Z0-9.]*)\(', body):
         if name not in ALLOWED_FUNCTIONS:
             raise WorkbookError('function %s is not on the allowed list: %s' % (name, formula))
+    # Excel's own limits: 8,192 characters, 255 arguments to a function, 64 levels of nesting.
+    if len(formula) > 8192:
+        raise WorkbookError('formula longer than Excel allows (%d characters): %s...' % (len(formula), formula[:80]))
+    stack, deepest = [], 0
+    for ch in re.sub(r'"[^"]*"', '""', formula):
+        if ch == '(':
+            stack.append(1)
+            deepest = max(deepest, len(stack))
+        elif ch == ')' and stack:
+            if stack.pop() > 255:
+                raise WorkbookError('a function with more than 255 arguments: %s...' % formula[:80])
+        elif ch == ',' and stack:
+            stack[-1] += 1
+    if deepest > 64:
+        raise WorkbookError('formula nested deeper than Excel allows: %s...' % formula[:80])
 
 
 ALLOWED_FUNCTIONS = {'SUM', 'SUMPRODUCT', 'PRODUCT', 'INDEX', 'MATCH', 'CHOOSE', 'IF', 'IFERROR', 'AND', 'OR', 'ABS',
@@ -629,7 +644,10 @@ def finish_sheet(s):
     ws.oddFooter.center.text = 'Page &P of &N'
     ws.page_margins = xlsx.PageMargins(left=0.5, right=0.5, top=0.75, bottom=0.75)
     ws.print_options.gridLines = False
-    width = width_points(ws, 'B', s.last)
+    wrap_long_labels(s)
+    # Excel's width rule with a margin: LibreOffice lays the same widths out slightly wider, and a sheet that
+    # fits one program to the point spills a column onto extra pages in the other.
+    width = width_points(ws, 'B', s.last) * PRINT_MARGIN
     paper = s.paper
     scale = min(100, int(PAPER_WIDTH_PT[paper] / width * 100))
     if scale < MIN_SCALE and paper == 'letter':
@@ -648,6 +666,25 @@ def finish_sheet(s):
     for view in ws.sheet_view.selection:
         view.activeCell = 'A1'
         view.sqref = 'A1'
+
+
+PRINT_MARGIN = 1.05
+
+
+def wrap_long_labels(s):
+    """A label longer than column B wraps in its cell (rule 7.11: a label fits its column in print); the row
+    keeps no fixed height, so Excel and LibreOffice size it to the lines."""
+    ws = s.ws
+    width = ws.column_dimensions['B'].width or 8.43
+    from .xlsx import Alignment
+    for (r, c), cell in list(ws._cells.items()):
+        if c != 2 or r <= s.titles or not isinstance(cell.value, str) or cell.data_type == 'f':
+            continue
+        # Arial 10 averages about 1.1 characters to a width unit; bold runs wider.
+        cap = width * (0.95 if (cell.font is not None and cell.font.bold) else 1.05)
+        if len(cell.value) > cap:
+            a = cell.alignment
+            cell.alignment = Alignment(horizontal=a.horizontal if a else None, vertical='top', wrap_text=True)
 
 
 def paginate(s, scale):

@@ -274,7 +274,7 @@ methods = [('std', 'Standard method, today\'s rates', {}), ('f15', '15% in perpe
            ('f15a', '15% in perpetuity, August 2021 rates', dict(variant='rate_history_highest', roic=0.15, **FIX))]
 for p in range(4):
     for j, (mk, ml, f) in enumerate(methods):
-        case('gg_%s_%d' % (mk, p), 'Base-year margin, %d point%s more growth: %s' % (p, '' if p == 1 else 's', ml.lower()), gg[p][j],
+        case('gg_%s_%d' % (mk, p), 'Base-year margin, %d point%s more growth: %s' % (p, '' if p == 1 else 's', ml[0].lower() + ml[1:]), gg[p][j],
              margin='base_year', growth_add=p / 100.0, **f)
 for key, label, path, f in (('fee_kept_half', 'Fees: base growth, half kept', 'fee_kept_half', {}),
                             ('fee_kept_us', 'Fees: base growth, Walmart U.S.\'s share kept (25%)', 'fee_kept_us', {}),

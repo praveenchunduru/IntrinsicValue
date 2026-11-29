@@ -89,7 +89,7 @@ def build_history(b):
     h = b.history
     years = Years(h)
     b.years = years
-    s = Sheet(b, HIST, 'Reported history', [2, 42, 9, 8] + [11] * 15 + [11, 40], 'E7', 'U', 'U', 6)
+    s = Sheet(b, HIST, 'Reported history', [2, 40, 8, 7] + [11] * 15 + [11, 34], 'E7', 'U', 'U', 6)
     b.s[HIST] = s
     s.paper = 'legal'
     ws = s.ws

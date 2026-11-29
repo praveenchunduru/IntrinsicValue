@@ -129,9 +129,25 @@ def finish_cases(b):
     s.gap()
     s.sec('Check totals of the tables on Summary and Sensitivity, built here from the blocks')
     b.case_checks = []
+
+    def total(label, cells_):
+        # Sum and sum of squares, in parts of at most 120 cells: a function takes at most 255 arguments and a
+        # formula at most 8,192 characters in Excel.
+        parts = [cells_[i:i + 120] for i in range(0, len(cells_), 120)]
+        if len(parts) == 1:
+            r_ = s.row(None, label)
+            s.v('E', r_, '=SUM(%s)+%s' % (','.join(cells_), '+'.join('%s*%s' % (c, c) for c in cells_)), '0.000000_)')
+            return r_
+        rows_ = []
+        for j, part in enumerate(parts):
+            r_ = s.row(None, '%s, part %d' % (label, j + 1), italic=True)
+            s.v('E', r_, '=SUM(%s)+%s' % (','.join(part), '+'.join('%s*%s' % (c, c) for c in part)), '0.000000_)', italic=True)
+            rows_.append(r_)
+        r_ = s.row(None, label)
+        s.v('E', r_, '=SUM(E%d:E%d)' % (rows_[0], rows_[-1]), '0.000000_)')
+        return r_
     for t in b.summary_tables:
-        r = s.row(None, '%s: %s' % (t['sheet'], t['title']))
-        s.v('E', r, '=SUM(%s)+%s' % (','.join(t['cells']), '+'.join('%s*%s' % (c, c) for c in t['cells'])), '0.000000_)')
+        r = total('%s: %s' % (t['sheet'], t['title']), t['cells'])
         b.case_checks.append((t, r))
     for t in b.sens_tables:
         if t.get('grid'):
@@ -149,8 +165,7 @@ def finish_cases(b):
         for src in t['sources']:
             m = re.match(r'^=Cases!\$([A-Z]+)\$(\d+)$', src)
             srcs.append('%s%s' % (m.group(1), m.group(2)))
-        r = s.row(None, 'Sensitivity: %s' % t['title'])
-        s.v('E', r, '=SUM(%s)+%s' % (','.join(srcs), '+'.join('%s*%s' % (c, c) for c in srcs)), '0.000000_)')
+        r = total('Sensitivity: %s' % t['title'], srcs)
         b.case_checks.append((dict(t, sheet='Sensitivity'), r))
     s.error_count()
 
