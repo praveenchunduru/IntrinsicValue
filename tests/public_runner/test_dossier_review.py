@@ -734,5 +734,109 @@ class ReadingCopyReviewTests(unittest.TestCase):
             self.assertEqual(body[:D._trim(body, 0, len(body))], 'Market risk is limited to interest rates on our debt.', tail)
 
 
+
+class SingleRuleTests(unittest.TestCase):
+    """One test per rule the review's mutation probe found untested."""
+
+    FILLER = 'The company sells products to customers in many markets and reports its results each year. ' * 30
+
+    def test_contents_without_page_numbers_lose_to_the_body(self):
+        contents = ['Item 1. Business', 'Item 1A. Risk Factors', 'Item 7. Management’s Discussion and Analysis',
+                    'Item 8. Financial Statements and Supplementary Data']
+        body = sum([[heading, self.FILLER] for heading in contents], [])
+        document = '\n'.join(contents + body + ['Item 1. Business', 'Reprinted from the exhibit index.'])
+        chosen = D.item_headings(document, '10-K')
+        self.assertEqual([heading['item'] for heading in chosen], ['1', '1A', '7', '8'])
+        self.assertEqual(chosen[0]['start'], document.index('Item 1. Business', 1))
+
+    def test_bounded_cut_drops_a_dangling_heading(self):
+        body = 'Our first paragraph has exactly ten words in it here.\nSEGMENT RESULTS\n' + 'More words follow here. ' * 20
+        end = D.bounded_end(body, 0, len(body), 14)
+        self.assertEqual(body[:end], 'Our first paragraph has exactly ten words in it here.')
+
+    def test_pointer_of_many_words(self):
+        pointer = ('Information in response to this Item 7A can be found in the 2025 Annual Report on pages 31 to 52 under the '
+                   'heading “Corporate Risk Profile.” That information is incorporated into this report by reference. '
+                   'Additional information can be found in the 2025 Annual Report on pages 60 to 64 under the heading '
+                   '“Market Risk Management.” That information is also incorporated into this report by reference.')
+        self.assertGreater(D._words(pointer), 60)
+        self.assertIsNotNone(D.pointer_reference(pointer))
+
+    def test_revenue_inside_the_segment_note(self):
+        notes = [{'number': 1, 'title': 'Accounting Policies', 'start_char': 0, 'end_char': 40},
+                 {'number': 19, 'title': 'Segment Information and Geographic Data', 'start_char': 40, 'end_char': 140}]
+        body = 'x' * 40 + 'Revenue, classified by significant product and service offerings, was as follows. ' + 'x' * 16
+        classified = D.classify_notes(notes, body)
+        self.assertEqual((classified['revenue_note'][0]['number'], classified['revenue_note'][1]), (19, 'segment_note'))
+
+    def test_summary_compensation_heading_needs_its_table(self):
+        body = '\n'.join(['Summary Compensation Table', 'Our shareholders approved the plan by a wide margin last year. ' * 5])
+        found, _, reasons, _ = D.proxy_sections(body)
+        self.assertNotIn('summary_compensation_table', found)
+        self.assertIn('salary', reasons['summary_compensation_table'])
+
+    def cdna(self, topic_lines):
+        rows = ['Compensation Discussion and Analysis', self.FILLER] + topic_lines + \
+            ['Compensation Committee Report', 'The committee reviewed the discussion.']
+        body = '\n'.join(rows)
+        found, _, _, _ = D.proxy_sections(body)
+        return body, found
+
+    def test_topic_window_ends_at_another_part_of_the_cdna(self):
+        goals = 'The annual incentive target and threshold goals and their 50% weighting are set by the committee each year. '
+        body, found = self.cdna(['Annual Incentive Plan Goals', goals * 40, 'Perquisites',
+                                 'We provide limited perquisites to our executives, as described in this section in full. ' * 3])
+        start, _, _, full_end, _, _ = found['annual_incentive']
+        self.assertNotIn('Perquisites', body[start:full_end])
+
+    def test_ownership_keeps_the_holders_heading_inside(self):
+        rows = ['Stock Ownership of Directors and Executive Officers',
+                'The following table sets forth information regarding beneficial ownership of each director.',
+                'Jane Doe', '1,234', 'All directors and executive officers as a group (12 persons)', '12,345',
+                'Security Ownership of Certain Beneficial Owners',
+                'The following table sets forth information about the beneficial owners of more than 5% of our stock.',
+                'The Vanguard Group', '389,005,463', '9.1%', 'Related Person Transactions', 'We review related transactions.']
+        body = '\n'.join(rows)
+        start, _, _, stop, _, _ = D._ownership_span(body, list(D._heading_lines(body)), set())
+        self.assertIn('The Vanguard Group', body[start:stop])
+        self.assertNotIn('Related Person Transactions', body[start:stop])
+
+    def test_tenure_ignores_biographies_and_the_vote(self):
+        body = '\n'.join(['Jane Doe', 'Director since 2015', 'Tenure: 10 years', 'Board committees: Audit'])
+        self.assertIsNone(D._tenure_window(body, list(D._heading_lines(body)), set()))
+        body = '\n'.join(['Board Tenure', 'The average tenure of our director nominees is 8 years.',
+                           'The Board recommends a vote FOR each nominee.', 'Nominee Biographies Follow',
+                           'Jane Doe has served on the board of many companies, as her biography below explains in detail.'])
+        start, _, _, stop, _, _ = D._tenure_window(body, list(D._heading_lines(body)), set())
+        self.assertNotIn('recommends a vote', body[start:stop])
+
+    def test_windows_1252_documents(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = D.DocumentCache(folder, lambda url: b'Caf\xe9 Holdings \x96 annual report')
+            decoded, _, decoded_as = cache.text('https://www.sec.gov/Archives/edgar/data/1/2/a.htm')
+        self.assertEqual((decoded, decoded_as), ('Café Holdings – annual report', 'cp1252'))
+
+    def test_access_control_page_is_a_gap(self):
+        row = filing('10-K', '2026-02-24', '2025-12-31', '0000000001-26-000001', 'a10k.htm')
+        page = '<html><body><h1>Your Request Originates from an Undeclared Automated Tool</h1>' + '<p>Please declare.</p>' * 40
+        fetch, _, _ = make_world(1, 'AA', 'A Corp', [row], {(row['accessionNumber'], 'a10k.htm'): page + '</body></html>'})
+        with tempfile.TemporaryDirectory() as folder:
+            dossier = D.collect_dossier('AA', folder, fetch=fetch, earlier_years=())
+        self.assertIn('access-control page', gaps(dossier)[('annual_report', None)])
+        self.assertEqual(dossier['documents'], [])
+
+    def test_second_proxy_when_the_first_is_not_an_annual_meeting_proxy(self):
+        special = filing('DEF 14A', '2026-05-01', '', '0000000001-26-000009', 'special.htm')
+        annual = filing('DEF 14A', '2026-03-20', '', '0000000001-26-000005', 'annual.htm')
+        pages = {(special['accessionNumber'], 'special.htm'): as_html(['Special meeting to approve a merger. ' * 20]),
+                 (annual['accessionNumber'], 'annual.htm'): as_html(['Summary Compensation Table', 'Name and principal position',
+                                                                    'Salary Stock awards Total ' * 20])}
+        fetch, _, _ = make_world(1, 'AA', 'A Corp', [special, annual], pages)
+        with tempfile.TemporaryDirectory() as folder:
+            dossier = D.collect_dossier('AA', folder, fetch=fetch, earlier_years=())
+        proxies = [doc for doc in dossier['documents'] if doc['role'] == 'proxy']
+        self.assertEqual([doc['accession'] for doc in proxies], [annual['accessionNumber']])
+        self.assertTrue(any('holds no summary compensation table' in gap['reason'] for gap in dossier['gaps']))
+
 if __name__ == '__main__':
     unittest.main()
