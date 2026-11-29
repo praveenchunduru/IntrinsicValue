@@ -2208,6 +2208,19 @@ def overview_span(text, start, end, max_words):
             continue  # Bank of America's MD&A opens with its own contents: "Executive Summary" / "27" / ...
         if line_start > start and len(line) <= 80 and _first_sentence_line(line) and _OVERVIEW_HEAD.match(line):
             begin, located = line_start, f'MD&A "{line}" heading'
+            if re.match(r'(?i)introduction\b', line):
+                # An introduction to the document itself gives way to the overview heading just after it (Pfizer's
+                # Financial Review: "INTRODUCTION" / "Our Financial Review is provided to assist readers ...", then
+                # "OVERVIEW OF OUR PERFORMANCE, OPERATING ENVIRONMENT, STRATEGY AND OUTLOOK").
+                structure = filing_structure.structure_of(text)
+                later = [(other_start, other_end, other) for other_index, (other_start, other_end, other) in enumerate(lines)
+                         if line_start < other_start <= limit and other_index not in block and len(other) <= 120 and
+                         re.match(r'(?i)overview\b', other) and _OVERVIEW_HEAD.match(other)]
+                # The heading itself, not the introduction's list that names it: set in capitals or in heading style.
+                later = [entry for entry in later if entry[2].isupper() or
+                         (structure is not None and structure.heading_style(entry[0], entry[1]))] or later[:0]
+                if later:
+                    begin, located = later[0][0], f'MD&A "{later[0][2]}" heading'
             break
     stop = end
     previous = ''
@@ -2247,6 +2260,9 @@ def overview_span(text, start, end, max_words):
         previous = line
     if stop == end and fallback is not None:
         stop = fallback  # no results heading in the whole MD&A: the next heading in the overview's own style
+    if stop == end and max_words:
+        # No heading ends the overview: it is the MD&A's opening words, bounded.
+        stop = bounded_end(text, begin, end, max_words)
     stop = _trim(text, begin, stop)
     return begin, stop, located
 
