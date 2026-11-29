@@ -26,6 +26,8 @@ distribution of company margins, so no margin percentile is computed.
 """
 from __future__ import annotations
 
+from . import memo_style as _ms
+
 import re
 
 import json
@@ -38,7 +40,7 @@ QUANTILES = (10, 25, 50, 75, 90)
 # The 2016 tables are after inflation; plans forecast nominal revenue. The pipeline
 # collects no inflation expectation, so growth is converted at this stated rate.
 INFLATION = 0.02
-INFLATION_BASIS = ("a stated 2.0% a year, the Federal Reserve's longer-run inflation goal (FOMC, Statement on "
+INFLATION_BASIS = ("a stated 2.0% a year, the Federal Reserve's longer-run inflation goal (Federal Open Market Committee, Statement on "
                    "Longer-Run Goals and Monetary Policy Strategy), a policy goal")
 
 # US CPI-U, all items, US city average, not seasonally adjusted (BLS series CUUR0000SA0):
@@ -57,7 +59,7 @@ SOURCES = {
                      'to Better Anticipate the Future", Credit Suisse Global Financial Strategies, September 26, 2016'),
         'short': 'The Base Rate Book (2016)', 'published': '2016-09-26', 'growth_basis': 'real', 'price_year': 2015,
         'universe': ('the top 1,000 global companies by market capitalization each year, 1950-2015, including '
-                     'companies that later ceased to exist (Credit Suisse HOLT)')},
+                     'companies that later ceased to exist (the Credit Suisse HOLT database)')},
     'bbr2026': {
         'citation': ('Michael J. Mauboussin and Dan Callahan, "Bayes and Base Rates: How History Can Guide Our '
                      'Assessment of the Future", Consilient Observer, Counterpoint Global Insights, Morgan Stanley, '
@@ -486,18 +488,33 @@ def _short(position, real=False):
     """'7.1% nominal, 5.0% real (68th)': the plan's growth, and the percentile of the figure the class is measured in."""
     words = position['description'].replace(' percentile', '').replace('the ', '')
     if real:
-        return f'{position["compound_growth"]:.1%} nominal, {position["compared_growth"]:.1%} real ({words})'
-    return f'{position["compound_growth"]:.1%} ({words})'
+        return f'{_ms.fmt(position["compound_growth"],_ms.P1)} nominal, {_ms.fmt(position["compared_growth"],_ms.P1)} real ({words})'
+    return f'{_ms.fmt(position["compound_growth"],_ms.P1)} ({words})'
 
 
-def memo_exhibit(comparison, style=None):
-    """The memo exhibit and its method notes: (lines, notes)."""
+def constant_positions(comparison, rate, years=10):
+    """Where one constant growth rate, held for every forecast year, falls at each published horizon up to ``years``."""
+    if not isinstance(comparison, dict) or comparison.get('status') != 'computed' or not isinstance(rate, (int, float)):
+        return {}
+    rows = {}
+    for key, reference in (comparison.get('references') or {}).items():
+        if int(key) <= years:
+            rows[key] = dict(position_in(reference, _stats(reference)[int(key)], rate), years=int(key))
+    return rows
+
+
+def memo_exhibit(comparison, style=None, constant=None):
+    """The memo exhibit and its method notes: (lines, notes).
+
+    ``constant`` is the constant growth rate at which value equals the price (the reverse DCF), when one solves;
+    it gets its own row, so the shifted path that does not reach the price is never read as the rate that does.
+    """
     if not isinstance(comparison, dict):
         return [], []
     heading = ['', '### Revenue growth against base rates', '']
     if comparison.get('status') != 'computed':
         return heading + [f'Not shown. {comparison.get("reason", "")}'.strip()], []
-    amount = style.amount if style is not None else (lambda value: f'{value / 1e9:,.1f}B')
+    amount = style.amount if style is not None else (lambda value: f'{_ms.fmt(value / 1e9,_ms.C1)}B')
     refs = comparison['references']
     keys = sorted(refs, key=int)
     classes = []
@@ -518,12 +535,16 @@ def memo_exhibit(comparison, style=None):
         lines.append(row(name.title(), comparison['scenarios'].get(name) or {}))
     requirement = comparison.get('price_requirement')
     if requirement:
-        shift = f'{requirement["growth_shift"] * 100:+.1f} points in every forecast year'
-        label = (f'Growth the price needs ({shift})' if requirement['status'] == 'solved' else
-                 f'Closest to the price ({shift}, the edge of the range tested; not reached)')
+        shift = f'{_ms.fmt(requirement["growth_shift"] * 100,_ms.S1)} points in every forecast year'
+        label = (f'Base path {shift} (reaches the price)' if requirement['status'] == 'solved' else
+                 f'Base path {shift} (the edge of the range tested; does not reach the price)')
         lines.append(row(label, requirement['horizons']))
+    if isinstance(constant, (int, float)) and not isinstance(constant, bool):
+        positions = constant_positions(comparison, constant)
+        if positions:
+            lines.append(row('One constant rate in every forecast year (reaches the price)', positions))
     lines.append('| Reference class mean, standard deviation | ' + ' | '.join(
-        f'{refs[key]["mean"]:.1%}, {refs[key]["standard_deviation"]:.1%}' + (' real' if key in real_keys else ' nominal')
+        f'{_ms.fmt(refs[key]["mean"],_ms.P1)}, {_ms.fmt(refs[key]["standard_deviation"],_ms.P1)}' + (' real' if key in real_keys else ' nominal')
         for key in keys) + ' |')
     notes = ['The base-rate table describes the plan against history. No forecast input is set from it.']
     groups = {}
@@ -547,8 +568,8 @@ def memo_exhibit(comparison, style=None):
                      f'p{reference["page"]}{counts}.')
     if real:
         inflation = comparison.get('inflation_assumption', INFLATION)
-        notes.append(f'Plan growth is restated after inflation at {inflation:.1%} a year, the Federal Reserve\'s longer-run '
-                     'inflation goal (FOMC, Statement on Longer-Run Goals and Monetary Policy Strategy). One more point of '
+        notes.append(f'Plan growth is restated after inflation at {_ms.fmt(inflation,_ms.P1)} a year, the Federal Reserve\'s longer-run '
+                     'inflation goal (Federal Open Market Committee, Statement on Longer-Run Goals and Monetary Policy Strategy). One more point of '
                      'inflation lowers real growth by about one point. Starting sales are restated with the US CPI-U. The '
                      'mean and standard deviation row is real growth.')
     notes.append(MEMO_MARGIN_NOTE)

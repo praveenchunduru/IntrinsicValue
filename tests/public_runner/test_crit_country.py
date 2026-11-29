@@ -458,7 +458,7 @@ class PanelRowTests(unittest.TestCase):
         self.assertIn('Revenue shares by geography for the fiscal year ending 2025-12-31 [S4], with Damodaran\'s country '
                       'and regional premiums over the US premium [S40] [S41].', text)
         self.assertIn('| Europe | 40.0% | +1.88 | Western Europe', text)
-        self.assertIn('every discount rate rises by', text)
+        self.assertIn('every discount rate in that row rises by', text)
         self.assertNotIn('\u2014', country_risk.render_note(result['convention_panel']) + row['label'])
         summary = pipeline.computed_summary(glide_plan(calculated()), result)
         self.assertNotIn('country risk', summary.lower())  # not ranked among the convention steps

@@ -321,7 +321,7 @@ class MarginCeilingTests(unittest.TestCase):
         pipeline._check_continuity(value, result, SOURCES)
         # Changed 2026-11-27 (memo redesign): the continuity checks are one table.
         text = '\n'.join(sum(pipeline._continuity_parts(result, memo_style.Style('USD')), []))
-        self.assertIn('| Final-year EBIT margin | peak ', text)
+        self.assertIn('| Final-year EBIT margin | five-year peak ', text)
         self.assertIn('| 5.0% |', text)
         self.assertIn('| Final-year margin ceiling |  | 10.7% |', text)
         value['scenarios']['bear']['ebit_margins'] = [.12] * 10
@@ -432,7 +432,9 @@ class ReturnOnCapitalTests(unittest.TestCase):
         measures, status = roic.history(rows)
         table = [dict(item, intangibles_capitalization=status) for item in measures[-5:]]
         text = render_roic({'rows': table}, 'S2')
-        self.assertTrue(all(line.split(' | ')[8].endswith('(one line)') for line in text.split('\n')[3:7]))
+        # Changed 2026-11-27 (memo audits): one basis in every year is stated once in the note, not marked in each cell.
+        self.assertFalse(any('(one line)' in line for line in text.split('\n')[3:7]))
+        self.assertIn('SG&A is one line in every year shown', text)
         self.assertIn('100% of R&D over six years and 30% of SG&A', text)
         self.assertIn('Peters and Taylor', text)
         self.assertNotIn('Years marked (split)', text)
@@ -452,7 +454,7 @@ class ReturnOnCapitalTests(unittest.TestCase):
         rows = [{'fiscal_year_end': f'202{i}-06-30', 'nopat': 70e9, 'invested_capital': 200e9, 'nopat_tax_rate': rate,
                  'return_on_invested_capital': .331} for i, rate in enumerate((.199, .258, .226, .233, .107), 2)]
         text = render_roic({'rows': rows}, 'S2')
-        self.assertIn('The latest NOPAT tax rate, 10.7% for the year ending 2026-06-30, differs from its three-year median '
+        self.assertIn('The latest current tax rate, 10.7% for the year ending 2026-06-30, differs from its three-year median '
                       'of 22.6% by more than 5 points', text)
         self.assertIn(f'ROIC would be {100 * .331 * (1 - .226) / (1 - .107):.1f}%', text)
         rows[-1]['nopat_tax_rate'] = .21
@@ -549,8 +551,9 @@ class PipelineReviewFixTests(unittest.TestCase):
         self.assertTrue(quality._assigns_gap_cause('Under the same conventions the index benchmark is worth 0.78 of its '
                                                    'price, so the difference between value and price is largely explained '
                                                    'by the house conventions.'))
-        self.assertIn('it explains no part of the company\'s difference', pipeline.SECTIONS)
-        self.assertIn('A convention step is a row of the convention tables', pipeline.SECTIONS)
+        sections = ' '.join(pipeline.SECTIONS.split())
+        self.assertIn('it explains no part of the company\'s difference', sections)
+        self.assertIn('count inputs from it and from nowhere else', sections)
 
     def test_the_largest_horizon_and_rate_regime_rows_print_as_exhibits(self):
         from tests.public_runner.test_crit_exhibits import history_plan
@@ -560,11 +563,12 @@ class PipelineReviewFixTests(unittest.TestCase):
         # horizon and rate-regime rows print under their own headings in the valuation detail.
         summary = pipeline.computed_summary(value, result)
         self.assertNotIn('Competitive advantage period', summary)
-        self.assertNotIn('Treasury rate', summary)
+        self.assertNotIn('Treasury rate, points', summary)
         detail = pipeline.valuation_section(value, result)
-        horizons = detail[detail.index('### Other horizons'):detail.index('### Rate regimes')]
-        self.assertIn('Competitive advantage period of 20 years', horizons)
-        self.assertIn('Month giving the highest value', detail[detail.index('### Rate regimes'):])
+        # Changed again 2026-11-27 (readability review): one sensitivity table holds them.
+        table = detail[detail.index('### Sensitivity'):]
+        self.assertRegex(table, r'Competitive advantage period of [\d / ]*20 years')
+        self.assertIn('highest value (', table)
 
     def test_minor_wording_fixes(self):
         self.assertIn('base-rate tables may be cited', pipeline.FORECAST_SCHEMA)

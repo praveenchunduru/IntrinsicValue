@@ -244,15 +244,21 @@ class Rendering(unittest.TestCase):
         exhibit = section[section.index('### Revenue growth against base rates'):]
         # Changed 2026-11-27 (memo redesign): cells are growth and percentile; real growth is in the notes.
         self.assertRegex(exhibit, r'\| Base \| 6\.0% nominal, 3\.9% real \(\d+(st|nd|rd|th)\) \|')
-        self.assertIn('| Growth the price needs (+', exhibit)
+        # Changed 2026-11-27 (memo audits): the shifted path is labelled as a path, and the constant rate has its own row.
+        self.assertIn('| Base path +', exhibit)
+        self.assertIn('(reaches the price)', exhibit)
         self.assertIn('restated after inflation at 2.0% a year', exhibit)
         self.assertIn('"The Base Rate Book: Integrating the Past to Better Anticipate the Future"', exhibit)
         self.assertIn('Exhibit 4, p25, with bin counts from its appendix, p32', exhibit)
         self.assertIn('the memo shows no margin percentile', exhibit)
         summary = pipeline.computed_summary(value, result)
-        self.assertIn('| Base-rate percentile of real growth, 10 years |', summary)
-        growth = next(line for line in summary.split('\n') if line.startswith('| Revenue growth, 10-year compound'))
-        self.assertRegex(growth, r'house \d+(st|nd|rd|th), needed \d+(st|nd|rd|th) \|$')
+        # Changed 2026-11-27 (readability review): the percentiles sit in the revenue row's reported cell.
+        # Changed 2026-11-27 (memo audits): the column is computed from reported figures and says so.
+        self.assertIn('| Reference |', summary)
+        # Each percentile sits beside the real rate it ranks and is named for the forecast or the needed rate.
+        growth = next(line for line in summary.split('\n') if line.startswith('| Revenue growth, one constant rate'))
+        self.assertRegex(growth, r'base rates for ten-year real growth: base case [\d.]+% \(\d+(st|nd|rd|th) percentile\); '
+                                 r'needed constant rate [\d.]+% \(\d+(st|nd|rd|th) percentile\) \|$')
         margin = next(line for line in summary.split('\n') if line.startswith('| EBIT margin, 10-year average'))
         self.assertNotIn('house', margin)
 

@@ -194,7 +194,7 @@ class HistoryBasisTests(unittest.TestCase):
         self.assertEqual(text.count('(depreciation only)'), 2)
         self.assertIn('depreciation only for the fiscal years ending 2022-06-30, 2023-06-30', et.depreciation_phrase(rows))
         only = [dict(row, depreciation_only=True) for row in rows]
-        self.assertTrue(et.depreciation_phrase(only).startswith('depreciation (the filings report no'))
+        self.assertTrue(et.depreciation_phrase(only).startswith('depreciation (the run has no'))
 
     def test_years_outside_the_scanned_filing_are_marked_not_unreported(self):
         rows = history_rows()
@@ -203,8 +203,10 @@ class HistoryBasisTests(unittest.TestCase):
         self.assertEqual(rows[0]['outside_filings_scanned'], ['acquisitions', 'average_repurchase_price'])
         self.assertNotIn('outside_filings_scanned', rows[3])
         notes = et._basis_notes(rows, 'S2', 'S4')
-        self.assertTrue(any(note.startswith('Acquisitions for the fiscal years ending 2022-06-30, 2023-06-30 is shown as '
-                                            'outside filings scanned') for note in notes))
+        # Changed 2026-11-27 (memo audits): the verb agrees with the years, and the note says the other years come
+        # from the filing.
+        self.assertTrue(any(note.startswith('The acquisitions cells for the fiscal years ending 2022-06-30, 2023-06-30 are shown as '
+                                            'outside filings scanned: the other years come from') for note in notes))
 
     def test_buyback_price_basis_is_named_where_it_differs_from_cash(self):
         label, differing = et.repurchase_price_basis(history_rows())
@@ -229,7 +231,9 @@ class RoicNoteTests(unittest.TestCase):
         rows = [{'fiscal_year_end': '2025-09-27', 'nopat': 1.0, 'nopat_tax_basis': 'cash', 'operating_lease_interest': 0.0},
                 {'fiscal_year_end': '2026-09-26', 'nopat': 1.0, 'nopat_tax_basis': 'effective', 'operating_lease_interest': 0.0}]
         note = et._nopat_note(rows)
-        self.assertIn('cash tax rate (provision less deferred tax expense, over pretax income) for the fiscal years ending 2025-09-27', note)
+        # Changed 2026-11-27 (memo audits): the rate roic.cash_tax_rate computes is named the current tax rate and defined.
+        self.assertIn('current tax rate for the fiscal years ending 2025-09-27', note)
+        self.assertIn('income tax provision less deferred tax expense, divided by pretax income', note)
         self.assertIn('effective tax rate', note)
         self.assertIn('taken as zero', note)
         self.assertNotIn('weighted-average discount rate.', note)
