@@ -1430,14 +1430,20 @@ def face_cash(face, day):
     """Cash and short-term investments the balance sheet presents on ``day`` (current investments only on a classified one)."""
     lines = _balance_lines(face)
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in lines)
-    cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and FACE_CASH.search(_local(line['concept']))
-            and 'Restricted' not in _local(line['concept'])]
-    if not cash:
-        cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and
-                FACE_CASH.search(_local(line['concept']))]
+    every_cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and
+                  FACE_CASH.search(_local(line['concept']))]
+    totals = [line for line in every_cash if (line.get('label') or '').startswith('total')]
+    if totals:
+        # The statement's own cash total (American Express: 'Total cash and cash equivalents', its cash, deposits in
+        # banks and short-term investment securities): it and not its parts.
+        cash = totals[:1]
+    else:
+        cash = [line for line in every_cash if 'Restricted' not in _local(line['concept'])] or every_cash
+    covered = {line['parent'] for line in totals[:1]}
     investments = [line for line in lines if classified and line['section'] == 'current_assets' and
                    FACE_CURRENT_INVESTMENT.search(_local(line['concept'])) and
-                   not FACE_INVESTMENT_EXCLUDE.search(_local(line['concept'])) and line not in cash]
+                   not FACE_INVESTMENT_EXCLUDE.search(_local(line['concept'])) and line not in cash and
+                   line['parent'] not in covered]
     record = _face_sum(face, 'balance', cash + investments, (None, day), 'cash')
     record['classified'] = classified
     if not classified:

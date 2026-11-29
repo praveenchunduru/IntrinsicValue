@@ -167,6 +167,18 @@ class FaceRuleTests(unittest.TestCase):
         self.assertEqual([line['concept'] for line in cash['lines']],
                          ['us-gaap:CashAndCashEquivalentsAtCarryingValue', 'us-gaap:OtherShortTermInvestments'])
 
+    def test_the_statements_own_cash_total_is_taken_over_its_parts(self):
+        group = 'ext:CashGroup'
+        statement = face([('us-gaap:CashAndDueFromBanks', group, None), ('us-gaap:InterestBearingDepositsInBanks', group, None),
+                          ('us-gaap:ShortTermInvestments', group, None),
+                          ('us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', group, 'totalLabel'),
+                          ('us-gaap:Assets', ASSETS, 'totalLabel')],
+                         [('us-gaap:CashAndDueFromBanks', D, 3559e6, None), ('us-gaap:InterestBearingDepositsInBanks', D, 43491e6, None),
+                          ('us-gaap:ShortTermInvestments', D, 742e6, None),
+                          ('us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', D, 47792e6, None),
+                          ('us-gaap:Assets', D, 300e9, None)])
+        self.assertEqual(history.face_cash(statement, D)['value'], 47792 * MILLION)
+
     def test_an_unclassified_balance_sheet_has_no_short_term_investments(self):
         # Aflac's bond portfolio is not cash (M2).
         statement = face([('us-gaap:AvailableForSaleSecuritiesDebtSecurities', ASSETS, None),
