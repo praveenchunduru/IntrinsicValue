@@ -1,0 +1,2375 @@
+"""Write .xlsx workbooks with live formulas, using the Python standard library only.
+
+The API is the part of openpyxl that a valuation workbook builder needs, with the
+same names and call shapes: Workbook, create_sheet, ``ws.cell(row, column, value)``
+and ``ws["A1"]``; Font, PatternFill, Border, Side and Alignment; number formats;
+column widths and row heights; merged cells; frozen panes, gridlines, zoom and
+tab colour; list validation; conditional formatting (DifferentialStyle and Rule);
+internal and external hyperlinks; defined names; page setup, margins, print
+titles, print area, manual page breaks, print options, headers and footers;
+``get_column_letter`` and ``column_index_from_string``.
+
+A builder written against openpyxl runs unchanged after one line::
+
+    import investmentideas.xlsx as xlsx; xlsx.install_as_openpyxl()
+
+which registers this module under the openpyxl import paths for the rest of the
+process. New code can import the names from here directly.
+
+What it adds to openpyxl:
+
+* Cached values. ``cell.cached_value`` holds a formula's computed result, which
+  is written beside the formula, so the file shows the engine's numbers in a
+  viewer that does not recalculate. The workbook is always set to recalculate
+  fully on load (``calcPr fullCalcOnLoad="1"``).
+* Data validation shows its error alert by default, so a list refuses an entry
+  that is not on it. (openpyxl's default lets any entry through.)
+* Byte-identical output for the same workbook: fixed zip timestamps and part
+  order, and no creation time unless one is set.
+* Functions newer than Excel 2007 (IFNA, XLOOKUP, STDEV.S and so on) get the
+  ``_xlfn.`` prefix the file format requires, so they do not open as #NAME?.
+
+Text is XML-escaped and characters that XML 1.0 forbids are dropped. Strings go
+in a shared-string table, which is how Excel itself stores them. Reading
+workbooks is not supported.
+"""
+import datetime as _dt
+import io
+import math
+import numbers
+import os
+import re
+import sys
+import types
+import zipfile
+from decimal import Decimal
+
+__all__ = [
+    "Workbook", "Worksheet", "Cell", "Color", "Font", "PatternFill", "Side", "Border",
+    "Alignment", "NamedStyle", "DifferentialStyle", "Rule", "CellIsRule", "FormulaRule",
+    "DataValidation", "Hyperlink", "DefinedName", "DefinedNameDict", "PageMargins",
+    "PrintPageSetup", "PrintOptions", "PageSetupProperties", "WorksheetProperties",
+    "Outline", "SheetView", "Pane", "Selection", "Break", "RowBreak", "ColBreak",
+    "CalcProperties", "DocumentProperties", "get_column_letter", "column_index_from_string",
+    "coordinate_to_tuple", "range_boundaries", "quote_sheetname", "install_as_openpyxl",
+]
+
+MAX_ROW = 1048576
+MAX_COLUMN = 16384
+MAX_STRING = 32767           # characters in one cell
+MAX_FORMULA = 8192           # characters in one formula
+MAX_BREAKS = 1026            # manual page breaks per sheet
+ERROR_CODES = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")
+
+_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_NS_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+_NS_CT = "http://schemas.openxmlformats.org/package/2006/content-types"
+_REL_DOC = _NS_R + "/officeDocument"
+_REL_SHEET = _NS_R + "/worksheet"
+_REL_STYLES = _NS_R + "/styles"
+_REL_SST = _NS_R + "/sharedStrings"
+_REL_LINK = _NS_R + "/hyperlink"
+_REL_APP = _NS_R + "/extended-properties"
+_REL_CORE = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"
+_CT_RELS = "application/vnd.openxmlformats-package.relationships+xml"
+_CT_BOOK = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+_CT_SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+_CT_STYLES = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"
+_CT_SST = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+_CT_CORE = "application/vnd.openxmlformats-package.core-properties+xml"
+_CT_APP = "application/vnd.openxmlformats-officedocument.extended-properties+xml"
+_XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+# ---------------------------------------------------------------- text and numbers
+
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
+_EXCEL_ESCAPE = re.compile("_(x[0-9A-Fa-f]{4}_)")
+
+
+def _clean(text):
+    """Drop the characters XML 1.0 does not allow."""
+    return _XML_ILLEGAL.sub("", text)
+
+
+def _esc(text):
+    """Escape text for element content."""
+    return (_clean(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("\r", "&#13;"))
+
+
+def _att(text):
+    """Escape text for an attribute value."""
+    return (_esc(str(text)).replace('"', "&quot;").replace("\n", "&#10;").replace("\t", "&#9;"))
+
+
+def _cell_text(text):
+    """Element text of a string cell: escaped, with a literal _xHHHH_ protected from decoding."""
+    return _esc(_EXCEL_ESCAPE.sub(r"_x005F_\1", text))
+
+
+def _t(text):
+    """A <t> element, keeping leading and trailing white space."""
+    body = _cell_text(text)
+    if text[:1].isspace() or text[-1:].isspace():
+        return '<t xml:space="preserve">%s</t>' % body
+    return "<t>%s</t>" % body
+
+
+def _num(v):
+    """A number as the file stores it: integers without a decimal point, floats in shortest form."""
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, int):
+        return str(v)
+    f = float(v)
+    if not math.isfinite(f):
+        raise ValueError("Excel cannot store %r" % (v,))
+    if f.is_integer() and abs(f) < 1e15:
+        return str(int(f))
+    return repr(f)
+
+
+def _bool(v):
+    return "1" if v else "0"
+
+
+_EPOCH = _dt.datetime(1899, 12, 30)
+
+
+def _serial(v):
+    """Excel's 1900-system serial number for a date, datetime or time."""
+    if isinstance(v, _dt.time):
+        if v.tzinfo is not None:
+            raise ValueError("times with a time zone cannot be stored; convert to local time first")
+        return (v.hour * 3600 + v.minute * 60 + v.second + v.microsecond / 1e6) / 86400.0
+    if isinstance(v, _dt.datetime):
+        if v.tzinfo is not None:
+            raise ValueError("datetimes with a time zone cannot be stored; convert to local time first")
+        whole = v
+    else:
+        whole = _dt.datetime(v.year, v.month, v.day)
+    if whole < _dt.datetime(1900, 1, 1):
+        raise ValueError("Excel cannot store dates before 1 January 1900: %r" % (v,))
+    delta = whole - _EPOCH
+    days = delta.days + (delta.seconds + delta.microseconds / 1e6) / 86400.0
+    if whole < _dt.datetime(1900, 3, 1):
+        days -= 1                       # Excel counts a 29 February 1900 that never was
+    return days
+
+
+# Functions added after Excel 2007 are stored with a prefix, or Excel reads #NAME?.
+_FUTURE_FUNCTIONS = sorted("""
+AGGREGATE BETA.DIST BETA.INV BINOM.DIST BINOM.INV CEILING.MATH CEILING.PRECISE CHISQ.DIST
+CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CONCAT CONFIDENCE.NORM CONFIDENCE.T
+COVARIANCE.P COVARIANCE.S DAYS EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FLOOR.MATH
+FLOOR.PRECISE FORECAST.LINEAR GAMMA.DIST GAMMA.INV GAMMALN.PRECISE HYPGEOM.DIST IFNA IFS
+ISOWEEKNUM LOGNORM.DIST LOGNORM.INV MAXIFS MINIFS MODE.MULT MODE.SNGL NEGBINOM.DIST
+NETWORKDAYS.INTL NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV PERCENTILE.EXC PERCENTILE.INC
+PERCENTRANK.EXC PERCENTRANK.INC POISSON.DIST QUARTILE.EXC QUARTILE.INC RANK.AVG RANK.EQ
+STDEV.P STDEV.S SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TEXTJOIN VAR.P VAR.S
+WEIBULL.DIST WORKDAY.INTL XLOOKUP XMATCH XOR
+""".split(), key=len, reverse=True)
+_FUTURE_RE = re.compile(r"(?<![A-Za-z0-9_.])(%s)(?=\s*\()" % "|".join(re.escape(n) for n in _FUTURE_FUNCTIONS),
+                        re.IGNORECASE)
+_QUOTED_RE = re.compile(r"(\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*')")
+
+
+def _formula(text):
+    """A formula as stored: no leading '=', newer functions prefixed, string literals untouched."""
+    if text.startswith("="):
+        text = text[1:]
+    parts = _QUOTED_RE.split(text)
+    for i in range(0, len(parts), 2):
+        parts[i] = _FUTURE_RE.sub(lambda m: "_xlfn." + m.group(1).upper(), parts[i])
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------- references
+
+_COLUMNS = [""]
+for _i in range(1, MAX_COLUMN + 1):
+    _n, _s = _i, ""
+    while _n:
+        _n, _r = divmod(_n - 1, 26)
+        _s = chr(65 + _r) + _s
+    _COLUMNS.append(_s)
+_COLUMN_INDEX = {s: i for i, s in enumerate(_COLUMNS) if s}
+del _i, _n, _s, _r
+
+_CELL_RE = re.compile(r"^\$?([A-Za-z]{1,3})\$?([0-9]+)$")
+_COLS_RE = re.compile(r"^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$")
+_ROWS_RE = re.compile(r"^\$?([0-9]+):\$?([0-9]+)$")
+
+
+def get_column_letter(idx):
+    """Column number (1 = A) to letters."""
+    if isinstance(idx, bool) or not isinstance(idx, numbers.Integral) or not 1 <= idx <= MAX_COLUMN:
+        raise ValueError("column number must be 1 to %d: %r" % (MAX_COLUMN, idx))
+    return _COLUMNS[int(idx)]
+
+
+def column_index_from_string(letters):
+    """Column letters to a number (A = 1)."""
+    try:
+        return _COLUMN_INDEX[letters.upper()]
+    except (KeyError, AttributeError):
+        raise ValueError("not a column: %r" % (letters,))
+
+
+def coordinate_to_tuple(coordinate):
+    """'B3' to (3, 2): row, then column."""
+    m = _CELL_RE.match(coordinate.strip()) if isinstance(coordinate, str) else None
+    if not m:
+        raise ValueError("not a cell reference: %r" % (coordinate,))
+    row, col = int(m.group(2)), column_index_from_string(m.group(1))
+    if not 1 <= row <= MAX_ROW:
+        raise ValueError("row out of range: %r" % (coordinate,))
+    return row, col
+
+
+def range_boundaries(range_string):
+    """'A1:C4' to (min_col, min_row, max_col, max_row); a single cell is a one-cell range."""
+    text = range_string.strip() if isinstance(range_string, str) else ""
+    first, _, last = text.partition(":")
+    r1, c1 = coordinate_to_tuple(first)
+    r2, c2 = coordinate_to_tuple(last) if last else (r1, c1)
+    return min(c1, c2), min(r1, r2), max(c1, c2), max(r1, r2)
+
+
+def _range_text(range_string):
+    """Normalise one range to 'A1' or 'A1:C4'."""
+    c1, r1, c2, r2 = range_boundaries(range_string)
+    a = "%s%d" % (_COLUMNS[c1], r1)
+    return a if (c1, r1) == (c2, r2) else "%s:%s%d" % (a, _COLUMNS[c2], r2)
+
+
+def _sqref(text):
+    """Normalise a space- or comma-separated list of ranges."""
+    if not isinstance(text, str):
+        text = " ".join(text)
+    items = [_range_text(p) for p in re.split(r"[\s,]+", text.strip()) if p]
+    if not items:
+        raise ValueError("no range given")
+    return items
+
+
+def _absolute(range_string):
+    c1, r1, c2, r2 = range_boundaries(range_string)
+    a = "$%s$%d" % (_COLUMNS[c1], r1)
+    return a if (c1, r1) == (c2, r2) else "%s:$%s$%d" % (a, _COLUMNS[c2], r2)
+
+
+def quote_sheetname(title):
+    """A sheet name as it appears in a reference: always quoted, with quotes doubled."""
+    return "'%s'" % title.replace("'", "''")
+
+
+# ---------------------------------------------------------------- style values
+
+def _alias(name):
+    """An openpyxl alternative name for an attribute, readable and settable."""
+    return property(lambda s: getattr(s, name), lambda s, v: setattr(s, name, v))
+
+
+class _Value(object):
+    """A style value. Once a cell holds it, it is frozen; .copy(**changes) makes a new one."""
+
+    _frozen = False
+
+    def __setattr__(self, name, value):
+        if self._frozen:
+            raise AttributeError("%s held by a cell is frozen; assign a new one, for example with .copy(%s=...)"
+                                 % (type(self).__name__, name))
+        if name in ("color", "fgColor", "bgColor"):
+            value = _color(value)
+        object.__setattr__(self, name, value)
+
+    def _kwargs(self):
+        raise NotImplementedError
+
+    def _key(self):
+        raise NotImplementedError
+
+    def key(self):
+        k = self.__dict__.get("_k")
+        return k if k is not None else self._key()
+
+    def _freeze(self):
+        object.__setattr__(self, "_k", self._key())
+        object.__setattr__(self, "_frozen", True)
+        return self
+
+    def _frozen_copy(self):
+        return self if self._frozen else type(self)(**self._kwargs())._freeze()
+
+    def copy(self, **changes):
+        kw = self._kwargs()
+        kw.update(changes)
+        return type(self)(**kw)
+
+    def __eq__(self, other):
+        return type(self) is type(other) and self.key() == other.key()
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __hash__(self):
+        return hash((type(self).__name__, self.key()))
+
+    def __repr__(self):
+        shown = ", ".join("%s=%r" % kv for kv in self._kwargs().items() if kv[1] not in (None, False, 0, ""))
+        return "%s(%s)" % (type(self).__name__, shown)
+
+
+class Color(_Value):
+    """An RGB, theme or indexed colour. 'RRGGBB' gets an opaque alpha: 'FFRRGGBB'."""
+
+    def __init__(self, rgb=None, indexed=None, auto=None, theme=None, tint=0.0, index=None, type=None):
+        if index is not None and indexed is None:
+            indexed = index
+        if rgb is None and indexed is None and theme is None and not auto:
+            rgb = "FF000000"
+        if rgb is not None:
+            text = str(rgb).lstrip("#").upper()
+            if len(text) == 6:
+                text = "FF" + text
+            if len(text) != 8 or re.search("[^0-9A-F]", text):
+                raise ValueError("colour must be 6 or 8 hex digits: %r" % (rgb,))
+            rgb = text
+        self.rgb, self.indexed, self.theme = rgb, indexed, theme
+        self.auto, self.tint = bool(auto) if auto is not None else None, float(tint or 0.0)
+        self._freeze()
+
+    def _kwargs(self):
+        return dict(rgb=self.rgb, indexed=self.indexed, auto=self.auto, theme=self.theme, tint=self.tint)
+
+    def _key(self):
+        return (self.rgb, self.indexed, self.theme, self.auto, self.tint)
+
+    def _xml(self, tag):
+        a = ""
+        if self.auto:
+            a += ' auto="1"'
+        if self.rgb is not None:
+            a += ' rgb="%s"' % self.rgb
+        if self.indexed is not None:
+            a += ' indexed="%d"' % self.indexed
+        if self.theme is not None:
+            a += ' theme="%d"' % self.theme
+        if self.tint:
+            a += ' tint="%s"' % _num(self.tint)
+        return "<%s%s/>" % (tag, a)
+
+
+def _color(value):
+    if value is None or isinstance(value, Color):
+        return value
+    if isinstance(value, str):
+        return Color(rgb=value)
+    raise TypeError("expected a colour string or Color, got %r" % (value,))
+
+
+_UNDERLINES = ("single", "double", "singleAccounting", "doubleAccounting")
+
+
+class Font(_Value):
+    """Cell font. Same arguments and aliases as openpyxl (size/sz, bold/b, italic/i, underline/u)."""
+
+    def __init__(self, name=None, sz=None, b=None, i=None, charset=None, u=None, strike=None, color=None,
+                 scheme=None, family=None, size=None, bold=None, italic=None, strikethrough=None,
+                 underline=None, vertAlign=None, outline=None, shadow=None, condense=None, extend=None):
+        self.name = name
+        size = size if size is not None else sz
+        if size is not None:
+            if isinstance(size, bool) or not isinstance(size, numbers.Real) or not 1 <= size <= 409:
+                raise ValueError("font size must be 1 to 409 points: %r" % (size,))
+        self.size = size
+        self.bold = bool(bold if bold is not None else b)
+        self.italic = bool(italic if italic is not None else i)
+        underline = underline if underline is not None else u
+        if underline is True:
+            underline = "single"
+        if underline in (False, "none"):
+            underline = None
+        if underline is not None and underline not in _UNDERLINES:
+            raise ValueError("underline must be one of %s: %r" % (_UNDERLINES, underline))
+        self.underline = underline
+        self.strike = bool(strikethrough if strikethrough is not None else strike)
+        self.color = _color(color)
+        if vertAlign not in (None, "superscript", "subscript", "baseline"):
+            raise ValueError("vertAlign must be superscript, subscript or baseline: %r" % (vertAlign,))
+        self.vertAlign = vertAlign
+        self.charset, self.family, self.scheme = charset, family, scheme
+        self.outline, self.shadow = bool(outline), bool(shadow)
+        self.condense, self.extend = bool(condense), bool(extend)
+
+    sz = _alias("size")
+    b = _alias("bold")
+    i = _alias("italic")
+    u = _alias("underline")
+    strikethrough = _alias("strike")
+
+    def _kwargs(self):
+        return dict(name=self.name, size=self.size, bold=self.bold, italic=self.italic, underline=self.underline,
+                    strike=self.strike, color=self.color, vertAlign=self.vertAlign, charset=self.charset,
+                    family=self.family, scheme=self.scheme, outline=self.outline, shadow=self.shadow,
+                    condense=self.condense, extend=self.extend)
+
+    def _key(self):
+        return (self.name, None if self.size is None else float(self.size), self.bold, self.italic, self.underline,
+                self.strike, None if self.color is None else self.color.key(), self.vertAlign, self.charset,
+                self.family, self.scheme, self.outline, self.shadow, self.condense, self.extend)
+
+    def _xml(self):
+        p = []
+        for flag, tag in ((self.bold, "b"), (self.italic, "i"), (self.strike, "strike"), (self.condense, "condense"),
+                          (self.extend, "extend"), (self.outline, "outline"), (self.shadow, "shadow")):
+            if flag:
+                p.append("<%s/>" % tag)
+        if self.underline:
+            p.append('<u val="%s"/>' % self.underline)
+        if self.vertAlign:
+            p.append('<vertAlign val="%s"/>' % self.vertAlign)
+        if self.size is not None:
+            p.append('<sz val="%s"/>' % _num(self.size))
+        if self.color is not None:
+            p.append(self.color._xml("color"))
+        if self.name is not None:
+            p.append('<name val="%s"/>' % _att(self.name))
+        if self.family is not None:
+            p.append('<family val="%d"/>' % self.family)
+        if self.charset is not None:
+            p.append('<charset val="%d"/>' % self.charset)
+        if self.scheme is not None:
+            p.append('<scheme val="%s"/>' % _att(self.scheme))
+        return "<font>%s</font>" % "".join(p)
+
+
+_PATTERNS = ("none", "solid", "darkDown", "darkGray", "darkGrid", "darkHorizontal", "darkTrellis", "darkUp",
+             "darkVertical", "gray0625", "gray125", "lightDown", "lightGray", "lightGrid", "lightHorizontal",
+             "lightTrellis", "lightUp", "lightVertical", "mediumGray")
+
+
+class PatternFill(_Value):
+    """Cell fill. PatternFill("solid", start_color="D9E1F2") as in openpyxl; start_color is fgColor."""
+
+    def __init__(self, patternType=None, fgColor=None, bgColor=None, fill_type=None, start_color=None,
+                 end_color=None):
+        pattern = fill_type if fill_type is not None else patternType
+        if pattern is not None and pattern not in _PATTERNS:
+            raise ValueError("unknown fill pattern: %r" % (pattern,))
+        self.patternType = pattern
+        self.fgColor = _color(start_color if start_color is not None else fgColor)
+        self.bgColor = _color(end_color if end_color is not None else bgColor)
+
+    fill_type = _alias("patternType")
+    start_color = _alias("fgColor")
+    end_color = _alias("bgColor")
+
+    def _kwargs(self):
+        return dict(patternType=self.patternType, fgColor=self.fgColor, bgColor=self.bgColor)
+
+    def _key(self):
+        return (self.patternType, self.fgColor and self.fgColor.key(), self.bgColor and self.bgColor.key())
+
+    def _xml(self):
+        a = ' patternType="%s"' % self.patternType if self.patternType else ""
+        inner = ""
+        if self.fgColor is not None:
+            inner += self.fgColor._xml("fgColor")
+        if self.bgColor is not None:
+            inner += self.bgColor._xml("bgColor")
+        return "<fill><patternFill%s%s</fill>" % (a, (">%s</patternFill>" % inner) if inner else "/>")
+
+
+_BORDER_STYLES = ("dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot",
+                  "mediumDashDotDot", "mediumDashed", "slantDashDot", "thick", "thin")
+
+
+class Side(_Value):
+    """One edge of a cell border."""
+
+    def __init__(self, style=None, color=None, border_style=None):
+        style = border_style if border_style is not None else style
+        if style is not None and style not in _BORDER_STYLES:
+            raise ValueError("unknown border style: %r" % (style,))
+        self.style = style
+        self.color = _color(color)
+
+    border_style = _alias("style")
+
+    def _kwargs(self):
+        return dict(style=self.style, color=self.color)
+
+    def _key(self):
+        return (self.style, self.color and self.color.key())
+
+    def _xml(self, tag):
+        if self.style is None:
+            return "<%s/>" % tag
+        inner = self.color._xml("color") if self.color is not None else ""
+        if not inner:
+            return '<%s style="%s"/>' % (tag, self.style)
+        return '<%s style="%s">%s</%s>' % (tag, self.style, inner, tag)
+
+
+class Border(_Value):
+    """Cell border. Missing edges are empty Side() objects, so border.top.style reads None."""
+
+    def __init__(self, left=None, right=None, top=None, bottom=None, diagonal=None, diagonal_direction=None,
+                 vertical=None, horizontal=None, diagonalUp=False, diagonalDown=False, outline=True,
+                 start=None, end=None):
+        def side(s):
+            if s is None:
+                return Side()
+            if not isinstance(s, Side):
+                raise TypeError("border edges must be Side objects: %r" % (s,))
+            return s
+        self.left, self.right = side(left if left is not None else start), side(right if right is not None else end)
+        self.top, self.bottom, self.diagonal = side(top), side(bottom), side(diagonal)
+        self.vertical, self.horizontal = side(vertical), side(horizontal)
+        self.diagonalUp, self.diagonalDown, self.outline = bool(diagonalUp), bool(diagonalDown), bool(outline)
+
+    _EDGES = ("left", "right", "top", "bottom", "diagonal", "vertical", "horizontal")
+
+    def _kwargs(self):
+        kw = {e: getattr(self, e)._frozen_copy() for e in self._EDGES}
+        kw.update(diagonalUp=self.diagonalUp, diagonalDown=self.diagonalDown, outline=self.outline)
+        return kw
+
+    def _key(self):
+        return tuple(getattr(self, e).key() for e in self._EDGES) + (self.diagonalUp, self.diagonalDown, self.outline)
+
+    def _freeze(self):
+        for e in self._EDGES:
+            object.__setattr__(self, e, getattr(self, e)._frozen_copy())
+        return _Value._freeze(self)
+
+    def _xml(self, inner_edges=False):
+        a = ""
+        if self.diagonalUp:
+            a += ' diagonalUp="1"'
+        if self.diagonalDown:
+            a += ' diagonalDown="1"'
+        edges = ["left", "right", "top", "bottom", "diagonal"]
+        if inner_edges:
+            edges += [e for e in ("vertical", "horizontal") if getattr(self, e).style]
+        return "<border%s>%s</border>" % (a, "".join(getattr(self, e)._xml(e) for e in edges))
+
+
+_HORIZONTAL = ("general", "left", "center", "right", "fill", "justify", "centerContinuous", "distributed")
+_VERTICAL = ("top", "center", "bottom", "justify", "distributed")
+
+
+class Alignment(_Value):
+    """Cell alignment, with openpyxl's names (wrap_text, shrink_to_fit, text_rotation, indent)."""
+
+    def __init__(self, horizontal=None, vertical=None, textRotation=0, wrapText=None, shrinkToFit=None, indent=0,
+                 relativeIndent=0, justifyLastLine=None, readingOrder=0, text_rotation=None, wrap_text=None,
+                 shrink_to_fit=None, mergeCell=None):
+        if horizontal not in (None,) + _HORIZONTAL:
+            raise ValueError("horizontal alignment must be one of %s: %r" % (_HORIZONTAL, horizontal))
+        if vertical not in (None,) + _VERTICAL:
+            raise ValueError("vertical alignment must be one of %s: %r" % (_VERTICAL, vertical))
+        rotation = text_rotation if text_rotation is not None else textRotation
+        if not (0 <= int(rotation or 0) <= 180 or int(rotation) == 255):
+            raise ValueError("text rotation must be 0 to 180, or 255: %r" % (rotation,))
+        if not 0 <= int(indent or 0) <= 250:
+            raise ValueError("indent must be 0 to 250: %r" % (indent,))
+        self.horizontal, self.vertical = horizontal, vertical
+        self.textRotation = int(rotation or 0)
+        self.wrapText = bool(wrap_text if wrap_text is not None else wrapText)
+        self.shrinkToFit = bool(shrink_to_fit if shrink_to_fit is not None else shrinkToFit)
+        self.indent, self.relativeIndent = int(indent or 0), int(relativeIndent or 0)
+        self.justifyLastLine, self.readingOrder = bool(justifyLastLine), int(readingOrder or 0)
+
+    wrap_text = _alias("wrapText")
+    shrink_to_fit = _alias("shrinkToFit")
+    text_rotation = _alias("textRotation")
+
+    def _kwargs(self):
+        return dict(horizontal=self.horizontal, vertical=self.vertical, textRotation=self.textRotation,
+                    wrapText=self.wrapText, shrinkToFit=self.shrinkToFit, indent=self.indent,
+                    relativeIndent=self.relativeIndent, justifyLastLine=self.justifyLastLine,
+                    readingOrder=self.readingOrder)
+
+    def _key(self):
+        return tuple(self._kwargs().values())
+
+    def _xml(self):
+        a = ""
+        if self.horizontal:
+            a += ' horizontal="%s"' % self.horizontal
+        if self.vertical:
+            a += ' vertical="%s"' % self.vertical
+        if self.textRotation:
+            a += ' textRotation="%d"' % self.textRotation
+        if self.wrapText:
+            a += ' wrapText="1"'
+        if self.indent:
+            a += ' indent="%d"' % self.indent
+        if self.relativeIndent:
+            a += ' relativeIndent="%d"' % self.relativeIndent
+        if self.justifyLastLine:
+            a += ' justifyLastLine="1"'
+        if self.shrinkToFit:
+            a += ' shrinkToFit="1"'
+        if self.readingOrder:
+            a += ' readingOrder="%d"' % self.readingOrder
+        return "<alignment%s/>" % a
+
+
+_DEFAULT_ALIGNMENT_KEY = Alignment()._key()
+
+
+class NamedStyle(object):
+    """The workbook's Normal style. Only 'Normal' is written; its font sets the style default."""
+
+    def __init__(self, name="Normal", font=None, fill=None, border=None, alignment=None, number_format=None):
+        self.name, self.font, self.fill, self.border = name, font, fill, border
+        self.alignment, self.number_format = alignment, number_format
+
+
+class _NumberFormat(object):
+    def __init__(self, formatCode, numFmtId=None):
+        self.formatCode, self.numFmtId = formatCode, numFmtId
+
+
+class DifferentialStyle(_Value):
+    """The format a conditional-formatting rule applies (font, fill, border, number format, alignment)."""
+
+    def __init__(self, font=None, numFmt=None, fill=None, alignment=None, border=None, protection=None):
+        if protection is not None:
+            raise NotImplementedError("protection in a conditional format is not supported")
+        for obj, cls in ((font, Font), (fill, PatternFill), (alignment, Alignment), (border, Border)):
+            if obj is not None and not isinstance(obj, cls):
+                raise TypeError("expected %s, got %r" % (cls.__name__, obj))
+        self.font, self.fill, self.alignment, self.border = font, fill, alignment, border
+        if numFmt is not None and not isinstance(numFmt, str):
+            numFmt = numFmt.formatCode
+        self.numFmt = numFmt
+
+    def _kwargs(self):
+        f = lambda o: None if o is None else o._frozen_copy()
+        return dict(font=f(self.font), numFmt=self.numFmt, fill=f(self.fill), alignment=f(self.alignment),
+                    border=f(self.border))
+
+    def _key(self):
+        k = lambda o: None if o is None else o.key()
+        return (k(self.font), self.numFmt, k(self.fill), k(self.alignment), k(self.border))
+
+
+# ---------------------------------------------------------------- number formats
+
+# Only formats whose built-in display is the same in every locale use the built-in id;
+# every other code is written out, so it shows exactly as given.
+_BUILTIN_FORMATS = {"General": 0, "0": 1, "0.00": 2, "#,##0": 3, "#,##0.00": 4, "0%": 9, "0.00%": 10,
+                    "0.00E+00": 11, "# ?/?": 12, "# ??/??": 13, "@": 49}
+_DATE_FORMATS = {_dt.datetime: "yyyy-mm-dd h:mm:ss", _dt.date: "yyyy-mm-dd", _dt.time: "h:mm:ss"}
+
+
+# ---------------------------------------------------------------- cells
+
+class Hyperlink(object):
+    """A link from a cell: location for a place in this workbook ("'Sheet'!A1"), target for a URL."""
+
+    def __init__(self, ref=None, location=None, tooltip=None, display=None, id=None, target=None):
+        self.ref, self.location, self.tooltip, self.display = ref, location, tooltip, display
+        self.id, self.target = id, target
+
+
+class Cell(object):
+    """One cell. value may be a number, string, bool, date, None or a formula string starting with '='.
+
+    cached_value is the formula's computed result, stored beside it (set it after the formula)."""
+
+    __slots__ = ("parent", "row", "column", "_value", "data_type", "_font", "_fill", "_border", "_alignment",
+                 "_number_format", "_hyperlink", "cached_value")
+
+    def __init__(self, worksheet, row, column, value=None):
+        self.parent, self.row, self.column = worksheet, row, column
+        self._value, self.data_type = None, "n"
+        self._font = self._fill = self._border = self._alignment = self._number_format = None
+        self._hyperlink = self.cached_value = None
+        if value is not None:
+            self.value = value
+
+    @property
+    def coordinate(self):
+        return "%s%d" % (_COLUMNS[self.column], self.row)
+
+    @property
+    def column_letter(self):
+        return _COLUMNS[self.column]
+
+    col_idx = property(lambda s: s.column)
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, v):
+        self.cached_value = None
+        if v is None:
+            self._value, self.data_type = None, "n"
+        elif isinstance(v, bool):
+            self._value, self.data_type = v, "b"
+        elif isinstance(v, str):
+            if len(v) > 1 and v[0] == "=":
+                if len(v) - 1 > MAX_FORMULA:
+                    raise ValueError("%s: formula longer than %d characters" % (self.coordinate, MAX_FORMULA))
+                self.data_type = "f"
+            elif v in ERROR_CODES:
+                self.data_type = "e"
+            else:
+                if len(v) > MAX_STRING:
+                    raise ValueError("%s: text longer than %d characters" % (self.coordinate, MAX_STRING))
+                self.data_type = "s"
+            self._value = v
+        elif isinstance(v, (_dt.datetime, _dt.date, _dt.time)):
+            _serial(v)                      # refuses what Excel cannot store
+            self._value, self.data_type = v, "d"
+            if self._number_format is None:
+                kind = _dt.datetime if isinstance(v, _dt.datetime) else (
+                    _dt.date if isinstance(v, _dt.date) else _dt.time)
+                self._number_format = _DATE_FORMATS[kind]
+        elif isinstance(v, (numbers.Real, Decimal)):
+            if not math.isfinite(float(v)):
+                raise ValueError("%s: Excel cannot store %r" % (self.coordinate, v))
+            self._value, self.data_type = v, "n"
+        else:
+            raise TypeError("%s: cannot store a value of type %s" % (self.coordinate, type(v).__name__))
+
+    def _book(self):
+        return self.parent.parent
+
+    @property
+    def font(self):
+        return self._font if self._font is not None else self._book()._default_font
+
+    @font.setter
+    def font(self, value):
+        self._font = self._book()._intern(value, Font)
+
+    @property
+    def fill(self):
+        return self._fill if self._fill is not None else self._book()._default_fill
+
+    @fill.setter
+    def fill(self, value):
+        self._fill = self._book()._intern(value, PatternFill)
+
+    @property
+    def border(self):
+        return self._border if self._border is not None else self._book()._default_border
+
+    @border.setter
+    def border(self, value):
+        self._border = self._book()._intern(value, Border)
+
+    @property
+    def alignment(self):
+        return self._alignment if self._alignment is not None else self._book()._default_alignment
+
+    @alignment.setter
+    def alignment(self, value):
+        self._alignment = self._book()._intern(value, Alignment)
+
+    @property
+    def number_format(self):
+        return self._number_format if self._number_format is not None else "General"
+
+    @number_format.setter
+    def number_format(self, value):
+        if value is None:
+            self._number_format = None
+            return
+        if not isinstance(value, str) or not value:
+            raise TypeError("number format must be a non-empty string: %r" % (value,))
+        if len(value) > 255:
+            raise ValueError("number format longer than 255 characters")
+        self._number_format = value
+
+    @property
+    def hyperlink(self):
+        return self._hyperlink
+
+    @hyperlink.setter
+    def hyperlink(self, val):
+        if val is None:
+            self._hyperlink = None
+            return
+        if not isinstance(val, Hyperlink):
+            val = Hyperlink(ref="", target=val)
+        if val.target and val.target.startswith("#") and not val.location:
+            val.location, val.target = val.target[1:], None
+        val.ref = self.coordinate
+        self._hyperlink = val
+        if self._value is None:
+            self.value = val.target or val.location
+
+    @property
+    def is_date(self):
+        return self.data_type == "d"
+
+    @property
+    def has_style(self):
+        return any(x is not None for x in (self._font, self._fill, self._border, self._alignment,
+                                           self._number_format))
+
+    def offset(self, row=0, column=0):
+        return self.parent.cell(self.row + row, self.column + column)
+
+    def __repr__(self):
+        return "<Cell %r.%s>" % (self.parent.title, self.coordinate)
+
+
+# ---------------------------------------------------------------- sheet settings
+
+class RowDimension(object):
+    """Height (points), hidden and outline level of one row."""
+
+    def __init__(self, index=0, height=None, hidden=False, outline_level=0, collapsed=False):
+        self.index, self.height, self.hidden = index, height, hidden
+        self.outline_level, self.collapsed = outline_level, collapsed
+
+    ht = property(lambda s: s.height, lambda s, v: setattr(s, "height", v))
+    outlineLevel = property(lambda s: s.outline_level, lambda s, v: setattr(s, "outline_level", v))
+
+    @property
+    def customHeight(self):
+        return self.height is not None
+
+
+class ColumnDimension(object):
+    """Width (characters), hidden and outline level of one column. An unset width reads None."""
+
+    def __init__(self, index="A", width=None, hidden=False, outline_level=0, collapsed=False, bestFit=False):
+        self.index, self.width, self.hidden = index, width, hidden
+        self.outline_level, self.collapsed, self.bestFit = outline_level, collapsed, bestFit
+
+    outlineLevel = property(lambda s: s.outline_level, lambda s, v: setattr(s, "outline_level", v))
+
+    @property
+    def customWidth(self):
+        return self.width is not None
+
+
+class _Dimensions(dict):
+    def __init__(self, factory, normalise):
+        dict.__init__(self)
+        self._factory, self._normalise = factory, normalise
+
+    def __missing__(self, key):
+        key = self._normalise(key)
+        if key in self:
+            return dict.__getitem__(self, key)
+        dim = self._factory(key)
+        dict.__setitem__(self, key, dim)
+        return dim
+
+    def __getitem__(self, key):
+        return dict.__getitem__(self, key) if dict.__contains__(self, key) else self.__missing__(key)
+
+    def group(self, start, end=None, outline_level=1, hidden=False):
+        """Give rows (numbers) or columns (letters) start to end an outline level."""
+        end = start if end is None else end
+        if isinstance(start, str):
+            span = [_COLUMNS[i] for i in range(column_index_from_string(start), column_index_from_string(end) + 1)]
+        else:
+            span = range(start, end + 1)
+        for key in span:
+            self[key].outline_level, self[key].hidden = outline_level, hidden
+
+
+def _row_key(key):
+    if isinstance(key, bool) or not isinstance(key, numbers.Integral) or not 1 <= key <= MAX_ROW:
+        raise ValueError("row must be 1 to %d: %r" % (MAX_ROW, key))
+    return int(key)
+
+
+def _col_key(key):
+    return _COLUMNS[column_index_from_string(key)]
+
+
+class Selection(object):
+    def __init__(self, pane=None, activeCell="A1", activeCellId=None, sqref="A1"):
+        self.pane, self.activeCell, self.activeCellId, self.sqref = pane, activeCell, activeCellId, sqref
+
+
+class Pane(object):
+    def __init__(self, xSplit=None, ySplit=None, topLeftCell=None, activePane="topLeft", state="split"):
+        self.xSplit, self.ySplit, self.topLeftCell = xSplit, ySplit, topLeftCell
+        self.activePane, self.state = activePane, state
+
+
+class SheetView(object):
+    """What the sheet looks like on screen: gridlines, zoom, selected tab, frozen pane, selection."""
+
+    def __init__(self, showGridLines=None, zoomScale=None, zoomScaleNormal=None, tabSelected=None,
+                 showRowColHeaders=None, showZeros=None, rightToLeft=None, view=None, topLeftCell=None,
+                 workbookViewId=0, pane=None, selection=None, showFormulas=None):
+        self.showGridLines, self.zoomScale, self.zoomScaleNormal = showGridLines, zoomScale, zoomScaleNormal
+        self.tabSelected, self.showRowColHeaders, self.showZeros = tabSelected, showRowColHeaders, showZeros
+        self.rightToLeft, self.view, self.topLeftCell = rightToLeft, view, topLeftCell
+        self.workbookViewId, self.pane, self.showFormulas = workbookViewId, pane, showFormulas
+        self.selection = list(selection) if selection is not None else [Selection()]
+
+
+class PageSetupProperties(object):
+    """sheetPr/pageSetUpPr: fitToPage must be True for fitToWidth and fitToHeight to apply."""
+
+    def __init__(self, autoPageBreaks=None, fitToPage=None):
+        self.autoPageBreaks, self.fitToPage = autoPageBreaks, fitToPage
+
+
+class Outline(object):
+    def __init__(self, applyStyles=None, summaryBelow=None, summaryRight=None, showOutlineSymbols=None):
+        self.applyStyles, self.summaryBelow = applyStyles, summaryBelow
+        self.summaryRight, self.showOutlineSymbols = summaryRight, showOutlineSymbols
+
+
+class WorksheetProperties(object):
+    def __init__(self, tabColor=None, pageSetUpPr=None, outlinePr=None):
+        self.tabColor = tabColor
+        self.pageSetUpPr = pageSetUpPr if pageSetUpPr is not None else PageSetupProperties()
+        self.outlinePr = outlinePr
+
+    @property
+    def tabColor(self):
+        return self._tab
+
+    @tabColor.setter
+    def tabColor(self, value):
+        self._tab = _color(value)
+
+
+class PrintPageSetup(object):
+    """pageSetup: orientation, paper size, scale and fit to pages wide and tall (0 = as many as needed)."""
+
+    def __init__(self, worksheet=None, orientation=None, paperSize=None, scale=None, fitToHeight=None,
+                 fitToWidth=None, firstPageNumber=None, useFirstPageNumber=None, paperHeight=None, paperWidth=None,
+                 pageOrder=None, usePrinterDefaults=None, blackAndWhite=None, draft=None, cellComments=None,
+                 errors=None, horizontalDpi=None, verticalDpi=None, copies=None):
+        object.__setattr__(self, "_ws", worksheet)
+        self.orientation, self.paperSize, self.scale = orientation, paperSize, scale
+        self.fitToHeight, self.fitToWidth = fitToHeight, fitToWidth
+        self.firstPageNumber, self.useFirstPageNumber = firstPageNumber, useFirstPageNumber
+        self.paperHeight, self.paperWidth, self.pageOrder = paperHeight, paperWidth, pageOrder
+        self.usePrinterDefaults, self.blackAndWhite, self.draft = usePrinterDefaults, blackAndWhite, draft
+        self.cellComments, self.errors = cellComments, errors
+        self.horizontalDpi, self.verticalDpi, self.copies = horizontalDpi, verticalDpi, copies
+
+    def __setattr__(self, name, value):
+        if name == "orientation" and value not in (None, "default", "portrait", "landscape"):
+            raise ValueError("orientation must be portrait or landscape: %r" % (value,))
+        if name == "scale" and value is not None and not 10 <= int(value) <= 400:
+            raise ValueError("print scale must be 10 to 400: %r" % (value,))
+        if name in ("fitToWidth", "fitToHeight") and value is not None and int(value) < 0:
+            raise ValueError("%s must be 0 or more: %r" % (name, value))
+        object.__setattr__(self, name, value)
+
+    @property
+    def fitToPage(self):
+        return self._ws.sheet_properties.pageSetUpPr.fitToPage if self._ws is not None else None
+
+    @fitToPage.setter
+    def fitToPage(self, value):
+        self._ws.sheet_properties.pageSetUpPr.fitToPage = value
+
+    _ORDER = ("paperSize", "paperHeight", "paperWidth", "scale", "firstPageNumber", "fitToWidth", "fitToHeight",
+              "pageOrder", "orientation", "usePrinterDefaults", "blackAndWhite", "draft", "cellComments",
+              "useFirstPageNumber", "errors", "horizontalDpi", "verticalDpi", "copies")
+
+
+class PageMargins(object):
+    """Margins in inches; the defaults are openpyxl's."""
+
+    def __init__(self, left=0.75, right=0.75, top=1, bottom=1, header=0.5, footer=0.5):
+        self.left, self.right, self.top, self.bottom = left, right, top, bottom
+        self.header, self.footer = header, footer
+
+
+class PrintOptions(object):
+    def __init__(self, horizontalCentered=None, verticalCentered=None, headings=None, gridLines=None,
+                 gridLinesSet=None):
+        self.horizontalCentered, self.verticalCentered = horizontalCentered, verticalCentered
+        self.headings, self.gridLines, self.gridLinesSet = headings, gridLines, gridLinesSet
+
+
+class _HeaderFooterPart(object):
+    def __init__(self, text=None, font=None, size=None, color=None):
+        self.text, self.font, self.size, self.color = text, font, size, color
+
+    def __str__(self):
+        fmt = []
+        if self.font:
+            fmt.append('&"%s"' % self.font)
+        if self.size:
+            fmt.append("&%s " % self.size)
+        if self.color:
+            fmt.append("&K%s" % self.color)
+        return "".join(fmt + [self.text or ""])
+
+
+class _HeaderFooterItem(object):
+    def __init__(self):
+        self.left, self.center, self.right = _HeaderFooterPart(), _HeaderFooterPart(), _HeaderFooterPart()
+
+    def __str__(self):
+        return "".join("&%s%s" % (k, p) for k, p in zip("LCR", (self.left, self.center, self.right))
+                       if p.text is not None)
+
+    def __bool__(self):
+        return bool(str(self))
+
+
+class HeaderFooter(object):
+    def __init__(self):
+        self.oddHeader, self.oddFooter = _HeaderFooterItem(), _HeaderFooterItem()
+        self.evenHeader, self.evenFooter = _HeaderFooterItem(), _HeaderFooterItem()
+        self.firstHeader, self.firstFooter = _HeaderFooterItem(), _HeaderFooterItem()
+        self.differentOddEven = self.differentFirst = self.scaleWithDoc = self.alignWithMargins = None
+
+
+class Break(object):
+    """A manual page break after row (or column) id."""
+
+    def __init__(self, id=0, min=0, max=None, man=True, pt=None):
+        self.id, self.min, self.max, self.man, self.pt = id, min, max, man, pt
+
+
+class RowBreak(object):
+    _tag, _limit = "rowBreaks", MAX_COLUMN - 1
+
+    def __init__(self, brk=()):
+        self.brk = list(brk)
+
+    def append(self, brk=None):
+        brk = brk if brk is not None else Break(id=len(self.brk) + 1)
+        if not isinstance(brk, Break):
+            raise TypeError("expected a Break: %r" % (brk,))
+        if isinstance(brk.id, bool) or not isinstance(brk.id, numbers.Integral) or brk.id < 1:
+            raise ValueError("a page break goes after row or column 1 or later: id=%r" % (brk.id,))
+        self.brk.append(brk)
+
+    def __len__(self):
+        return len(self.brk)
+
+    def __iter__(self):
+        return iter(self.brk)
+
+    count = property(__len__)
+    manualBreakCount = property(lambda s: sum(1 for b in s.brk if b.man))
+
+
+class ColBreak(RowBreak):
+    _tag, _limit = "colBreaks", MAX_ROW - 1
+
+
+PageBreak = RowBreak
+
+
+# ---------------------------------------------------------------- validation and conditional formats
+
+_DV_TYPES = ("whole", "decimal", "list", "date", "time", "textLength", "custom")
+_DV_OPERATORS = ("between", "notBetween", "equal", "notEqual", "lessThan", "lessThanOrEqual", "greaterThan",
+                 "greaterThanOrEqual")
+
+
+class DataValidation(object):
+    """A validation rule over one or more ranges. The error alert is on unless showErrorMessage=False,
+    so a list refuses an entry that is not on it. The input message shows when a prompt is given."""
+
+    def __init__(self, type=None, formula1=None, formula2=None, showErrorMessage=True, showInputMessage=None,
+                 showDropDown=False, allowBlank=False, sqref=(), promptTitle=None, errorStyle=None, error=None,
+                 prompt=None, errorTitle=None, imeMode=None, operator=None, allow_blank=None, hide_drop_down=None):
+        if type not in (None,) + _DV_TYPES:
+            raise ValueError("validation type must be one of %s: %r" % (_DV_TYPES, type))
+        if operator not in (None,) + _DV_OPERATORS:
+            raise ValueError("validation operator must be one of %s: %r" % (_DV_OPERATORS, operator))
+        if errorStyle not in (None, "stop", "warning", "information"):
+            raise ValueError("errorStyle must be stop, warning or information: %r" % (errorStyle,))
+        for name, text, limit in (("errorTitle", errorTitle, 32), ("promptTitle", promptTitle, 32),
+                                  ("error", error, 255), ("prompt", prompt, 255)):
+            if text is not None and len(text) > limit:
+                raise ValueError("%s longer than %d characters, which Excel refuses" % (name, limit))
+        self.type, self.operator, self.formula1, self.formula2 = type, operator, formula1, formula2
+        self.showErrorMessage, self.showInputMessage = showErrorMessage, showInputMessage
+        self.showDropDown = hide_drop_down if hide_drop_down is not None else showDropDown
+        self.allowBlank = allow_blank if allow_blank is not None else allowBlank
+        self.promptTitle, self.prompt, self.errorTitle, self.error = promptTitle, prompt, errorTitle, error
+        self.errorStyle, self.imeMode = errorStyle, imeMode
+        self._ranges = []
+        if sqref:
+            self.add(sqref)
+
+    allow_blank = property(lambda s: s.allowBlank, lambda s, v: setattr(s, "allowBlank", v))
+    hide_drop_down = property(lambda s: s.showDropDown, lambda s, v: setattr(s, "showDropDown", v))
+
+    def add(self, cell):
+        """Apply to a cell, a coordinate or a range ('E10', 'E10:E20', 'A1 B2')."""
+        text = cell.coordinate if isinstance(cell, Cell) else cell
+        for r in _sqref(text):
+            if r not in self._ranges:
+                self._ranges.append(r)
+
+    @property
+    def sqref(self):
+        return " ".join(self._ranges)
+
+    @sqref.setter
+    def sqref(self, value):
+        self._ranges = []
+        if value:
+            self.add(value)
+
+    @property
+    def ranges(self):
+        return list(self._ranges)
+
+    def __contains__(self, coordinate):
+        r, c = coordinate_to_tuple(coordinate)
+        for rng in self._ranges:
+            c1, r1, c2, r2 = range_boundaries(rng)
+            if c1 <= c <= c2 and r1 <= r <= r2:
+                return True
+        return False
+
+
+class _DataValidationList(object):
+    def __init__(self):
+        self.dataValidation = []
+
+    def append(self, dv):
+        if not isinstance(dv, DataValidation):
+            raise TypeError("expected a DataValidation: %r" % (dv,))
+        self.dataValidation.append(dv)
+
+    def __iter__(self):
+        return iter(self.dataValidation)
+
+    def __len__(self):
+        return len(self.dataValidation)
+
+    count = property(__len__)
+
+
+_CF_TYPES = ("expression", "cellIs", "colorScale", "dataBar", "iconSet", "top10", "uniqueValues",
+             "duplicateValues", "containsText", "notContainsText", "beginsWith", "endsWith", "containsBlanks",
+             "notContainsBlanks", "containsErrors", "notContainsErrors", "timePeriod", "aboveAverage")
+_CF_OPERATORS = ("lessThan", "lessThanOrEqual", "equal", "notEqual", "greaterThanOrEqual", "greaterThan",
+                 "between", "notBetween", "containsText", "notContains", "beginsWith", "endsWith")
+
+
+class Rule(object):
+    """A conditional-formatting rule: Rule(type="cellIs", operator="equal", formula=['"OK"'], dxf=...)."""
+
+    def __init__(self, type, dxfId=None, priority=0, stopIfTrue=None, aboveAverage=None, percent=None,
+                 bottom=None, operator=None, text=None, timePeriod=None, rank=None, stdDev=None,
+                 equalAverage=None, formula=(), colorScale=None, dataBar=None, iconSet=None, dxf=None):
+        if type not in _CF_TYPES:
+            raise ValueError("rule type must be one of %s: %r" % (_CF_TYPES, type))
+        if operator not in (None,) + _CF_OPERATORS:
+            raise ValueError("rule operator must be one of %s: %r" % (_CF_OPERATORS, operator))
+        if colorScale is not None or dataBar is not None or iconSet is not None:
+            raise NotImplementedError("colour scales, data bars and icon sets are not supported")
+        if dxf is not None and not isinstance(dxf, DifferentialStyle):
+            raise TypeError("dxf must be a DifferentialStyle: %r" % (dxf,))
+        formula = [formula] if isinstance(formula, str) else list(formula or ())
+        if len(formula) > 3:
+            raise ValueError("a rule holds at most three formulas")
+        self.type, self.dxfId, self.priority, self.stopIfTrue = type, dxfId, priority, stopIfTrue
+        self.aboveAverage, self.percent, self.bottom, self.operator = aboveAverage, percent, bottom, operator
+        self.text, self.timePeriod, self.rank, self.stdDev = text, timePeriod, rank, stdDev
+        self.equalAverage, self.formula, self.dxf = equalAverage, formula, dxf
+
+
+_OPERATOR_WORDS = {">": "greaterThan", ">=": "greaterThanOrEqual", "<": "lessThan", "<=": "lessThanOrEqual",
+                   "=": "equal", "==": "equal", "!=": "notEqual"}
+
+
+def CellIsRule(operator=None, formula=None, stopIfTrue=None, font=None, border=None, fill=None):
+    """A cellIs rule with its format, as openpyxl.formatting.rule.CellIsRule."""
+    return Rule(type="cellIs", operator=_OPERATOR_WORDS.get(operator, operator), formula=formula,
+                stopIfTrue=stopIfTrue, dxf=DifferentialStyle(font=font, border=border, fill=fill))
+
+
+def FormulaRule(formula=None, stopIfTrue=None, font=None, border=None, fill=None):
+    """An expression rule with its format, as openpyxl.formatting.rule.FormulaRule."""
+    return Rule(type="expression", formula=formula, stopIfTrue=stopIfTrue,
+                dxf=DifferentialStyle(font=font, border=border, fill=fill))
+
+
+class ConditionalFormatting(object):
+    def __init__(self, sqref, rules=None):
+        self.sqref, self.rules = sqref, list(rules or [])
+
+
+class ConditionalFormattingList(object):
+    """Rules grouped by range; each rule added gets the next priority on the sheet unless it has one."""
+
+    def __init__(self):
+        self._cf = {}
+        self.max_priority = 0
+
+    def add(self, range_string, cfRule):
+        if not isinstance(cfRule, Rule):
+            raise TypeError("only Rule objects can be added: %r" % (cfRule,))
+        key = " ".join(_sqref(range_string))
+        self.max_priority += 1
+        if not cfRule.priority:
+            cfRule.priority = self.max_priority
+        self._cf.setdefault(key, ConditionalFormatting(key)).rules.append(cfRule)
+
+    def __iter__(self):
+        return iter(self._cf.values())
+
+    def __len__(self):
+        return len(self._cf)
+
+
+# ---------------------------------------------------------------- defined names
+
+_NAME_RE = re.compile(r"^[A-Za-z_\\][A-Za-z0-9_.\\?]*$")
+_R1C1_RE = re.compile(r"^[RrCc]$|^[Rr][0-9]*[Cc][0-9]*$")
+
+
+class DefinedName(object):
+    """A defined name. attr_text (or value) is its formula, e.g. "'Inputs'!$E$10"."""
+
+    def __init__(self, name, comment=None, customMenu=None, description=None, help=None, statusBar=None,
+                 localSheetId=None, hidden=None, function=None, vbProcedure=None, xlm=None, functionGroupId=None,
+                 shortcutKey=None, publishToServer=None, workbookParameter=None, attr_text=None, value=None):
+        if not isinstance(name, str) or not name or len(name) > 255 or not (
+                _NAME_RE.match(name) or name.startswith("_xlnm.")):
+            raise ValueError("not a valid defined name: %r" % (name,))
+        if _CELL_RE.match(name) or _R1C1_RE.match(name):
+            raise ValueError("a defined name cannot look like a cell reference: %r" % (name,))
+        self.name, self.comment, self.localSheetId, self.hidden = name, comment, localSheetId, hidden
+        self.attr_text = attr_text if attr_text is not None else value
+        self.description, self.function = description, function
+
+    value = property(lambda s: s.attr_text, lambda s, v: setattr(s, "attr_text", v))
+
+
+class DefinedNameDict(dict):
+    """Names by name, as openpyxl 3.1; add() and append() take a DefinedName."""
+
+    def __setitem__(self, key, value):
+        if not isinstance(value, DefinedName):
+            raise TypeError("expected a DefinedName: %r" % (value,))
+        if key != value.name:
+            raise ValueError("key %r does not match the name %r" % (key, value.name))
+        dict.__setitem__(self, key, value)
+
+    def add(self, value):
+        self[value.name] = value
+
+    append = add
+
+
+# ---------------------------------------------------------------- worksheets
+
+_SHEET_TITLE_BAD = re.compile(r"[\\/?*\[\]:]")
+
+
+def _check_title(title):
+    if not isinstance(title, str) or not title or len(title) > 31:
+        raise ValueError("sheet name must be 1 to 31 characters: %r" % (title,))
+    if _SHEET_TITLE_BAD.search(title) or title[0] == "'" or title[-1] == "'":
+        raise ValueError("sheet name cannot contain \\ / ? * [ ] : or start or end with an apostrophe: %r"
+                         % (title,))
+    if _clean(title) != title:
+        raise ValueError("sheet name holds a control character: %r" % (title,))
+
+
+class Worksheet(object):
+    """One sheet. Cells are created on first access with ws.cell(row, column) or ws['A1']."""
+
+    PAPERSIZE_LETTER = "1"
+    PAPERSIZE_LETTER_SMALL = "2"
+    PAPERSIZE_TABLOID = "3"
+    PAPERSIZE_LEDGER = "4"
+    PAPERSIZE_LEGAL = "5"
+    PAPERSIZE_STATEMENT = "6"
+    PAPERSIZE_EXECUTIVE = "7"
+    PAPERSIZE_A3 = "8"
+    PAPERSIZE_A4 = "9"
+    PAPERSIZE_A4_SMALL = "10"
+    PAPERSIZE_A5 = "11"
+    ORIENTATION_PORTRAIT = "portrait"
+    ORIENTATION_LANDSCAPE = "landscape"
+    SHEETSTATE_VISIBLE = "visible"
+    SHEETSTATE_HIDDEN = "hidden"
+    SHEETSTATE_VERYHIDDEN = "veryHidden"
+
+    def __init__(self, parent, title):
+        self.parent = parent
+        self._title = title
+        self._cells = {}
+        self.row_dimensions = _Dimensions(lambda k: RowDimension(index=k), _row_key)
+        self.column_dimensions = _Dimensions(lambda k: ColumnDimension(index=k), _col_key)
+        self.sheet_view = SheetView()
+        self.sheet_properties = WorksheetProperties()
+        self.page_setup = PrintPageSetup(self)
+        self.page_margins = PageMargins()
+        self.print_options = PrintOptions()
+        self.HeaderFooter = HeaderFooter()
+        self.row_breaks = RowBreak()
+        self.col_breaks = ColBreak()
+        self.conditional_formatting = ConditionalFormattingList()
+        self.data_validations = _DataValidationList()
+        self.defined_names = DefinedNameDict()
+        self._merged = []
+        self._sheet_state = "visible"
+        self._print_area = None
+        self._print_rows = None
+        self._print_cols = None
+
+    # -- naming and state
+    @property
+    def title(self):
+        return self._title
+
+    @title.setter
+    def title(self, value):
+        _check_title(value)
+        for ws in self.parent._sheets:
+            if ws is not self and ws.title.lower() == value.lower():
+                raise ValueError("a sheet named %r already exists" % (value,))
+        self._title = value
+
+    @property
+    def sheet_state(self):
+        return self._sheet_state
+
+    @sheet_state.setter
+    def sheet_state(self, value):
+        if value not in ("visible", "hidden", "veryHidden"):
+            raise ValueError("sheet state must be visible, hidden or veryHidden: %r" % (value,))
+        self._sheet_state = value
+
+    # -- cells
+    def cell(self, row, column, value=None):
+        """The cell at row and column (both from 1), created if new; value is set when not None."""
+        key = (_row_key(row), column)
+        c = self._cells.get(key)
+        if c is None:
+            if isinstance(column, bool) or not isinstance(column, numbers.Integral) or not 1 <= column <= MAX_COLUMN:
+                raise ValueError("column must be 1 to %d: %r" % (MAX_COLUMN, column))
+            c = self._cells[key] = Cell(self, key[0], int(column))
+        if value is not None:
+            c.value = value
+        return c
+
+    def __getitem__(self, key):
+        if isinstance(key, numbers.Integral) and not isinstance(key, bool):
+            return tuple(self.cell(key, c) for c in range(1, self.max_column + 1))
+        if isinstance(key, str):
+            if ":" in key:
+                c1, r1, c2, r2 = range_boundaries(key)
+                return tuple(tuple(self.cell(r, c) for c in range(c1, c2 + 1)) for r in range(r1, r2 + 1))
+            return self.cell(*coordinate_to_tuple(key))
+        raise TypeError("index a sheet with 'A1', 'A1:B2' or a row number: %r" % (key,))
+
+    def __setitem__(self, key, value):
+        self[key].value = value
+
+    def __iter__(self):
+        return self.iter_rows()
+
+    @property
+    def min_row(self):
+        return min(k[0] for k in self._cells) if self._cells else 1
+
+    @property
+    def max_row(self):
+        return max(k[0] for k in self._cells) if self._cells else 1
+
+    @property
+    def min_column(self):
+        return min(k[1] for k in self._cells) if self._cells else 1
+
+    @property
+    def max_column(self):
+        return max(k[1] for k in self._cells) if self._cells else 1
+
+    def calculate_dimension(self):
+        if not self._cells:
+            return "A1:A1"
+        return "%s%d:%s%d" % (_COLUMNS[self.min_column], self.min_row, _COLUMNS[self.max_column], self.max_row)
+
+    dimensions = property(calculate_dimension)
+
+    def iter_rows(self, min_row=None, max_row=None, min_col=None, max_col=None, values_only=False):
+        """Rows of cells, as openpyxl: from A1 to the last used cell unless bounds are given.
+        Like openpyxl, it creates the cells it passes over."""
+        if not self._cells and not any([min_row, max_row, min_col, max_col]):
+            return iter(())
+        min_col, min_row = min_col or 1, min_row or 1
+        max_col, max_row = max_col or self.max_column, max_row or self.max_row
+
+        def rows():
+            for r in range(min_row, max_row + 1):
+                cells = tuple(self.cell(r, c) for c in range(min_col, max_col + 1))
+                yield tuple(c.value for c in cells) if values_only else cells
+        return rows()
+
+    def append(self, iterable):
+        """Write values into the row after the last used one, from column A."""
+        r = self.max_row + 1 if self._cells else 1
+        for c, v in enumerate(iterable, 1):
+            self.cell(r, c, v)
+
+    # -- merged cells
+    def merge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
+        """Merge a range. The cells other than the top-left lose their values, as in openpyxl."""
+        if range_string is None:
+            range_string = "%s%d:%s%d" % (_COLUMNS[start_column], start_row, _COLUMNS[end_column], end_row)
+        c1, r1, c2, r2 = range_boundaries(range_string)
+        if (c1, r1) == (c2, r2):
+            raise ValueError("a merge needs more than one cell: %r" % (range_string,))
+        for other in self._merged:
+            o1, p1, o2, p2 = range_boundaries(other)
+            if c1 <= o2 and o1 <= c2 and r1 <= p2 and p1 <= r2:
+                raise ValueError("%s overlaps the merged range %s" % (range_string, other))
+        self._merged.append(_range_text(range_string))
+        for (r, c), cell in self._cells.items():
+            if r1 <= r <= r2 and c1 <= c <= c2 and (r, c) != (r1, c1):
+                cell.value = None
+
+    def unmerge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
+        if range_string is None:
+            range_string = "%s%d:%s%d" % (_COLUMNS[start_column], start_row, _COLUMNS[end_column], end_row)
+        self._merged.remove(_range_text(range_string))
+
+    @property
+    def merged_cells(self):
+        return _MergedCells(self._merged)
+
+    # -- validation
+    def add_data_validation(self, data_validation):
+        self.data_validations.append(data_validation)
+
+    # -- panes
+    @property
+    def freeze_panes(self):
+        return self.sheet_view.pane.topLeftCell if self.sheet_view.pane is not None else None
+
+    @freeze_panes.setter
+    def freeze_panes(self, top_left_cell):
+        """Freeze the rows above and the columns left of a cell, as openpyxl does (selection included)."""
+        if isinstance(top_left_cell, Cell):
+            top_left_cell = top_left_cell.coordinate
+        if not top_left_cell or top_left_cell == "A1":
+            self.sheet_view.pane = None
+            return
+        row, column = coordinate_to_tuple(top_left_cell)
+        view = self.sheet_view
+        view.pane = Pane(topLeftCell=top_left_cell, activePane="topRight", state="frozen")
+        view.selection[0].pane = "topRight"
+        if column > 1:
+            view.pane.xSplit = column - 1
+        if row > 1:
+            view.pane.ySplit = row - 1
+            view.pane.activePane = "bottomLeft"
+            view.selection[0].pane = "bottomLeft"
+            if column > 1:
+                view.selection[0].pane = "bottomRight"
+                view.pane.activePane = "bottomRight"
+        if row > 1 and column > 1:
+            sel = list(view.selection)
+            sel.insert(0, Selection(pane="topRight", activeCell=None, sqref=None))
+            sel.insert(1, Selection(pane="bottomLeft", activeCell=None, sqref=None))
+            view.selection = sel
+
+    # -- print
+    @property
+    def print_area(self):
+        if not self._print_area:
+            return None
+        return ",".join("%s!%s" % (quote_sheetname(self.title), _absolute(r)) for r in self._print_area)
+
+    @print_area.setter
+    def print_area(self, value):
+        if value is None:
+            self._print_area = None
+            return
+        if isinstance(value, str):
+            value = [v for v in re.split(r"[\s,]+", value) if v]
+        self._print_area = [_range_text(v.split("!")[-1].replace("$", "")) for v in value]
+
+    @property
+    def print_title_rows(self):
+        return self._print_rows
+
+    @print_title_rows.setter
+    def print_title_rows(self, value):
+        if value is not None:
+            if isinstance(value, numbers.Integral):
+                value = "%d:%d" % (value, value)
+            m = _ROWS_RE.match(value)
+            if not m or not 1 <= int(m.group(1)) <= int(m.group(2)) <= MAX_ROW:
+                raise ValueError("print title rows look like '1:6': %r" % (value,))
+            value = "%d:%d" % (int(m.group(1)), int(m.group(2)))
+        self._print_rows = value
+
+    @property
+    def print_title_cols(self):
+        return self._print_cols
+
+    @print_title_cols.setter
+    def print_title_cols(self, value):
+        if value is not None:
+            m = _COLS_RE.match(value)
+            if not m or column_index_from_string(m.group(1)) > column_index_from_string(m.group(2)):
+                raise ValueError("print title columns look like 'A:B': %r" % (value,))
+            value = "%s:%s" % (m.group(1).upper(), m.group(2).upper())
+        self._print_cols = value
+
+    @property
+    def print_titles(self):
+        parts = []
+        q = quote_sheetname(self.title)
+        if self._print_cols:
+            a, b = self._print_cols.split(":")
+            parts.append("%s!$%s:$%s" % (q, a, b))
+        if self._print_rows:
+            a, b = self._print_rows.split(":")
+            parts.append("%s!$%s:$%s" % (q, a, b))
+        return ",".join(parts) or None
+
+    oddHeader = property(lambda s: s.HeaderFooter.oddHeader)
+    oddFooter = property(lambda s: s.HeaderFooter.oddFooter)
+    evenHeader = property(lambda s: s.HeaderFooter.evenHeader)
+    evenFooter = property(lambda s: s.HeaderFooter.evenFooter)
+    firstHeader = property(lambda s: s.HeaderFooter.firstHeader)
+    firstFooter = property(lambda s: s.HeaderFooter.firstFooter)
+    header_footer = property(lambda s: s.HeaderFooter)
+
+    def __repr__(self):
+        return "<Worksheet %r>" % self.title
+
+
+class _MergedCells(object):
+    def __init__(self, ranges):
+        self.ranges = [_MergedRange(r) for r in ranges]
+
+    def __iter__(self):
+        return iter(self.ranges)
+
+    def __len__(self):
+        return len(self.ranges)
+
+    def __contains__(self, coordinate):
+        r, c = coordinate_to_tuple(coordinate)
+        return any(m.min_row <= r <= m.max_row and m.min_col <= c <= m.max_col for m in self.ranges)
+
+
+class _MergedRange(object):
+    def __init__(self, coord):
+        self.coord = coord
+        self.min_col, self.min_row, self.max_col, self.max_row = range_boundaries(coord)
+
+    def __str__(self):
+        return self.coord
+
+    __repr__ = __str__
+
+
+# ---------------------------------------------------------------- workbook
+
+class CalcProperties(object):
+    """calcPr. fullCalcOnLoad is on by default, so Excel recalculates every formula when it opens the file."""
+
+    def __init__(self, calcId=124519, calcMode=None, fullCalcOnLoad=True, refMode=None, iterate=None,
+                 iterateCount=None, iterateDelta=None, fullPrecision=None, calcCompleted=None, calcOnSave=None,
+                 concurrentCalc=None, concurrentManualCount=None, forceFullCalc=None):
+        self.calcId, self.calcMode, self.fullCalcOnLoad, self.refMode = calcId, calcMode, fullCalcOnLoad, refMode
+        self.iterate, self.iterateCount, self.iterateDelta = iterate, iterateCount, iterateDelta
+        self.fullPrecision, self.calcCompleted, self.calcOnSave = fullPrecision, calcCompleted, calcOnSave
+        self.concurrentCalc, self.concurrentManualCount = concurrentCalc, concurrentManualCount
+        self.forceFullCalc = forceFullCalc
+
+    _ORDER = ("calcId", "calcMode", "fullCalcOnLoad", "refMode", "iterate", "iterateCount", "iterateDelta",
+              "fullPrecision", "calcCompleted", "calcOnSave", "concurrentCalc", "concurrentManualCount",
+              "forceFullCalc")
+
+
+class DocumentProperties(object):
+    """Core document properties. created and modified are left out unless set, so output is repeatable."""
+
+    def __init__(self, creator=None, title=None, description=None, subject=None, identifier=None, language=None,
+                 created=None, modified=None, lastModifiedBy=None, category=None, contentStatus=None,
+                 version=None, revision=None, keywords=None, lastPrinted=None):
+        self.creator, self.title, self.description, self.subject = creator, title, description, subject
+        self.identifier, self.language, self.created, self.modified = identifier, language, created, modified
+        self.lastModifiedBy, self.category, self.contentStatus = lastModifiedBy, category, contentStatus
+        self.version, self.revision, self.keywords, self.lastPrinted = version, revision, keywords, lastPrinted
+
+
+class Workbook(object):
+    """A workbook with one sheet named 'Sheet', as openpyxl starts."""
+
+    def __init__(self, write_only=False, iso_dates=False):
+        if write_only:
+            raise NotImplementedError("write-only mode is not supported")
+        self._sheets = []
+        self._active = 0
+        self._styles = {}
+        self.defined_names = DefinedNameDict()
+        self.calculation = CalcProperties()
+        self.properties = DocumentProperties()
+        self._named_styles = {"Normal": NamedStyle("Normal")}
+        self._default_font = self._intern(Font(name="Calibri", size=11, family=2), Font)
+        self._default_fill = self._intern(PatternFill(), PatternFill)
+        self._default_border = self._intern(Border(), Border)
+        self._default_alignment = self._intern(Alignment(), Alignment)
+        self.create_sheet()
+
+    def _intern(self, value, cls):
+        """One frozen object per distinct style, shared by every cell that uses it."""
+        if value is None:
+            return None
+        if not isinstance(value, cls):
+            raise TypeError("expected %s, got %r" % (cls.__name__, value))
+        key = (cls, value.key())
+        found = self._styles.get(key)
+        if found is None:
+            found = self._styles[key] = value._frozen_copy()
+        return found
+
+    # -- sheets
+    def create_sheet(self, title=None, index=None):
+        if title is None:
+            taken = {ws.title.lower() for ws in self._sheets}
+            title, n = "Sheet", 0
+            while title.lower() in taken:
+                n += 1
+                title = "Sheet%d" % n
+        _check_title(title)
+        if any(ws.title.lower() == title.lower() for ws in self._sheets):
+            raise ValueError("a sheet named %r already exists" % (title,))
+        ws = Worksheet(self, title)
+        if index is None:
+            self._sheets.append(ws)
+        else:
+            self._sheets.insert(index, ws)
+        return ws
+
+    def remove(self, worksheet):
+        idx = self._sheets.index(worksheet)
+        del self._sheets[idx]
+        if self._active >= len(self._sheets):
+            self._active = max(len(self._sheets) - 1, 0)
+
+    def __delitem__(self, key):
+        self.remove(self[key])
+
+    def __getitem__(self, key):
+        for ws in self._sheets:
+            if ws.title == key:
+                return ws
+        raise KeyError("no sheet named %r" % (key,))
+
+    def __contains__(self, key):
+        return any(ws.title == key for ws in self._sheets)
+
+    def __iter__(self):
+        return iter(self._sheets)
+
+    def __len__(self):
+        return len(self._sheets)
+
+    @property
+    def worksheets(self):
+        return list(self._sheets)
+
+    @property
+    def sheetnames(self):
+        return [ws.title for ws in self._sheets]
+
+    def index(self, worksheet):
+        return self._sheets.index(worksheet)
+
+    def move_sheet(self, sheet, offset=0):
+        ws = self[sheet] if isinstance(sheet, str) else sheet
+        idx = self._sheets.index(ws)
+        del self._sheets[idx]
+        self._sheets.insert(idx + offset, ws)
+
+    @property
+    def active(self):
+        return self._sheets[self._active] if self._sheets else None
+
+    @active.setter
+    def active(self, value):
+        idx = value if isinstance(value, numbers.Integral) else self._sheets.index(value)
+        if not 0 <= idx < len(self._sheets):
+            raise IndexError("no sheet at index %r" % (value,))
+        self._active = int(idx)
+
+    # -- output
+    def save(self, filename):
+        """Write the workbook to a path (replaced atomically) or a binary file object."""
+        data = _write_workbook(self)
+        if hasattr(filename, "write"):
+            filename.write(data)
+            return
+        path = os.fspath(filename)
+        tmp = path + ".tmp-xlsx"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+
+    def to_bytes(self):
+        """The .xlsx file as bytes."""
+        return _write_workbook(self)
+
+
+# ---------------------------------------------------------------- writer
+
+class _StyleTable(object):
+    """Deduplicated fonts, fills, borders, number formats, cell formats and differential formats."""
+
+    def __init__(self, wb):
+        self.fonts, self.font_ix = [], {}
+        self.fills, self.fill_ix = [], {}
+        self.borders, self.border_ix = [], {}
+        self.numfmts, self.numfmt_ix = [], {}
+        self.xfs, self.xf_ix = [], {}
+        self.dxfs, self.dxf_ix = [], {}
+        self.font_id(wb._default_font)
+        self.fill_id(wb._default_fill)
+        self.fill_id(PatternFill(patternType="gray125"))
+        self.border_id(wb._default_border)
+        normal = wb._named_styles.get("Normal") or NamedStyle()
+        self.normal = (self.numfmt_id(normal.number_format), self.font_id(normal.font), self.fill_id(normal.fill),
+                       self.border_id(normal.border), self._align(normal.alignment))
+        self.xf_ix[(0, 0, 0, 0, None)] = 0
+        self.xfs.append((0, 0, 0, 0, None))
+
+    @staticmethod
+    def _add(obj, items, index):
+        k = obj.key()
+        found = index.get(k)
+        if found is None:
+            found = index[k] = len(items)
+            items.append(obj)
+        return found
+
+    def font_id(self, font):
+        return 0 if font is None else self._add(font, self.fonts, self.font_ix)
+
+    def fill_id(self, fill):
+        return 0 if fill is None else self._add(fill, self.fills, self.fill_ix)
+
+    def border_id(self, border):
+        return 0 if border is None else self._add(border, self.borders, self.border_ix)
+
+    def numfmt_id(self, code):
+        if code is None or code == "General":
+            return 0
+        if code in _BUILTIN_FORMATS:
+            return _BUILTIN_FORMATS[code]
+        found = self.numfmt_ix.get(code)
+        if found is None:
+            found = self.numfmt_ix[code] = 164 + len(self.numfmts)
+            self.numfmts.append(code)
+        return found
+
+    @staticmethod
+    def _align(alignment):
+        if alignment is None or alignment.key() == _DEFAULT_ALIGNMENT_KEY:
+            return None
+        return alignment
+
+    def xf_id(self, cell):
+        align = self._align(cell._alignment)
+        key = (self.numfmt_id(cell._number_format), self.font_id(cell._font), self.fill_id(cell._fill),
+               self.border_id(cell._border), None if align is None else align.key())
+        found = self.xf_ix.get(key)
+        if found is None:
+            found = self.xf_ix[key] = len(self.xfs)
+            self.xfs.append(key[:4] + (align,))
+        return found
+
+    def dxf_id(self, dxf):
+        return self._add(dxf, self.dxfs, self.dxf_ix)
+
+    def _dxf_xml(self, d):
+        p = []
+        if d.font is not None:
+            p.append(d.font._xml())
+        if d.numFmt is not None:
+            p.append('<numFmt numFmtId="%d" formatCode="%s"/>' % (self.numfmt_id(d.numFmt), _att(d.numFmt)))
+        if d.fill is not None:
+            p.append(d.fill._xml())
+        if d.alignment is not None:
+            p.append(d.alignment._xml())
+        if d.border is not None:
+            p.append(d.border._xml(inner_edges=True))
+        return "<dxf>%s</dxf>" % "".join(p)
+
+    def xml(self):
+        dxfs = [self._dxf_xml(d) for d in self.dxfs]      # may add number formats
+        out = [_XML_HEAD, '<styleSheet xmlns="%s">' % _NS_MAIN]
+        if self.numfmts:
+            out.append('<numFmts count="%d">' % len(self.numfmts))
+            out.extend('<numFmt numFmtId="%d" formatCode="%s"/>' % (164 + i, _att(c))
+                       for i, c in enumerate(self.numfmts))
+            out.append("</numFmts>")
+        out.append('<fonts count="%d">%s</fonts>' % (len(self.fonts), "".join(f._xml() for f in self.fonts)))
+        out.append('<fills count="%d">%s</fills>' % (len(self.fills), "".join(f._xml() for f in self.fills)))
+        out.append('<borders count="%d">%s</borders>' % (len(self.borders),
+                                                          "".join(b._xml() for b in self.borders)))
+        n, fo, fi, bo, al = self.normal
+        out.append('<cellStyleXfs count="1"><xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d"%s</cellStyleXfs>'
+                   % (n, fo, fi, bo, (">%s</xf>" % al._xml()) if al is not None else "/>"))
+        out.append('<cellXfs count="%d">' % len(self.xfs))
+        for n, fo, fi, bo, al in self.xfs:
+            a = '<xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d" xfId="0"' % (n, fo, fi, bo)
+            if n:
+                a += ' applyNumberFormat="1"'
+            if fo:
+                a += ' applyFont="1"'
+            if fi:
+                a += ' applyFill="1"'
+            if bo:
+                a += ' applyBorder="1"'
+            if al is not None:
+                a += ' applyAlignment="1">%s</xf>' % al._xml()
+            else:
+                a += "/>"
+            out.append(a)
+        out.append("</cellXfs>")
+        out.append('<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>')
+        out.append('<dxfs count="%d">%s</dxfs>' % (len(dxfs), "".join(dxfs)))
+        out.append('<tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16"/>')
+        out.append("</styleSheet>")
+        return "".join(out)
+
+
+class _SharedStrings(object):
+    def __init__(self):
+        self.index, self.items, self.refs = {}, [], 0
+
+    def add(self, text):
+        text = _clean(text)
+        self.refs += 1
+        found = self.index.get(text)
+        if found is None:
+            found = self.index[text] = len(self.items)
+            self.items.append(text)
+        return found
+
+    def xml(self):
+        return "%s<sst xmlns=\"%s\" count=\"%d\" uniqueCount=\"%d\">%s</sst>" % (
+            _XML_HEAD, _NS_MAIN, self.refs, len(self.items), "".join("<si>%s</si>" % _t(s) for s in self.items))
+
+
+def _cached(value):
+    """(type attribute, text) of a formula's cached result."""
+    if isinstance(value, bool):
+        return ' t="b"', _bool(value)
+    if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
+        return "", _num(_serial(value))
+    if isinstance(value, (numbers.Real, Decimal)):
+        return "", _num(value)
+    if isinstance(value, str):
+        if value in ERROR_CODES:
+            return ' t="e"', value
+        if len(value) > MAX_STRING:
+            raise ValueError("cached text longer than %d characters" % MAX_STRING)
+        return ' t="str"', _cell_text(value)
+    raise TypeError("cannot store a cached value of type %s" % type(value).__name__)
+
+
+def _cell_xml(cell, s, sst):
+    a = ' r="%s%d"' % (_COLUMNS[cell.column], cell.row)
+    if s:
+        a += ' s="%d"' % s
+    v, kind = cell._value, cell.data_type
+    if v is None:
+        return "<c%s/>" % a
+    if kind == "s":
+        return '<c%s t="s"><v>%d</v></c>' % (a, sst.add(v))
+    if kind == "n":
+        return "<c%s><v>%s</v></c>" % (a, _num(v))
+    if kind == "f":
+        f = "<f>%s</f>" % _esc(_formula(v))
+        if cell.cached_value is None:
+            return "<c%s>%s</c>" % (a, f)
+        t, text = _cached(cell.cached_value)
+        return "<c%s%s>%s<v>%s</v></c>" % (a, t, f, text)
+    if kind == "d":
+        return "<c%s><v>%s</v></c>" % (a, _num(_serial(v)))
+    if kind == "b":
+        return '<c%s t="b"><v>%s</v></c>' % (a, _bool(v))
+    return '<c%s t="e"><v>%s</v></c>' % (a, v)
+
+
+def _attrs(obj, order, names=None):
+    a = ""
+    for name in order:
+        v = getattr(obj, name, None)
+        if v is None:
+            continue
+        a += ' %s="%s"' % ((names or {}).get(name, name), _bool(v) if isinstance(v, bool) else _att(_num(v) if isinstance(v, numbers.Number) else v))
+    return a
+
+
+def _sheet_xml(ws, styles, sst, active):
+    """One worksheet part, its elements in the order the schema requires, and its relationships."""
+    rels = []
+    out = [_XML_HEAD, '<worksheet xmlns="%s" xmlns:r="%s">' % (_NS_MAIN, _NS_R)]
+
+    # sheetPr
+    props, pr = ws.sheet_properties, ""
+    if props.tabColor is not None:
+        pr += props.tabColor._xml("tabColor")
+    o = props.outlinePr
+    if o is not None:
+        pr += "<outlinePr%s/>" % _attrs(o, ("applyStyles", "summaryBelow", "summaryRight", "showOutlineSymbols"))
+    psp = props.pageSetUpPr
+    if psp is not None and (psp.autoPageBreaks is not None or psp.fitToPage is not None):
+        pr += "<pageSetUpPr%s/>" % _attrs(psp, ("autoPageBreaks", "fitToPage"))
+    if pr:
+        out.append("<sheetPr>%s</sheetPr>" % pr)
+
+    # sheetData first, into a buffer, so the dimension and styles are known
+    rows, used = {}, []
+    for (r, c) in sorted(ws._cells):
+        cell = ws._cells[(r, c)]
+        s = styles.xf_id(cell)
+        if cell._value is None and not s:
+            continue
+        rows.setdefault(r, []).append(_cell_xml(cell, s, sst))
+        used.append((r, c))
+    for r, dim in ws.row_dimensions.items():
+        if dim.height is not None or dim.hidden or dim.outline_level or dim.collapsed:
+            rows.setdefault(r, [])
+    data = ["<sheetData>"]
+    for r in sorted(rows):
+        dim = ws.row_dimensions.get(r) if dict.__contains__(ws.row_dimensions, r) else None
+        a = ' r="%d"' % r
+        if dim is not None:
+            if dim.height is not None:
+                if not 0 <= dim.height <= 409:
+                    raise ValueError("%s row %d: height must be 0 to 409 points" % (ws.title, r))
+                a += ' ht="%s" customHeight="1"' % _num(dim.height)
+            if dim.hidden:
+                a += ' hidden="1"'
+            if dim.outline_level:
+                a += ' outlineLevel="%d"' % dim.outline_level
+            if dim.collapsed:
+                a += ' collapsed="1"'
+        cells = rows[r]
+        data.append("<row%s>%s</row>" % (a, "".join(cells)) if cells else "<row%s/>" % a)
+    data.append("</sheetData>")
+
+    if used:
+        rs = [k[0] for k in used]
+        cs = [k[1] for k in used]
+        ref = "%s%d" % (_COLUMNS[min(cs)], min(rs))
+        if (min(rs), min(cs)) != (max(rs), max(cs)):
+            ref += ":%s%d" % (_COLUMNS[max(cs)], max(rs))
+    else:
+        ref = "A1"
+    out.append('<dimension ref="%s"/>' % ref)
+
+    # sheetViews
+    v = ws.sheet_view
+    a = ""
+    for name in ("showFormulas", "showGridLines", "showRowColHeaders", "showZeros", "rightToLeft"):
+        val = getattr(v, name)
+        if val is not None:
+            a += ' %s="%s"' % (name, _bool(val))
+    if v.tabSelected or (v.tabSelected is None and active):
+        a += ' tabSelected="1"'
+    if v.view:
+        a += ' view="%s"' % _att(v.view)
+    if v.topLeftCell:
+        a += ' topLeftCell="%s"' % _att(v.topLeftCell)
+    for name in ("zoomScale", "zoomScaleNormal"):
+        val = getattr(v, name)
+        if val is not None:
+            if not 10 <= int(val) <= 400:
+                raise ValueError("%s: zoom must be 10 to 400: %r" % (ws.title, val))
+            a += ' %s="%d"' % (name, int(val))
+    a += ' workbookViewId="%d"' % (v.workbookViewId or 0)
+    inner = ""
+    if v.pane is not None:
+        p = v.pane
+        inner += "<pane%s/>" % _attrs(p, ("xSplit", "ySplit", "topLeftCell", "activePane", "state"))
+    for sel in v.selection:
+        inner += "<selection%s/>" % _attrs(sel, ("pane", "activeCell", "activeCellId", "sqref"))
+    out.append("<sheetViews><sheetView%s>%s</sheetView></sheetViews>" % (a, inner) if inner else
+               "<sheetViews><sheetView%s/></sheetViews>" % a)
+
+    # sheetFormatPr and cols
+    row_levels = [d.outline_level for d in ws.row_dimensions.values() if d.outline_level]
+    col_levels = [d.outline_level for d in ws.column_dimensions.values() if d.outline_level]
+    fmt = '<sheetFormatPr baseColWidth="8" defaultRowHeight="15"'
+    if row_levels:
+        fmt += ' outlineLevelRow="%d"' % max(row_levels)
+    if col_levels:
+        fmt += ' outlineLevelCol="%d"' % max(col_levels)
+    out.append(fmt + "/>")
+    cols = []
+    for letter, dim in sorted(ws.column_dimensions.items(), key=lambda kv: column_index_from_string(kv[0])):
+        if dim.width is None and not (dim.hidden or dim.outline_level or dim.bestFit or dim.collapsed):
+            continue
+        i = column_index_from_string(letter)
+        a = ' min="%d" max="%d"' % (i, i)
+        if dim.width is not None:
+            if not 0 <= dim.width <= 255:
+                raise ValueError("%s column %s: width must be 0 to 255 characters" % (ws.title, letter))
+            a += ' width="%s" customWidth="1"' % _num(dim.width)
+        else:
+            a += ' width="8.43"'
+        if dim.hidden:
+            a += ' hidden="1"'
+        if dim.bestFit:
+            a += ' bestFit="1"'
+        if dim.outline_level:
+            a += ' outlineLevel="%d"' % dim.outline_level
+        if dim.collapsed:
+            a += ' collapsed="1"'
+        cols.append("<col%s/>" % a)
+    if cols:
+        out.append("<cols>%s</cols>" % "".join(cols))
+
+    out.extend(data)
+
+    # mergeCells
+    if ws._merged:
+        out.append('<mergeCells count="%d">%s</mergeCells>' % (
+            len(ws._merged), "".join('<mergeCell ref="%s"/>' % m for m in ws._merged)))
+
+    # conditionalFormatting
+    for cf in ws.conditional_formatting:
+        body = []
+        for rule in cf.rules:
+            dxf_id = styles.dxf_id(rule.dxf) if rule.dxf is not None else rule.dxfId
+            a = ' type="%s"' % rule.type
+            if dxf_id is not None:
+                if not 0 <= dxf_id < len(styles.dxfs):
+                    raise ValueError("%s: rule on %s refers to a missing format" % (ws.title, cf.sqref))
+                a += ' dxfId="%d"' % dxf_id
+            a += ' priority="%d"' % rule.priority
+            a += _attrs(rule, ("stopIfTrue", "aboveAverage", "percent", "bottom", "operator", "text", "timePeriod",
+                               "rank", "stdDev", "equalAverage"))
+            f = "".join("<formula>%s</formula>" % _esc(_formula(str(x))) for x in rule.formula)
+            body.append("<cfRule%s>%s</cfRule>" % (a, f) if f else "<cfRule%s/>" % a)
+        out.append('<conditionalFormatting sqref="%s">%s</conditionalFormatting>' % (cf.sqref, "".join(body)))
+
+    # dataValidations
+    dvs = [dv for dv in ws.data_validations if dv._ranges]
+    if dvs:
+        out.append('<dataValidations count="%d">' % len(dvs))
+        for dv in dvs:
+            a = ""
+            if dv.type:
+                a += ' type="%s"' % dv.type
+            if dv.errorStyle:
+                a += ' errorStyle="%s"' % dv.errorStyle
+            if dv.imeMode:
+                a += ' imeMode="%s"' % _att(dv.imeMode)
+            if dv.operator:
+                a += ' operator="%s"' % dv.operator
+            if dv.allowBlank:
+                a += ' allowBlank="1"'
+            if dv.showDropDown:
+                a += ' showDropDown="1"'
+            if dv.showInputMessage or (dv.showInputMessage is None and (dv.prompt or dv.promptTitle)):
+                a += ' showInputMessage="1"'
+            if dv.showErrorMessage:
+                a += ' showErrorMessage="1"'
+            for name in ("errorTitle", "error", "promptTitle", "prompt"):
+                val = getattr(dv, name)
+                if val is not None:
+                    a += ' %s="%s"' % (name, _att(val))
+            a += ' sqref="%s"' % dv.sqref
+            f = ""
+            for tag, val in (("formula1", dv.formula1), ("formula2", dv.formula2)):
+                if val is not None:
+                    text = _formula(str(val))
+                    if dv.type == "list" and text.startswith('"') and len(text) - 2 > 255:
+                        raise ValueError("%s: a list typed into a validation is limited to 255 characters"
+                                         % ws.title)
+                    f += "<%s>%s</%s>" % (tag, _esc(text), tag)
+            out.append("<dataValidation%s>%s</dataValidation>" % (a, f) if f else "<dataValidation%s/>" % a)
+        out.append("</dataValidations>")
+
+    # hyperlinks
+    links = []
+    for key in sorted(ws._cells):
+        link = ws._cells[key]._hyperlink
+        if link is None:
+            continue
+        a = ' ref="%s"' % ws._cells[key].coordinate
+        if link.target:
+            rels.append(('rId%d' % (len(rels) + 1), _REL_LINK, link.target, True))
+            a += ' r:id="%s"' % rels[-1][0]
+        if link.location:
+            a += ' location="%s"' % _att(link.location)
+        if link.tooltip:
+            a += ' tooltip="%s"' % _att(link.tooltip)
+        if link.display:
+            a += ' display="%s"' % _att(link.display)
+        links.append("<hyperlink%s/>" % a)
+    if links:
+        out.append("<hyperlinks>%s</hyperlinks>" % "".join(links))
+
+    # print settings
+    po = _attrs(ws.print_options, ("horizontalCentered", "verticalCentered", "headings", "gridLines", "gridLinesSet"))
+    if po:
+        out.append("<printOptions%s/>" % po)
+    out.append("<pageMargins%s/>" % _attrs(ws.page_margins, ("left", "right", "top", "bottom", "header", "footer")))
+    ps = _attrs(ws.page_setup, PrintPageSetup._ORDER)
+    if ps:
+        out.append("<pageSetup%s/>" % ps)
+    hf = ws.HeaderFooter
+    parts = ""
+    for name in ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter"):
+        text = str(getattr(hf, name))
+        if text:
+            if len(text) > 255:
+                raise ValueError("%s: %s longer than 255 characters, which Excel refuses" % (ws.title, name))
+            parts += "<%s>%s</%s>" % (name, _esc(text), name)
+    hfa = _attrs(hf, ("differentOddEven", "differentFirst", "scaleWithDoc", "alignWithMargins"))
+    if parts or hfa:
+        out.append("<headerFooter%s>%s</headerFooter>" % (hfa, parts))
+    for breaks in (ws.row_breaks, ws.col_breaks):
+        if not len(breaks):
+            continue
+        by_id = {}
+        for b in breaks:
+            by_id[int(b.id)] = b
+        if len(by_id) > MAX_BREAKS:
+            raise ValueError("%s: more than %d manual page breaks" % (ws.title, MAX_BREAKS))
+        items = []
+        for i in sorted(by_id):
+            b = by_id[i]
+            a = ' id="%d"' % i
+            if b.min:
+                a += ' min="%d"' % b.min
+            a += ' max="%d"' % (b.max if b.max is not None else breaks._limit)
+            if b.man:
+                a += ' man="1"'
+            if b.pt:
+                a += ' pt="1"'
+            items.append("<brk%s/>" % a)
+        man = sum(1 for b in by_id.values() if b.man)
+        out.append('<%s count="%d" manualBreakCount="%d">%s</%s>' % (breaks._tag, len(items), man, "".join(items),
+                                                                      breaks._tag))
+    out.append("</worksheet>")
+    return "".join(out), rels
+
+
+def _rels_xml(rels):
+    items = []
+    for rid, kind, target, external in rels:
+        items.append('<Relationship Id="%s" Type="%s" Target="%s"%s/>' % (
+            rid, kind, _att(target), ' TargetMode="External"' if external else ""))
+    return '%s<Relationships xmlns="%s">%s</Relationships>' % (_XML_HEAD, _NS_PKG_REL, "".join(items))
+
+
+def _w3c(value):
+    if isinstance(value, _dt.datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(_dt.timezone.utc).replace(tzinfo=None)
+        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(value, _dt.date):
+        return value.strftime("%Y-%m-%dT00:00:00Z")
+    return str(value)
+
+
+def _core_xml(p):
+    items = []
+    for tag, name in (("dc:title", "title"), ("dc:subject", "subject"), ("dc:creator", "creator"),
+                      ("cp:keywords", "keywords"), ("dc:description", "description"),
+                      ("cp:lastModifiedBy", "lastModifiedBy"), ("cp:revision", "revision"),
+                      ("cp:category", "category"), ("cp:contentStatus", "contentStatus"),
+                      ("dc:identifier", "identifier"), ("dc:language", "language"), ("cp:version", "version")):
+        v = getattr(p, name)
+        if v is not None:
+            items.append("<%s>%s</%s>" % (tag, _esc(str(v)), tag))
+    for tag, name in (("dcterms:created", "created"), ("dcterms:modified", "modified")):
+        v = getattr(p, name)
+        if v is not None:
+            items.append('<%s xsi:type="dcterms:W3CDTF">%s</%s>' % (tag, _w3c(v), tag))
+    if p.lastPrinted is not None:
+        items.append("<cp:lastPrinted>%s</cp:lastPrinted>" % _w3c(p.lastPrinted))
+    return ('%s<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"'
+            ' xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"'
+            ' xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            '%s</cp:coreProperties>' % (_XML_HEAD, "".join(items)))
+
+
+def _app_xml(wb):
+    # LibreOffice lays out a file whose Application starts with "Microsoft" as Excel does (row heights in
+    # whole pixels); without it, a row set to 20 points prints half a point taller than Excel shows it.
+    # openpyxl and XlsxWriter name the application the same way for the same reason.
+    titles = "".join("<vt:lpstr>%s</vt:lpstr>" % _esc(t) for t in wb.sheetnames)
+    n = len(wb.sheetnames)
+    return ('%s<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"'
+            ' xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+            '<Application>Microsoft Excel Compatible / IntrinsicValue</Application>'
+            '<DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop>'
+            '<HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr>'
+            '</vt:variant><vt:variant><vt:i4>%d</vt:i4></vt:variant></vt:vector></HeadingPairs>'
+            '<TitlesOfParts><vt:vector size="%d" baseType="lpstr">%s</vt:vector></TitlesOfParts>'
+            '<LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc>'
+            '<HyperlinksChanged>false</HyperlinksChanged><AppVersion>16.0300</AppVersion></Properties>'
+            % (_XML_HEAD, n, n, titles))
+
+
+def _defined_names_xml(wb):
+    seen, items = set(), []
+
+    def add(name, text, local=None, hidden=None, comment=None):
+        k = (name.lower(), local)
+        if k in seen:
+            raise ValueError("defined name %r is defined twice in the same scope" % name)
+        seen.add(k)
+        a = ' name="%s"' % _att(name)
+        if comment:
+            a += ' comment="%s"' % _att(comment)
+        if local is not None:
+            a += ' localSheetId="%d"' % local
+        if hidden:
+            a += ' hidden="1"'
+        items.append("<definedName%s>%s</definedName>" % (a, _esc(_formula(str(text)))))
+
+    for dn in wb.defined_names.values():
+        if dn.attr_text is None:
+            raise ValueError("defined name %r has no formula" % dn.name)
+        add(dn.name, dn.attr_text, dn.localSheetId, dn.hidden, dn.comment)
+    for i, ws in enumerate(wb._sheets):
+        for dn in ws.defined_names.values():
+            if dn.attr_text is None:
+                raise ValueError("defined name %r on %s has no formula" % (dn.name, ws.title))
+            add(dn.name, dn.attr_text, i, dn.hidden, dn.comment)
+        if ws.print_titles:
+            add("_xlnm.Print_Titles", ws.print_titles, i)
+        if ws.print_area:
+            add("_xlnm.Print_Area", ws.print_area, i)
+    return "<definedNames>%s</definedNames>" % "".join(items) if items else ""
+
+
+def _workbook_xml(wb):
+    sheets = "".join('<sheet name="%s" sheetId="%d"%s r:id="rId%d"/>' % (
+        _att(ws.title), i + 1, "" if ws.sheet_state == "visible" else ' state="%s"' % ws.sheet_state, i + 1)
+        for i, ws in enumerate(wb._sheets))
+    calc = _attrs(wb.calculation, CalcProperties._ORDER)
+    return ('%s<workbook xmlns="%s" xmlns:r="%s"><workbookPr/><bookViews><workbookView activeTab="%d"/></bookViews>'
+            '<sheets>%s</sheets>%s<calcPr%s/></workbook>' % (
+                _XML_HEAD, _NS_MAIN, _NS_R, wb._active, sheets, _defined_names_xml(wb), calc))
+
+
+def _write_workbook(wb):
+    if not wb._sheets:
+        raise ValueError("a workbook needs at least one sheet")
+    if wb.active.sheet_state != "visible":
+        raise ValueError("the active sheet %r is hidden; make a visible sheet active" % wb.active.title)
+    styles, sst = _StyleTable(wb), _SharedStrings()
+    parts = {}
+    n = len(wb._sheets)
+    for i, ws in enumerate(wb._sheets):
+        xml, rels = _sheet_xml(ws, styles, sst, i == wb._active)
+        parts["xl/worksheets/sheet%d.xml" % (i + 1)] = xml
+        if rels:
+            parts["xl/worksheets/_rels/sheet%d.xml.rels" % (i + 1)] = _rels_xml(rels)
+    book_rels = [("rId%d" % (i + 1), _REL_SHEET, "worksheets/sheet%d.xml" % (i + 1), False) for i in range(n)]
+    book_rels.append(("rId%d" % (n + 1), _REL_STYLES, "styles.xml", False))
+    if sst.items:
+        book_rels.append(("rId%d" % (n + 2), _REL_SST, "sharedStrings.xml", False))
+        parts["xl/sharedStrings.xml"] = sst.xml()
+    parts["xl/styles.xml"] = styles.xml()
+    parts["xl/workbook.xml"] = _workbook_xml(wb)
+    parts["xl/_rels/workbook.xml.rels"] = _rels_xml(book_rels)
+    parts["_rels/.rels"] = _rels_xml([("rId1", _REL_DOC, "xl/workbook.xml", False),
+                                      ("rId2", _REL_CORE, "docProps/core.xml", False),
+                                      ("rId3", _REL_APP, "docProps/app.xml", False)])
+    parts["docProps/core.xml"] = _core_xml(wb.properties)
+    parts["docProps/app.xml"] = _app_xml(wb)
+    overrides = [("/xl/workbook.xml", _CT_BOOK), ("/xl/styles.xml", _CT_STYLES)]
+    overrides += [("/xl/worksheets/sheet%d.xml" % (i + 1), _CT_SHEET) for i in range(n)]
+    if sst.items:
+        overrides.append(("/xl/sharedStrings.xml", _CT_SST))
+    overrides += [("/docProps/core.xml", _CT_CORE), ("/docProps/app.xml", _CT_APP)]
+    parts["[Content_Types].xml"] = ('%s<Types xmlns="%s"><Default Extension="rels" ContentType="%s"/>'
+                                    '<Default Extension="xml" ContentType="application/xml"/>%s</Types>' % (
+                                        _XML_HEAD, _NS_CT, _CT_RELS, "".join(
+                                            '<Override PartName="%s" ContentType="%s"/>' % o for o in overrides)))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in ["[Content_Types].xml"] + sorted(p for p in parts if p != "[Content_Types].xml"):
+            info = zipfile.ZipInfo(name, date_time=_ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 0
+            info.external_attr = 0
+            z.writestr(info, parts[name].encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------- openpyxl import paths
+
+_ALIASES = {
+    "openpyxl": dict(Workbook=Workbook, __version__="investmentideas.xlsx"),
+    "openpyxl.cell": dict(Cell=Cell),
+    "openpyxl.cell.cell": dict(Cell=Cell),
+    "openpyxl.styles": dict(Font=Font, PatternFill=PatternFill, Border=Border, Side=Side, Alignment=Alignment,
+                            Color=Color, NamedStyle=NamedStyle),
+    "openpyxl.styles.alignment": dict(Alignment=Alignment),
+    "openpyxl.styles.borders": dict(Border=Border, Side=Side),
+    "openpyxl.styles.colors": dict(Color=Color),
+    "openpyxl.styles.differential": dict(DifferentialStyle=DifferentialStyle),
+    "openpyxl.styles.fills": dict(PatternFill=PatternFill),
+    "openpyxl.styles.fonts": dict(Font=Font),
+    "openpyxl.styles.named_styles": dict(NamedStyle=NamedStyle),
+    "openpyxl.formatting": dict(Rule=Rule),
+    "openpyxl.formatting.rule": dict(Rule=Rule, CellIsRule=CellIsRule, FormulaRule=FormulaRule),
+    "openpyxl.utils": dict(get_column_letter=get_column_letter, column_index_from_string=column_index_from_string,
+                           coordinate_to_tuple=coordinate_to_tuple, range_boundaries=range_boundaries,
+                           quote_sheetname=quote_sheetname),
+    "openpyxl.utils.cell": dict(get_column_letter=get_column_letter, column_index_from_string=column_index_from_string,
+                                coordinate_to_tuple=coordinate_to_tuple, range_boundaries=range_boundaries,
+                                quote_sheetname=quote_sheetname),
+    "openpyxl.workbook": dict(Workbook=Workbook),
+    "openpyxl.workbook.defined_name": dict(DefinedName=DefinedName, DefinedNameDict=DefinedNameDict),
+    "openpyxl.worksheet": dict(),
+    "openpyxl.worksheet.worksheet": dict(Worksheet=Worksheet),
+    "openpyxl.worksheet.datavalidation": dict(DataValidation=DataValidation),
+    "openpyxl.worksheet.hyperlink": dict(Hyperlink=Hyperlink),
+    "openpyxl.worksheet.page": dict(PageMargins=PageMargins, PrintPageSetup=PrintPageSetup, PrintOptions=PrintOptions),
+    "openpyxl.worksheet.pagebreak": dict(Break=Break, RowBreak=RowBreak, ColBreak=ColBreak, PageBreak=PageBreak),
+    "openpyxl.worksheet.properties": dict(PageSetupProperties=PageSetupProperties,
+                                          WorksheetProperties=WorksheetProperties, Outline=Outline),
+    "openpyxl.worksheet.views": dict(SheetView=SheetView, Pane=Pane, Selection=Selection),
+    "openpyxl.worksheet.header_footer": dict(HeaderFooter=HeaderFooter),
+}
+
+
+def install_as_openpyxl():
+    """Make 'import openpyxl...' load this module's classes for the rest of the process.
+
+    It replaces any real openpyxl already imported, so call it only in a process that
+    should write with this module. Reading (load_workbook) is not provided."""
+    made = {}
+    for name in sorted(_ALIASES, key=lambda n: n.count(".")):
+        mod = types.ModuleType(name, "investmentideas.xlsx under the openpyxl name %s" % name)
+        mod.__dict__.update(_ALIASES[name])
+        mod.__path__ = []
+        made[name] = mod
+        parent, _, child = name.rpartition(".")
+        if parent:
+            setattr(made[parent], child, mod)
+    sys.modules.update(made)
+    return made["openpyxl"]
