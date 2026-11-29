@@ -1852,6 +1852,7 @@ def _title_key(value):
 
 def _norm_title(value):
     value = value.lower().replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"').replace('&', 'and')
+    value = value.replace('\u2011', '-').replace('\u2010', '-')  # non-breaking hyphens (Booking's "Plan‑Based")
     value = re.sub(r'\((?:continued|cont\.?|cont’d|cont\'d|unaudited)\)', '', value)
     return ' '.join(value.split()).strip(' .:;,"\'')
 
@@ -3325,6 +3326,15 @@ class _Collector:
         """
         text = self.texts[doc['doc_id']]
         full_end = end if full_end is None else full_end
+        if (guard or {}).get('family') != 'whole':
+            # The next page's header naming the section that follows is not part of this one (Booking: "66" /
+            # "BOOKING HOLDINGS INC. | 2026 PROXY STATEMENT" / "EXECUTIVE COMPENSATION" / "Grants of Plan‑Based
+            # Awards Table" over the heading itself).
+            after = text.find('\n', full_end + 1)
+            following = text[full_end:after if after >= 0 else len(text)].strip() or text[full_end + 1:after if after >= 0 else len(text)]
+            trimmed = _drop_title_echo(text, start, _trim(text, start, full_end), following)
+            if start < trimmed < full_end:
+                end, full_end = min(end, trimmed), trimmed
         verdict, notes = check_section(key, text[start:full_end], doc.get('_profile'))
         words = _words(text[start:full_end])
         if verdict == 'reject':
