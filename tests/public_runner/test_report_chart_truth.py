@@ -833,5 +833,58 @@ class BoundaryTests(unittest.TestCase):
             with self.assertRaises(rc.ChartError, msg=k):
                 call()
 
+
+class MinorFourTests(Truth):
+    """Review render-4, chart minors: ticks that stop short of the data, unchecked indices, wide scripts, a marker beside
+    the axis, and a note without a dot."""
+
+    def test_given_ticks_short_of_the_data_are_carried_on(self):
+        chart = rc.line_chart(['a', 'b', 'c'], [{'name': 's', 'values': [1, 12, 5]}], {'y_ticks': [0, 2, 4, 6]})
+        self.assertTrue([n for n in chart.notes if 'stop short of the data' in n], chart.notes)
+        labels = re.findall(r'text-anchor="end">([\d.]+)</text>', str(chart))
+        self.assertIn('12', labels)                          # a labelled gridline at or above the highest value
+        col = rc.column_chart(['a', 'b'], [{'name': 's', 'values': [5, 50]}], {'y_ticks': [0, 10, 20]})
+        self.assertIn('50', re.findall(r'text-anchor="end">([\d.]+)</text>', str(col)))
+        with self.assertRaises(rc.ChartError):
+            rc.line_chart(['a', 'b'], [{'name': 's', 'values': [1, 12]}], {'y_ticks': [0, 1, 5]})
+        self.clean(chart)
+        self.clean(col)
+
+    def test_indices_and_spots_are_checked(self):
+        line = lambda spec: rc.line_chart(['a', 'b', 'c'], [{'name': 's', 'values': [1, 2, 3]}], spec)
+        for bad in ({'annotations': [{'x': 3, 'y': 1, 'text': 'late'}]}, {'annotations': [{'x': -1, 'y': 1, 'text': 'where'}]},
+                    {'annotations': [{'x': 1.5, 'y': 1, 'text': 'half'}]}, {'refs': [{'value': 2, 'label': 'r', 'at': 5}]}):
+            with self.assertRaises(rc.ChartError, msg=bad):
+                line(bad)
+        self.clean(line({'annotations': [{'x': 2, 'y': 3, 'text': 'last', 'dot': True}], 'refs': [{'value': 2, 'label': 'r', 'at': 0}]}))
+        with self.assertRaises(rc.ChartError):
+            rc.scatter([{'label': 'a', 'x': 1, 'y': 2, 'label_pos': 'sideways'}, {'label': 'b', 'x': 2, 'y': 3}])
+        with self.assertRaises(rc.ChartError):
+            rc.scatter([{'label': 'a', 'x': 1, 'y': 2}, {'label': 'b', 'x': 2, 'y': 3}], {'curves': [{'points': [(1, 'two')]}]})
+
+    def test_wide_scripts_count_a_full_em(self):
+        self.assertAlmostEqual(rc.text_width('阿里巴巴', 10), 4 * 10 * rc.WIDTH_FACTOR)
+        self.assertGreater(rc.text_width('🚀', 10), 10 * rc.WIDTH_FACTOR)
+        self.assertAlmostEqual(rc.text_width('é', 10), rc.text_width('e', 10))
+
+    def test_a_numbered_marker_never_sits_left_of_the_value_axis(self):
+        pts = [{'label': 'Same %d' % k, 'x': 2, 'y': 3} for k in range(5)] + [{'label': 'Apart', 'x': 8, 'y': 1}]   # the review's P02
+        chart = rc.scatter(pts, {})
+        left = min(float(x) for x in re.findall(r'<line x1="([\d.]+)" y1="[\d.]+" x2="[\d.]+" y2="[\d.]+" stroke="%s"' % rc.GRID, str(chart)))
+        for x, anchor, t in re.findall(r'<text x="([\d.]+)" y="[\d.]+" font-size="11" fill="#363737" text-anchor="(\w+)" font-weight="600">(\d+)</text>', str(chart)):
+            box = rc.text_box(float(x), 0, t, 11, anchor, 600)
+            self.assertGreaterEqual(box[0], left - 0.01, (t, box))
+        self.clean(chart)
+
+    def test_a_note_without_a_dot_marks_its_point_and_stays_on_its_x(self):
+        series = [{'name': 'A', 'values': [50, 40, 42, 45]}, {'name': 'B', 'values': [30, 31, 35, 38]}]
+        chart = rc.line_chart(['FY2012', 'FY2013', 'FY2014', 'FY2015'], series, {'annotations': [{'x': 1, 'y': 55, 'text': 'Basis change'}],
+                                                                                'y_min': 0, 'y_max': 60})
+        tick = re.search(r'<line x1="([\d.]+)" y1="([\d.]+)" x2="\1" y2="([\d.]+)" stroke="%s" stroke-width="1"/>' % rc.MUTED, str(chart))
+        self.assertIsNotNone(tick)
+        note = re.search(r'<text x="([\d.]+)" y="[\d.]+" font-size="11.5" fill="#363737" text-anchor="(\w+)">Basis change</text>', str(chart))
+        self.assertEqual((note.group(1), note.group(2)), (tick.group(1), 'middle'))
+        self.clean(chart)
+
 if __name__ == '__main__':
     unittest.main()
