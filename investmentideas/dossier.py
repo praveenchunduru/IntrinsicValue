@@ -664,11 +664,10 @@ def page_layout(text):
     # A running header or footer recurs at most of the page breaks between its first and last appearance
     # (a page break is a cluster of break lines within six lines); a subheading that happens to sit beside
     # a few of them does not (Costco's "Commodity Price Risk", "OVERVIEW").
-    clusters, last = [], None
+    clusters = []
     for index in sorted(breaks):
-        if last is None or index - last > 6:
+        if not clusters or index - clusters[-1] > 6:
             clusters.append(index)
-        last = index
     furniture = set()
     for core, count in near.items():
         # Four in five of its lines sit beside a page break (counted by line: Booking's proxy prints
@@ -682,14 +681,7 @@ def page_layout(text):
         for earlier, later in zip(slots, slots[1:]):
             run = run + 1 if later - earlier <= 3 else 1
             best = max(best, run)
-        runs, run_start = [], slots[0]
-        for earlier, later in zip(slots, slots[1:]):
-            if later - earlier > 3:
-                runs.append((run_start, earlier))
-                run_start = later
-        runs.append((run_start, slots[-1]))
-        dense = any(sum(1 for slot in slots if low <= slot <= high) >= max(3, 0.5 * (high - low + 1)) for low, high in runs)
-        if dense:
+        if best >= 3:
             furniture.add(core)
     furniture = frozenset(furniture)
     starts = tuple(sorted(lines[index][0] for index in breaks))
@@ -1920,7 +1912,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
         candidates = []
         for index in starts:
             line_start, line_end, line = lines[index]
-            if not matches(line):
+            if not matches(line) and matches(_wrapped_heading(lines, index)):
                 # A title wrapped over two lines (Exxon Mobil's 2015 "MANAGEMENT’S DISCUSSION AND ANALYSIS OF" /
                 # "FINANCIAL CONDITION AND RESULTS OF OPERATIONS").
                 line, line_end = _wrapped_heading(lines, index), lines[index + 1][1]
@@ -3015,7 +3007,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                     found = f'the notes heading {_quote(line)}'
                 elif _STATEMENT_HEAD.match(line) and _statement_follows(lines, index):
                     found = f'a financial statement ({_quote(line)})'
-                elif _GUARD_REPORT.match(line) and not (_GLOSSARY.match(line) and
+                elif _GUARD_REPORT.match(line) and not (_GLOSSARY.match(line) and family == 'item' and
                                                         lines[index][0] - start < 0.5 * (full_end - start)):
                     found = f'the heading {_quote(line)}'
         if found:
