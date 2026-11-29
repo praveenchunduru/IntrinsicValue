@@ -345,7 +345,7 @@ def compare(expected, out_dir, texts_dir):
             file = texts_dir / ticker / f'{doc_key(doc)}.txt'
             if not file.exists() or doc['role'] in ('quarterly_report', 'earlier_annual_report'):
                 file = texts_dir / ticker / f'{doc_name(doc)}.txt'
-            if not file.exists() and doc.get('part_iii'):
+            if doc.get('part_iii'):
                 file = texts_dir / ticker / 'annual_report.txt'  # the 10-K's Part III, read as the proxy
             if file.exists():
                 text = file.read_text(encoding='utf-8')

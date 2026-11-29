@@ -2369,8 +2369,13 @@ def pointer_reference(body):
     # Market Risk section", "See Management's Discussion - Energy Marketing and Trading and Market Risk Sensitivity"):
     # each run of capitalized words, and each shorter run inside it, is a candidate. A candidate counts only where the
     # document has a heading of that title (``follow``): the cross-reference and the heading are the two signals.
-    loose = [[title] for title in _capital_phrases(flat if _words(body) > 150 else ' '.join(body.split()))
-             if [title] not in titles and not _MDNA_TITLE.match(title) and not _EXHIBIT_13.search(title)]
+    # The pointing sentences' phrases first, then (a short item) the rest of its text: Eli Lilly names its section in a
+    # sentence that carries no pointer phrase; Pfizer's 2015 item repeats its own title in capitals over the pointer.
+    phrases = _capital_phrases(flat) + (_capital_phrases(' '.join(body.split())) if _words(body) <= 150 else [])
+    loose = []
+    for title in phrases:
+        if [title] not in titles and [title] not in loose and not _MDNA_TITLE.match(title) and not _EXHIBIT_13.search(title):
+            loose.append([title])
     pages = _PAGES.search(joined)
     item = _WITHIN_ITEM.search(joined)
     return {'quote': quote, 'titles': titles, 'loose_titles': loose, 'external': bool(_EXHIBIT_13.search(joined)),
@@ -2588,7 +2593,8 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
                 closing = _title_key(line).split()[-2:]
                 if not top and len(_title_key(line).split()) >= 3 and _heading_like(other, 120) and \
                         (_title_case(other) or other.isupper()) and _title_key(other).split()[-2:] == closing and \
-                        _title_key(other) != _title_key(line) and not _child_title(line, other):
+                        _title_key(other) != _title_key(line) and not _child_title(line, other) and \
+                        (structure is None or _same_style(structure, (line_start, line_end), (other_start, other_end))):
                     stop = other_start  # a sibling of the same kind: "Market Risk Management", "Liquidity Risk Management"
                     break
                 if not top and (_norm_title(other) in listed or _SIBLING.match(other)) and not _child_title(line, other):
@@ -3611,7 +3617,10 @@ def _cdna_span(text, lines, contents):
     # A CD&A titled by its first sentence (General Electric: "Compensation" / "This Compensation Discussion & Analysis
     # section provides ...").
     structure = filing_structure.structure_of(text)
-    cells = (lambda start: structure.never_heading(start)) if structure is not None else (lambda start: False)
+    # A data or grid cell is never the CD&A's heading or end; a contents table is left to the own-contents rule below (the
+    # CD&A may open over its own list: American Express's "Compensation Discussion and Analysis (Sections 1 to 7)").
+    cells = (lambda start: structure.never_heading(start) and structure.cell_kind(start) != 'contents') \
+        if structure is not None else (lambda start: False)
     heads = [(index, start, end, line) for index, (start, end, line) in enumerate(lines)
              if len(line) <= 160 and not cells(start) and (_CDNA_HEAD.match(line) or
                                                           (line.endswith((' and', ' &')) and _CDNA_HEAD.match(_wrapped_heading(lines, index))) or (
@@ -4030,8 +4039,9 @@ def _next_same_style(text, lines, structure, start, end, limit, key=None):
             continue
         # A heading that names the topic itself is a part of it (Pfizer's "ANNUAL INCENTIVE OBJECTIVES AND RESULTS" under
         # its annual incentive; Procter & Gamble's "FY 2025-26 STAR Annual Bonus").
-        if key is not None and any(re.search('(?i)\\b(?:' + core + ')', other) for topic, core, _, _ in CDNA_TOPICS if topic == key):
-            continue
+        if key is not None and any(re.search('(?i)\\b(?:' + core + ')', other) for topic, core, _, _ in CDNA_TOPICS if topic == key) and \
+                not re.match(r'(?i)(?:special|one[- ]time|sign[- ]on|retention|off[- ]cycle|new[- ]hire|transition|founders?)\b', other):
+            continue  # (a one-time award beside the program is a part of its own: Procter & Gamble's "Special Equity Awards")
         if _words(text[end:other_start]) < 150:
             continue
         if _same_style(structure, (start, end), (other_start, other_end)) and structure.heading_style(other_start, other_end) and \
