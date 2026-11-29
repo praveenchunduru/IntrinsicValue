@@ -1855,15 +1855,26 @@ def _check_preferred_claim(figures, gaap, day, as_of, cik, record):
     if not dividends or dividends <= 0 or value is None or value >= dividends:
         return
     row = _balance(gaap, 'PreferredStockLiquidationPreferenceValue', day, as_of) if day else None
+    carried = None
+    if row is None and day:
+        # A quarterly report that leaves the preference untagged: the latest one within fifteen months, stated.
+        earlier = [item for item in _balance_rows_any(gaap, 'PreferredStockLiquidationPreferenceValue', as_of)
+                   if item['end'] <= day and (_day(day) - _day(item['end'])).days <= STALE_FISCAL_YEAR_DAYS]
+        if earlier:
+            row = max(earlier, key=lambda item: (item['end'], item['filed']))
+            carried = row['end']
     if row is not None and row['val'] > value:
         figures['preferred_stock'] = _figure(row['val'], 'USD', _computed(
             'us-gaap:PreferredStockLiquidationPreferenceValue: the claim ahead of common equity; the carrying amount '
             f'({_number(value):,}) is par value', [_fact(row, 'PreferredStockLiquidationPreferenceValue', cik,
                                                       COMPANYFACTS.format(int(cik)), 'USD')]),
             as_of=day, basis='liquidation_preference', previous_reading=_number(value))
-        record['notes'].append(f'Preferred stock on {day}: the liquidation preference of {_number(row["val"]):,} is used; the '
-                               f'carrying amount of {_number(value):,} is par value, below the year\'s preferred dividends '
-                               f'of {_number(dividends):,}.')
+        if carried:
+            figures['preferred_stock']['carried_from'] = carried
+        record['notes'].append(f'Preferred stock on {day}: the liquidation preference of {_number(row["val"]):,}'
+                               + (f' (tagged on {carried}, the latest date it is)' if carried else '') +
+                               f' is used; the carrying amount of {_number(value):,} is par value, below the year\'s '
+                               f'preferred dividends of {_number(dividends):,}.')
         return
     reason = (f'Preferred stock is carried at {_number(value):,} on {day}, below the year\'s preferred dividends of '
               f'{_number(dividends):,}: that is par value, not the claim, and no liquidation preference is tagged on the date.')
@@ -1917,9 +1928,10 @@ def _equity_figures(figures, gaap, sheet_date, fiscal_date, as_of, cik, url, rec
     goodwill_day, goodwill = at((('Goodwill',),))
     intangible_day, intangibles = at(INTANGIBLES)
     preferred = (figures.get('preferred_stock') or {}).get('value')
+    refused = (figures.get('preferred_stock') or {}).get('status') == 'n.a.'
     def facts(found):
         return [_fact(row, name, cik, url, 'USD') for name, row in found or []]
-    common = equity[0][1]['val'] - (preferred or 0) if equity else None
+    common = equity[0][1]['val'] - (preferred or 0) if equity and not refused else None
     figures['common_equity'] = _figure(common, 'USD', _computed(
         ('us-gaap:StockholdersEquity' if equity and equity[0][0] == 'StockholdersEquity' else
          'us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest - noncontrolling interests') +
@@ -2058,7 +2070,7 @@ def _basic_check(count, source, shares, gaap, as_of, chart, today, record):
                 row['filed'] <= as_of and row['end'] <= str(shares[2]) and _finite(row.get('val'))):
             if trust is None or (row['end'], row['filed']) > (trust['end'], trust['filed']):
                 trust = row
-    if trust is not None and trust['val'] > 0:
+    if trust is not None and trust['val'] > 0 and (_day(str(shares[2])) - _day(trust['end'])).days <= STALE_FISCAL_YEAR_DAYS:
         net = count - trust['val'] * factor
         if abs(net / reference - 1) <= TRUST_SHARE_MATCH:
             record['notes'].append(

@@ -1104,7 +1104,8 @@ def presentation_lines(pre_raw, roles, max_bytes=MAX_SOURCE_BYTES):
                                        'position': len(entry['lines'])})
             for _, child, child_label in sorted(children.get(node, [])):
                 walk(child, ancestors + [concept], child_label, axis)
-        for node in sorted((label for label in locs if label not in targets), key=str):
+        # Roots in document order: a balance sheet whose liabilities hang from a second root keeps its order.
+        for node in [label for label in locs if label not in targets]:
             walk(node, [], None, None)
     for entry in out.values():
         entry['members'] = {axis: members for axis, members in entry['members'].items()}
@@ -1230,7 +1231,9 @@ def _section(line, lines, kind_position):
     for ancestor in reversed(line['ancestors']):
         local = _local(ancestor)
         if local.startswith('LiabilitiesAnd'):
-            continue
+            # Directly under 'Liabilities and equity' (Kimberly-Clark's noncurrent liabilities, a group its filing
+            # nests under the assets abstract): equity lines by name, the rest liabilities.
+            return 'equity' if FACE_EQUITY_LINE.search(_local(line['concept'])) else 'liabilities'
         if local.startswith('AssetsCurrent'):
             return 'current_assets'
         if local.startswith('Assets'):
@@ -1263,6 +1266,9 @@ def _balance_lines(face, kind='balance'):
     return [dict(line, section=_section(line, statement['lines'], first)) for line in statement['lines']]
 
 
+FACE_EQUITY_LINE = re.compile(r'^(?:StockholdersEquity\w*|CommonStock\w*|PreferredStock\w*|RetainedEarnings\w*|TreasuryStock\w*|'
+                              r'AdditionalPaidInCapital\w*|AccumulatedOtherComprehensive\w*|MinorityInterest|PartnersCapital\w*|'
+                              r'MembersEquity\w*|CommonStocksIncludingAdditionalPaidInCapital|LiabilitiesAndStockholdersEquity)$')
 FACE_DEBT = re.compile(r'Debt|Borrowing|CommercialPaper|NotesPayable|LoansPayable|NotesAndLoansPayable|LinesOfCredit|LineOfCredit|'
                        r'FinanceLease(?:Liabilit|Obligation)|CapitalLease(?:Obligation|Liabilit)|SeniorNotes|ConvertibleNotes|'
                        r'Debentures|BondsPayable|FederalHomeLoanBank|SecuredDebt|UnsecuredDebt')
@@ -1271,10 +1277,10 @@ FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|I
                                r'Percent|Rate|MaturitiesRepayment|RepaymentsOfPrincipal|Extinguish|Collateral|Deposit')
 FACE_LEASE_ONLY = re.compile(r'^(?:FinanceLease|CapitalLease)')
 FACE_CASH = re.compile(r'^(?:Cash|CashAndCashEquivalents\w*|CashCashEquivalents\w*|CashAndDueFromBanks|CashEquivalents\w*)$')
-FACE_CURRENT_INVESTMENT = re.compile(r'ShortTerm\w*Investment|Investments?Current|SecuritiesCurrent|MarketableSecurities|'
+FACE_CURRENT_INVESTMENT = re.compile(r'ShortTerm\w*Investment|Investments?Current|SecuritiesCurrent|MarketableSecurities|^Investments$|'
                                      r'AvailableForSale|HeldToMaturity|TradingSecurities|DebtSecurities|TimeDeposits|'
                                      r'CertificatesOfDeposit|EquitySecuritiesFvNi|ShortTermInvestments')
-FACE_INVESTMENT_EXCLUDE = re.compile(r'Noncurrent|Restricted|Receivable|EquityMethod|Derivative|Collateral|Pledged|Payable')
+FACE_INVESTMENT_EXCLUDE = re.compile(r'Noncurrent|LongTerm|Restricted|Receivable|EquityMethod|Derivative|Collateral|Pledged|Payable')
 FACE_PREFERRED = re.compile(r'^PreferredStock(?:Value|ValueOutstanding|IncludingAdditionalPaidInCapital\w*|Amount)?$|'
                             r'^\w*PreferredStock\w*(?:Value|Amount|Equity)$')
 FACE_PREFERRED_EXCLUDE = re.compile(r'Shares|Dividend|ParOrStated|PerShare|Authorized|Redemption|Liquidation|Conversion|'
@@ -1349,9 +1355,25 @@ def _face_sum(face, kind, lines, period, what):
 
 
 def face_debt(face, day, *, leases=True):
-    """Debt the balance sheet presents on ``day``: its debt and borrowing lines (finance leases too when ``leases``)."""
-    lines = [line for line in _balance_lines(face) if line['section'] == 'liabilities' and
-             FACE_DEBT.search(_local(line['concept'])) and not FACE_DEBT_EXCLUDE.search(_local(line['concept'])) and
+    """Debt the balance sheet presents on ``day``: its debt and borrowing lines (finance leases too when ``leases``).
+
+    A debt line the presentation places outside the liabilities is a gap: the
+    statement's structure is not read with confidence there.
+    """
+    every = _balance_lines(face)
+    debt_like = [line for line in every if FACE_DEBT.search(_local(line['concept'])) and
+                 not FACE_DEBT_EXCLUDE.search(_local(line['concept']))]
+    misplaced = []
+    for line in debt_like:
+        if line['section'] != 'liabilities':
+            value, _ = _face_read(face, 'balance', line['concept'], (None, day))
+            if value:
+                misplaced.append(f'{line["concept"]} ({_plain(value):,}, read as {line["section"].replace("_", " ")})')
+    if misplaced:
+        return {'status': 'gap', 'value': None, 'filing': face['accession'],
+                'reason': (f'The balance sheet of {face["accession"]} places debt lines outside its liabilities as read: '
+                           + '; '.join(misplaced) + '. Debt is not taken from a structure read with doubt.')}
+    lines = [line for line in debt_like if line['section'] == 'liabilities' and
              (leases or not FACE_LEASE_ONLY.search(_local(line['concept'])))]
     record = _face_sum(face, 'balance', lines, (None, day), 'debt')
     if record['status'] == 'read' and not record['lines']:
