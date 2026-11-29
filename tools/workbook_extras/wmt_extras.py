@@ -154,9 +154,12 @@ extras = {
         {'id': 'HC', 'title': 'The engine\'s own functions run on the saved run, for the cases the report numbers', 'publisher': 'IntrinsicValue',
          'url': 'IntrinsicValue-runs/2026-11-28-initiating-coverage-prototype/round3/cases/results.json', 'document_date': '2026-11-28',
          'retrieved': '2026-11-28', 'used_for': 'Engine values of cases 6, 8 to 15 and the base-year-margin grid, compared on Checks'},
-        {'id': 'R1', 'title': 'Walmart research report, version 4.0', 'publisher': 'IntrinsicValue',
-         'url': 'IntrinsicValue-runs/2026-11-28-initiating-coverage-prototype/WMT/report-v4.0.md', 'document_date': '2026-11-29',
+        {'id': 'R1', 'title': 'Walmart research report, version 4.1', 'publisher': 'IntrinsicValue',
+         'url': 'IntrinsicValue-runs/2026-11-28-initiating-coverage-prototype/WMT/report-v4.1.md', 'document_date': '2026-11-29',
          'retrieved': '2026-11-29', 'used_for': 'The Advantage sheet, the illustrative fee inputs, the fee grid and the advertising ceilings'},
+        {'id': 'C3', 'title': 'Walmart third-quarter fiscal 2027 earnings call', 'publisher': 'Walmart',
+         'url': 'https://stock.walmart.com', 'document_date': '2026-11-19', 'retrieved': '2026-11-28',
+         'used_for': 'The CFO: the top of FY2027 guidance implies reported operating profit growth of about 10%'},
     ],
 }
 YC = list('GHIJKLMNOP')
@@ -283,18 +286,41 @@ reading('usq', 'Walmart U.S., quarter to October 2026', 0.00709, 0.00252, True,
         'Gross profit rate +49.9 bp and membership and other income +21.0 bp of net sales; operating margin +25.2 bp', src='S6')
 READ.append(dict(key='kr_tar_amt', label='Tariff refunds received, quarter to July 2026', unit='$m', source='S5', values={'E': 2900}))
 READ.append(dict(key='kr_tar_ns', label='Net sales, six months to July 2026', unit='$m', source='S5', values={'E': 361784}))
-reading('tar', 'Tariff refunds, six months to July 2026', '=E[kr_tar_amt]/E[kr_tar_ns]', 0.0042, True,
-        'The refunds against net sales; the whole six-month change in the operating margin, 42 bp, is given to them', src='S5')
+reading('tar', 'Tariff refunds attributed, six months to July 2026', '=E[kr_tar_amt]/E[kr_tar_ns]', 0.0042, True,
+        'An attribution, not the measure defined on page 2: the refunds against net sales, and the whole six-month change in '
+        'the operating margin, 42 bp, given to them', src='S5')
+# ---- round 12 (report v4.1): the first half of FY2027 on the measure defined on page 2, as reported and before the refunds
+for key, label, value in (('kr_h1_ns0', 'Net sales, six months to July 2025', 339731),
+                          ('kr_h1_cs1', 'Cost of sales, six months to July 2026', -271862),
+                          ('kr_h1_cs0', 'Cost of sales, six months to July 2025', -257074),
+                          ('kr_h1_mi1', 'Membership and other income, six months to July 2026', 3904),
+                          ('kr_h1_mi0', 'Membership and other income, six months to July 2025', 3280),
+                          ('kr_h1_oi1', 'Operating income, six months to July 2026', 16876),
+                          ('kr_h1_oi0', 'Operating income, six months to July 2025', 14421)):
+    READ.append(dict(key=key, label=label, unit='$m', source='S5', values={'E': value},
+                     note='A cost, so negative' if '_cs' in key else None))
+reading('h1', 'Company as reported, six months to July 2026 against a year earlier',
+        '=(E[kr_tar_ns]+E[kr_h1_cs1])/E[kr_tar_ns]-(E[kr_h1_ns0]+E[kr_h1_cs0])/E[kr_h1_ns0]+E[kr_h1_mi1]/E[kr_tar_ns]-E[kr_h1_mi0]/E[kr_h1_ns0]',
+        '=E[kr_h1_oi1]/E[kr_tar_ns]-E[kr_h1_oi0]/E[kr_h1_ns0]', True,
+        'On net sales, the measure defined on page 2; the one-time tariff refunds are inside the gain')
+reading('h1x', 'Company before the tariff refunds, six months to July 2026', '=E[kr_h1_g]-E[kr_tar_amt]/E[kr_tar_ns]',
+        '=E[kr_h1_r]-E[kr_tar_amt]/E[kr_tar_ns]', True, 'The refunds taken out of both lines; no gain to keep', longrun=True)
 reading('l22', 'Company as reported, FY2022 to FY2026 (on revenue)', '=E[kr_h_gm26]-E[kr_h_gm22]',
         '=E[kr_h_om26]-E[kr_h_om22]', True, 'Gross margin on total revenue includes membership and other income; no gain to keep',
         longrun=True)
 reading('l12', 'Company as reported, FY2012 to FY2026 (on revenue)', '=E[kr_h_gm26]-E[kr_h_gm12]',
         '=E[kr_h_om26]-E[kr_h_om12]', True, 'No gain to keep', longrun=True)
-ALLCOST = ['rep', 'pp', 'us2', 'usq', 'tar']
+ALLCOST = ['rep', 'pp', 'us2', 'usq', 'h1']          # round 12: the attributed tariff reading is not on the defined measure
+RECUR = ['pp', 'us2', 'usq']                          # the readings with no one-time item inside them
 READ.append(dict(key='kr_lo', label='Lowest share kept, readings that count every cost', unit='%',
                  cells={'E': '=MIN(%s)' % ','.join('E[kr_%s_k]' % r for r in ALLCOST)}, bold=True))
 READ.append(dict(key='kr_hi', label='Highest share kept, readings that count every cost', unit='%',
                  cells={'E': '=MAX(%s)' % ','.join('E[kr_%s_k]' % r for r in ALLCOST)}, bold=True))
+READ.append(dict(key='kr_lo_x', label='Lowest share kept before one-time items, readings that count every cost', unit='%',
+                 cells={'E': '=MIN(%s)' % ','.join('E[kr_%s_k]' % r for r in RECUR)}, bold=True,
+                 note='Without the PhonePe charge (FY2024 to FY2026) or the tariff refunds (first half of FY2027)'))
+READ.append(dict(key='kr_hi_x', label='Highest share kept before one-time items, readings that count every cost', unit='%',
+                 cells={'E': '=MAX(%s)' % ','.join('E[kr_%s_k]' % r for r in RECUR)}, bold=True))
 extras['input_blocks'].insert(0, {'title': 'What Walmart kept of each gain: every reading, operating margin gained over gross margin plus '
                                            'membership and other income gained', 'rows': READ})
 # The shares kept that the fee cases use come from the readings above (round 11): no figure typed twice.
@@ -311,7 +337,9 @@ extras['input_blocks'][1]['rows'] += [
     {'key': 'fp_mb_usq', 'label': 'EBIT margin: base fee growth, kept as Walmart U.S. in the quarter to October 2026', 'unit': '%',
      'formula': '={m1}+($E$[kr_usq_k]-$E$[fp_kb])*{fp_xb}/{st1}'},
     {'key': 'fp_mb_tar', 'label': 'EBIT margin: base fee growth, kept as with the tariff refunds', 'unit': '%',
-     'formula': '={m1}+($E$[kr_tar_k]-$E$[fp_kb])*{fp_xb}/{st1}'}]
+     'formula': '={m1}+($E$[kr_tar_k]-$E$[fp_kb])*{fp_xb}/{st1}'},
+    {'key': 'fp_mb_h1', 'label': 'EBIT margin: base fee growth, kept as in the first half of FY2027', 'unit': '%',
+     'formula': '={m1}+($E$[kr_h1_k]-$E$[fp_kb])*{fp_xb}/{st1}'}]
 
 # ---- round 11: the advertising ceiling at two, four and six times its FY2026 share of revenue, membership fees at the base case's growth
 CEIL = []
@@ -350,6 +378,10 @@ for i in ['b', 0, 1, 2, 3]:
         GRID.append({'key': 'fv_m%s_%d' % (i, j), 'label': 'EBIT margin: fee growth %s, share kept level %d' % (
             'as in the base case' if i == 'b' else 'level %d' % (i + 1), j + 1), 'unit': '%',
             'formula': '={m1}+($E$[fv_k%d]*{fv_x%s}-$E$[fp_kb]*{fp_xb})/{st1}' % (j, '_b' if i == 'b' else i)})
+# round 12 (report v4.1): the advertising ceilings at the grid's highest share kept (75%), to size the ceiling at two shares
+for m in (2, 4, 6):
+    GRID.append({'key': 'fc_m%d_k75' % m, 'label': 'EBIT margin: advertising ceiling %d times, share kept level 3' % m, 'unit': '%',
+                 'formula': '={m1}+($E$[fv_k2]*{fc_x%d}-$E$[fp_kb]*{fp_xb})/{st1}' % m})
 extras['input_blocks'].insert(3, {'title': 'Value by fee growth and share kept: the margin paths of the grid\'s cases', 'rows': GRID})
 # The Sensitivity sheet's fee illustration reads the grid's upper three growth rates and two shares kept (one input each).
 for row in extras['input_blocks'][-1]['rows']:
@@ -360,6 +392,19 @@ for row in extras['input_blocks'][-1]['rows']:
         row['note'] = 'From the fee grid above'
         row['label'] = row['label'].replace('low', 'first').replace('middle', 'second').replace('high', 'third') if row['key'].startswith('fg') else row['label']
 extras['input_blocks'][-1]['title'] = 'Fee inputs for the Sensitivity sheet, linked to the fee grid'
+# ---- round 12 (report v4.1): advertising and membership fees on each path, for the signposts. Our three scenarios read their gross
+# gain as fee revenue growing at one rate (the base case's is fp_gb); the fee route is today's growth held (case fee_hold_half).
+FEEPATH = []
+for j, nm in ((0, 'pessimistic'), (2, 'optimistic')):
+    FEEPATH.append({'key': 'fs_g%d' % j, 'label': 'Fee growth a year that would supply the %s case\'s added gross profit' % nm, 'unit': '%',
+                    'cells': {'E': '=((F[fp_fee0]*P[st%d]/F[st%d]+P[st%d]*(P[bg%d]-F[base_gm]))/F[fp_fee0])^(1/E[fp_n])-1' % (j, j, j, j)},
+                    'note': 'As the base case\'s rate above: its year-ten gross gain carried by the two fee lines'})
+for j, nm, g in ((0, 'pessimistic', '$E$[fs_g0]'), (1, 'base', '$E$[fp_gb]'), (2, 'optimistic', '$E$[fs_g2]')):
+    FEEPATH.append({'key': 'fs_f%d' % j, 'label': 'Advertising and membership fees, %s path, at that growth' % nm,
+                    'formula': '=$F$[fp_fee0]*(1+%s)^{fp_t}' % g, 'columns': YC})
+FEEPATH.append({'key': 'fs_fh', 'label': 'Advertising and membership fees on the fee route: today\'s growth held', 'formula': '={fp_ah}+{fp_mh}',
+                'columns': YC, 'bold': True})
+extras['input_blocks'].append({'title': 'Advertising and membership fees on each path, for the signposts', 'rows': FEEPATH})
 extras['paths'] = [
     {'family': 'margin', 'key': 'base_year', 'label': 'EBIT margin held at the base-year level', 'row': 'mp_base'},
     {'family': 'margin', 'key': 'fee_kept_half', 'label': 'Base fee growth, half kept', 'row': 'fp_mb_half'},
@@ -380,6 +425,12 @@ for i in ['b', 0, 1, 2, 3]:
         extras['paths'].append({'family': 'margin', 'key': 'fee_grid_%s_%d' % (i, j),
                                 'label': 'Fee grid: growth %s, kept level %d' % ('of the base case' if i == 'b' else 'level %d' % (i + 1), j + 1),
                                 'row': 'fv_m%s_%d' % (i, j)})
+# round 12 (report v4.1)
+extras['paths'].append({'family': 'margin', 'key': 'fee_kept_h1', 'label': 'Base fee growth, kept as in the first half of FY2027',
+                        'row': 'fp_mb_h1'})
+for m in (2, 4, 6):
+    extras['paths'].append({'family': 'margin', 'key': 'fee_ceil_%d_k75' % m, 'label': 'Advertising ceiling %d times, 75%% kept' % m,
+                            'row': 'fc_m%d_k75' % m})
 FIX = dict(roic_rule='Fixed return')
 old_vals = {r['key'] if isinstance(r, dict) else None: None for r in []}
 ws = wf['Inputs']
@@ -443,6 +494,16 @@ for i in ['b', 0, 1, 2, 3]:
 for p in (9, 10):
     case('gg_f15a_%d' % p, 'Base-year margin, %d points more growth: 15%% in perpetuity, August 2021 rates' % p, None,
          margin='base_year', growth_add=p / 100.0, note='Report v4.0, section 11: the growth the price needs at the FY2026 margin', **AUG15)
+# ---- round 12 (report v4.1) cases, appended so that cases 1 to 142 keep their numbers
+case('fee_fade_half_aug15', 'Fees: growth fading to the ceiling, half kept, 15% in perpetuity, August 2021 rates', None, margin='fee_fade_half',
+     note='Report v4.1, page 1: advertising stopped at best-in-class on the most generous terms', **AUG15)
+case('fee_kept_h1', 'Fees: base growth, kept as in the first half of FY2027 (66%)', None, margin='fee_kept_h1',
+     note='Report v4.1, section 8: the first half of FY2027 on the defined measure, applied to the base case\'s fee gain')
+for m in (2, 4, 6):
+    case('fee_ceil_%d_k75' % m, 'Fees: advertising ceiling %d times its FY2026 share, 75%% kept' % m, None, margin='fee_ceil_%d_k75' % m,
+         note='Report v4.1, section 9: the ceiling at the grid\'s highest share kept')
+    case('fee_ceil_%d_k75_aug15' % m, 'Fees: advertising ceiling %d times, 75%% kept, 15%% in perpetuity, August 2021 rates' % m, None,
+         margin='fee_ceil_%d_k75' % m, note='Report v4.1, section 9: the same on the most generous terms', **AUG15)
 extras['cases'] = cases
 extras['input_blocks_late'] = [
     {'title': 'Value per share at the base-year margin, growth added: the engine values of the cases above',
@@ -452,7 +513,8 @@ extras['input_blocks_late'] = [
                'cells': {c: '=$Q$[ca_gg_%s_%d]' % (mk, p) for c, (mk, _, _) in zip('EFGH', methods)},
                'note': 'Each is a full recalculation on Cases, tested there against this value' if p == 0 else None}
               for p in range(4)]}]
-extras['margin_proofs'] = ['scenario_base', 'aug21_15']
+# round 12: the same-points and equal-steps paths on the optimistic forecast, and with a 25% return, each proved at the price
+extras['margin_proofs'] = ['scenario_base', 'aug21_15', 'rate_history_highest', 'aug21_25', 'opt_aug21_15', 'opt_aug21_25']
 extras['grid_cases'] = {'terminal_return_15_percent|rate_history_highest': 'aug21_15',
                         'terminal_return_25_percent|rate_history_highest': 'aug21_25'}
 extras['value_grid'] = {'levels': [0.04, 0.05, 0.06, 0.07, 0.08, 0.09], 'cases': ['scenario_base', 'median_15', 'aug21_15'],
@@ -502,8 +564,57 @@ for fy, c in YRS:
                            'H': '=F[sg_us%d]+(H[sg_m%d]-F[sg_m%d])*E[sg_k%d]/G[sg_k%d]' % ((fy,) * 5)},
                  'note': 'Pessimistic, base, optimistic, and the price\'s path if all its extra margin came from this line'
                  if fy == 2027 else None})
+# round 12 (report v4.1): the fee route as a second path to the price, every pair's gap, and fee revenue on each path
+for fy, c in YRS:
+    SIGN.append({'key': 'sg_f%d' % fy, 'label': 'FY%d: the fee route\'s margin, and the gaps between pairs of paths' % fy, 'unit': '%',
+                 'format': PCT2,
+                 'cells': {'E': '=Inputs!$%s$[I:fp_mgh]' % c, 'F': '=E[sg_f%d]-G[sg_m%d]' % (fy, fy), 'G': '=E[sg_f%d]-F[sg_m%d]' % (fy, fy),
+                           'H': '=H[sg_m%d]-F[sg_m%d]' % (fy, fy), 'I': '=G[sg_m%d]-F[sg_m%d]' % (fy, fy),
+                           'J': '=F[sg_m%d]-E[sg_m%d]' % (fy, fy)},
+                 'note': 'Fee route (today\'s fee growth held, half kept); its gap to optimistic and to base; the price\'s path less base; '
+                         'optimistic less base; base less pessimistic' if fy == 2027 else None})
+for fy, c in YRS:
+    i = lambda key: '=Inputs!$%s$[I:%s]' % (c, key)
+    SIGN.append({'key': 'sg_fee%d' % fy, 'label': 'FY%d: advertising and membership fees by path' % fy, 'unit': '$m',
+                 'cells': {'E': i('fs_f0'), 'F': i('fs_f1'), 'G': i('fs_f2'), 'H': i('fs_fh')},
+                 'note': 'Pessimistic, base and optimistic at the fee growth that carries each one\'s gross gain; the fee route'
+                 if fy == 2027 else None})
+# round 12: FY2027 as guided, on the signposts' basis (reported, and before the one-time tariff refunds)
+SIGN += [
+    {'key': 'sg_g27_g', 'label': 'FY2027 guided: reported operating profit growth at the top of the range', 'unit': '%', 'source': 'C3',
+     'values': {'E': 0.10}, 'note': 'The CFO on the third-quarter call: "10-ish-percent"'},
+    {'key': 'sg_g27_oi', 'label': 'FY2026 operating profit, reported', 'cells': {'E': '=Historicals!$S$[H:opinc]'}},
+    {'key': 'sg_g27_rev', 'label': 'FY2027 revenue, base case', 'cells': {'E': '=Inputs!$G$[I:st1]'}},
+    {'key': 'sg_g27_ref', 'label': 'Tariff refunds received, quarter to July 2026', 'cells': {'E': '=Inputs!$E$[I:kr_tar_amt]'}},
+    {'key': 'sg_g27_k', 'label': 'Share of the refunds that reached operating profit, by attribution', 'unit': '%',
+     'cells': {'E': '=Inputs!$E$[I:kr_tar_k]'}},
+    {'key': 'sg_g27_m', 'label': 'FY2027 guided operating margin: reported; before the refunds; before the part that reached operating profit',
+     'unit': '%', 'format': PCT2, 'bold': True,
+     'cells': {'E': '=E[sg_g27_oi]*(1+E[sg_g27_g])/E[sg_g27_rev]', 'F': '=(E[sg_g27_oi]*(1+E[sg_g27_g])-E[sg_g27_ref])/E[sg_g27_rev]',
+               'G': '=(E[sg_g27_oi]*(1+E[sg_g27_g])-E[sg_g27_k]*E[sg_g27_ref])/E[sg_g27_rev]'},
+     'note': 'On base-case revenue, as the signposts are read'}]
+# round 12: the share of added fee revenue that meets the price, by fee growth, on the most generous terms. Value is a straight line
+# in the share kept (the margin path is), so two cells of the grid give the share exactly; the third tests the line.
+GCOLS = list('EFGHI')
+GLEV = [0, 'b', 1, 2, 3]
+FT = []
+for j in range(3):
+    FT.append({'key': 'ft_v%d' % j, 'label': 'Value per share on the most generous terms, %s kept: fee growth 10%%, the base case\'s, 15%%, 20%%, 25%%'
+               % KEPT[j], 'unit': '$',
+               'cells': {cc: '=Cases!$E$[case:fee_grid_%s_%d_aug15:vps]' % (g, j) for cc, g in zip(GCOLS, GLEV)}})
+FT.append({'key': 'ft_k', 'label': 'Shares kept in the grid', 'unit': '%',
+           'cells': {'E': '=Inputs!$E$[I:fv_k0]', 'F': '=Inputs!$E$[I:fv_k1]', 'G': '=Inputs!$E$[I:fv_k2]'}})
+FT.append({'key': 'ft_px', 'label': 'Market price', 'unit': '$', 'cells': {'E': '=Cases!$E$[case:scenario_base:px]'}})
+FT.append({'key': 'ft_need', 'label': 'Share of the added fee revenue that must be kept for the market price', 'unit': '%', 'bold': True,
+           'formula': '=$E$[ft_k]+($E$[ft_px]-{ft_v0})/({ft_v1}-{ft_v0})*($F$[ft_k]-$E$[ft_k])', 'columns': GCOLS,
+           'note': 'Above 100%, no share kept meets the price at that growth'})
+FT.append({'key': 'ft_lin', 'label': 'The third share kept less its straight-line value', 'unit': '$',
+           'formula': '={ft_v2}-({ft_v1}+({ft_v1}-{ft_v0})*($G$[ft_k]-$F$[ft_k])/($F$[ft_k]-$E$[ft_k]))', 'columns': GCOLS,
+           'note': 'Nil when value is a straight line in the share kept, so the share above is exact'})
 extras['sensitivity_blocks'] = [{'title': 'Signposts: where the paths part, year by year (the price\'s path is case %s, the margin that '
-                                          'returns the price with a 15%% return at August 2021 rates)' % PROOF, 'rows': SIGN}]
+                                          'returns the price with a 15%% return at August 2021 rates)' % PROOF, 'rows': SIGN},
+                                {'title': 'Fee growth and the share kept that meets the price, on the most generous terms (the fee grid\'s cases)',
+                                 'rows': FT}]
 order = ['scenario_base', 'scenario_bear', 'scenario_bull', 'terminal_return_15_percent', 'terminal_return_25_percent', 'median_rates',
          'rate_history_highest', 'median_15', 'median_25', 'aug21_15', 'aug21_25', 'opt_median_15', 'opt_median_25', 'opt_aug21_15',
          'opt_aug21_25', 'required_return_minus_1_point', 'required_return_plus_1_point', 'treasury_rate_minus_200_bp',
@@ -540,11 +651,11 @@ adv = [
     ['Process power', 'Unproven. Running costs take a larger share of sales than in fiscal 2012.', 'Unproven.', 'Open.',
      'Management says its automated centers handle a unit for 20% less than manual ones.'],
     ['Fee income: can a rival copy it?', 'Yes. $10.8B of advertising and membership fees in FY2026, 1.5% of revenue.',
-     'Yes against supermarkets: advertisers pay for reach, and Walmart has about 20% of U.S. grocery, 2.4 times Kroger\'s on one panel. '
+     'Yes against supermarkets: advertisers pay for reach, and Walmart has about 20% of U.S. grocery, 2.4 times Kroger\'s on commercial estimates. '
      'None against Amazon, whose advertising revenue is ten times Walmart\'s.',
      'Present against supermarkets. Absent against Amazon.',
      'The two fee lines are on Historicals; the share of grocery and Amazon\'s advertising are in the report.'],
-    ['Fee income: will Walmart keep it?', 'Partly so far: 3% to about half of each recent gain on every reading that counts all costs, and none over fifteen years (section 8).',
+    ['Fee income: will Walmart keep it?', 'Partly so far: 21% to 36% of each recent gain before one-time items, on every reading that counts all costs, and none over fifteen years (section 8).',
      'A matter of conduct. Kroger and Albertsons price by rule against Walmart, and Kroger reinvests its own fee profit in price.',
      'Open. Our judgment is about half; this is the advantage the price requires.',
      'The cases at other shares kept and the fee paths are on Cases: half kept $35, Walmart U.S.\'s 25% $32, 3% $29.']]
