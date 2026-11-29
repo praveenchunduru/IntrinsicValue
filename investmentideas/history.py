@@ -1667,7 +1667,9 @@ ANNUAL_LINES = (
     ('preferred_stock', 'instant', 'money', PREFERRED_BALANCES, 'max'),
     ('preferred_stock_liquidation_preference', 'instant', 'money', ('PreferredStockLiquidationPreferenceValue',), 'first'),
     ('shares_outstanding', 'instant', 'shares', ('CommonStockSharesOutstanding',), 'first'),
-) + tuple((name, 'instant', 'money', concepts, 'first') for name, concepts in roic.INSTANTS.items())
+) + tuple((name, 'instant', 'money', concepts, 'first') for name, concepts in roic.INSTANTS.items()) + tuple(
+    # roic.py's operating-lease discount rate (a pure ratio), so a workbook can rebuild lease interest in EBITA.
+    (name, 'instant', 'pure', concepts, 'first') for name, concepts in roic.RATES.items())
 SHARE_LINES = frozenset({'diluted_shares', 'diluted_eps', 'shares_outstanding'})
 
 
@@ -1676,6 +1678,8 @@ def _unit_matches(unit, unit_kind, currency):
         return unit == 'shares'
     if unit_kind == 'per_share':
         return unit == currency + '/shares'
+    if unit_kind == 'pure':
+        return unit == 'pure'
     return unit == currency
 
 
@@ -2012,7 +2016,8 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     all_readings = {}
     for name, kind, unit_kind, concepts, rule in ANNUAL_LINES:
         concepts = tuple(concepts)
-        line = {'kind': kind, 'unit': {'money': currency, 'shares': 'shares', 'per_share': currency + '/shares'}[unit_kind],
+        line = {'kind': kind, 'unit': {'money': currency, 'shares': 'shares', 'per_share': currency + '/shares',
+                                       'pure': 'pure'}[unit_kind],
                 'concepts': ['us-gaap:' + concept for concept in concepts], 'values': {}, 'sources': {}, 'gap_reasons': {}}
         guarded = name in FACE_INCOME_LINES and bool(income_concepts)
         for entry in calendar:

@@ -1,0 +1,3569 @@
+{
+"source": "Keys the Walmart report renderer (render36.py and charts36.py) reads from Walmart-model.xlsx.keys.json; collected by workbook-proof (renderer-reads.json).",
+"keys": [
+{
+"sheet": "Cases",
+"key": "CK[0].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].rev",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Revenue"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].oi",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Operating income"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].tax",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Taxes on operating income"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].nopat",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q"
+],
+"label": "Operating profit after tax (NOPAT)"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].reinv",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q"
+],
+"label": "Net new investment"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].fcff",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q"
+],
+"label": "Free cash flow to the firm"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].mg",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Operating margin"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].rate",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].df",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Discount factor"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].pv",
+"section": "CK",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Present value of cash flow"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].spv",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Present value of cash flows, years 1 to 10"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].pvtv",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Present value of terminal value"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].ev",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Enterprise value"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].px",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[0].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[1].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[1].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[1].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[1].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[2].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[2].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[2].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[2].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[3].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[3].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[3].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[3].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[4].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[4].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[4].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[4].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[5].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[5].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[5].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[5].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[6].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[6].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[6].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[6].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[7].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[7].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[7].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[7].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[8].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[8].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[8].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[8].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[9].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[9].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[9].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[9].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[10].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[10].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[10].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[10].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[11].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[11].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[11].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[11].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[12].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[12].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[12].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[12].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[13].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[13].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[13].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[13].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[14].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[14].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[14].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[14].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[15].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[15].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[15].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[15].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[16].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[16].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[16].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[16].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[17].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[17].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[17].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[17].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[18].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[18].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[18].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[18].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[19].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[19].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[19].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[19].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "Cases",
+"key": "CK[20].r0",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "Cases",
+"key": "CK[20].vps",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "Cases",
+"key": "CK[20].ratio",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Value per share as a share of the market price"
+},
+{
+"sheet": "Cases",
+"key": "CK[20].y10",
+"section": "CK",
+"columns": [
+"E"
+],
+"label": "Year-ten margin the market price requires"
+},
+{
+"sheet": "DCF",
+"key": "ev",
+"section": "DK",
+"columns": [
+"E"
+],
+"label": "Enterprise value"
+},
+{
+"sheet": "DCF",
+"key": "vps",
+"section": "DK",
+"columns": [
+"E"
+],
+"label": "Value per share"
+},
+{
+"sheet": "DCF",
+"key": "vps_oct",
+"section": "Dc",
+"columns": [
+"E"
+],
+"label": "Value per share on October balances and shares"
+},
+{
+"sheet": "DCF",
+"key": "vps11",
+"section": "Dc",
+"columns": [
+"E"
+],
+"label": "Value per share, year eleven's NOPAT capitalized"
+},
+{
+"sheet": "DCF",
+"key": "vps_both",
+"section": "Dc",
+"columns": [
+"E"
+],
+"label": "Value per share with both changes"
+},
+{
+"sheet": "History",
+"key": "rev",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Revenue"
+},
+{
+"sheet": "History",
+"key": "opinc",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Operating income, as reported"
+},
+{
+"sheet": "History",
+"key": "ni",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Net income"
+},
+{
+"sheet": "History",
+"key": "eps",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Diluted earnings per share, split adjusted"
+},
+{
+"sheet": "History",
+"key": "growth",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Revenue growth"
+},
+{
+"sheet": "History",
+"key": "gm",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Gross margin"
+},
+{
+"sheet": "History",
+"key": "opexr",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Operating expenses as a share of revenue"
+},
+{
+"sheet": "History",
+"key": "opm",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Operating margin"
+},
+{
+"sheet": "History",
+"key": "ocf",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Cash from operations"
+},
+{
+"sheet": "History",
+"key": "capex",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Capital expenditure"
+},
+{
+"sheet": "History",
+"key": "da",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Depreciation and amortization"
+},
+{
+"sheet": "History",
+"key": "acq",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Acquisitions"
+},
+{
+"sheet": "History",
+"key": "rep",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Share repurchases"
+},
+{
+"sheet": "History",
+"key": "div",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Dividends"
+},
+{
+"sheet": "History",
+"key": "nopat",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Operating profit after tax (NOPAT)"
+},
+{
+"sheet": "History",
+"key": "turn",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Sales per $1 of invested capital"
+},
+{
+"sheet": "History",
+"key": "roic",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Return on invested capital"
+},
+{
+"sheet": "History",
+"key": "seg_rev0",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart U.S.: net sales"
+},
+{
+"sheet": "History",
+"key": "seg_rev1",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart International: net sales"
+},
+{
+"sheet": "History",
+"key": "seg_rev2",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Sam's Club U.S.: net sales"
+},
+{
+"sheet": "History",
+"key": "mem_inc",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Membership and other income"
+},
+{
+"sheet": "History",
+"key": "seg_oi0",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Walmart U.S.: operating income"
+},
+{
+"sheet": "History",
+"key": "seg_oi1",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Walmart International: operating income"
+},
+{
+"sheet": "History",
+"key": "seg_oi2",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Sam's Club U.S.: operating income"
+},
+{
+"sheet": "History",
+"key": "seg_gm0",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Walmart U.S.: gross margin"
+},
+{
+"sheet": "History",
+"key": "seg_gm1",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Walmart International: gross margin"
+},
+{
+"sheet": "History",
+"key": "seg_gm2",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Sam's Club U.S.: gross margin"
+},
+{
+"sheet": "History",
+"key": "seg_om0",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart U.S.: operating margin"
+},
+{
+"sheet": "History",
+"key": "seg_om1",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart International: operating margin"
+},
+{
+"sheet": "History",
+"key": "seg_om2",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Sam's Club U.S.: operating margin"
+},
+{
+"sheet": "History",
+"key": "fee_ad",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Advertising revenue, worldwide"
+},
+{
+"sheet": "History",
+"key": "fee_mem",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Membership fees"
+},
+{
+"sheet": "History",
+"key": "chg_gm",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Gross profit rate"
+},
+{
+"sheet": "History",
+"key": "chg_mem",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Membership and other income"
+},
+{
+"sheet": "History",
+"key": "chg_opex",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "Operating expenses"
+},
+{
+"sheet": "History",
+"key": "chg_da",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "of which depreciation and amortization"
+},
+{
+"sheet": "History",
+"key": "chg_sbc",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "of which share-based pay"
+},
+{
+"sheet": "History",
+"key": "chg_adv",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "of which Walmart's own advertising"
+},
+{
+"sheet": "History",
+"key": "chg_claims",
+"section": "H",
+"columns": [
+"S"
+],
+"label": "of which U.S. liability claims"
+},
+{
+"sheet": "History",
+"key": "buy_px",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S",
+"T"
+],
+"label": "Average price paid, cash over shares"
+},
+{
+"sheet": "History",
+"key": "med",
+"section": "H",
+"columns": [
+"E",
+"F"
+],
+"label": "Median of the months above"
+},
+{
+"sheet": "History",
+"key": "us_comp",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart U.S.: comparable sales, without fuel"
+},
+{
+"sheet": "History",
+"key": "us_ecom",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart U.S.: part of that from e-commerce"
+},
+{
+"sheet": "History",
+"key": "us_sqft",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart U.S.: retail square feet at year end"
+},
+{
+"sheet": "History",
+"key": "us_psf",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Walmart U.S.: net sales per square foot"
+},
+{
+"sheet": "History",
+"key": "pe_fye",
+"section": "H",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P",
+"Q",
+"R",
+"S"
+],
+"label": "Share price over diluted earnings per share"
+},
+{
+"sheet": "History",
+"key": "st_cos",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Cost of sales"
+},
+{
+"sheet": "History",
+"key": "st_sga",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Operating, selling, general and admin. expenses"
+},
+{
+"sheet": "History",
+"key": "st_int",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Interest expense on debt"
+},
+{
+"sheet": "History",
+"key": "st_tax",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Income taxes"
+},
+{
+"sheet": "History",
+"key": "st_pl",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Net income including noncontrolling interests"
+},
+{
+"sheet": "History",
+"key": "st_cash",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Cash and cash equivalents"
+},
+{
+"sheet": "History",
+"key": "st_inv",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Inventories"
+},
+{
+"sheet": "History",
+"key": "st_ca",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Current assets"
+},
+{
+"sheet": "History",
+"key": "st_ppe",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Property and equipment, net"
+},
+{
+"sheet": "History",
+"key": "st_rou",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Operating lease assets"
+},
+{
+"sheet": "History",
+"key": "st_gw",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Goodwill"
+},
+{
+"sheet": "History",
+"key": "st_ta",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Total assets"
+},
+{
+"sheet": "History",
+"key": "st_ap",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Accounts payable"
+},
+{
+"sheet": "History",
+"key": "st_cl",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Current liabilities"
+},
+{
+"sheet": "History",
+"key": "st_stb",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Short-term borrowings"
+},
+{
+"sheet": "History",
+"key": "st_ltdc",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Long-term debt due within one year"
+},
+{
+"sheet": "History",
+"key": "st_ltd",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Long-term debt"
+},
+{
+"sheet": "History",
+"key": "st_oll",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Operating lease obligations, long term"
+},
+{
+"sheet": "History",
+"key": "st_eq",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Walmart shareholders' equity"
+},
+{
+"sheet": "History",
+"key": "st_teq",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Total equity"
+},
+{
+"sheet": "History",
+"key": "st_cfi",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Cash used in investing activities"
+},
+{
+"sheet": "History",
+"key": "st_cff",
+"section": "H",
+"columns": [
+"Q",
+"R",
+"S"
+],
+"label": "Cash used in financing activities"
+},
+{
+"sheet": "Inputs",
+"key": "base_opm",
+"section": "I",
+"columns": [
+"F"
+],
+"label": "Operating margin, base year"
+},
+{
+"sheet": "Inputs",
+"key": "best",
+"section": "I",
+"columns": [
+"F"
+],
+"label": "Highest operating margin, fiscal 2012 to 2026"
+},
+{
+"sheet": "Inputs",
+"key": "g0",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Pessimistic"
+},
+{
+"sheet": "Inputs",
+"key": "g1",
+"section": "I",
+"columns": [
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Base"
+},
+{
+"sheet": "Inputs",
+"key": "g2",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Optimistic"
+},
+{
+"sheet": "Inputs",
+"key": "m0",
+"section": "I",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Pessimistic"
+},
+{
+"sheet": "Inputs",
+"key": "m1",
+"section": "I",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Base"
+},
+{
+"sheet": "Inputs",
+"key": "m2",
+"section": "I",
+"columns": [
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Optimistic"
+},
+{
+"sheet": "Inputs",
+"key": "s0",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Pessimistic"
+},
+{
+"sheet": "Inputs",
+"key": "s1",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Base"
+},
+{
+"sheet": "Inputs",
+"key": "s2",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Optimistic"
+},
+{
+"sheet": "Inputs",
+"key": "sm0_0",
+"section": "I",
+"columns": [
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Pessimistic: Walmart U.S., gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm0_1",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Pessimistic: International, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm0_2",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Pessimistic: Sam's Club, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm0_3",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Pessimistic: Membership and other, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sr0_0",
+"section": "I",
+"columns": [
+"F",
+"K",
+"P"
+],
+"label": "Pessimistic: Walmart U.S., revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr0_1",
+"section": "I",
+"columns": [
+"F",
+"K",
+"P"
+],
+"label": "Pessimistic: International, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr0_2",
+"section": "I",
+"columns": [
+"F",
+"K",
+"P"
+],
+"label": "Pessimistic: Sam's Club, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr0_3",
+"section": "I",
+"columns": [
+"F",
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Pessimistic: Membership and other, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "bg0",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Pessimistic: gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "bx0",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Pessimistic: operating expenses / revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sm1_0",
+"section": "I",
+"columns": [
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Base: Walmart U.S., gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm1_1",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Base: International, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm1_2",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Base: Sam's Club, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm1_3",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Base: Membership and other, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sr1_0",
+"section": "I",
+"columns": [
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Base: Walmart U.S., revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr1_1",
+"section": "I",
+"columns": [
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Base: International, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr1_2",
+"section": "I",
+"columns": [
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Base: Sam's Club, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr1_3",
+"section": "I",
+"columns": [
+"F",
+"G",
+"H",
+"I",
+"J",
+"K",
+"L",
+"M",
+"N",
+"O",
+"P"
+],
+"label": "Base: Membership and other, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "bg1",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Base: gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "bx1",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Base: operating expenses / revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sm2_0",
+"section": "I",
+"columns": [
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Optimistic: Walmart U.S., gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm2_1",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Optimistic: International, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm2_2",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Optimistic: Sam's Club, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sm2_3",
+"section": "I",
+"columns": [
+"P"
+],
+"label": "Optimistic: Membership and other, gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "sr2_0",
+"section": "I",
+"columns": [
+"F",
+"K",
+"P"
+],
+"label": "Optimistic: Walmart U.S., revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr2_1",
+"section": "I",
+"columns": [
+"F",
+"K",
+"P"
+],
+"label": "Optimistic: International, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr2_2",
+"section": "I",
+"columns": [
+"F",
+"K",
+"P"
+],
+"label": "Optimistic: Sam's Club, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "sr2_3",
+"section": "I",
+"columns": [
+"F",
+"G",
+"H",
+"K",
+"P"
+],
+"label": "Optimistic: Membership and other, revenue"
+},
+{
+"sheet": "Inputs",
+"key": "bg2",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Optimistic: gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "bx2",
+"section": "I",
+"columns": [
+"G",
+"K",
+"P"
+],
+"label": "Optimistic: operating expenses / revenue"
+},
+{
+"sheet": "Inputs",
+"key": "br_us",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Walmart U.S. gross margin change"
+},
+{
+"sheet": "Inputs",
+"key": "br_oth",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "International and Sam's Club gross margin change"
+},
+{
+"sheet": "Inputs",
+"key": "br_mem",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Membership and other income growing faster"
+},
+{
+"sheet": "Inputs",
+"key": "br_mix",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Mix: each line's margin against the company's"
+},
+{
+"sheet": "Inputs",
+"key": "br_gross",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Gross profit above the base-year gross margin"
+},
+{
+"sheet": "Inputs",
+"key": "br_opex",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Operating expenses above the base-year share"
+},
+{
+"sheet": "Inputs",
+"key": "br_net",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Operating profit above the base-year margin"
+},
+{
+"sheet": "Inputs",
+"key": "t0",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Pessimistic"
+},
+{
+"sheet": "Inputs",
+"key": "t1",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Base"
+},
+{
+"sheet": "Inputs",
+"key": "t2",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Optimistic"
+},
+{
+"sheet": "Inputs",
+"key": "cash",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Cash and cash equivalents"
+},
+{
+"sheet": "Inputs",
+"key": "stb",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Short-term borrowings"
+},
+{
+"sheet": "Inputs",
+"key": "ltd",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Long-term debt"
+},
+{
+"sheet": "Inputs",
+"key": "leases",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Finance lease liabilities"
+},
+{
+"sheet": "Inputs",
+"key": "nci",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Noncontrolling interests"
+},
+{
+"sheet": "Inputs",
+"key": "rnci",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Redeemable noncontrolling interests"
+},
+{
+"sheet": "Inputs",
+"key": "bridge_net",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Net of the items above"
+},
+{
+"sheet": "Inputs",
+"key": "o_cash",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Cash and cash equivalents"
+},
+{
+"sheet": "Inputs",
+"key": "o_stb",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Short-term borrowings"
+},
+{
+"sheet": "Inputs",
+"key": "o_ltd1",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Long-term debt due within one year"
+},
+{
+"sheet": "Inputs",
+"key": "o_ltd",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Long-term debt"
+},
+{
+"sheet": "Inputs",
+"key": "o_fl1",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Finance lease obligations due within one year"
+},
+{
+"sheet": "Inputs",
+"key": "o_fl",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Long-term finance lease obligations"
+},
+{
+"sheet": "Inputs",
+"key": "o_nci",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Noncontrolling interests"
+},
+{
+"sheet": "Inputs",
+"key": "o_rnci",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Redeemable noncontrolling interests"
+},
+{
+"sheet": "Inputs",
+"key": "o_net",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Net of the items above"
+},
+{
+"sheet": "Inputs",
+"key": "o_sh",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Diluted weighted-average shares, third quarter"
+},
+{
+"sheet": "Inputs",
+"key": "shares",
+"section": "I",
+"columns": [
+"E"
+],
+"label": "Diluted shares"
+},
+{
+"sheet": "Inputs",
+"key": "gg0",
+"section": "I",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "0 points"
+},
+{
+"sheet": "Inputs",
+"key": "gg1",
+"section": "I",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "1 point"
+},
+{
+"sheet": "Inputs",
+"key": "gg2",
+"section": "I",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "2 points"
+},
+{
+"sheet": "Inputs",
+"key": "gg3",
+"section": "I",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "3 points"
+},
+{
+"sheet": "Peers",
+"key": "rev",
+"section": "PE",
+"columns": [
+"E"
+],
+"label": "Revenue"
+},
+{
+"sheet": "Peers",
+"key": "oi",
+"section": "PE",
+"columns": [
+"E"
+],
+"label": "Operating income"
+},
+{
+"sheet": "Peers",
+"key": "opm",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"H",
+"I",
+"J"
+],
+"label": "Operating margin"
+},
+{
+"sheet": "Peers",
+"key": "opm_adj",
+"section": "PE",
+"columns": [
+"G"
+],
+"label": "Operating margin before one-off charges"
+},
+{
+"sheet": "Peers",
+"key": "turn",
+"section": "PE",
+"columns": [
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "Sales per $1 of invested capital"
+},
+{
+"sheet": "Peers",
+"key": "cap",
+"section": "PE",
+"columns": [
+"E"
+],
+"label": "Invested capital per $1 of sales"
+},
+{
+"sheet": "Peers",
+"key": "roic_avg",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "Return on invested capital, five-year average"
+},
+{
+"sheet": "Peers",
+"key": "m15_0",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "14 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_1",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "13 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_2",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "12 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_3",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "11 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_4",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "10 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_5",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "9 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_6",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "8 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_7",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "7 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_8",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "6 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_9",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "5 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_10",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "4 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_11",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "3 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_12",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "2 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_13",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "1 year earlier"
+},
+{
+"sheet": "Peers",
+"key": "m15_14",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "Latest fiscal year"
+},
+{
+"sheet": "Peers",
+"key": "r15_14",
+"section": "PE",
+"columns": [
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "Latest fiscal year"
+},
+{
+"sheet": "Peers",
+"key": "c15_0",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "14 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_1",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "13 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_2",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "12 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_3",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "11 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_4",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "10 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_5",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "9 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_6",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "8 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_7",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "7 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_8",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "6 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_9",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "5 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_10",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "4 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_11",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "3 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_12",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "2 years earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_13",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "1 year earlier"
+},
+{
+"sheet": "Peers",
+"key": "c15_14",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I"
+],
+"label": "Latest fiscal year"
+},
+{
+"sheet": "Peers",
+"key": "mk_sh",
+"section": "PE",
+"columns": [
+"E"
+],
+"label": "Shares outstanding, latest fiscal year end"
+},
+{
+"sheet": "Peers",
+"key": "mk_ev",
+"section": "PE",
+"columns": [
+"E"
+],
+"label": "Enterprise value"
+},
+{
+"sheet": "Peers",
+"key": "mk_pe",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"H",
+"I",
+"J"
+],
+"label": "Market value over net income"
+},
+{
+"sheet": "Peers",
+"key": "mk_ea",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "The same before one-off charges"
+},
+{
+"sheet": "Peers",
+"key": "mk_ei",
+"section": "PE",
+"columns": [
+"E",
+"F",
+"G",
+"H",
+"I",
+"J"
+],
+"label": "Enterprise value over invested capital"
+},
+{
+"sheet": "Sensitivity",
+"key": "gv_0",
+"section": "SE",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "Value per share at this margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "gv_1",
+"section": "SE",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "Value per share at this margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "gv_2",
+"section": "SE",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "Value per share at this margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "gv_3",
+"section": "SE",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "Value per share at this margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "gv_4",
+"section": "SE",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "Value per share at this margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "gv_5",
+"section": "SE",
+"columns": [
+"E",
+"F",
+"G",
+"H"
+],
+"label": "Value per share at this margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "f_rev",
+"section": "SE",
+"columns": [
+"E"
+],
+"label": "Revenue in year ten, base case"
+},
+{
+"sheet": "Sensitivity",
+"key": "f_m0",
+"section": "SE",
+"columns": [
+"E"
+],
+"label": "Operating margin, base year"
+},
+{
+"sheet": "Sensitivity",
+"key": "f_gap",
+"section": "SE",
+"columns": [
+"E"
+],
+"label": "Profit needed above the base-year margin"
+},
+{
+"sheet": "Sensitivity",
+"key": "f_fee",
+"section": "SE",
+"columns": [
+"E"
+],
+"label": "Advertising and membership fees, base year"
+},
+{
+"sheet": "Sensitivity",
+"key": "f_scaled",
+"section": "SE",
+"columns": [
+"E"
+],
+"label": "The same, grown in line with revenue"
+},
+{
+"sheet": "WACC",
+"key": "rf",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Treasury rate"
+},
+{
+"sheet": "WACC",
+"key": "erp",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Equity risk premium"
+},
+{
+"sheet": "WACC",
+"key": "kd",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Pretax cost of debt"
+},
+{
+"sheet": "WACC",
+"key": "we",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Weight of equity"
+},
+{
+"sheet": "WACC",
+"key": "wd",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Weight of debt"
+},
+{
+"sheet": "WACC",
+"key": "bu",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Unlevered beta"
+},
+{
+"sheet": "WACC",
+"key": "bl",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Relevered beta"
+},
+{
+"sheet": "WACC",
+"key": "coe",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Cost of equity"
+},
+{
+"sheet": "WACC",
+"key": "kdat",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "After-tax cost of debt"
+},
+{
+"sheet": "WACC",
+"key": "wacc",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Initial discount rate"
+},
+{
+"sheet": "WACC",
+"key": "blT",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Relevered beta of the whole market"
+},
+{
+"sheet": "WACC",
+"key": "waccT",
+"section": "W",
+"columns": [
+"E"
+],
+"label": "Terminal discount rate"
+}
+]
+}
