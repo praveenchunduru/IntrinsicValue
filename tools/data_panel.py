@@ -168,7 +168,44 @@ PANEL = [
     ('TRV', 86312, 'insurance', 'insurer', ('insurer',)),
     ('ALL', 899051, 'insurance', 'insurer', ('insurer', 'preferred')),
     ('AIG', 5272, 'insurance', 'insurer', ('insurer', 'heavy_restater', 'preferred', 'spin_off')),
+    # Recorded cases from review-data-4 (its 19 companies) and the round-4 hold-out (15), 2026-11-29.
+    ('PNC', 713676, 'bank', 'bank', ('bank', 'preferred', 'review4')),
+    ('COF', 927628, 'bank', 'bank', ('bank', 'preferred', 'review4')),
+    ('HIG', 874766, 'insurance', 'insurer', ('insurer', 'review4')),
+    ('SPG', 1063761, 'reit', 'reit', ('reit', 'op_units', 'review4')),
+    ('D', 715957, 'utility', 'utility', ('utility', 'review4')),
+    ('OXY', 797468, 'energy', 'operating', ('preferred', 'segments_slice', 'review4')),
+    ('ALNY', 1178670, 'health', 'operating', ('losses', 'basic_and_diluted', 'review4')),
+    ('CSCO', 858877, 'technology', 'operating', ('non_december', '52_53_week', 'review4')),
+    ('T', 732717, 'telecom', 'operating', ('preferred_series', 'zero_by_class', 'review4')),
+    ('BF-B', 14693, 'consumer', 'operating', ('dual_class', 'non_december', 'review4')),
+    ('MSTR', 1050446, 'technology', 'operating', ('finance_code_not_bank', 'dual_class', 'review4')),
+    ('LNN', 836157, 'industrial', 'operating', ('segments_slice', 'extension_treasury', 'review4')),
+    ('UNH', 731766, 'health', 'insurer', ('managed_care', 'review4')),
+    ('PM', 1413329, 'consumer', 'operating', ('negative_equity', 'review4')),
+    ('FOXA', 1754301, 'media', 'operating', ('dual_class', 'non_december', 'review4')),
+    ('DD', 1666700, 'materials', 'operating', ('spin_off', 'review4')),
+    ('TMUS', 1283699, 'telecom', 'operating', ('related_party_debt', 'review4')),
+    ('APA', 1841666, 'energy', 'operating', ('revenue_with_gains', 'nci_by_member', 'review4')),
+    ('WEYS', 106532, 'consumer', 'operating', ('small_cap', 'review4')),
+    ('RF', 1281761, 'bank', 'bank', ('bank', 'holdout4')),
+    ('PGR', 80661, 'insurance', 'insurer', ('insurer', 'holdout4')),
+    ('EQR', 906107, 'reit', 'reit', ('reit', 'op_units', 'merger', 'holdout4')),
+    ('ATUS', 1702780, 'telecom', 'operating', ('related_party_debt', 'dual_class', 'holdout4')),
+    ('MUR', 717423, 'energy', 'operating', ('divestitures', 'revenue_with_gains', 'holdout4')),
+    ('HSY', 47111, 'consumer', 'operating', ('dual_class', 'holdout4')),
+    ('GIS', 40704, 'consumer', 'operating', ('non_december', 'holdout4')),
+    ('EMR', 32604, 'industrial', 'operating', ('segment_change', 'non_december', 'holdout4')),
+    ('EEFT', 1029199, 'payments', 'operating', ('finance_code_not_bank', 'holdout4')),
+    ('COIN', 1679788, 'technology', 'operating', ('finance_code_not_bank', 'dual_class', 'holdout4')),
+    ('INTC', 50863, 'technology', 'operating', ('segment_change', 'holdout4')),
+    ('HCA', 860730, 'health', 'operating', ('negative_equity', 'holdout4')),
+    ('AEP', 4904, 'utility', 'utility', ('utility', 'co_registrants', 'holdout4')),
+    ('DAL', 27904, 'transport', 'operating', ('leases', 'holdout4')),
+    ('DG', 29534, 'retail', 'operating', ('52_53_week', 'non_december', 'holdout4')),
 ]
+# The owner's v1 scope (2026-11-29): these categories are refused by history.filer_scope before any paid call.
+OUT_OF_SCOPE = frozenset({'bank', 'insurer', 'broker_dealer', 'reit', 'utility', 'foreign'})
 COMPANIES = {row[0]: {'ticker': row[0], 'cik': row[1], 'sector': row[2], 'category': row[3], 'shapes': list(row[4]),
                       'predecessors': list(row[5]) if len(row) > 5 else []} for row in PANEL}
 # Companies no data review used before this panel (the hand checks of round 3 are on these).
@@ -194,7 +231,25 @@ PEER_SETS = [
     ('JPM', ['BAC', 'C', 'WFC', 'USB', 'GS', 'AXP']),
     ('V', ['MA']),
     ('MET', ['PRU', 'AFL', 'TRV', 'ALL', 'AIG']),
+    # review-data-4's sets and the hold-out's (rivals outside the panel are read as peers only).
+    ('PNC', ['TFC', 'FITB', 'KEY', 'MTB', 'COF']),
+    ('CSCO', ['ANET', 'NOK', 'ERIC']),
+    ('OXY', ['EOG', 'DVN', 'APA', 'CNQ']),
+    ('BF-B', ['STZ', 'DEO', 'BF-A']),
+    ('T', ['VZ', 'TMUS']),
+    ('SPG', ['MAC', 'KIM', 'D', 'MSTR', 'ALNY']),
+    ('HSY', ['GIS', 'MDLZ']),
+    ('DAL', ['UAL']),
+    ('OPTU', ['CHTR']),
 ]
+# Peers that are not panel companies: their expected category for the peer checks.
+RIVALS = {'TFC': 'bank', 'FITB': 'bank', 'KEY': 'bank', 'MTB': 'bank', 'NOK': 'foreign', 'ERIC': 'foreign', 'CNQ': 'foreign',
+          'DEO': 'foreign', 'ANET': 'operating', 'EOG': 'operating', 'DVN': 'operating', 'STZ': 'operating', 'BF-A': 'operating',
+          'VZ': 'operating', 'MAC': 'reit', 'KIM': 'reit', 'MDLZ': 'operating', 'UAL': 'operating', 'CHTR': 'operating',
+          'OPTU': 'operating'}
+for _ticker, _category in RIVALS.items():
+    COMPANIES.setdefault(_ticker, {'ticker': _ticker, 'cik': 0, 'sector': '', 'category': _category, 'shapes': ['rival'],
+                                   'predecessors': []})
 BASES = ('latest', 'fiscal_year_end')
 
 
@@ -404,15 +459,27 @@ def check_history(ticker, result, faces):
     # Issuer category, year by year where history applies it.
     expected = company['category']
     found = (result.get('issuer_kind') or {}).get('category') or (result.get('issuer_kind') or {}).get('kind')
-    if found != expected:
+    if expected == 'insurer' and found == 'operating' and 'managed_care' in company['shapes']:
+        # Managed care keeps its operating income where its statement presents one (issuer_kind); v1 refuses it as an
+        # insurer (filer_scope), checked below.
+        checks.ok()
+    elif found != expected:
         checks.fail('issuer_kind', None, None, f'category {found!r}, expected {expected!r}: {result.get("issuer_kind")}')
     else:
         checks.ok()
     for year, issuer in (annual.get('issuer_kind_by_year') or {}).items():
-        if expected in ('bank', 'insurer', 'broker_dealer') and not issuer.get('financial'):
+        if expected in ('bank', 'insurer', 'broker_dealer') and not issuer.get('financial') and 'managed_care' not in company['shapes']:
             checks.fail('issuer_kind', None, year, f'{expected} by SIC or structure, but operating in fiscal {year}')
         elif expected not in ('bank', 'insurer', 'broker_dealer') and issuer.get('financial'):
             checks.fail('issuer_kind', None, year, f'classed {issuer.get("kind")} in fiscal {year}: {issuer.get("basis")}')
+        else:
+            checks.ok()
+    # Version 1 scope: refused exactly where the owner's list says (from what the company files and reports).
+    scope = result.get('filer_scope') or {}
+    if scope.get('supported') is not None:
+        if scope['supported'] == (expected in OUT_OF_SCOPE):
+            checks.fail('filer_scope', None, None, f'supported={scope["supported"]} ({scope.get("category")}) for a {expected} '
+                                                   f'company: {(scope.get("reasons") or [""])[0]}')
         else:
             checks.ok()
     calendar = result.get('fiscal_years') or []
@@ -1239,8 +1306,12 @@ SLICE = (
     ('DE', None, 1),              # captive finance by financing receivables, pledged and not pledged
     ('CMCSA', '2017-06-30', 2),   # a co-registrant's line; shares by class
     ('PFE', '2014-06-30', 2),     # a memo line after the balance sheet's grand total
+    ('TMUS', '2014-06-30', 2),    # review-data-4 B3: long-term debt to affiliates under a due-to concept, read by its label
+    ('T', '2026-06-30', 2),       # review-data-4 B1, M3: preferred series on the class axis, treasury rounded in the instance
+    ('APA', '2026-06-30', 2),     # review-data-4 B6: revenue by product member, a total holding divestiture gains
 )
 FIXTURE_EXTRA = {'us-gaap:PreferredStockLiquidationPreferenceValue', 'us-gaap:PreferredStockSharesOutstanding',
+                 'us-gaap:PreferredStockLiquidationPreference', 'dei:EntityCommonStockSharesOutstanding',
                  'us-gaap:RestrictedCash', 'us-gaap:RestrictedCashCurrent', 'us-gaap:RestrictedCashAndCashEquivalentsCurrent',
                  'us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue', 'us-gaap:LongTermDebtCurrent',
                  'us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', 'us-gaap:ShortTermBorrowings', 'us-gaap:CommercialPaper',
@@ -1348,6 +1419,31 @@ def export_fixtures(target, cache, slice_spec=SLICE):
             folder = history._folder(filing.get('cik', company['cik']), accession)
             if url.endswith('-index.htm'):
                 continue
+            if url.endswith('_lab.xml'):
+                root = ET.fromstring(raw)
+                link = '{http://www.xbrl.org/2003/linkbase}'
+                xlink = '{http://www.w3.org/1999/xlink}'
+                presented = {line['concept'] for item in found['statements'].values() for line in item['lines']}
+                presented |= {member for item in found['statements'].values() for members in (item.get('members') or {}).values()
+                              for member in members}
+                out = ET.Element(link + 'linkbase')
+                for label_link in root.iter(link + 'labelLink'):
+                    keep_link = ET.SubElement(out, link + 'labelLink', dict(label_link.attrib))
+                    locs = {loc.get(xlink + 'label'): loc for loc in label_link.iter(link + 'loc')
+                            if history._href_key(loc.get(xlink + 'href')) in presented}
+                    targets = set()
+                    for arc in label_link.iter(link + 'labelArc'):
+                        if arc.get(xlink + 'from') in locs:
+                            keep_link.append(arc)
+                            targets.add(arc.get(xlink + 'to'))
+                    for loc in locs.values():
+                        keep_link.append(loc)
+                    for element in label_link.iter(link + 'label'):
+                        if element.get(xlink + 'label') in targets and (element.get('{http://www.w3.org/XML/1998/namespace}lang') or 'en').startswith('en'):
+                            keep_link.append(element)
+                files[url] = None
+                put(url, ET.tostring(out))
+                continue
             if url.endswith('.xsd') or url.endswith('_pre.xml'):
                 root = ET.fromstring(raw)
                 roles = {item['role'] for item in found['statements'].values()}
@@ -1384,12 +1480,15 @@ def export_fixtures(target, cache, slice_spec=SLICE):
             put(folder + name, _instance_xml(wanted))
             schema = next(url for url in files if url.startswith(folder) and url.endswith('.xsd'))
             pre = next((url for url in files if url.startswith(folder) and url.endswith('_pre.xml')), schema)
+            lab = next((url for url in files if url.startswith(folder) and url.endswith('_lab.xml')), None)
             index = ('<html><body><table class="tableFile">' + ''.join(
                 f'<tr><td>{n}</td><td>{description}</td><td><a href="/{link.split("/", 3)[3]}">{link.rsplit("/", 1)[1]}</a></td>'
                 f'<td>{kind}</td><td>1</td></tr>' for n, (description, link, kind) in enumerate(
                     (('XBRL TAXONOMY EXTENSION SCHEMA DOCUMENT', schema, 'EX-101.SCH'),
                      ('XBRL TAXONOMY EXTENSION PRESENTATION LINKBASE DOCUMENT', pre, 'EX-101.PRE'),
-                     ('XBRL INSTANCE DOCUMENT', folder + name, 'EX-101.INS')), 1)) + '</table></body></html>')
+                     ('XBRL INSTANCE DOCUMENT', folder + name, 'EX-101.INS')) +
+                    ((('XBRL TAXONOMY EXTENSION LABEL LINKBASE DOCUMENT', lab, 'EX-101.LAB'),) if lab else ()), 1)) +
+                     '</table></body></html>')
             put(history.filing_index_url(owner, accession), index.encode())
         manifest[ticker] = {'cik': company['cik'], 'as_of': as_of, 'years': years, 'files': {url: name for url, name in files.items() if name}}
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=1, sort_keys=True))

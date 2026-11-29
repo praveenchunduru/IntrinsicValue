@@ -495,6 +495,22 @@ def _line_source(line, year, period, cik, url, currency):
     return fact
 
 
+def _lease_interest(row, inputs_row):
+    """Operating lease interest is a figure only where the year's discount rate is tagged. roic.history adds none where it
+    is not; that zero is an absence, so the row says n.a. with the reason (Apple tags its operating lease liability,
+    12,912m at fiscal 2026, but no weighted-average discount rate)."""
+    lease_rate = inputs_row.get('operating_lease_rate')
+    if lease_rate is not None and 0 <= float(lease_rate) < .5:
+        return
+    row['operating_lease_interest'] = None
+    row['operating_lease_interest_status'] = 'n.a.'
+    row['operating_lease_interest_reason'] = (
+        ('Operating lease liabilities are tagged, but no weighted-average discount rate '
+         '(us-gaap:OperatingLeaseWeightedAverageDiscountRatePercent): the interest on them is not disclosed, so it '
+         'is not added to EBITA, and NOPAT and ROIC leave it out.') if inputs_row.get('operating_lease_liability')
+        else 'No operating lease liability or discount rate is tagged for the year: the interest is not known.')
+
+
 def history(payload, *, as_of, years=YEARS, cik=None, issuer=None, faces=None):
     """Fifteen fiscal years aligned on the latest completed one, oldest first, with sources.
 
@@ -600,17 +616,7 @@ def history(payload, *, as_of, years=YEARS, cik=None, issuer=None, faces=None):
         }
         if revenue_reason:
             row['revenue_status'], row['revenue_reason'] = 'n.a.', revenue_reason
-        lease_rate = inputs_row.get('operating_lease_rate')
-        if lease_rate is None or not 0 <= float(lease_rate) < .5:
-            # roic.history adds no lease interest where no discount rate is tagged; that zero is an absence, not a figure
-            # (Apple tags its operating lease liability, 12,912m at fiscal 2026, but no weighted-average discount rate).
-            row['operating_lease_interest'] = None
-            row['operating_lease_interest_status'] = 'n.a.'
-            row['operating_lease_interest_reason'] = (
-                ('Operating lease liabilities are tagged, but no weighted-average discount rate '
-                 '(us-gaap:OperatingLeaseWeightedAverageDiscountRatePercent): the interest on them is not disclosed, so it '
-                 'is not added to EBITA, and NOPAT and ROIC leave it out.') if inputs_row.get('operating_lease_liability')
-                else 'No operating lease liability or discount rate is tagged for the year: the interest is not known.')
+        _lease_interest(row, inputs_row)
         if check and check['status'] != 'consistent':
             row['operating_income_check'] = check
         if operating is None and year in lines['operating_income'].get('not_carried', {}):

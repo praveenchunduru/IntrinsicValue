@@ -403,6 +403,19 @@ class PeersAbsentIsNeverZero(unittest.TestCase):
         self.assertEqual(line['status'], 'n.a.')
         self.assertIn('not zero', note)
 
+    def test_lease_interest_without_a_disclosed_rate_is_a_stated_gap(self):
+        # Apple: OperatingLeaseLiability tagged (12,912m at fiscal 2026), no OperatingLeaseWeightedAverageDiscountRatePercent.
+        row = {'operating_lease_interest': 0.0}
+        peers._lease_interest(row, {'operating_lease_liability': 12912e6, 'operating_lease_rate': None})
+        self.assertIsNone(row['operating_lease_interest'])
+        self.assertEqual(row['operating_lease_interest_status'], 'n.a.')
+        self.assertIn('OperatingLeaseWeightedAverageDiscountRatePercent', row['operating_lease_interest_reason'])
+        # Where the rate is disclosed, roic.history's figure is handed on.
+        row = {'operating_lease_interest': 410e6}
+        peers._lease_interest(row, {'operating_lease_liability': 10e9, 'operating_lease_rate': .041})
+        self.assertEqual(row['operating_lease_interest'], 410e6)
+        self.assertNotIn('operating_lease_interest_status', row)
+
     def test_a_stale_share_count_is_replaced_by_the_latest_cover(self):
         # Brown-Forman: 472,669,000 of 2025-04-30 beside a fiscal year ending 2026-04-30; its cover is by class.
         cover = face({'cover': ([], {CLASS: {'us-gaap:CommonClassAMember', 'us-gaap:CommonClassBMember'}}, None)},
