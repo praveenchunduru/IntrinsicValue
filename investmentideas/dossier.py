@@ -580,7 +580,9 @@ _EDGE_PAGE = re.compile(r'^(?:page\s+)?\d{1,3}\s*[|]?\s+(?=\S)|(?:\s+|\s*\|\s*)(
 
 
 def _edge_strip(line):
-    """A running header or footer without the page number at either end."""
+    """A running header or footer without the page number at either end (or a bullet before it: American Express's
+    "• 72 2026 PROXY STATEMENT")."""
+    line = re.sub(r'(?<=\d)[\s\u2002\u2003]*[•·▪■◦]+$', '', re.sub(r'^[•·▪■◦\s\u2002\u2003]+(?=\d)', '', line))
     return _EDGE_PAGE.sub('', line).strip(' |')
 
 
@@ -649,11 +651,13 @@ def page_layout(text):
             line = lines[other][2]
             core = _edge_strip(line)
             if not (3 <= len(core) <= 100) or not re.search(r'[A-Za-z]{2}', core) or _FIGURE.search(core) or \
-                    core.startswith('(') or core in seen or (len(core.split()) < 2 and not core.isupper()):
+                    core.startswith('(') or (len(core.split()) < 2 and not core.isupper()):
                 continue  # one word in lower case is a table label ("Thereafter", "Carrying"), not a header
+            positions.setdefault(core, set()).add(other)
+            if core in seen:
+                continue
             seen.add(core)
             near[core] += 1
-            positions.setdefault(core, []).append(other)
     # Only a line that lives at page breaks: a table's column header or a row label ("Total", "GEICO",
     # "December 31, 2025") also sits under some page breaks, but far more often elsewhere.
     totals = Counter(_edge_strip(line) for _, _, line in lines if len(line) <= 120)
@@ -667,7 +671,9 @@ def page_layout(text):
         last = index
     furniture = set()
     for core, count in near.items():
-        if count < 3 or count < 0.8 * totals[core]:
+        # Four in five of its lines sit beside a page break (counted by line: Booking's proxy prints
+        # "EXECUTIVE COMPENSATION" above and below some page numbers).
+        if count < 3 or len(set(positions[core])) < 0.8 * totals[core]:
             continue
         # Its longest run: occurrences each within three page breaks of the one before (a contents page's
         # entry for "Notes to Consolidated Financial Statements" is not part of the notes' run of headers).
@@ -936,9 +942,12 @@ def item_stop(text, form, heading, end):
     for index, (line_start, _, line) in enumerate(lines):
         if index in block or len(line) > 160 or _is_furniture(line, text):
             continue
-        if _NOTES_HEADING.match(line) or (_STATEMENT_HEAD.match(line) and _statement_follows(every, offset + index)) or \
-                _GUARD_REPORT.match(line):
-            return line_start  # American Express closes its MD&A with "GLOSSARY OF SELECTED TERMINOLOGY"
+        if _NOTES_HEADING.match(line) or (_STATEMENT_HEAD.match(line) and _statement_follows(every, offset + index)):
+            return line_start
+        if _GUARD_REPORT.match(line) and (not _GLOSSARY.match(line) or line_start - heading['start'] >= 0.5 * (end - heading['start'])):
+            # American Express closes its MD&A with "GLOSSARY OF SELECTED TERMINOLOGY"; Schwab opens its MD&A with
+            # a "GLOSSARY OF TERMS", which is part of it.
+            return line_start
     return end
 
 
@@ -1047,17 +1056,62 @@ _NOISE_LINE = re.compile(r'(?i)^(?:table of contents|index|contents|\d{1,3}\.?|p
                          r'(?:\w[\w.,&’\'/ -]{0,60}\s+)?(?:\|\s*)?(?:20\d\d\s+)?form 10-[kq]\s*(?:\|\s*)?\d{0,3})$')
 
 
+# An icon-font glyph or bullet alone on a line (Merck's navigation icons "÷", "ç").
+_ICON_LINE = re.compile(r'^(?:[^\w\s%$()]{1,3}|[^\s\d%$()])$')
+
+
 def _trim(text, start, end):
-    """Move ``end`` back over trailing page furniture (page numbers, contents links, part headings, running footers)."""
+    """Move ``end`` back over trailing page furniture (page numbers, contents links, part headings, running footers),
+    and over the next page's running header: up to four short lines after the section's last page break, none of them
+    a sentence or a figure (Schwab: "THE CHARLES SCHWAB CORPORATION" / "Management’s Discussion and Analysis ..." /
+    "(Tabular Amounts in Millions ...)")."""
+    end = _trim_furniture(text, start, end)
+    breaks = page_layout(text)[0]
+    position = bisect.bisect_left(breaks, end) - 1
+    if position >= 0 and breaks[position] > start:
+        tail = [' '.join(line.split()) for line in text[breaks[position]:end].split('\n')[1:] if line.strip()]
+        if tail and len(tail) <= 4 and all(_header_like(line, text) for line in tail):
+            end = _trim_furniture(text, start, breaks[position] - 1)
+    return max(start, end)
+
+
+def _header_like(line, text):
+    """A line that is a running header: short, no sentence, no figure, and furniture or found right after at least two
+    page breaks (a heading listed in the contents and set once in the body is neither)."""
+    line = ' '.join(line.split())
+    if len(line) > 120 or len(line.split()) > 14 or re.search(r'[.;!?]$', line) or _FIGURE.search(_edge_strip(line)):
+        return False
+    if _is_furniture(line, text) or _ICON_LINE.match(line):
+        return True
+    return sum(1 for match in re.finditer('(?m)^' + re.escape(line) + '$', text) if _near_break(text, match.start())) >= 2
+
+
+def _trim_furniture(text, start, end):
     while end > start:
         line_start = text.rfind('\n', start, end - 1) + 1
         line_start = max(line_start, start)
         line = ' '.join(text[line_start:end].strip(_ZERO_WIDTH + ' ').split())
         if line.strip(_ZERO_WIDTH) and not _NOISE_LINE.match(line) and not _is_furniture(line, text) and \
-                not (_is_page_break(text, line_start) and not _FIGURE.search(_edge_strip(line))):
+                not (_is_page_break(text, line_start) and not _FIGURE.search(_edge_strip(line))) and \
+                not _ICON_LINE.match(line):
             break
         end = line_start - 1 if line_start > start else start
     return max(start, end)
+
+
+def _drop_title_echo(text, start, end, title):
+    """Move ``end`` back over a page header that names the next section ("UNRESOLVED STAFF COMMENTS" before Duke
+    Energy's "ITEM 1B. UNRESOLVED STAFF COMMENTS"; "FINANCIAL STATEMENTS STOCKHOLDERS' EQUITY" before its Note 20)."""
+    wanted = _title_key(re.sub(r'(?i)^(?:items?\s*\d{1,2}[a-k]?|note\s*\d{1,2}|\(?\d{1,2}\)?)[\s.:\-–—]*', '', title or ''))
+    if len(wanted) < 6:
+        return end
+    for _ in range(2):
+        line_start = max(start, text.rfind('\n', start, max(start, end - 1)) + 1)
+        line = ' '.join(text[line_start:end].split())
+        if line_start <= start or len(line) > 120 or not _title_key(line).endswith(wanted) or _TERMINAL.search(line):
+            break
+        end = _trim(text, start, line_start - 1)
+    return end
 
 
 _EDGAR_HEADER = re.compile(r'(?i)^(?:EX-\d{1,3}(?:\.\d{1,3})?(?:\s+\d{1,4}\s+\S+\.(?:htm|html|txt))?|\d{1,4}|'
@@ -1234,8 +1288,9 @@ _NOTES_END = re.compile(r"(?i)^(?:report of independent registered public accoun
                         r"supplementa(?:l|ry) (?:financial )?(?:data|information)(?: on .{3,80})?(?:\s*\(unaudited\))?|"
                         r"quarterly (?:financial )?(?:data|results|information)(?:\s*\(unaudited\))?)$")
 _NOTE_BARRIER = re.compile(r"(?i)^(?:report of independent registered public accounting firm.*|"
-                           r"(?:condensed\s+)?consolidated\s+(?:statements?\s+of\s+(?:income|operations|earnings|"
-                           r"financial position|comprehensive income|cash flows)|balance\s+sheets?)(?:\s*\(unaudited\))?)$")
+                           r"(?:condensed\s+)?(?:consolidated\s+statements?\s+of|statements?\s+of\s+consolidated)\s+"
+                           r"(?:income|operations|earnings|financial position|comprehensive income|cash flows)(?:\s*\(unaudited\))?|"
+                           r"(?:condensed\s+)?consolidated\s+balance\s+sheets?(?:\s*\(unaudited\))?)$")
 _NOTES_HEADING = re.compile(r'(?i)^notes to (?:the )?(?:condensed\s+)?(?:consolidated\s+)?financial statements'
                             r'(?:\s*\((?:continued|unaudited)\))?$')
 _ITEM15_TITLE = re.compile(r'(?i)^(?:financial statements?|financial statement schedules?|exhibits?(?:\s+and\s+financial statement'
@@ -1264,6 +1319,7 @@ _NOTE_EXCLUDE = {
                                r'interest\s+income\s+and\s+interest\s+expense|accounting\s+polic'),
     'leases_note': re.compile(r'(?i)held\s+for\s+lease'),
     'debt_note': re.compile(r'(?i)debt\s+(?:securities|instruments|investments)|investments?\s+in\s+debt|available[- ]for[- ]sale|'
+                            r'debt\s+and\s+equity\s+(?:investments|securities)|^valuation\s+of|'
                             r'held[- ]to[- ]maturity|allowance|loans?\s+and\s+(?:leases|related|finance)|receivable|'
                             r'bonds?\s+(?:securities|investments?|funds?)|investment\s+securities'),
 }
@@ -1399,9 +1455,12 @@ def find_notes(text, start, end):
                 if line_start > note['heading_end'] + 200 and line_start < note_end and _NOTES_END.match(line):
                     note_end = line_start
                     break
+        note_stop = _trim(text, note['start'], note_end)
+        if index + 1 < len(chain):
+            note_stop = _drop_title_echo(text, note['start'], note_stop, chain[index + 1]['title'])
         notes.append({'number': note['number'] if not note['suffix'] else f"{note['number']}{note['suffix'].upper()}",
                       'title': note['title'], 'start_char': note['start'], 'heading_end': note['heading_end'],
-                      'end_char': _trim(text, note['start'], note_end)})
+                      'end_char': note_stop})
     return notes
 
 
@@ -1449,12 +1508,21 @@ def classify_note_topics(notes, text):
         if matching:
             chosen[key] = matching if key in MULTI_NOTE_KEYS else matching[:1]
     if 'revenue_note' not in chosen:
+        # A note the filing itself points to for disaggregated revenue (Merck's policies note: "See Note 18
+        # for disaggregated revenue disclosures").
+        numbers = {str(note['number']): note for note in notes}
+        for note in notes:
+            match = re.search(r'(?i)\bsee\s+note\s+(\d{1,2})\b[^.]{0,40}?\bdisaggregated\s+revenue', text[note['start_char']:note['end_char']])
+            if match and match.group(1) in numbers:
+                chosen['revenue_note'] = [numbers[match.group(1)]]
+                break
+    if 'revenue_note' not in chosen:
         # Revenue by product or service inside the segment note (Microsoft), else the
         # note that says most about disaggregated revenue: never the policies note, and
         # never the income-tax note (ASU 2023-09 disaggregates the rate reconciliation).
         segment = chosen.get('segment_note', [None])[0]
-        by_offering = re.compile(r'(?i)revenues?,?\s+(?:classified\s+)?by\s+(?:significant\s+)?(?:product|service|offering|'
-                                 r'geograph|categor|type|channel|market)')
+        by_offering = re.compile(r'(?i)(?:revenues?|sales),?\s+(?:classified\s+)?by\s+(?:significant\s+)?(?:product|service|offering|'
+                                 r'geograph|categor|type|channel|market)|sales\s+of\s+the\s+company.s\s+products')
         if segment and (by_offering.search(text[segment['start_char']:segment['end_char']]) or
                         _DISAGGREGATED_REVENUE.search(text[segment['start_char']:segment['end_char']])):
             chosen['revenue_note'] = [segment]
@@ -1528,10 +1596,12 @@ _RESULTS_HEAD = re.compile(r"(?i)^(?:(?:consolidated|company|financial|operating
 # Data" or "Financial Highlights", which U.S. Bancorp's MD&A carries as its Table 1. A statement heading
 # ends it only over the statement itself (``_statement_follows``): Chevron's MD&A has its own subsection
 # "Consolidated Statement of Income", a discussion.
-_STATEMENT_HEAD = re.compile(r"(?i)^(?:(?:condensed\s+)?consolidated\s+(?:statements?\s+of\s+(?:income|operations|earnings|"
-                             r"financial position|financial condition|comprehensive (?:income|loss|earnings)|cash flows|"
+# Deere titles its statements "STATEMENTS OF CONSOLIDATED INCOME".
+_STATEMENT_HEAD = re.compile(r"(?i)^(?:(?:condensed\s+)?(?:consolidated\s+statements?\s+of|statements?\s+of\s+consolidated)\s+"
+                             r"(?:income|operations|earnings|financial position|financial condition|"
+                             r"comprehensive (?:income|loss|earnings)|cash flows|"
                              r"(?:changes\s+in\s+)?(?:share|stock)holders.{0,2}\s+equity|(?:changes\s+in\s+)?equity)|"
-                             r"balance\s+sheets?)(?:\s*\(unaudited\))?)$")
+                             r"(?:condensed\s+)?consolidated\s+balance\s+sheets?)(?:\s*\(unaudited\))?$")
 _MDNA_END = re.compile(r"(?i)^(?:(?:condensed\s+)?consolidated\s+(?:statements?\s+of\s+(?:income|operations|earnings|"
                        r"financial position|comprehensive income|cash flows|shareholders.{0,2}\s+equity)|balance\s+sheets?)"
                        r"(?:\s*\(unaudited\))?|report of independent registered public accounting firm.*|"
@@ -1673,6 +1743,8 @@ _POINTER_PHRASE = re.compile(
     r"(?:is|are)\s+(?:included|set\s+forth|contained|presented|located|found|provided|discussed)\s+(?:in|on|under|within)\b|"
     r"\b(?:refer|reference\s+is\s+made)\s+to\s+(?:the\s+)?(?:[“\"‘']|section|caption|heading|discussion|information|item|part|pages?|[A-Z])|"
     r"\bsee\s+(?:the\s+)?(?:[“\"‘]|section|caption|heading|discussion|item\s+\d|part\s+[iv])|"
+    r"\bsee\s+(?:the\s+)?(?:information|disclosures?)\s+(?:under|in|set\s+forth|contained)\b|"
+    r"\bsee\s+(?-i:[A-Z][\w’'&/-]*(?:\s+(?:[A-Z][\w’'&/-]*|and|of|the|for)){0,7})\s+in\s+(?:part|item)\b|"
     r"under\s+the\s+(?:heading|caption|section)s?\b")
 _INCORPORATED = _POINTER_PHRASE
 # The annual report to shareholders (exhibit 13), however a 10-K names it: Progressive's Item 8 says the
@@ -1732,6 +1804,9 @@ _UNQUOTED_SECTION = re.compile(r"(?:\bthe|\bunder|\bin)\s+(?P<title>(?:[A-Z][\w�
 _DASH_SECTION = re.compile(r"(?:Analysis|Operations|MD&A|Review)\s*[—–]\s*(?P<title>[A-Z][\w’'&/-]*"
                            r"(?:\s+(?:[A-Z][\w’'&/-]*|and|of|the|for|on|in|to)){0,10})")
 _SMALL_WORDS = frozenset({'and', 'of', 'the', 'for', 'on', 'in', 'to'})
+# Schwab: "see Risk Management in Part II – Item 7".
+_SEE_SECTION = re.compile(r"\b[Ss]ee\s+(?:the\s+)?(?P<title>[A-Z][\w’'&/-]*(?:\s+(?:[A-Z][\w’'&/-]*|and|of|the|for)){0,7})"
+                          r"\s+in\s+(?:Part|Item)\b")
 
 
 def pointer_reference(body):
@@ -1763,6 +1838,7 @@ def pointer_reference(body):
     # Operations — Financial and Derivative Instruments and in Note 10 ...".
     found += [re.split(r'\s+and\s+(?:in|under)\s+|\s+in\s+(?:Note|Item|Part)\b', match.group('title'))[0]
               for match in _DASH_SECTION.finditer(flat)]
+    found += [match.group('title') for match in _SEE_SECTION.finditer(flat)]
     for title in found:
         title = re.sub(r'(?:\s+(?:and|of|the|for|on|in|to))+$', '', title.strip())
         if len(title.split()) >= 2 and title.split()[0] not in _SMALL_WORDS and [title] not in titles and \
@@ -2232,6 +2308,10 @@ _OFFICERS_HEAD = re.compile(r'(?i)^(?:(?:our\s+)?directors?(?:,|\s+and)?\s+(?:di
                             r'management)$')
 _FIVE_HEAD = re.compile(r"(?i)^(?:principal|major|significant|certain)\s+(?:share|stock)(?:holder|owner)s|^holdings of (?:major|principal|significant)|"
                         r"(?:5%|five percent)|more than (?:5|five)")
+# A heading inside an ownership section: Duke Energy's "Supplemental Table — Including Ownership of Units
+# Representing Common Stock" and the section title repeated atop its next page.
+_OWNERSHIP_WORDS = re.compile(r'(?i).{0,80}\b(?:ownership|beneficial(?:ly)?|(?:principal|major|significant|certain|5%)\s+'
+                              r'(?:share|stock)?(?:owners|holders))\b')
 _GROUP_ROW = re.compile(r'(?i)(?:directors|executive officers|officers)[^\n]{0,160}?\bas\s+a\s+group')
 _FIVE_PERCENT = re.compile(r'(?i)(?:more|greater)\s+than\s+(?:5|five)\s*(?:%|percent)|(?:5|five)\s*(?:%|percent)\s+(?:or\s+more|'
                            r'beneficial|holders|share(?:holder|owner)s|stockholders|owners)|(?:major|principal)\s+(?:share|stock)(?:holder|owner)s')
@@ -2473,7 +2553,13 @@ def proxy_sections(text):
         topic_starts = sorted(start for _, start, _, line in inside
                               if any(_topic_heading(line, core) for _, core, _, _ in CDNA_TOPICS))
         other_parts = [(start, line) for index, start, _, line in inside if _heading_like(line, 100) and _CDNA_OTHER.match(line)
-                       and _has_prose_sentence(text[start + len(line):start + len(line) + 500])]
+                       and _has_prose_sentence(text[start + len(line):start + len(line) + 500]) and
+                       (_prose_follows(lines, index) or _title_case(line) or line.isupper())]
+        # A heading that names a topic anywhere ("APPROVAL OF LTI EQUITY AWARD VALUES", Deere) ends the other topics.
+        mentions = {key: sorted(start for index, start, _, line in inside if len(line) <= 90 and
+                                (_title_case(line) or line.isupper()) and re.search('(?i)\\b(?:' + core + ')', line) and
+                                _prose_follows(lines, index))
+                    for key, core, _, _ in CDNA_TOPICS}
         others = [start for start, _ in other_parts]
         chosen, topic_stops = [], {}
         years = [int(year) for _, _, _, line in inside for year in re.findall(r'\b(20\d\d)\b', line)
@@ -2495,7 +2581,10 @@ def proxy_sections(text):
             for index, start, end, line in inside:
                 if 'director' in line.lower() or not _topic_heading(line, core):
                     continue
-                own_end = min([cdna[2]] + [other for other in topic_starts + stops if other > end])
+                # A pay-mix section describes every element, so only the incentive topics end at each other's headings.
+                foreign = [other for other_key, starts_ in mentions.items() if other_key != key and key != 'pay_mix' and
+                           other_key != 'pay_mix' for other in starts_]
+                own_end = min([cdna[2]] + [other for other in topic_starts + stops + foreign if other > end])
                 prose = _prose_follows(lines, index)
                 following = text[end:min(cdna[2], end + 3000)]
                 if not need.search(following) or not re.search(r'\d', following):
@@ -2545,8 +2634,10 @@ def proxy_sections(text):
         for start, end, line, key, max_words in chosen:
             # Up to the next chosen topic, unless that comes within 300 words (interleaved goal tables),
             # or the next other part of the CD&A (perquisites, policies, peer group).
+            foreign = [other for other_key, starts_ in mentions.items() if other_key != key and key != 'pay_mix' and
+                       other_key != 'pay_mix' for other in starts_]
             stop = min([cdna[2]] + [other for other in starts if other > start and _words(text[start:other]) >= 300] +
-                       [other for other in topic_stops.get(key, others) if other > end])
+                       [other for other in topic_stops.get(key, others) + foreign if other > end])
             stop = _trim(text, start, stop)
             found[key] = (start, end, bounded_end(text, start, stop, max_words), stop, line, 'proxy heading inside the CD&A')
     ownership = _ownership_span(text, lines, contents)
@@ -2596,18 +2687,44 @@ def _ownership_span(text, lines, contents):
         sentences = [match.start() for match in _FIVE_PERCENT.finditer(text, max(0, start - 25000), min(len(text), last + 25000))
                      if re.search(r'%', text[match.end():match.end() + 3000]) and re.search(r'\d', text[match.end():match.end() + 600])]
         five = [head[0] for head in nearby] or sentences
-        if five and min(five) < start:
-            # The 5% table comes first (Walmart, Microsoft): open at its heading.
-            opening = [head for head in heads if head[0] <= min(five) and min(five) - head[0] < 8000]
-            if opening:
-                start, end, line = opening[-1]
+        prior = [position for position in five if position < start]
+        if prior:
+            # The 5% table comes first (Walmart, Microsoft, Texas Instruments): open at its heading, the one
+            # nearest the directors' table (Texas Instruments mentions 5% holders twice before it).
+            for position in sorted(prior, reverse=True):
+                opening = [head for head in heads if head[0] <= position and position - head[0] < 8000]
+                if opening:
+                    start, end, line = opening[-1]
+                    break
         # The 5% holders' table may follow the group row, but only before the next section begins
         # (J.P. Morgan's proxy mentions 5% holders again after its audit proposal).
-        first_stop = _boundary_after(text, lines, last, _OWNERSHIP_HEAD, contents, generic=True)
+        first_stop = _boundary_after(text, lines, last, _OWNERSHIP_WORDS, contents, generic=True)
         tail = max([last] + [position for position in five if last < position < first_stop])
-        stop = _trim(text, start, _boundary_after(text, lines, tail, _OWNERSHIP_HEAD, contents, generic=True))
-        return (start, end, bounded_end(text, start, stop, 3000), stop, line, 'proxy ownership heading')
+        stop = _trim(text, start, _boundary_after(text, lines, tail, _OWNERSHIP_WORDS, contents, generic=True))
+        span = (start, end, bounded_end(text, start, stop, 3000), stop, line, 'proxy ownership heading')
+        if _names_five_percent(text[start:stop]):
+            return span
+        # The holders above 5% under their own heading a little further on, past another short section
+        # (Merck: "Stock Ownership of Directors and Officers", "Insider Trading Policy", "Hedging and
+        # Pledging", then "Stock Ownership of Certain Beneficial Owners"): a second part.
+        for other_start, other_end, other_line in heads:
+            if not (stop <= other_start <= stop + 15000 or start - 15000 <= other_start < start - 200):
+                continue
+            if not _FIVE_PERCENT.search(text, other_end, other_end + 1500):
+                continue
+            other_stop = _trim(text, other_start, _boundary_after(text, lines, other_end + 100, _OWNERSHIP_HEAD, contents,
+                                                                generic=True))
+            if other_start < start and other_stop > start:
+                continue
+            second = (other_start, other_end, bounded_end(text, other_start, other_stop, 3000), other_stop, other_line,
+                      'proxy ownership heading (holders above 5%)')
+            return sorted([span, second])
+        return span
     return None
+
+
+def _names_five_percent(text):
+    return bool(_FIVE_PERCENT.search(text) or re.search(r'(?i)\b(?:5|five)\s*(?:%|percent)', text))
 
 
 def _tenure_window(text, lines, contents):
@@ -2716,8 +2833,6 @@ def check_section(key, text, profile=None):
         warns.append('the filer states it omits or scales this disclosure')
     if warn_above and words > warn_above * scale:
         warns.append(f'long for its kind ({words} words), so it may run past its end')
-    if key == 'beneficial_ownership' and not (_FIVE_PERCENT.search(text) or re.search(r'(?i)\b(?:5|five)\s*(?:%|percent)', text)):
-        warns.append('it names no holder of more than 5%, so the principal holders\' table may be elsewhere')
     if key in ('beneficial_ownership', 'board_tenure', 'summary_compensation_table') and _QA_HEADING.search(text):
         warns.append('it contains a question-and-answer heading, so it may run into the voting information')
     if key.endswith('_note') and _NOTES_END.search(text):
@@ -2744,6 +2859,9 @@ _GUARD_REPORT = re.compile(r"(?i)^(?:reports? of independent (?:registered )?(?:
                            r"management.{0,3}(?:annual )?report on internal control.{0,80}|"
                            r"(?:form\s+10-k\s+)?cross[- ]reference\s+index|signatures?|(?:index\s+to\s+)?exhibits?\s+index|"
                            r"exhibit\s+index|glossary(?:\s+of\s+[\w ,&]{3,60})?|key\s+terms)$")
+
+
+_GLOSSARY = re.compile(r'(?i)^(?:glossary|key\s+terms)\b')
 
 
 @lru_cache(maxsize=24)
@@ -2897,7 +3015,8 @@ def boundary_guard(text, key, start, end, full_end, context):
                     found = f'the notes heading {_quote(line)}'
                 elif _STATEMENT_HEAD.match(line) and _statement_follows(lines, index):
                     found = f'a financial statement ({_quote(line)})'
-                elif _GUARD_REPORT.match(line):
+                elif _GUARD_REPORT.match(line) and not (_GLOSSARY.match(line) and
+                                                        lines[index][0] - start < 0.5 * (full_end - start)):
                     found = f'the heading {_quote(line)}'
         if found:
             failures.append(f'it holds {found} at offset {lines[index][0]}')
@@ -2934,11 +3053,30 @@ def boundary_guard(text, key, start, end, full_end, context):
     def marks_end(index):
         line = lines[index][2]
         return bool(_structural(lines, index, text, form) or any(pattern.match(line) for _, pattern in _NOTE_KINDS) or
-                    (family == 'proxy' and _PROXY_BOUNDARY.match(line)))
+                    (family == 'proxy' and _PROXY_BOUNDARY.match(line) and not _is_furniture(line, text)))
+
+    def echo(index):
+        # A page header naming the heading that follows it (Duke Energy: "UNRESOLVED STAFF COMMENTS" over "ITEM 1B.
+        # UNRESOLVED STAFF COMMENTS").
+        if index + 1 >= len(lines):
+            return False
+        nxt = _title_key(re.sub(r'(?i)^(?:items?\s*\d{1,2}[a-k]?|note\s*\d{1,2}|\(?\d{1,2}\)?)[\s.:\-–—]*', '', lines[index + 1][2]))
+        return len(nxt) >= 6 and len(lines[index][2]) <= 120 and _title_key(lines[index][2]).endswith(nxt)
+
+    def page_header(index):
+        # The next page's running header: a short line, no sentence and no figure, within four lines after a page
+        # break (the lines ``_trim`` leaves out: Wells Fargo's "Wells Fargo & Company" over "Controls and Procedures").
+        line = lines[index][2]
+        if _ICON_LINE.match(line):
+            return True
+        # A heading over prose is a heading, even with the same words as a navigation bar (Merck's "Insider
+        # Trading Policy").
+        prose_next = index + 1 < len(lines) and len(lines[index + 1][2].split()) >= 8 and _has_prose_sentence(lines[index + 1][2])
+        return _near_break(text, lines[index][0]) and _header_like(line, text) and not prose_next
 
     while after < len(lines) and not marks_end(after) and (
             _is_furniture(lines[after][2], text) or _PAGE_ONLY.match(lines[after][2]) or _TOC_LINK.match(lines[after][2]) or
-            _NOISE_LINE.match(lines[after][2]) or _is_page_break(text, lines[after][0])):
+            _NOISE_LINE.match(lines[after][2]) or _is_page_break(text, lines[after][0]) or echo(after) or page_header(after)):
         after += 1
     bounded = end < full_end
     if after >= len(lines):
@@ -3259,8 +3397,10 @@ class _Collector:
                             if line_start > heading['line_end'] + 20 and _ANNUAL_MAJOR.match(line)), end)
             if heading['item'] != ITEM_KEYS[form]['financial_statements']:
                 end = item_stop(text, form, heading, end)
-            spans[heading['item']] = (heading['start'], _trim(text, heading['start'], end), heading['line'][:200],
-                                      heading['line_end'])
+            following = text[end:text.find('\n', end) if text.find('\n', end) >= 0 else len(text)]
+            spans[heading['item']] = (heading['start'],
+                                      _drop_title_echo(text, heading['start'], _trim(text, heading['start'], end), following),
+                                      heading['line'][:200], heading['line_end'])
             for other in heading['also']:
                 spans.setdefault(other, spans[heading['item']])
         keyed = {}
@@ -3820,9 +3960,17 @@ class _Collector:
             found, since, reasons, _ = proxy_sections(text)
             for key in PROXY_KEYS:
                 if key in found:
-                    start, _, end, full_end, title, located = found[key]
-                    self.section(doc, key, start, end, title[:200], located, full_end=full_end,
-                                 guard={'family': 'statement' if key == 'board_tenure' else 'proxy'})
+                    parts = found[key] if isinstance(found[key], list) else [found[key]]
+                    entries = []
+                    for number, (start, _, end, full_end, title, located) in enumerate(parts, 1):
+                        entries.append(self.section(doc, key, start, end, title[:200], located, full_end=full_end,
+                                                    extra={'part': number, 'parts': len(parts)} if len(parts) > 1 else None,
+                                                    guard={'family': 'statement' if key == 'board_tenure' else 'proxy'}))
+                    entries = [entry for entry in entries if entry]
+                    if key == 'beneficial_ownership' and entries and \
+                            not any(_names_five_percent(text[entry['start_char']:entry['full_end_char']]) for entry in entries):
+                        entries[0].setdefault('warnings', []).append('it names no holder of more than 5%, so the principal '
+                                                                     'holders\' table may be elsewhere')
                 else:
                     self.gap('proxy', ticker, reasons.get(key, 'not found'), section=key, doc=doc)
             doc['director_since'] = since
