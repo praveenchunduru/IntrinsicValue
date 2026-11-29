@@ -224,6 +224,20 @@ class ShareCounts(unittest.TestCase):
         references = {'cover': {'value': 890000000, 'date': '2016-01-31'}}
         self.assertEqual(history.share_count(found, references=references)['value'], 891360091)
 
+    def test_a_record_count_equal_to_one_class_does_not_stand_for_all(self):
+        # Constellation 2026-02-28: class A issued 212,699,542 and class 1 (convertible) 25,923 on the face, 39,927,096 class A
+        # in treasury; the record carries 172,772,446 outstanding (class A issued less treasury) undimensioned.
+        a, one = 'us-gaap:CommonClassAMember', 'us-gaap:ConvertibleCommonStockMember'
+        equity = [('us-gaap:CommonStockSharesIssued', EQ, None, 'Common stock, shares issued'),
+                  ('us-gaap:TreasuryStockCommonShares', EQ, None, 'Treasury stock, shares')]
+        facts = [('us-gaap:CommonStockSharesIssued', D, 212699542, {CLASS: a}), ('us-gaap:CommonStockSharesIssued', D, 25923, {CLASS: one}),
+                 ('us-gaap:TreasuryStockCommonShares', D, 39927096, {CLASS: a})]
+        statement = balance([], facts, equity_lines=equity, members={CLASS: {a, one}})
+        gaap = _rows('CommonStockSharesOutstanding', [(K26[0], K26[1], None, D, 172772446)], unit='shares')
+        references = {'cover': {'value': 172810000, 'date': '2026-04-20'}, 'weighted_basic': {'value': 175000000, 'accession': 'x'}}
+        counted = history.outstanding_shares(gaap, D, None, statement, references)
+        self.assertEqual(counted['value'], 212699542 + 25923 - 39927096)
+
     def test_a_zero_count_never_ties(self):
         self.assertIn('zero shares', history.share_tie(0, {'cover': {'value': 7e9, 'date': '2026-01-31'}}))
 

@@ -3989,6 +3989,15 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
             if name.startswith('_'):
                 continue
             found[name] = (item[0], Decimal(str(item[1])), 'face')
+    # Each class's own count on the face (outstanding, issued, issued less the treasury shares presented).
+    class_counts, members_by_class = set(), set()
+    for item in classes.values():
+        for member, value in item[2]['members'].items():
+            members_by_class.add(member)
+            class_counts.add(Decimal(str(value)))
+    held = found.get('treasury') or classes.get('treasury')
+    if 'issued' in classes and held and not isinstance(held[1], dict):
+        class_counts |= {Decimal(str(value)) - Decimal(str(held[1])) for value in classes['issued'][2]['members'].values()}
     for name, concepts in (('outstanding', ('CommonStockSharesOutstanding',)), ('issued', ('CommonStockSharesIssued',)),
                            ('treasury', TREASURY_SHARES)):
         if name in found or name in classes:
@@ -3996,6 +4005,10 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
             # count (Altice USA's record carries 287,413,647 at 2025, its class A, beside 183,019,831 class B on the face).
             continue
         row = _instant_row(gaap, concepts, day, as_of, 'shares')
+        if row and name != 'treasury' and len(members_by_class) >= 2 and Decimal(str(row[1]['val'])) in class_counts:
+            # Nor does a record figure equal to one class's own count stand for all of them (Constellation's record
+            # carries 172,772,446 at 2026-02-28, its class A issued less treasury, beside 25,923 class 1 shares).
+            continue
         if row:
             found[name] = ('us-gaap:' + row[0], Decimal(str(row[1]['val'])), 'companyfacts', row[1]['filed'])
     if 'treasury' not in found and face is not None and 'outstanding' in found and 'issued' in found and \
