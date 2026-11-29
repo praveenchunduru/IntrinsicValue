@@ -49,11 +49,15 @@ def build_summary(b):
             ('cagr', 'Revenue growth a year, model years', '%', F_PCT, None),
             ('m10', 'EBIT margin in year ten', '%', F_PCT, None),
             ('avg', 'Average EBIT margin, years 1 to 10', '%', F_PCT, None),
-            ('req', 'Average margin the market price requires', '%', F_PCT, 'If the same points are added in every year'),
-            ('y10', 'Year-ten margin the price requires, equal steps', '%', F_PCT, 'If the rise comes gradually; held after year ten')):
-        r = s.row('s_' + key, label, unit, None, note, bold=(key == 'vps'), italic=(key in ('ratio', 'cagr', 'm10')))
+            ('req_x', 'Average margin the market price requires', '%', F_PCT,
+             'The same points added in every year; n.a. where that solve is not exact or outside the engine\'s search (Cases)'),
+            ('y10_x', 'Year-ten margin the price requires, equal steps', '%', F_PCT,
+             'The rise in equal steps, held after year ten; n.a. where that solve is not exact')):
+        r = s.row('s_' + key.replace('_x', ''), label, unit, None, note, bold=(key == 'vps'), italic=(key in ('ratio', 'cagr', 'm10')))
         for c, sk in zip('EFG', SCN):
             src = b.blocks['scenario_' + sk][key]
+            if key.endswith('_x'):
+                b.shown_margins = getattr(b, 'shown_margins', []) + [('scenario_' + sk, key)]
             s.v(c, r, '=Cases!$E$%d' % src, fmt, bold=(key == 'vps'), italic=(key in ('ratio', 'cagr', 'm10')))
             cells.append('E%d' % src)
         if key == 'vps':
@@ -118,7 +122,8 @@ def build_summary(b):
 STATUS_LINES = (
     ('master', 'Master check', 'Every integrity test on the Checks sheet'),
     ('master2', 'Second master check', 'From the differences and tolerances directly; agrees with the first'),
-    ('typed', 'No formula or link typed over', 'Every formula and link the builder wrote, on every sheet, still a formula'),
+    ('typed', 'No formula or link typed over', 'Every formula and link the builder wrote, on every sheet, still a formula; no '
+                                                 'formula on Checks edited'),
     ('settings', 'Check settings and engine figures as built', 'Any change to a tolerance, a bound or a frozen figure reads ERROR'),
     ('engine', 'Match with the engine\'s figures', 'DIFFERS while an input is changed; ERROR on Checks if it differs with none'),
     ('changed', 'Inputs changed from the saved run', 'Listed on Inputs, row by row'))
@@ -139,18 +144,28 @@ def finish_cases(b):
     s.sec('Check totals of the tables on Summary and Sensitivity, built here from the blocks')
     b.case_checks = []
 
+    b.na_cells = {('Cases', blk.k[f], 5) for blk in b.blocks.values() for f in ('req_x', 'y10_x') if f in blk.k}
+    b.na_cells |= {('DCF', b.dcf.k[f], 5) for f in ('req_x', 'y10_x')}
+    b.na_cells |= {('Cases', r, 10) for r in getattr(b, 'proof_rows', {}).values() if s.ws._cells.get((r, 10)) is not None}
+    shown = {'E%d' % b.blocks[key][field] for key, field in getattr(b, 'shown_margins', [])}
+    shown |= {'J%d' % r for key, r in getattr(b, 'proof_rows', {}).items() if s.ws._cells.get((r, 10)) is not None}
+
+    def sq(c):
+        # A cell that can show n.a. is squared by SUMPRODUCT, which reads text as nil; SUM skips it as a reference.
+        return ('SUMPRODUCT(%s,%s)' if c in shown else '%s*%s') % (c, c)
+
     def total(label, cells_):
         # Sum and sum of squares, in parts of at most 120 cells: a function takes at most 255 arguments and a
         # formula at most 8,192 characters in Excel.
         parts = [cells_[i:i + 120] for i in range(0, len(cells_), 120)]
         if len(parts) == 1:
             r_ = s.row(None, label)
-            s.v('E', r_, '=SUM(%s)+%s' % (','.join(cells_), '+'.join('%s*%s' % (c, c) for c in cells_)), '0.000000_)')
+            s.v('E', r_, '=SUM(%s)+%s' % (','.join(cells_), '+'.join(sq(c) for c in cells_)), '0.000000_)')
             return r_
         rows_ = []
         for j, part in enumerate(parts):
             r_ = s.row(None, '%s, part %d' % (label, j + 1), italic=True)
-            s.v('E', r_, '=SUM(%s)+%s' % (','.join(part), '+'.join('%s*%s' % (c, c) for c in part)), '0.000000_)', italic=True)
+            s.v('E', r_, '=SUM(%s)+%s' % (','.join(part), '+'.join(sq(c) for c in part)), '0.000000_)', italic=True)
             rows_.append(r_)
         r_ = s.row(None, label)
         s.v('E', r_, '=SUM(E%d:E%d)' % (rows_[0], rows_[-1]), '0.000000_)')
@@ -176,6 +191,12 @@ def finish_cases(b):
             srcs.append('%s%s' % (m.group(1), m.group(2)))
         r = total('Sensitivity: %s' % t['title'], srcs)
         b.case_checks.append((dict(t, sheet='Sensitivity'), r))
+    # Every margin the price requires that Summary or Sensitivity shows is a number only where its block's solve is
+    # exact (review 2, M3).
+    flag = {'req_x': 'lin_s', 'y10_x': 'lin_r'}
+    pairs = sorted({(b.blocks[key][field], b.blocks[key][flag[field]]) for key, field in getattr(b, 'shown_margins', [])})
+    s.one('req_open', 'Margins the price requires shown as a number without an exact solve', 'count', None,
+          ('=' + '+'.join('COUNT(E%d)*(1-E%d)' % (x, f) for x, f in pairs)) if pairs else '=0', F_CNT)
     s.error_count()
 
 
@@ -439,7 +460,18 @@ def build_checks(b):
              'tol_c', F_CNT, 'Two readings of the same filing')
     if 'q_out' in I.k:
         test('Base-year balances lie within their bounds of the latest quarter\'s, by kind', 'count', I.link('q_out'), I.link('none'),
-             'tol_c', F_CNT, 'Catches cash, debt or another balance typed ten times over')
+             'tol_c', F_CNT, 'Each kind against its own ratio today; catches a large line typed ten times over or a tenth')
+    if 'q_tie' in I.k:
+        test('Base-year balances equal the peer pull\'s reading of the same balance sheet', 'count', I.link('q_tie'), I.link('none'),
+             'tol_c', F_CNT, 'The latest quarter is the base-year end: two collectors, the same facts')
+    test('Dollar amounts and share counts the valuation reads within their bound of the saved run', 'count', I.link('units_out'),
+         I.link('none'), 'tol_c', F_CNT, 'Every one in the register of inputs; catches a slipped decimal or a figure in the wrong unit')
+    test('Typed figures of the case tables inside their bounds', 'count', I.link('case_out'), I.link('none'), 'tol_c', F_CNT,
+         'Catches a fixed return typed as a whole number, or a case figure with a slipped decimal')
+    test('Other typed figures inside their bounds', 'count', I.link('par_out'), I.link('none'), 'tol_c', F_CNT,
+         'Scenario growth and returns, rate columns, R&D shares, margin paths, ramp years')
+    test('Margins the price requires show a number only where the solve is exact', 'count', Cs.link('req_open'), I.link('none'),
+         'tol_c', F_CNT, 'Every margin on Summary and Sensitivity; each scenario\'s is also proved by a full recalculation')
     test('Weights of debt and equity each lie between 0 and 1', 'count', W.link('w_ok'), I.link('pass'), 'tol_c', F_CNT)
     test('The terminal rate is reached after the years held', 'count', I.link('glide_ok'), I.link('pass'), 'tol_c', F_CNT)
     test('Terminal rate above growth and growth below the return, every case', 'count', Cs.link('pass_g'), Cs.link('blocks'), 'tol_c', F_CNT,
@@ -590,12 +622,27 @@ def build_checks(b):
             test('Every formula on %s equals its recomputation' % name, 'count',
                  '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['recalc_off']), I.link('none'), 'tol_c', F_CNT,
                  'Each row\'s test beside the sheet; catches a formula edited or pasted over, in any block')
+            test('Every integrity formula on %s equals its recomputation' % name, 'count',
+                 '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['recalc_int']), I.link('none'), 'tol_c', F_CNT,
+                 'The link totals, registers and counts of the sheet\'s own integrity section')
+    # Exact: the same cells summed in the same order on each side, so no tolerance a reader could widen (review 2, M4).
     for (dest, src) in sorted(b.link_pairs):
         D_, S_ = b.s[dest], b.s[src]
         test('Links from %s on %s equal the cells they read: numbers' % (src, dest), None,
              '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_n_' + src]),
-             '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_n_' + dest]), 'tol_r', '0.000000_)',
+             '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_n_' + dest]), 'zero', '0.000000_)',
              'Plain sums in the same order on each sheet: exact unless a link is typed over or pointed elsewhere')
+    # Checks' own links, by the sheet they read; the sums are written once every row of Checks is placed.
+    b.checks_link_tests, b.checks_link_skip = {}, set()
+    for name in SHEETS:
+        if name == 'Checks':
+            continue
+        sh = b.s[name]
+        r = test('Links on Checks from %s equal the cells they read: numbers' % name, None, '=0',
+                 '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['lks_n_Checks']), 'zero', '0.000000_)',
+                 'Every value, bound and tolerance Checks links, summed here and on %s in the same order' % name if name == 'Inputs' else None)
+        b.checks_link_tests[name] = [r, None]
+        b.checks_link_skip.add((r, 6))
     for (dest, src) in sorted(b.link_pairs):
         D_, S_ = b.s[dest], b.s[src]
         n = len([key for key in D_.k if key.startswith('lk_t_%s_' % src)])
@@ -604,6 +651,14 @@ def build_checks(b):
                       '=%s!$%s$%d' % (dest, D_.k.get('errors_col', 'E'), D_.k['lk_t_%s_%d' % (src, j)]),
                       '=%s!$%s$%d' % (src, S_.k.get('errors_col', 'E'), S_.k['lks_t_%s_%d' % (dest, j)]),
                       'The path, rule and case names a MATCH reads, joined in the same order on each sheet' if j == 0 else None)
+    for name in SHEETS:
+        if name == 'Checks':
+            continue
+        sh = b.s[name]
+        r = text_test('Links on Checks from %s equal the cells they read: text' % name, '=""',
+                      '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['lks_t_Checks_0']))
+        b.checks_link_tests[name][1] = r
+        b.checks_link_skip.add((r, 6))
     s.gap()
     s.sec('Error values: these feed the master check')
     for name in SHEETS:
@@ -668,12 +723,17 @@ def build_checks(b):
     fails = '+'.join(['SUMPRODUCT(--(ABS(E%d:E%d-F%d:F%d)>H%d:H%d))' % (a, z, a, z, a, z) for a, z in numeric] +
                      ['SUMPRODUCT(--(ABS(G%d:G%d)>H%d:H%d))' % (a, z, a, z) for a, z in by_g])
     stated = s.r
+    # The row tests of Checks (first sum) are placed with the typed-over section; their row is reserved now.
+    rt_rows = {}
     # Error values are counted first, so the status reads ERROR rather than the error itself (IF is lazy).
-    s.put('I%d' % m2, '=IF(%s+SUMPRODUCT(--ISERROR(I%d))>0,"ERROR",IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d),"OK","ERROR"))' % (
-        errors, mr, fails, mr, first, last, stated), bold=True, h='center')
-    assert s.row(None, 'Status cells the builder wrote, as typed when built', 'count', 'MC') == stated
-    s.row(None, 'Status rows after the error count: these tests', 'count', 'MC')
-    tol_stated = s.row(None, 'Tolerances on the integrity tests, summed, as typed when built', None, 'MC')
+    m2_formula = ('=IF(%s+SUMPRODUCT(--ISERROR(I%d))>0,"ERROR",IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d,E{rt_a}=0),"OK","ERROR"))' % (
+        errors, mr, fails, mr, first, last, stated))
+    assert s.row(None, 'Status cells the builder wrote, as typed when built', 'count') == stated
+    s.v('E', stated, I.link('st_status'), F_CNT)
+    s.row(None, 'Status rows after the error count: these tests', 'count')
+    s.v('E', stated + 1, I.link('st_after'), F_CNT)
+    tol_stated = s.row(None, 'Tolerances on the integrity tests, summed, as typed when built', None)
+    s.v('E', tol_stated, I.link('st_tol'), '0.000000_)')
     s.gap()
     s.page_break_before(s.r)
     eng_sec = s.r
@@ -707,28 +767,33 @@ def build_checks(b):
     s.v('G', m5, '=E%d-F%d' % (m5, m5), F_CNT)
     s.v('H', m5, '=0', F_CNT)
     s.put('I%d' % m5, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (m5, m5), h='center')
-    # The stated number of status cells and the expected tolerance sum are typed on Checks when built.
+    # The stated number of status cells and the expected tolerance sum are typed on Inputs when built, with the
+    # other check settings, and frozen there (review 2, m4).
     count = sum(1 for r in range(first, last + 1) if s.ws['I%d' % r].value is not None)
-    s.v('E', stated, count, F_CNT)
     s.put('F%d' % r_count, '=E%d-E%d' % (stated, stated + 1), fmt=F_CNT)
-    s.v('E', stated + 1, len(b.check_rows) - after, F_CNT)
-    settings = {key: I.ws['E%d' % I.k[key]].value for key in I.k if key.startswith('tol_') or key in ('none', 'pass')}
     total = 0.0
     for r in range(first, r_count + 1):
         v = s.ws['H%d' % r].value
         if isinstance(v, str) and v.startswith('=Inputs!$E$'):
             row = int(v.split('$')[-1])
             total += I.ws['E%d' % row].value or 0.0
-    s.v('E', tol_stated, total, '0.000000_)')
+    for key, value, fmt in (('st_status', count, F_CNT), ('st_after', len(b.check_rows) - after, F_CNT), ('st_tol', total, '0.000000_)')):
+        I.v('E', I.k[key], value, fmt)
+        I.v('G', I.k[key], value, fmt)
     s.put('F%d' % tol_sum, '=E%d' % tol_stated, fmt='0.000000_)')
     status_format(s.ws, 'I%d:I%d' % (first, er))
     # Checks' own count of typed-over formulas, and the total every sheet's count gives, for Cover and Summary.
     s.gap()
     s.sec('Formulas and links typed over, every sheet: read by Cover and Summary')
     s.note(s.r - 1, 'Each count covers every formula of its sheet that does not read the count itself')
-    tr = s.one('typed_over', 'Formulas and links typed over on Checks', 'count', None, '=0', F_CNT)
-    ta = s.one('typed_all', 'Formulas and links typed over, every sheet', 'count', None,
-               '=E%d+%s' % (tr, '+'.join('E%d' % r for r in b.typed_tests.values())), F_CNT)
+    tr = s.one('typed_over', 'Formulas and links typed over on Checks, and those no other count covers', 'count', None, '=0', F_CNT)
+    rt_a = s.one('rt_a', 'Formulas on Checks that differ from their recomputation: the tests and the master', 'count', None, '=0',
+                 F_CNT, note='Read by the second master')
+    rt_b = s.one('rt_b', 'The same: the second master, the sum above and Checks\' own count', 'count', None, '=0', F_CNT,
+                 note='Read by the typed-over line')
+    s.put('I%d' % m2, m2_formula.replace('{rt_a}', str(rt_a)), bold=True, h='center')
+    ta = s.one('typed_all', 'Formulas and links typed over, every sheet, and Checks formulas edited', 'count', None,
+               '=E%d+E%d+%s' % (tr, rt_b, '+'.join('E%d' % r for r in b.typed_tests.values())), F_CNT)
     ts = s.one('typed_status', 'Status', None, None, '=IF(E%d=0,"OK","ERROR")' % ta, F_TXT, h='center')
     sa = s.one('settings_all', 'Check settings, engine figures and saved sums changed since the build, every sheet', 'count', None,
                '=E%d' % settings_row + ('+E%d' % hist_settings if hist_settings else ''), F_CNT)
@@ -753,7 +818,7 @@ def build_checks(b):
     s.error_rows = (self_row,)
     s.k['errors'] = self_row
     b.check_layout = dict(master=mr, master2=m2, engine=er, first=first, last=last, eng=(eng[0], eng[-1]), display=disp,
-                          typed_all=ta, settings_all=sa, m5=m5)
+                          typed_all=ta, settings_all=sa, typed_status=ts, settings_status=ss, m5=m5)
     return s
 
 
@@ -806,8 +871,9 @@ def engine_tests(b, s, test):
             continue
         a = '=Cases!$E$%d' % blk[c['key']]['vps']
         if c['kind'] == 'alias':
-            test('Case %d equals the engine: %s' % (c['number'], c['label']), '$', a, E('e_alias_' + c['key']) if 'e_alias_' + c['key'] in er
-                 else '=Cases!$E$%d' % blk[c['key']]['vps'], 'tol_ps', F_PS, 'The same block as case %d' % next(
+            # The block of the case it shares, against the engine's own figure for this case (review 2, M2).
+            test('Case %d equals the engine: %s' % (c['number'], c['label']), '$', a, E('e_alias_' + c['key']), 'tol_ps', F_PS,
+                 'The block of case %d, against the engine\'s figure for this case' % next(
                      x['number'] for x in b.cases['cases'] if x['key'] == c['alias']), 'DIFFERS')
         else:
             test('Case %d equals the engine: %s' % (c['number'], c['label']), '$', a, '=Inputs!$Q$%d' % b.case_rows[c['key']], 'tol_ps', F_PS,

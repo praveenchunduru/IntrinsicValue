@@ -485,6 +485,11 @@ class Evaluator(object):
     def _all(self, args):
         return [self.eval(a) for a in args]
 
+    def _refs(self, args):
+        """Arguments of SUM, MIN, MAX, AVERAGE, MEDIAN and PRODUCT: a reference to one cell is read as a reference, so
+        text, a blank or a logical value in it is skipped, as Excel and LibreOffice do; a direct value converts."""
+        return [_Array([[self.eval(a)]]) if a[0] == 'cell' else self.eval(a) for a in args]
+
     def _f_IF(self, args):
         test = _truth(_scalar(self.eval(args[0])))
         if isinstance(test, XLError):
@@ -557,11 +562,11 @@ class Evaluator(object):
         return math.floor(abs(v) * q + .5) / q * (1 if v >= 0 else -1)
 
     def _f_SUM(self, args):
-        nums = _numbers(self._all(args))
+        nums = _numbers(self._refs(args))
         return nums if isinstance(nums, XLError) else math.fsum(nums)
 
     def _f_PRODUCT(self, args):
-        nums = _numbers(self._all(args))
+        nums = _numbers(self._refs(args))
         if isinstance(nums, XLError):
             return nums
         out = 1.0
@@ -570,21 +575,21 @@ class Evaluator(object):
         return out
 
     def _f_MIN(self, args):
-        nums = _numbers(self._all(args))
+        nums = _numbers(self._refs(args))
         return nums if isinstance(nums, XLError) else (min(nums) if nums else 0.0)
 
     def _f_MAX(self, args):
-        nums = _numbers(self._all(args))
+        nums = _numbers(self._refs(args))
         return nums if isinstance(nums, XLError) else (max(nums) if nums else 0.0)
 
     def _f_AVERAGE(self, args):
-        nums = _numbers(self._all(args))
+        nums = _numbers(self._refs(args))
         if isinstance(nums, XLError):
             return nums
         return DIV0 if not nums else math.fsum(nums) / len(nums)
 
     def _f_MEDIAN(self, args):
-        nums = _numbers(self._all(args))
+        nums = _numbers(self._refs(args))
         if isinstance(nums, XLError):
             return nums
         if not nums:

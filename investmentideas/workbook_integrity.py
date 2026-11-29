@@ -6,9 +6,10 @@ Every sheet but Checks ends with a section the Checks sheet reads:
   by ``ISFORMULA`` over every formula cell of the sheet (rectangles of formula cells only, so nothing
   cancels). A number typed over a link, a block value, a check total or a status cell shows here.
 * Formulas against their recomputation. Each row of a sheet carries, in the column after its notes, a test
-  that recomputes every formula of the row from its own precedents and counts the cells that differ (beyond
-  a relative tolerance): a formula edited, a range cut short or a row pasted over shows here, in any block,
-  not only the one in use.
+  that recomputes every formula of the row from its own precedents and counts the cells that differ: a formula
+  edited, a range cut short or a row pasted over shows here, in any block, not only the one in use. The two sides
+  are the same expression evaluated twice, so they agree exactly and the test takes no tolerance a reader could
+  widen. The integrity rows themselves (link totals, registers, counts) have row tests of their own.
 * Links against their sources. For each pair of sheets, a check total of the link cells on one and of the
   cells they read on the other, summed in the same order on both sides, so the two agree exactly unless a
   link is typed over or pointed elsewhere. Text links (path, rule and case names a MATCH reads) are joined
@@ -22,7 +23,11 @@ the engine values of the cases and the register's own saved sums are frozen: any
 
 The checks sheet's own typed-over count, and the total of every sheet's count that Cover and Summary show,
 come last; each count covers every formula of its sheet that does not depend on the count itself, which the
-dependency graph decides, so no count can create a circular reference.
+dependency graph decides, so no count can create a circular reference. Checks' count also takes ISFORMULA of every
+formula on another sheet that the sheet's own count cannot cover (the count itself, its row tests, the Cover and
+Summary status lines), so typing over a count shows on the Cover. Checks has row tests too, summed in two parts
+that the second master and the typed-over line read, so no Cover line can be switched off by
+editing the formula behind it with nothing else turning.
 """
 from __future__ import annotations
 
@@ -30,12 +35,12 @@ import re
 from collections import defaultdict
 
 from . import workbook_eval as E
-from .workbook import F_CNT, LINK_RE, SHEETS, WorkbookError, L, col
+from .workbook import F_CNT, F_M, F_PS, F_SH, LINK_RE, SHEETS, WorkbookError, L, col
+
+MONEY_FORMATS = (F_M, F_PS, F_SH)
 
 CHECKS = 'Checks'
-# Sheets of links and text only: no formula of their own to recompute (their links are tested against sources).
-NO_ROW_TESTS = ('Cover', 'Sources', 'Advantage')
-PART_CHARS = 7400         # a part formula stays well inside Excel's 8,192 characters
+PART_CHARS = 3500         # a part, and its row test beside it, stay well inside Excel's 8,192 characters as stored
 LINK_PART = 120            # cells summed in one part: within Excel's 255 arguments to a function
 TEXT_PART = 300            # links joined in one part: formula and joined text inside Excel's limits
 F_TOT = '0.000000_)'
@@ -176,12 +181,9 @@ def reserve(b):
         b.integrity_first[name] = s.r
         s.sec('Integrity of this sheet, read by the Checks sheet')
         b.integrity_rows.setdefault(name, set()).add(s.r - 1)
-        tested = name not in NO_ROW_TESTS
-        if tested and name != 'Inputs':
-            _row(s, 'tol_f_l', 'Tolerance for a formula against its recomputation, relative', I.link('tol_f'), '0.0000%_)')
         _row(s, 'typed_over', 'Formulas and links typed over on this sheet', '=0')
-        if tested:
-            _row(s, 'recalc_off', 'Formulas that differ from their recomputation in the row test column', '=0')
+        _row(s, 'recalc_off', 'Formulas that differ from their recomputation in the row test column', '=0')
+        _row(s, 'recalc_int', 'Formulas of this section that differ from their recomputation', '=0')
         # Links against the cells they read: numbers by a plain sum (no squares, so a rate beside $ millions still
         # moves it), text joined in parts, each summed or joined in the same order on both sheets.
         for (dest, src) in sorted(b.link_pairs):
@@ -194,6 +196,9 @@ def reserve(b):
                 _row(s, 'lks_n_' + dest, 'Cells %s links to: sum of the numbers' % dest, '=0', F_TOT)
                 for j in range(_n_parts(b.link_pairs[(dest, src)])):
                     _row(s, 'lks_t_%s_%d' % (dest, j), 'Cells %s links to: text, joined, part %d' % (dest, j + 1), '=""', None)
+        # The cells Checks links to on this sheet, summed and joined in the order Checks reads them (review 2, M4).
+        _row(s, 'lks_n_Checks', 'Cells Checks links to: sum of the numbers', '=0', F_TOT)
+        _row(s, 'lks_t_Checks_0', 'Cells Checks links to: text, joined', '=""', None)
         if name == b.hist_sheet_name and getattr(b, 'hist_settings', None):
             # The bounds typed on this sheet, each beside its value when built: any change reads ERROR.
             flags = []
@@ -207,6 +212,7 @@ def reserve(b):
             _row(s, 'settings_h', 'Check settings on this sheet changed since the build', '=SUM(E%d:E%d)' % (flags[0], flags[-1]))
         if name == 'Inputs':
             _row(s, 'changed', 'Inputs changed from the saved run', '=0')
+            _row(s, 'units_out', 'Dollar amounts and share counts moved by the bound factor or more from the saved run', '=0')
             _row(s, 'settings_changed', 'Check settings, engine figures and saved sums changed since the build', '=0')
     b.hist_sheet = HIST
 
@@ -230,14 +236,15 @@ def refresh(b, graph, before, values):
 
 
 def finish(b, values, ev):
-    """Write the link totals, the row tests, the registers and the typed-over counts, evaluating as it goes.
+    """Write the link totals, the registers, the row tests and the typed-over counts, evaluating as it goes.
     Called after the gap guard, before print setup; returns the final values."""
     from .workbook_model import size_path_bounds
     before = snapshot(b.wb)
     size_path_bounds(b, values)
     trees = ev.trees
     link_totals(b, values)
-    row_tests(b, values)
+    graph = Graph(b.wb, trees)
+    checks_links(b, values, graph)
     graph = Graph(b.wb, trees)
     register(b, values, graph)
     values, before = refresh(b, graph, before, values)
@@ -245,11 +252,20 @@ def finish(b, values, ev):
     values, before = refresh(b, graph, before, values)
     fill_frozen_sums(b, values)
     values, before = refresh(b, graph, before, values)
-    b.typed_over_cover = {}
+    row_tests(b, values, 'regular')
+    values, before = refresh(b, graph, before, values)
+    b.typed_over_cover, b.typed_over_cells = {}, {}
     for name in SHEETS:
         if name != CHECKS:
             b.typed_over_cover[name] = typed_over(b, graph, name, 'typed_over')
+    values, before = refresh(b, graph, before, values)
+    row_tests(b, values, 'integrity')
+    values, before = refresh(b, graph, before, values)
+    checks_row_tests(b, values, graph)
+    values, before = refresh(b, graph, before, values)
     b.typed_over_cover[CHECKS] = typed_over(b, graph, CHECKS, 'typed_over')
+    values, before = refresh(b, graph, before, values)
+    checks_row_tests_of_count(b, values, graph)
     values, before = refresh(b, graph, before, values)
     b.graph = graph
     return values
@@ -301,39 +317,40 @@ def test_column(s):
     return L(used + 1)
 
 
-def row_tests(b, values):
-    """Each row's formulas recomputed from their precedents, in the column after the sheet's last column."""
-    b.row_test_cols = {}
+def row_tests(b, values, which):
+    """Each row's formulas recomputed from their precedents, in the column after the sheet's last column: the
+    regular rows into ``recalc_off`` (``which`` = 'regular'), the integrity rows into ``recalc_int``. A test compares
+    a cell with the same expression evaluated again, so it is exact: no tolerance (review 2, M4)."""
+    if which == 'regular':
+        b.row_test_cols = {}
     for name in SHEETS:
-        if name in (CHECKS, 'Cover', 'Sources', 'Advantage'):
+        if name == CHECKS:
             continue
         s = b.s[name]
         ws = s.ws
-        skip = b.integrity_rows.get(name, set()) | {s.k.get('errors')}
-        by_row = defaultdict(list)
+        integ = b.integrity_rows.get(name, set())
+        rows = {}
+        skip_int = {s.k['recalc_int']} | b.no_int_tests.get(name, set())
+        tests_cols = b.row_test_cols.get(name)
         for (r, c), cell in sorted(ws._cells.items()):
-            if cell.data_type != 'f' or is_link(cell) or r in skip or r <= 4:
+            if cell.data_type != 'f' or is_link(cell) or r < 4:
                 continue
-            by_row[r].append((c, cell.value))
-        if not by_row:
-            continue
-        tc = test_column(s)
-        b.row_test_cols[name] = tc
-        tol = '$E$%d' % s.k['tol_f'] if name == 'Inputs' else '$%s$%d' % (value_col(s), s.k['tol_f_l'])
-        s.put('%s6' % tc, 'Row test', bold=True, h='right')
-        ws.column_dimensions[tc].width = 9
-        cells = []
-        extra = 0
-        for r, items in sorted(by_row.items()):
-            terms = []
-            for c, f in items:
-                x = '%s%d' % (L(c), r)
-                body = f[1:]
-                v = values.get((name, r, c))
-                if isinstance(v, str):
-                    terms.append('(%s<>(%s))' % (x, body))
-                else:
-                    terms.append('(ABS(%s-(%s))>%s*MAX(1,ABS(%s)))' % (x, body, tol, x))
+            if tests_cols and col(tests_cols[0]) <= c:
+                continue
+            if which == 'regular' and r in integ:
+                continue
+            if which == 'integrity' and (r not in integ or r in skip_int):
+                continue
+            rows.setdefault(r, []).append((c, cell.value))
+        if which == 'regular':
+            tc = test_column(s)
+            s.put('%s6' % tc, 'Row test', bold=True, h='right')
+            ws.column_dimensions[tc].width = 9
+            b.row_test_cols[name] = (tc, tc)
+        tc = b.row_test_cols[name][0]
+        cells, extra = [], 0
+        for r, items in sorted(rows.items()):
+            terms = ['(%s%d<>(%s))' % (L(c), r, f[1:]) for c, f in items]
             groups, cur = [], []
             for t in terms:
                 if cur and sum(len(u) + 1 for u in cur) + len(t) > PART_CHARS:
@@ -345,11 +362,94 @@ def row_tests(b, values):
                 cc = L(col(tc) + j)
                 extra = max(extra, j)
                 s.put('%s%d' % (cc, r), '=0+' + '+'.join(g), fmt=F_CNT)
-                cells.append('%s%d' % (cc, r))
-        rows = sorted(by_row)
-        span = '%s%d:%s%d' % (tc, rows[0], L(col(tc) + extra), rows[-1])
-        s.put('%s%d' % (value_col(s), s.k['recalc_off']), '=SUM(%s)' % span, fmt=F_CNT)
-        b.row_test_cols[name] = (tc, L(col(tc) + extra))
+                cells.append((r, col(tc) + j))
+        last = L(col(tc) + extra)
+        if which == 'regular':
+            b.row_test_cols[name] = (tc, last)
+            key = 'recalc_off'
+        else:
+            b.row_test_cols[name] = (tc, L(max(col(last), col(b.row_test_cols[name][1]))))
+            key = 'recalc_int'
+        b.rt_rows = getattr(b, 'rt_rows', {})
+        mine = sorted({r for r, c in cells})
+        b.rt_rows.setdefault(name, {})[which] = set(mine)
+        other = sorted(b.rt_rows[name].get('regular' if which == 'integrity' else 'integrity', set()))
+        # Blocks of rows that hold this pass's tests and none of the other pass's: one range each, every column of tests.
+        spans, start = [], None
+        for i, r in enumerate(mine):
+            if start is None:
+                start = r
+            nxt = mine[i + 1] if i + 1 < len(mine) else None
+            if nxt is None or any(r < o < nxt for o in other):
+                spans.append('%s%d:%s%d' % (tc, start, b.row_test_cols[name][1], r))
+                start = None
+        if len(spans) > LINK_PART:
+            raise WorkbookError('%s: row tests in too many blocks for one sum' % name)
+        s.put('%s%d' % (value_col(s), s.k[key]), ('=SUM(%s)' % ','.join(spans)) if spans else '=0', fmt=F_CNT)
+
+
+def checks_row_tests(b, values, graph):
+    """Row tests on Checks, in two sums: the second master reads the first (every test, the first master, the
+    display tests, the settings line), the typed-over line the second (the second master, the first sum and Checks'
+    own count). Each formula's test goes where it cannot make a circle."""
+    s = b.s[CHECKS]
+    ws = s.ws
+    lay = b.check_layout
+    k = s.k
+    tc = 'K'
+    s.put('%s6' % tc, 'Row test', bold=True, h='right')
+    ws.column_dimensions[tc].width = 9
+    ws.column_dimensions['L'].width = 9
+    to_rows = {k['typed_over']} | set(getattr(b, 'checks_to_parts', []))
+    group = {}
+    # The typed-over total and its status read Checks' own count (and so every count's ISFORMULA terms): a row test of
+    # them read by either master would put the masters downstream of that count, which then could not cover them.
+    # They are left without one; editing them blinds the typed-over line only, and both masters still read every
+    # sheet's count through the tests above.
+    for r in sorted({r for (r, c) in ws._cells}):
+        if r <= 6:
+            continue
+        group[r] = ('L' if r in (lay['master2'], k['rt_a']) else
+                    None if r in (lay['typed_all'], lay['typed_status'], k['rt_b']) or r in to_rows else 'K')
+    b.checks_rt = {'K': [], 'L': []}
+    for r, g in sorted(group.items()):
+        if g is None:
+            continue
+        items = [(c, cell.value) for (rr, c), cell in sorted(ws._cells.items())
+                 if rr == r and c < col('K') and cell.data_type == 'f' and not is_link(cell)]
+        if not items:
+            continue
+        f = '=0+' + '+'.join('(%s%d<>(%s))' % (L(c), r, v[1:]) for c, v in items)
+        if len(f) > PART_CHARS * 2:
+            raise WorkbookError('Checks row %d: row test too long' % r)
+        s.put('%s%d' % (g, r), f, fmt=F_CNT)
+        graph.add((CHECKS, r, col(g)), f)
+        b.checks_rt[g].append(r)
+    for key, g in (('rt_a', 'K'),):
+        rows = b.checks_rt[g]
+        f = ('=SUM(%s)' % ','.join('%s%d:%s%d' % (g, a, g, z) for a, z in _runs(rows))) if rows else '=0'
+        s.put('E%d' % k[key], f, fmt=F_CNT)
+        graph.add((CHECKS, k[key], 5), f)
+
+
+def checks_row_tests_of_count(b, values, graph):
+    """Row tests of Checks' own typed-over count and its parts, into the sum the typed-over line reads (the count
+    cannot cover them: they read it), then that sum."""
+    s = b.s[CHECKS]
+    ws = s.ws
+    k = s.k
+    for r in sorted({k['typed_over']} | set(getattr(b, 'checks_to_parts', []))):
+        items = [(c, cell.value) for (rr, c), cell in sorted(ws._cells.items())
+                 if rr == r and c < col('K') and cell.data_type == 'f' and not is_link(cell)]
+        if items:
+            f = '=0+' + '+'.join('(%s%d<>(%s))' % (L(c), r, v[1:]) for c, v in items)
+            s.put('L%d' % r, f, fmt=F_CNT)
+            graph.add((CHECKS, r, col('L')), f)
+            b.checks_rt['L'].append(r)
+    rows = sorted(b.checks_rt['L'])
+    f = ('=SUM(%s)' % ','.join('L%d:L%d' % (a, z) for a, z in _runs(rows))) if rows else '=0'
+    s.put('E%d' % k['rt_b'], f, fmt=F_CNT)
+    graph.add((CHECKS, k['rt_b'], 5), f)
 
 
 # ---------------------------------------------------------------- the registers on Inputs
@@ -409,14 +509,17 @@ def register(b, values, graph):
     I.gap()
     I.sec('Inputs changed from the saved run: every input the engine match depends on')
     hr = I.header_row('Input', ['Saved sum', 'Sum now', 'Saved squares', 'Squares now', 'Saved, by year', 'By year now',
-                                'Changed'], height=26)
+                                'Changed', 'Moved by the bound factor'], height=39)
     b.integrity_rows['Inputs'].update({hr, hr - 1})
     tol = I.ref('tol_reg')
     b.register = []
     month_rows = set(getattr(b, 'month_rows', None) or [])
     pending_month = []
 
-    def numeric_row(label, ranges, weights):
+    fac = I.ref('b_fac')
+    b.units_rows = []
+
+    def numeric_row(label, ranges, weights, money=False):
         r = I.row(None, label)
         b.integrity_rows['Inputs'].add(r)
         I.put('F%d' % r, '=SUM(%s)' % ','.join(ranges), fmt=F_TOT)
@@ -424,6 +527,11 @@ def register(b, values, graph):
         I.put('J%d' % r, '=' + '+'.join('SUMPRODUCT(%s,%s)' % (x, w) for x, w in zip(ranges, weights)), fmt=F_TOT)
         I.put('K%d' % r, '=IF(OR(ABS(F%d-E%d)>%s*MAX(1,ABS(E%d)),ABS(H%d-G%d)>%s*MAX(1,ABS(G%d)),ABS(J%d-I%d)>%s*MAX(1,ABS(I%d))),1,0)'
               % (r, r, tol, r, r, r, tol, r, r, r, tol, r), fmt=F_CNT)
+        if money:
+            # A dollar amount or share count moved threefold or more (squares ninefold) from the saved run: a slipped
+            # decimal or a figure in the wrong unit, on any of them (review 2, M1).
+            I.put('L%d' % r, '=IF(G%d=0,0,IF(OR(H%d>G%d*%s*%s,H%d*%s*%s<G%d),1,0))' % (r, r, r, fac, fac, r, fac, fac, r), fmt=F_CNT)
+            b.units_rows.append(r)
         b.register.append(('n', r))
 
     def text_row(label, cells):
@@ -448,7 +556,8 @@ def register(b, values, graph):
             for a, z in _runs(num):
                 ranges.append('%s%d:%s%d' % (L(a), r, L(z), r) if z > a else '%s%d' % (L(a), r))
                 weights.append('%s$8:%s$8' % (L(a), L(z)) if z > a else '%s$8' % L(a))
-            numeric_row(label, ranges, weights)
+            money = all(ws._cells[(r, c)].number_format in MONEY_FORMATS for c in num)
+            numeric_row(label, ranges, weights, money=money)
         if txt:
             text_row(label, ['%s%d' % (L(c), r) for c in txt])
     if pending_month:
@@ -457,6 +566,7 @@ def register(b, values, graph):
                         ['E%d:E%d' % (a, z), 'F%d:F%d' % (a, z)], ['$B$%d:$B$%d' % (a, z)] * 2)
     first, last = b.register[0][1], b.register[-1][1]
     I.put('E%d' % I.k['changed'], '=SUM(K%d:K%d)' % (first, last), fmt=F_CNT)
+    I.put('E%d' % I.k['units_out'], '=SUM(L%d:L%d)' % (first, last), fmt=F_CNT)
     b.register_range = (first, last)
     frozen_register(b, values)
 
@@ -506,6 +616,18 @@ def frozen_register(b, values):
          and I.ws._cells.get((r, col('Q'))) is not None]
     if q:
         row('Engine values of the alternative cases', q)
+    # Every setting and bound once more, by magnitude: a change made in a setting, its bound and both as-built copies
+    # still moves a sum typed here (review 2, M4).
+    small, large = [], []
+    for r in b.settings_rows:
+        for c in ('E', 'F'):
+            cell = I.ws._cells.get((r, col(c)))
+            if cell is not None and cell.data_type != 'f' and isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool):
+                (small if abs(cell.value) < 1 else large).append((r, col(c)))
+    if small:
+        row('Check settings and bounds below 1, values and bounds', small)
+    if large:
+        row('Check settings and bounds of 1 and above, values and bounds', large)
     flags = ['K%d' % r for r in b.frozen_rows]
     settings = 'SUM(I%d:I%d)+SUM(I%d:I%d)' % (b.settings_rows[0], b.settings_rows[-1], b.engine_span[0], b.engine_span[1])
     I.put('E%d' % I.k['settings_changed'], '=%s%s' % (settings, ''.join('+' + f for f in flags)), fmt=F_CNT)
@@ -557,25 +679,42 @@ def rectangles(cells):
     return sorted(out)
 
 
-def coverage_terms(rects):
+def coverage_terms(rects, sheet=None):
+    pre = '' if sheet is None else ("'%s'!" % sheet if not re.fullmatch(r'[A-Za-z]+', sheet) else '%s!' % sheet)
     terms = []
     for r1, c1, r2, c2 in rects:
         if r1 == r2 and c1 == c2:
-            terms.append('(1-ISFORMULA(%s%d))' % (L(c1), r1))
+            terms.append('(1-ISFORMULA(%s%s%d))' % (pre, L(c1), r1))
         else:
-            terms.append('SUMPRODUCT(1-ISFORMULA(%s%d:%s%d))' % (L(c1), r1, L(c2), r2))
+            terms.append('SUMPRODUCT(1-ISFORMULA(%s%s%d:%s%d))' % (pre, L(c1), r1, L(c2), r2))
     return terms
 
 
 def typed_over(b, graph, name, key):
-    """Write sheet ``name``'s count of formulas typed over: every formula on it that does not read the count."""
+    """Write sheet ``name``'s count of formulas typed over: every formula on it that does not read the count. On
+    Checks the count also covers, across sheets, every formula another sheet's own count cannot (review 2, M4)."""
     s = b.s[name]
     ws = s.ws
     count = (name, s.k[key], col(value_col(s)) if name != CHECKS else col('E'))
     down = graph.downstream([count])
+    skip = {count}
+    if name == CHECKS:
+        # The sum the typed-over line reads will hold the row tests of this count: it cannot cover that sum.
+        skip.add((CHECKS, s.k['rt_b'], col('E')))
     cells = [(r, c) for (r, c), cell in ws._cells.items()
-             if cell.data_type == 'f' and (name, r, c) not in down and (name, r, c) != count]
+             if cell.data_type == 'f' and (name, r, c) not in down and (name, r, c) not in skip]
+    b.typed_over_cells[name] = {(name, r, c) for r, c in cells}
     terms = coverage_terms(rectangles(cells))
+    if name == CHECKS:
+        b.checks_cross = {}
+        for other in SHEETS:
+            if other == CHECKS:
+                continue
+            ows = b.s[other].ws
+            left = [(r, c) for (r, c), cell in ows._cells.items() if cell.data_type == 'f'
+                    and (other, r, c) not in b.typed_over_cells.get(other, set()) and (other, r, c) not in down]
+            b.checks_cross[other] = len(left)
+            terms += coverage_terms(rectangles(left), other)
     groups, cur, size = [], [], 0
     for t in terms:
         if cur and size + len(t) + 1 > PART_CHARS:
@@ -588,13 +727,62 @@ def typed_over(b, graph, name, key):
     vc = L(count[2])
     part_rows = []
     for j, g in enumerate(groups):
-        r = s.row(None, 'Formulas typed over on this sheet, part %d' % (j + 1), None, italic=True)
+        r = s.row(None, 'Formulas typed over on this sheet, part %d' % (j + 1) if name != CHECKS else
+                  'Formulas typed over on Checks, and those no other count covers, part %d' % (j + 1), None, italic=True)
         b.integrity_rows.setdefault(name, set()).add(r)
         s.put('%s%d' % (vc, r), '=' + '+'.join(g), fmt=F_CNT, italic=True)
         graph.add((name, r, count[2]), ws['%s%d' % (vc, r)].value)
         part_rows.append(r)
+    if name == CHECKS:
+        b.checks_to_parts = part_rows
     f = '=SUM(%s%d:%s%d)+SUMPRODUCT(1-ISFORMULA(%s%d:%s%d))' % (vc, part_rows[0], vc, part_rows[-1], vc, part_rows[0], vc,
                                                                  part_rows[-1])
     s.put('%s%d' % (vc, count[1]), f, fmt=F_CNT)
     graph.add(count, f)
-    return len(cells)
+    return len(cells) + (sum(b.checks_cross.values()) if name == CHECKS else 0)
+
+
+# ---------------------------------------------------------------- Checks' own links
+def checks_links(b, values, graph):
+    """Checks' links, by the sheet they read: the numbers summed and the text joined on Checks, the cells they read
+    summed and joined in the same order on that sheet, tested on Checks (review 2, M4). Links that read the masters
+    (the display tests) are left out: a test of them would read the master it feeds."""
+    s = b.s[CHECKS]
+    ws = s.ws
+    lay = b.check_layout
+    down = graph.downstream([(CHECKS, lay['master'], 9), (CHECKS, lay['master2'], 9)])
+    skip = set(getattr(b, 'checks_link_skip', set()))
+    b.no_int_tests = {}
+    by_src = defaultdict(list)
+    for (r, c), cell in sorted(ws._cells.items()):
+        if is_link(cell) and (CHECKS, r, c) not in down and (r, c) not in skip:
+            sheet, sr, sc = link_target(cell.value)
+            if sheet != CHECKS:
+                by_src[sheet].append((r, c, sr, sc))
+    for src, (num_row, txt_row) in sorted(b.checks_link_tests.items()):
+        links = by_src.get(src, [])
+        num = [x for x in links if not isinstance(values.get((CHECKS, x[0], x[1])), str)]
+        txt = [x for x in links if isinstance(values.get((CHECKS, x[0], x[1])), str)]
+        S_ = b.s[src]
+        if len(txt) > TEXT_PART:
+            raise WorkbookError('Checks reads more text links from %s than one join holds' % src)
+        # Checks' side: plain sums in parts of at most LINK_PART cells, rows added at the foot of Checks.
+        refs = ['%s%d' % (L(c), r) for r, c, _, _ in num]
+        if len(refs) <= LINK_PART:
+            f = ('=SUM(%s)' % ','.join(refs)) if refs else '=0'
+        else:
+            rows = []
+            for j in range(0, len(refs), LINK_PART):
+                r_ = s.row(None, 'Links on Checks from %s, numbers, part %d' % (src, j // LINK_PART + 1), None, italic=True)
+                s.put('E%d' % r_, '=SUM(%s)' % ','.join(refs[j:j + LINK_PART]), fmt=F_TOT, italic=True)
+                rows.append(r_)
+            f = '=SUM(E%d:E%d)' % (rows[0], rows[-1])
+        s.put('E%d' % num_row, f, fmt=F_TOT)
+        first = S_.r
+        _sum_parts(S_, 'lks_n_Checks', 'Cells Checks links to, numbers', ['%s%d' % (L(sc), sr) for _, _, sr, sc in num])
+        # These rows read the cells Checks links, which include this sheet's own tests of its row tests: they take
+        # no row test of their own (the test on Checks compares them).
+        b.no_int_tests.setdefault(src, set()).update(set(range(first, S_.r)) | {S_.k['lks_n_Checks'], S_.k['lks_t_Checks_0']})
+        s.put('E%d' % txt_row, ('=' + '&"|"&'.join('%s%d' % (L(c), r) for r, c, _, _ in txt)) if txt else '=""', h='right')
+        S_.put('%s%d' % (value_col(S_), S_.k['lks_t_Checks_0']),
+               ('=' + '&"|"&'.join('%s%d' % (L(sc), sr) for _, _, sr, sc in txt)) if txt else '=""')
