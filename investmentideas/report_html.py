@@ -27,7 +27,8 @@ the body is escaped before any tag is added; links are made only for http and ht
 addresses; the Excel model is linked by its file name, relative to the page, never by a local
 path; and the page carries a content security policy that allows no script and no outside
 requests other than the linked Google Fonts, so it stays complete when opened offline
-(the system serif stands in for Spectral). Tables built from data (exhibit tables given as
+(the system serif stands in for Spectral). No reading copy scrolls sideways at any width: the
+screen readers' copy of each chart's data sits in a box that clips it, and long words wrap. Tables built from data (exhibit tables given as
 {'head', 'rows'}, appendix tables) show their cells as literal text: only a cell wrapped whole
 in ** is set in bold. Pipe tables written in the body are Markdown.
 
@@ -41,8 +42,15 @@ change from its spec (an axis widened to show all the data) is in Report.warning
 Printing: headless Chrome or Chromium, when one is found, prints the page with numbered pages,
 a contents list with page numbers, ligatures off (so the PDF's text searches and copies as
 typed) and type no smaller than 7 pt. Charts and short tables are never split, and no heading
-(a section, appendix or sub-heading) ends a page: it opens the next page with what follows it,
-and a print whose PDF shows one left at a page's foot is printed again with that heading moved.
+(a section, appendix or sub-heading) ends a page. That is left to rules Chrome honours as it
+prints, never to a page break forced from a predicted layout (a forced break leaves a near-blank
+page when Chrome breaks a page a line differently): a heading has break-after:avoid, and a heading
+with the short block it introduces is kept on one page as a group of at most KEEP_MAX of a page.
+Only a heading the printed PDF shows alone at a page's foot is given a forced break, and that
+break is dropped again if the next print shows it left the page before it near blank.
+In a real run print_pdf(fonts=True) sets the PDF in Spectral, fetched from the two Google Fonts
+hosts and no other; otherwise, or when the fonts cannot load, the PDF is set in the fallback
+serif and the print note says so.
 Chrome is launched one at a time on a machine (a lock file) and once more if it crashes on its
 way out, so prints do not fail when many run at once. A table taller
 than half a page may start where it falls and break between rows, with its header row
@@ -99,7 +107,9 @@ CHART_CAP_MM, TALL_CAP_MM = 58.0, 84.0
 PHONE_MIN_PX = 9.0         # the smallest chart text on a phone, in CSS pixels, when a chart cannot be redrawn narrower
 EXHIBIT_HEAD_PX = 56.0     # an exhibit's label, title and subtitle above its chart in print, at the least (px)
 
-_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+# Control characters (tab and line ends aside) and the bidirectional controls, which would reverse the figures after a name
+# ("Revenue 12.5%" printing as "Revenue%5.21"): removed from the body and from every piece of text the page escapes.
+_CONTROL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 _HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$')
 _SEPARATOR = re.compile(r'^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$')
 _ITEM = re.compile(r'^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$')
@@ -138,8 +148,9 @@ class Report(str):
 
 # ---------------------------------------------------------------- inline text
 def _esc(text):
-    """Escaped text on one line (a newline would break the page's one-block-per-line layout; in HTML it reads as a space)."""
-    return _html.escape(re.sub(r'\r\n?|\n', ' ', str(text)), quote=True)
+    """Escaped text on one line (a newline would break the page's one-block-per-line layout; in HTML it reads as a space),
+    without control or bidirectional control characters."""
+    return _html.escape(_CONTROL.sub('', re.sub(r'\r\n?|\n', ' ', str(text))), quote=True)
 
 
 def _safe_href(url):
@@ -1059,7 +1070,7 @@ th:last-child,td:last-child{padding-right:0}
 .heat tbody th{font-weight:400;color:var(--ink);font-size:13.5px;border-bottom:1px solid var(--rule);vertical-align:top;padding:8px 8px 8px 0}
 .ex-src{font-size:11px;line-height:1.45;color:var(--muted);margin:9px 0 0}
 .ex-src a{color:inherit}
-.wide table{font-size:12px}.wide td,.wide th{padding-left:6px;padding-right:6px}.wide td{padding-top:7px;padding-bottom:7px}.wide th{font-size:11px}
+.wide table{font-size:12px}.wide td,.wide th{padding-left:5px;padding-right:5px}.wide td{padding-top:7px;padding-bottom:7px}.wide th{font-size:11px}
 .wide td:first-child,.wide th:first-child{padding-left:0}.wide td:last-child,.wide th:last-child{padding-right:0}
 .narrow table{max-width:520px}
 .chart svg{display:block;margin-top:6px}
@@ -1069,10 +1080,12 @@ th:last-child,td:last-child{padding-right:0}
 .mini figure{margin:0}
 .mini .mt{font:600 12.5px/1.3 SANS;color:#111;margin:0 0 4px;min-height:2.6em}
 .missing{color:#b00;border:1px dashed #b00;padding:8px}
-.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0}
+h1,h2,h3,p,li,blockquote,figcaption,.ex-title,.ex-sub,.ex-src,.label,.meta,.mast,.tile,.toc,footer{overflow-wrap:anywhere}
 footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--rule);color:var(--muted);font-size:12.5px;line-height:1.5;clear:both}
 @media (max-width:600px){body{font-size:17px}h1{font-size:26px}table{font-size:12.5px}.tiles{grid-template-columns:repeat(2,1fr)}.mini{grid-template-columns:repeat(2,1fr)}.toc ol{columns:1}}
-@media (max-width:520px){.chart>svg.dk{display:none}.chart>svg.ph{display:block}.chart>.ph-tbl{display:block;margin-top:6px}.wide-chart{overflow-x:auto}.wide-chart>svg{min-width:var(--phw,0)}main{padding-left:16px;padding-right:16px}}
+@media (max-width:520px){.chart>svg.dk{display:none}.chart>svg.ph{display:block}.chart>.ph-tbl{display:block;margin-top:6px}.wide-chart{overflow-x:auto}.wide-chart>svg{min-width:var(--phw,0)}main{padding-left:16px;padding-right:16px}
+table,.wide table{font-size:11.5px}th,.wide th{font-size:11px;hyphens:auto;-webkit-hyphens:auto}td,th,.wide td,.wide th{padding-left:3px;padding-right:3px}}
 @media (max-width:480px){.mini{grid-template-columns:1fr}.mini .mt{min-height:0}}
 @media print{
 @page{size:letter;margin:14mm 16mm 16mm;@bottom-center{content:counter(page);font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:8pt;color:#6b6c6c}}
@@ -1262,10 +1275,11 @@ def find_chrome(candidates=CHROME_CANDIDATES):
 
 class PrintResult(dict):
     """{'ok': bool, 'pdf': path or None, 'note': what happened, 'layout': the layout plan or None, 'printed': what the PDF
-    shows (see print_pdf) or None}; keys read as attributes too."""
+    shows (see print_pdf) or None, 'fonts': {'house', 'requested', 'embedded' (the PDF's font list), 'house_embedded',
+    'loaded' (the house faces the layout pass saw load)}}; keys read as attributes too."""
 
     def __getattr__(self, name):
-        if name in ('ok', 'pdf', 'note', 'layout', 'printed'):
+        if name in ('ok', 'pdf', 'note', 'layout', 'printed', 'fonts'):
             return self.get(name, False if name == 'ok' else None)
         raise AttributeError(name)
 
@@ -1343,6 +1357,15 @@ class _PrintedPDF:
     def _ref(self, text, key):
         m = re.search(rb'/' + key + rb'\s+(\d+)\s+0\s+R', text)
         return int(m.group(1)) if m else None
+
+    def font_names(self):
+        """The fonts the PDF carries, by name, without the subset tag ("Spectral-Regular", "IowanOldStyle-Bold"); a Type 3
+        font is named by its font descriptor."""
+        names = set()
+        for raw in re.findall(rb'/(?:BaseFont|FontName)\s*/([^\s/\[\]<>()]+)', self.data):
+            raw = re.sub(rb'#([0-9A-Fa-f]{2})', lambda m: bytes([int(m.group(1), 16)]), raw)
+            names.add(re.sub(r'^[A-Z]{6}\+', '', raw.decode('latin-1')))
+        return sorted(names)
 
     def _root(self):
         tail = self.data[self.data.rfind(b'trailer'):] if b'trailer' in self.data else b''
@@ -1575,17 +1598,31 @@ COMPACT_APPX_PX = 2.9     # an appendix table's rows, already tight, lose 1.1pt 
 FLOW_MIN_ROWS = 3         # a table that flows starts on a page only if this many of its rows fit there
 FLOW_GAP = 0.20           # a table taller than half a page flows from where it falls when moving it whole would leave this much empty
 MAX_EMPTY = 0.20          # no page but a section's last should be more empty than this
+KEEP_MAX = 0.30           # a heading kept with what follows it moves as a group of at most this share of a page
+KEEP_LINES = 5            # a paragraph of this many lines or fewer cannot break (three lines on each side), so it may join a group
+LEAD_IN_LINES = 3         # a paragraph this short after a heading introduces the block after it, which joins the group too
+NEAR_BLANK = 1 / 3.0      # a page more empty than this mid-section is near blank: a forced break that leaves one is dropped
 
-MEASURE_JS = r"""(function(){var m=document.querySelector('main'),out=[],k=m.children;
+MEASURE_JS = r"""(function(){function run(){var m=document.querySelector('main'),out=[],k=m.children;
 for(var i=0;i<k.length;i++){var e=k[i],r=e.getBoundingClientRect(),cs=getComputedStyle(e),t=e.tagName.toLowerCase();
 var it={i:i,tag:t,cls:String(e.className||''),id:e.id||'',h:r.height,mt:parseFloat(cs.marginTop)||0,mb:parseFloat(cs.marginBottom)||0,lh:parseFloat(cs.lineHeight)||0};
 if(t=='ul'||t=='ol'){it.items=[].map.call(e.children,function(li){var q=li.getBoundingClientRect();return [q.top-r.top,q.height];});}
 if(t=='figure'){var s=e.querySelector(':scope > svg');if(s){it.svg=s.getBoundingClientRect().height;}
-var th=e.querySelector('table:not(.sr-only) thead');if(th){it.thead=th.getBoundingClientRect().height;}
+var th=e.querySelector('table:not(.sr-only):not(.sr-data) thead');if(th){it.thead=th.getBoundingClientRect().height;}
 var mh=e.getAttribute('data-minh');if(mh){it.minh=parseFloat(mh);}
-it.rows=[].map.call(e.querySelectorAll('table:not(.sr-only) tbody tr'),function(tr){var q=tr.getBoundingClientRect();return [q.top-r.top,q.height];});}
+it.rows=[].map.call(e.querySelectorAll('table:not(.sr-only):not(.sr-data) tbody tr'),function(tr){var q=tr.getBoundingClientRect();return [q.top-r.top,q.height];});}
 out.push(it);}
-var p=document.createElement('pre');p.id='__measure';p.textContent=JSON.stringify(out);document.body.appendChild(p);})();"""
+var f=[];if(document.fonts){document.fonts.forEach(function(x){if(x.status=='loaded'){f.push([x.family.replace(/["']/g,''),String(x.weight),x.style]);}});}
+var p=document.createElement('pre');p.id='__measure';p.textContent=JSON.stringify(out);document.body.appendChild(p);
+var q=document.createElement('pre');q.id='__fonts';q.textContent=JSON.stringify(f);document.body.appendChild(q);}
+function go(){var fs=document.fonts;if(!fs||!fs.load){run();return;}
+Promise.all(FACES.map(function(s){return fs.load(s).catch(function(){return [];});})).then(function(){return fs.ready;}).then(run,run);}
+if(document.readyState=='complete'){go();}else{window.addEventListener('load',go);}})();"""
+HOUSE_SERIF = SERIF.split(',')[0]                      # Spectral: the house face for text, linked from Google Fonts
+FONT_HOSTS = ('fonts.googleapis.com', 'fonts.gstatic.com')
+# The faces the page uses (text, bold, italic). The measuring script asks for each and waits for document.fonts.ready.
+WEB_FONT_FACES = ('16px %s' % HOUSE_SERIF, '600 16px %s' % HOUSE_SERIF, 'italic 16px %s' % HOUSE_SERIF)
+MEASURE_JS = MEASURE_JS.replace('FACES', json.dumps(list(WEB_FONT_FACES)))
 
 
 def _page_size():
@@ -1633,7 +1670,79 @@ def _first_piece(b):
     return b['h']
 
 
-def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, compact=(), flow=()):
+def _lines(b):
+    return max(int(round(b['h'] / b['lh'])), 1) if b.get('lh') else 0
+
+
+def _whole(b):
+    """True when a block cannot break across pages in print: an exhibit or a box, a one-item list, or a paragraph too short
+    to leave three lines on each side of a break."""
+    k = _kind(b)
+    if k == 'p':
+        return 0 < _lines(b) <= KEEP_LINES
+    if k == 'list':
+        return len(b.get('items') or []) <= 1
+    return k in ('fig', 'avoid')
+
+
+def _keep_groups(blocks, page_h, order=None, floats=(), clears=(), flow=()):
+    """The groups the printed copy keeps on one page: each heading, or run of headings, with the block after it when
+    that block cannot break (an exhibit, a box, a short paragraph), and with the block after that as well when the
+    first is a lead-in of LEAD_IN_LINES lines or fewer. A group is at most KEEP_MAX of a page tall, so moving one whole
+    to the next page never leaves more than that empty. A heading whose next block is longer, or may break (a long
+    paragraph, a list, a table that flows), is not grouped: its break-after:avoid keeps it with that block's first lines
+    or rows. Floated exhibits, the blocks that clear them and tables that flow are never grouped.
+    Returns [[block, ...]] in print order."""
+    order = list(range(len(blocks))) if order is None else list(order)
+    skip = set(floats) | set(clears) | set(flow)
+    limit = KEEP_MAX * page_h
+
+    def tall(members):
+        h, mb = 0.0, None
+        for j in members:
+            h += (0.0 if mb is None else max(mb, blocks[j]['mt'])) + blocks[j]['h']
+            mb = blocks[j]['mb']
+        return h
+    out, pos = [], 0
+    while pos < len(order):
+        if _kind(blocks[order[pos]]) != 'h':
+            pos += 1
+            continue
+        q = pos
+        while q < len(order) and _kind(blocks[order[q]]) == 'h':
+            q += 1
+        run = order[pos:q]
+        pos = q
+        if q >= len(order) or any(j in skip for j in run):
+            continue
+        nxt = order[q]
+        if nxt in skip or not _whole(blocks[nxt]) or tall(run + [nxt]) > limit:
+            continue
+        group = run + [nxt]
+        if _kind(blocks[nxt]) == 'p' and _lines(blocks[nxt]) <= LEAD_IN_LINES and q + 1 < len(order):
+            after = order[q + 1]
+            if after not in skip and _kind(blocks[after]) != 'h' and _whole(blocks[after]) and tall(group + [after]) <= limit:
+                group.append(after)
+        out.append(group)
+    return out
+
+
+def _lead_into_flow(blocks, groups, order=None, flow=()):
+    """The groups that end in a lead-in paragraph followed by a table that flows: the group is kept with the table's first
+    rows (break-after:avoid), so a heading and its one-line introduction never end a page above the table they introduce.
+    The table's first piece is short (its title, header and FLOW_MIN_ROWS rows), so this cannot leave a large gap."""
+    order = list(range(len(blocks))) if order is None else list(order)
+    out = set()
+    for g in groups:
+        last = g[-1]
+        pos = order.index(last) if last in order else -1
+        if _kind(blocks[last]) == 'p' and _lines(blocks[last]) <= LEAD_IN_LINES and 0 <= pos < len(order) - 1 and order[pos + 1] in set(flow) \
+                and _is_table(blocks[order[pos + 1]]):
+            out.add(g[0])
+    return out
+
+
+def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, compact=(), flow=(), keeps=(), keep_next=()):
     """Paginate blocks (measured at print width) as Chrome's print does.
 
     Paragraphs break between lines (three lines at least on each side), lists between items,
@@ -1647,7 +1756,9 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     below a waiting exhibit. `order` is the print order of the blocks (default: as written);
     tables in `compact` have tighter rows.
     No heading ends a page: when the block after a heading (or after a run of headings) moves to
-    the next page by any rule, the headings move with it.
+    the next page by any rule, the headings move with it; a group in `keeps` (see _keep_groups)
+    moves whole. This is what the print style asks of Chrome (break-after:avoid on headings, a
+    group's break-inside:avoid); the printed copy forces no page break from this prediction.
     Returns {'pages', 'gaps' (space left at the foot of each page), 'pushed' ([(block, gap)]
     for each exhibit that did not fit where it stood), 'page_of', 'flow_breaks' (flowing tables
     that had to start on a new page), 'flow_pages' ({table: (first page, last page)}),
@@ -1655,6 +1766,15 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     """
     shrink = shrink or {}
     flow = set(flow)
+    rest_of, then = {}, {}                # a grouped heading -> the members of its group from it on; -> the block kept after it
+    for g in keeps:
+        for k, j in enumerate(g):
+            if _kind(blocks[j]) == 'h':
+                rest_of[j] = list(g[k:])
+                if g[0] in keep_next:
+                    o = list(range(len(blocks))) if order is None else list(order)
+                    if o.index(g[-1]) + 1 < len(o):
+                        then[j] = o[o.index(g[-1]) + 1]
     st = {'pages': 1, 'y': 0.0, 'mb': 0.0, 'top': True}
     gaps, pushed, page_of, flow_breaks, flow_pages, y_of = [], [], {}, [], {}, {}
     pending = []
@@ -1762,6 +1882,13 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
             else:
                 first = _first_piece(nxt) if nxt else 0.0
             need = h + (max(b['mb'], nxt['mt']) + first if nxt else 0.0)
+            if i in rest_of:                     # a group moves whole
+                g = rest_of[i]
+                need = sum(height(j) for j in g) + sum(max(blocks[a]['mb'], blocks[c]['mt']) for a, c in zip(g, g[1:]))
+                if i in then:                    # with the head and first rows of the table it introduces
+                    t = then[i]
+                    trows = rows_of(t)
+                    need += max(blocks[g[-1]]['mb'], blocks[t]['mt']) + (trows[0][0] + sum(r[1] for r in trows[:FLOW_MIN_ROWS]) if trows else height(t))
             if not st['top'] and need > room:
                 n_breaks = len(head_breaks)
                 break_before()                   # a run of headings moves together
@@ -1866,8 +1993,11 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
     A remedy is judged on the pages up to the one after the gap and must not add a page; the
     pages after it are handled in turn. A list passed as `trace` collects each exhibit's options
     and their scores. Returns {'order', 'floats', 'clears', 'shrink' ({block: svg height}),
-    'compact', 'flow', 'flow_breaks', 'page_of', 'moves', 'shrunk', 'swaps', 'flowed',
-    'before', 'after', 'empty' (pages over MAX_EMPTY empty that are not a section's last)}.
+    'compact', 'flow', 'flow_breaks' and 'head_breaks' (predictions only: no break is forced from
+    them), 'keeps' (heading groups kept on one page, see _keep_groups), 'keep_next' (groups kept with
+    the first rows of the table after them), 'forced' (empty: print_pdf adds a heading the PDF shows
+    stranded), 'page_of', 'moves', 'shrunk', 'swaps', 'flowed', 'before', 'after', 'empty' (pages
+    over MAX_EMPTY empty that are not a section's last)}.
     """
     page_h = page_h or _page_size()[1]
     n_blocks = len(blocks)
@@ -1875,9 +2005,16 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
     state = {'order': list(range(n_blocks)), 'floats': set(), 'clears': set(), 'shrink': {}, 'compact': set(), 'flow': flow0}
     handled, moves, shrunk, swaps, flowed = set(), [], [], [], []
 
+    def keeps_of(st):
+        return _keep_groups(blocks, page_h, st['order'], st['floats'], st['clears'], st['flow'])
+
     def run_sim(st):
-        return simulate(blocks, page_h, st['shrink'], st['floats'], st['clears'], st['order'], st['compact'], st['flow'])
-    before = simulate(blocks, page_h, flow=set(i for i, b in enumerate(blocks) if _is_table(b) and 'long' in b.get('cls', '').split()))
+        keeps = keeps_of(st)
+        return simulate(blocks, page_h, st['shrink'], st['floats'], st['clears'], st['order'], st['compact'], st['flow'], keeps,
+                        _lead_into_flow(blocks, keeps, st['order'], st['flow']))
+    long0 = set(i for i, b in enumerate(blocks) if _is_table(b) and 'long' in b.get('cls', '').split())
+    keeps0 = _keep_groups(blocks, page_h, flow=long0)
+    before = simulate(blocks, page_h, flow=long0, keeps=keeps0, keep_next=_lead_into_flow(blocks, keeps0, flow=long0))
     sim = run_sim(state)
     for _ in range(2 * n_blocks + 10):
         # An exhibit is looked at again only if earlier changes have moved its gap.
@@ -1952,7 +2089,9 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
             return dict(st, order=o[:pos - 1] + [i, prev] + o[pos + 1:])
 
         def flowing(st):
-            if not _is_table(blocks[i]) or i in st['flow'] or blocks[i]['h'] <= page_h / 2.0 or g <= FLOW_GAP * page_h:
+            # Only a long table (more than LONG_TABLE_ROWS rows) may break between rows: a short one is never split, however tall.
+            if not _is_table(blocks[i]) or i in st['flow'] or blocks[i]['h'] <= page_h / 2.0 or g <= FLOW_GAP * page_h \
+                    or len(blocks[i].get('rows') or []) <= LONG_TABLE_ROWS:
                 return None
             return dict(st, flow=st['flow'] | {i})
         cands = [((0, 0), 'flow', flowing(state))]
@@ -1994,7 +2133,8 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
         state = new
     return {'order': state['order'], 'floats': sorted(state['floats']), 'clears': sorted(state['clears']), 'shrink': state['shrink'],
             'compact': sorted(state['compact']), 'flow': sorted(state['flow']), 'flow_breaks': sorted(sim['flow_breaks']),
-            'head_breaks': sorted(sim['head_breaks']),
+            'head_breaks': sorted(sim['head_breaks']), 'keeps': keeps_of(state),
+            'keep_next': sorted(_lead_into_flow(blocks, keeps_of(state), state['order'], state['flow'])), 'forced': [],
             'page_of': {int(k): v for k, v in sim['page_of'].items()}, 'y_of': {int(k): round(v, 1) for k, v in sim['y_of'].items()}, 'moves': moves, 'shrunk': shrunk, 'swaps': swaps, 'flowed': flowed,
             'before': {'pages': before['pages'], 'gaps': [round(x, 1) for x in before['gaps']]},
             'after': {'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]},
@@ -2060,11 +2200,14 @@ def _chrome_wrote(cmd, proc):
     return bool((proc.stdout or '').strip())
 
 
-def _chrome_cmd(exe, profile, offline, budget_ms):
+def _chrome_cmd(exe, profile, offline, budget_ms, fonts=False):
+    """The headless Chrome command. offline=True blocks every host name (no request leaves the machine); with fonts=True
+    the two Google Fonts hosts are let through, and no other: the page's content security policy, which allows no
+    request but to those two, holds as well."""
     cmd = [exe, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
            '--virtual-time-budget=%d' % budget_ms, '--user-data-dir=%s' % profile]
     if offline:
-        cmd.append('--host-resolver-rules=MAP * ~NOTFOUND')
+        cmd.append('--host-resolver-rules=MAP * ~NOTFOUND' + ''.join(', EXCLUDE %s' % h for h in (FONT_HOSTS if fonts else ())))
     if platform.system() == 'Linux' and hasattr(os, 'geteuid') and os.geteuid() == 0:
         cmd.append('--no-sandbox')   # Chrome refuses to run as root with its sandbox on
     return cmd
@@ -2089,17 +2232,22 @@ def _measure_page(page):
     return probe, lines
 
 
-def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
+def measure_blocks(page, chrome, *, offline=True, fonts=False, timeout=180, budget_ms=9000, profile=None, faces=None):
     """Each top-level block's height at the printed width, measured by Chrome with the print styles applied.
 
     The page is rendered from report_html's own output, in a temporary copy that keeps its content
     security policy: the policy is widened only to run the measuring script, named by a one-time
-    nonce, so no script in the page itself can run. Chrome runs offline by default."""
+    nonce, so no script in the page itself can run. Chrome runs offline by default; fonts=True lets it
+    fetch the linked Google Fonts and nothing else. The script asks for each face the page uses and
+    waits for document.fonts.ready, so the blocks are measured in the face that prints. `profile` is the
+    Chrome profile folder (a print that follows can share its cache); a list given as `faces` receives
+    the web font faces that loaded, as [family, weight, style]."""
     probe, lines = _measure_page(page)
     with tempfile.TemporaryDirectory(prefix='report-measure-') as tmp:
         path = Path(tmp) / 'measure.html'
         path.write_text(probe, encoding='utf-8')
-        cmd = _chrome_cmd(chrome, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--window-size=1200,2000', '--dump-dom', path.as_uri()]
+        cmd = _chrome_cmd(chrome, str(profile or Path(tmp) / 'profile'), offline, budget_ms, fonts) + [
+            '--window-size=1200,2000', '--dump-dom', path.as_uri()]
         try:
             proc = _run_chrome(cmd, timeout)
         except (subprocess.TimeoutExpired, OSError):
@@ -2107,6 +2255,9 @@ def measure_blocks(page, chrome, *, offline=True, timeout=180, budget_ms=9000):
     m = re.search(r'<pre id="__measure">(.*?)</pre>', proc.stdout or '', re.S)
     if not m:
         return None
+    f = re.search(r'<pre id="__fonts">(.*?)</pre>', proc.stdout or '', re.S)
+    if faces is not None and f:
+        faces.extend(json.loads(_html.unescape(f.group(1))))
     blocks = json.loads(_html.unescape(m.group(1)))
     return blocks if len(blocks) == len(lines) else None
 
@@ -2141,13 +2292,32 @@ def print_copy(page, plan, pages=None):
 
     Each block gets a data-pb index so the rules can name it; the rules apply in print only. The
     blocks keep their order except where the plan prints an exhibit ahead of the paragraph before it.
+    Each group in plan['keeps'] (a heading with the short block it introduces) is wrapped in a
+    <div class="pb-keep">, which Chrome keeps on one page; a table that flows keeps its first
+    FLOW_MIN_ROWS rows together. No page break is forced from the plan's prediction: only the blocks in
+    plan['forced'] (a heading the printed PDF showed alone at a page's foot) open a page.
     Without `pages` the contents list has no page numbers: print_pdf reads them from the printed PDF.
     """
     head, lines, tail = _split_main(page)
     tagged = [re.sub(r'^<([a-z0-9]+)', lambda m: '<%s data-pb="%d"' % (m.group(1), n), ln, count=1) for n, ln in enumerate(lines)]
     if pages:
         tagged = [_number_contents(ln, pages) if ln.startswith('<nav data-pb') and 'class="toc"' in ln else ln for ln in tagged]
-    out = [tagged[i] for i in plan.get('order', range(len(lines)))]
+    order = list(plan.get('order', range(len(lines))))
+    starts = {}
+    for g in plan.get('keeps') or []:
+        at = order.index(g[0]) if g and g[0] in order else -1
+        if at >= 0 and order[at:at + len(g)] == list(g):
+            starts[g[0]] = list(g)
+    nexts = set(plan.get('keep_next') or [])
+    out, pos = [], 0
+    while pos < len(order):
+        i = order[pos]
+        if i in starts:
+            out.append('<div class="pb-keep%s">' % (' pb-next' if i in nexts else '') + ''.join(tagged[j] for j in starts[i]) + '</div>')
+            pos += len(starts[i])
+        else:
+            out.append(tagged[i])
+            pos += 1
     rules = ['[data-pb="%d"]{float:left;width:100%%}' % i for i in plan['floats']]
     rules += ['[data-pb="%d"]{clear:both}' % i for i in plan['clears']]
     rules += ['[data-pb="%d"]>svg{max-height:%.1fpx!important}' % (i, px) for i, px in sorted(plan['shrink'].items())]
@@ -2155,8 +2325,11 @@ def print_copy(page, plan, pages=None):
         i, i, *(('1.5pt', '1.5pt') if re.match(r'^<figure class="[^"]*\bappx\b', lines[i]) else ('3pt', '3pt'))) for i in plan.get('compact', [])]
     flow = set(plan.get('flow', []))
     # !important: the print style's .exhibit.long{break-inside:auto} is more specific than an attribute selector
-    rules += ['[data-pb="%d"]{break-inside:auto!important}[data-pb="%d"] tr{break-inside:avoid}' % (i, i) for i in sorted(flow)]
-    rules += ['[data-pb="%d"]{break-before:page}' % i for i in sorted(set(plan.get('flow_breaks', [])) | set(plan.get('head_breaks', [])))]
+    rules += ['[data-pb="%d"]{break-inside:auto!important}[data-pb="%d"] tr{break-inside:avoid}'
+              '[data-pb="%d"] tbody>tr:nth-child(-n+%d){break-after:avoid}' % (i, i, i, FLOW_MIN_ROWS - 1) for i in sorted(flow)]
+    rules += ['[data-pb="%d"]{break-before:page}' % i for i in sorted(plan.get('forced') or [])]
+    if starts:
+        rules.append('.pb-keep{break-inside:avoid}.pb-next{break-after:avoid}')
     rules += ['[data-pb="%d"]{break-inside:avoid!important}' % n for n, ln in enumerate(lines)
               if n not in flow and re.match(r'^<figure class="[^"]*\blong\b', ln)]
     if rules:
@@ -2201,9 +2374,23 @@ MAX_PRINTS = 3            # Chrome prints a report at most this many times to se
 
 
 def _print_score(read):
-    """A printed copy's measured result, better when smaller: section headings left at the foot of a page, pages, pages over
-    MAX_EMPTY empty mid-section, then the sum of squared gaps on every page but the last."""
-    return (len(read.get('stranded') or []), read['pages'], len(read['empty']), round(sum(g * g for g in read['gaps'][:-1]), 4))
+    """A printed copy's measured result, better when smaller: pages more than NEAR_BLANK empty mid-section, section
+    headings left at the foot of a page, pages, pages over MAX_EMPTY empty mid-section, then the sum of squared gaps on
+    every page but the last."""
+    return (len([g for _, g in read['empty'] if g > NEAR_BLANK]), len(read.get('stranded') or []), read['pages'], len(read['empty']),
+            round(sum(g * g for g in read['gaps'][:-1]), 4))
+
+
+def _blank_before(page, forced, read):
+    """The forced breaks (block indices of headings) that left the page before them more than NEAR_BLANK empty, as printed."""
+    _, lines, _ = _split_main(page)
+    out = set()
+    for i in forced:
+        m = re.match(r'^<h[1-6] id="([^"]+)"', lines[i]) if 0 <= i < len(lines) else None
+        p = read['sections'].get(m.group(1)) if m else None
+        if p and p >= 2 and read['gaps'][p - 2] > NEAR_BLANK:
+            out.add(i)
+    return out
 
 
 def _heading_blocks(page, ids):
@@ -2249,15 +2436,20 @@ def _padded(blocks, pads, order):
     return out
 
 
-def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=True, timeout=180, budget_ms=9000):
+def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=False, layout=True, timeout=180, budget_ms=9000):
     """Print the page to PDF with headless Chrome. Returns a PrintResult; never raises when Chrome is absent.
 
     layout=True runs the layout pass first (measure, paginate, fill gaps; see the module
     notes) on pages written by render_report, and prints the rearranged copy, written in a
     temporary folder; the HTML file itself is not changed and nothing is written beside it.
-    offline=True blocks every network request (the page then uses its system fonts in place of
-    the linked Google Fonts); offline=False lets Chrome fetch them. Links to local files (the
-    Excel model) are written into the PDF relative to its folder.
+    offline=True blocks every network request, and the page then prints in its fallback serif in
+    place of Spectral. fonts=True (what a real run asks for) lets Chrome reach the two Google Fonts
+    hosts and no other, so the PDF is set in Spectral: the layout pass asks for each face and waits
+    for document.fonts.ready before it measures, the print shares its cache, and the PDF's own font
+    list is read to confirm that Spectral is embedded. If it is not (the fonts could not be fetched),
+    the print stands in the fallback serif and the note says so. Tests and offline runs pass neither
+    and stay offline. offline=False lifts every block. Links to local files (the Excel model) are
+    written into the PDF relative to its folder.
 
     The printed PDF is read back. The contents list's page numbers are the pages its headings
     printed on: Chrome prints, the pages are read, the numbers are written and the report is
@@ -2277,11 +2469,14 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
                                                     'and all; print_pdf writes it relative to the PDF).' % ', '.join(CHROME_CANDIDATES))
     page = html_path.read_text(encoding='utf-8')
     plan, blocks, first_plan = None, None, None
+    faces = []
     with tempfile.TemporaryDirectory(prefix='report-print-') as tmp:
         source = Path(tmp) / html_path.name
+        profile = Path(tmp) / 'profile'            # measuring and printing share it, and so the fonts' cache
         structured = '<main>\n' in page and '\n</main>' in page
         if layout and structured:
-            blocks = measure_blocks(page, exe, offline=offline, timeout=timeout, budget_ms=budget_ms)
+            blocks = measure_blocks(page, exe, offline=offline, fonts=fonts, timeout=timeout, budget_ms=budget_ms, profile=profile,
+                                    faces=faces)
             if blocks:
                 plan = first_plan = plan_layout(blocks)
 
@@ -2293,7 +2488,7 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
         def chrome_print(html, k):
             source.write_text(html, encoding='utf-8')
             out = Path(tmp) / ('print-%d.pdf' % k)
-            cmd = _chrome_cmd(exe, str(Path(tmp) / 'profile'), offline, budget_ms) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % out, source.as_uri()]
+            cmd = _chrome_cmd(exe, str(profile), offline, budget_ms, fonts) + ['--no-pdf-header-footer', '--print-to-pdf=%s' % out, source.as_uri()]
             try:
                 proc = _run_chrome(cmd, timeout)
             except subprocess.TimeoutExpired:
@@ -2310,7 +2505,7 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
             return out, None
 
         has_toc = bool(re.search(r'<nav\b[^>]*class="toc"', page))
-        attempts, replanned = [], None
+        attempts, replanned, refused = [], None, set()
         cur_plan, cur_pages = plan, (planned_pages(page, plan) if plan is not None else None) or None
         final = None
         for k in range(MAX_PRINTS + 1):
@@ -2331,17 +2526,24 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
                 final = att
                 break
             left = MAX_PRINTS - (k + 1)
+            if cur_plan is not None and read is not None and cur_plan.get('forced') and left >= 1:
+                blank = _blank_before(page, cur_plan['forced'], read)
+                if blank:                                 # a forced break left a near-blank page: it is dropped, for good
+                    refused |= blank
+                    cur_plan = dict(cur_plan, forced=[i for i in cur_plan['forced'] if i not in blank])
+                    cur_pages = want or cur_pages
+                    continue
             if cur_plan is not None and read is not None and read.get('stranded') and left >= 1:
-                fix = _heading_blocks(page, read['stranded']) - set(cur_plan.get('head_breaks', []))
+                fix = _heading_blocks(page, read['stranded']) - set(cur_plan.get('forced') or []) - refused
                 if fix:                                   # the PDF shows a heading alone at a page's foot: it opens the next page
-                    cur_plan = dict(cur_plan, head_breaks=sorted(set(cur_plan.get('head_breaks', [])) | fix))
+                    cur_plan = dict(cur_plan, forced=sorted(set(cur_plan.get('forced') or []) | fix))
                     cur_pages = want or cur_pages
                     continue
             if k == 0 and cur_plan is not None and read is not None and read['empty'] and left >= 2:
                 pads = _correction(blocks, cur_plan, page, read)
                 if pads:
                     new = plan_layout(_padded(blocks, pads, cur_plan['order']))
-                    if any(new[x] != cur_plan[x] for x in ('order', 'floats', 'clears', 'shrink', 'compact', 'flow', 'flow_breaks')):
+                    if any(new[x] != cur_plan[x] for x in ('order', 'floats', 'clears', 'shrink', 'compact', 'flow', 'keeps')):
                         replanned = {'page': read['empty'][0][0], 'share': read['empty'][0][1], 'block': next(iter(pads)),
                                      'px': round(next(iter(pads.values())), 1)}
                         cur_plan, cur_pages = new, planned_pages(page, new) or None
@@ -2358,9 +2560,24 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
         shutil.copyfile(str(final['pdf']), str(pdf_path))
         _relative_pdf_links(pdf_path, tmp)
     plan, read = final['plan'], final['read']
+    try:
+        embedded = _PrintedPDF(pdf_path).font_names()
+    except Exception:                      # a PDF this reader does not follow: the font list is unknown
+        embedded = None
+    house = bool(embedded) and any(n.split('-')[0] == HOUSE_SERIF for n in embedded)
+    font_info = {'house': HOUSE_SERIF, 'requested': bool(fonts or not offline), 'embedded': embedded, 'house_embedded': house,
+                 'loaded': [f for f in faces if f and f[0] == HOUSE_SERIF]}
+    families = ', '.join(sorted(set(n.split('-')[0] for n in embedded or []))) or 'unknown'
     note = 'Printed with %s' % os.path.basename(exe)
     if read is not None:
         note += ', %d pages' % read['pages']
+    if house:
+        note += '; type: %s, from Google Fonts, embedded' % HOUSE_SERIF
+    elif font_info['requested']:
+        note += ('; type: %s could not be loaded from Google Fonts, so the PDF is set in the fallback serif (fonts in the PDF: %s)'
+                 % (HOUSE_SERIF, families))
+    else:
+        note += '; type: printed offline, so the PDF is set in the fallback serif in place of %s (fonts in the PDF: %s)' % (HOUSE_SERIF, families)
     if plan:
         note += ('; layout pass: %d table(s) flow from where they fall, %d exhibit(s) floated so text fills the gap, charts or tables set '
                  'smaller for %d, %d exhibit(s) printed ahead of the paragraph before them (planned %d pages, %d without the pass)') % (
@@ -2387,8 +2604,11 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, layout=Tru
     if read is None:
         printed = {'prints': len(attempts), 'numbered': False, 'attempts': runs, 'kept': attempts.index(final)}
     if plan:
-        plan = dict(plan, planned_empty=plan['empty'], empty=list(read['empty']) if read is not None else plan['empty'], replanned=replanned)
-    return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan, printed=printed)
+        plan = dict(plan, planned_empty=plan['empty'], empty=list(read['empty']) if read is not None else plan['empty'], replanned=replanned,
+                    refused=sorted(refused))
+        if refused:
+            note += '; %d forced page break(s) dropped because they left the page before them near blank' % len(refused)
+    return PrintResult(ok=True, pdf=str(pdf_path), note=note, layout=plan, printed=printed, fonts=font_info)
 
 
 __all__ = ['render_report', 'render_body', 'write_report', 'parse', 'number_exhibits', 'group_exhibits', 'table_html',
