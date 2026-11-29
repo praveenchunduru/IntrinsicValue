@@ -1,5 +1,5 @@
 {
- "note": "Synthetic issuers for tests/public_runner/test_peers.py. Each company's annual figures are expanded by the test into SEC companyfacts rows (one 10-K per fiscal year, filed about two months after the year end). Amounts in US dollars.",
+ "note": "Synthetic issuers for tests/public_runner/test_peers.py. Each company's annual figures are expanded by the test into SEC companyfacts rows (one 10-K per fiscal year, filed about two months after the year end). Amounts in US dollars. FFF last filed a 10-K for its June 2024 year: stale at the valuation date.",
  "valuation_date": "2026-11-25",
  "companies": {
   "AAA": {"cik": 9000001, "name": "Alpha Stores Inc", "sic": "5331", "first_end": "2011-01-31", "years": 16,
@@ -47,6 +47,10 @@
                       "balances": {"ShortTermBorrowings": 2.5e9, "LongTermDebtAndCapitalLeaseObligations": 13e9,
                                    "CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations": 2e9,
                                    "MinorityInterest": 0.1e9, "Assets": 25e9},
-                      "cover": {"date": "2026-10-20", "shares": 1.19e9}}}
+                      "cover": {"date": "2026-10-20", "shares": 1.19e9}}},
+  "FFF": {"cik": 9000006, "name": "Phi Stale Holdings", "sic": "5331", "first_end": "2010-06-30", "years": 15,
+          "revenue": 30e9, "growth": 0.03, "margin": 0.06, "capex": 0.03,
+          "balance_date": "2024-06-30", "price": 30.0,
+          "balances": {"LongTermDebt": 3e9, "CashAndCashEquivalentsAtCarryingValue": 1e9, "CommonStockSharesOutstanding": 0.5e9}}
  }
 }

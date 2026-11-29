@@ -9,7 +9,9 @@ Peers sheet of the Walmart prototype (2026-11-28), whose figures it reproduces.
 
 Sources, and nothing else:
 - Prices and split events: Yahoo Finance daily chart (``/v8/finance/chart``), the
-  regular-session close of the valuation date (or the last session before it, stated).
+  regular-session close of the valuation date (or the last session before it, stated),
+  read through today so that splits after the valuation date are seen: Yahoo restates
+  the close for them, and the close is put back on the valuation date's basis.
 - Everything else: the SEC companyfacts record (``data.sec.gov/api/xbrl``), each
   figure with its concept, accession, form and filing date; the submissions record
   for the industry code and the annual-report form. Annual figures come only from
@@ -22,7 +24,12 @@ Sources, and nothing else:
   those lines on the latest balance sheet filed by the valuation date (a 10-Q) with
   the latest reported share count; ``'fiscal_year_end'`` keeps the year-end bridge,
   as the prototype workbook did. A share count filed before a stock split is put on
-  the price's basis using the chart's split events.
+  the valuation date's basis using the chart's split events; a count whose ratio to the
+  latest diluted count is a split ratio is refused. A package bridge anchored before the
+  latest fiscal year end (its revenue concepts stopped) is not used.
+- Revenue, operating income, net income and preferred dividends are history.py's
+  readings (``history.annual_record``) for each period, so the two modules give one
+  figure; each record carries the check (``history_agreement``).
 - ROIC is ``roic.history`` (Mauboussin and Callahan, 2022) on the inputs
   ``evidence_tables`` builds; this module adds no ROIC arithmetic.
 
@@ -49,8 +56,14 @@ Rules
   its filing. Companyfacts cannot tell a separate line from a note amount, so tagged
   impairment and restructuring amounts are listed as candidates and never applied.
 - A peer whose annual report is a 20-F or 40-F, or whose 10-K is not in US
-  dollars, is listed as excluded with the reason. The SIC fallback
-  (``propose_peers``) runs only when no peer list is given, and says so.
+  dollars, is listed as excluded with the reason, as is one whose latest fiscal year
+  ends more than STALE_FISCAL_YEAR_DAYS before the valuation date (its figures stay
+  in the record). The SIC fallback (``propose_peers``) runs only when no peer list is
+  given, and says so.
+- Banks, insurers and broker-dealers (``history.issuer_kind``): EV, EV multiples,
+  operating income and ROIC are n.m. with the reason; P/E, price to book and price to
+  tangible book are given. Operating income that is a segment or non-GAAP total
+  (``history.check_operating_income``) is n.m. with the reason.
 
 Schema (all amounts in US dollars, shares in shares, ratios as fractions)::
 
@@ -65,18 +78,27 @@ Schema (all amounts in US dollars, shares in shares, ratios as fractions)::
    "rules": {...}, "gaps": [...]}
 
   record = {"ticker", "role": "subject" | "peer", "status": "included" | "excluded" | "unavailable",
-   "reason", "issuer", "cik", "sic", "sic_description", "annual_form", "companyfacts_url",
-   "fiscal_year": {"start", "end", "revenue_concept", "accession", "form", "filed"},
+   "reason", "issuer", "cik", "sic", "sic_description", "issuer_kind", "annual_form", "companyfacts_url",
+   "stale"?,
+   "fiscal_year": {"start", "end", "revenue_concept", "accession", "form", "filed", "days_before_valuation_date"},
    "balance_sheet": {"date", "basis", "fiscal_year_bridge_date", "days_before_valuation_date",
                      "shares_date", "shares_basis", "line_basis": {line: "package_bridge" | "peer_reading"},
                      "lines_carried_from_fiscal_year", "bridge_coverage"},
-   "figures": {name: {"value", "unit", "source", "as_of"?, "basis"?}},  # FIGURES below
+   "figures": {name: {"value", "unit", "source", "as_of"?, "basis"?, "status"?, "reason"?}},  # FIGURES below
    "multiples": {name: {"value", "status": "ok" | "n.m." | "n.a.", "reason", "numerator",
                         "denominator", "formula"}},
    "history": {"offsets": [-14..0], "fiscal_year_end": [...], "operating_margin": [...],
                "return_on_invested_capital": [...], "capital_expenditure_to_revenue": [...],
-               "revenue_growth": [...], "capital_turnover": [...], "rows": [year detail with sources]},
+               "revenue_growth": [...], "capital_turnover": [...], "rows": [year detail with sources:
+               ... preferred_dividends, preferred_stock_year_end, ebit_basis, days, fifty_three_weeks,
+               revenue_growth_note?, operating_income_check?, operating_income_status?/_reason?,
+               return_on_invested_capital_status?/_reason?]},
+   "history_agreement": {"compared", "agree", "differences": [{fiscal_year_end, line, peers, history,
+                         reason, explained?}], "unexplained", "shares", "basis"},
    "one_time_items": [...], "one_time_item_candidates": [...], "notes": [...]}
+
+  median also carries "excluded_from_median" (stale peers) and marks figures whose median
+  means nothing (price, share count, debt, cash, claims) {"value": None, "not_meaningful": True}.
 
   source = {"kind": "sec_companyfacts", "concept", "value", "accession", "form", "filed",
             "start"/"end" or "instant", "url", "filing_index"}
@@ -93,7 +115,7 @@ import statistics
 import time
 from urllib.parse import quote, urlencode
 
-from . import roic
+from . import history as _history, roic
 from .companyfacts import normalize_companyfacts
 from .evidence_tables import ANNUAL_FORMS, DURATIONS, REVENUE, _annual_rows, _roic_inputs
 from .inputs import canonical_reported_inputs
@@ -101,17 +123,22 @@ from .sec_directory import load_directory
 
 SCHEMA = 'intrinsicvalue.peers/1'
 YEARS = 15
-# Pre-2018 taxonomy name (ASC 606 retired it). Kroger and Dollar General tag their
-# fiscal 2011-2015 sales only with it; used only where none of the package's
-# revenue concepts is reported for the year.
-LEGACY_REVENUE = ('SalesRevenueGoodsNet',)
-REVENUE_CONCEPTS = tuple(REVENUE) + LEGACY_REVENUE
+# Pre-2018 taxonomy names (ASC 606 retired them). Kroger and Dollar General tag their
+# fiscal 2011-2015 sales only with SalesRevenueGoodsNet; used only where none of the
+# package's revenue concepts is reported for the year. The revenue concepts, their
+# order and the selection rule are history.py's, so both modules give one figure.
+LEGACY_REVENUE = tuple(_history.LEGACY['revenue'])
+REVENUE_CONCEPTS = tuple(_history.REVENUE_LINE)
 # Net income to common for P/E: net income attributable to the parent
-# (us-gaap:NetIncomeLoss, as evidence_tables) less preferred dividends where the
-# income statement deducts them. Not the two-class "available to common" amount:
-# market value counts every outstanding share, including the participating
-# restricted shares that method sets aside (Kroger fiscal 2025: $1,016m, not $1,009m).
-PREFERRED_DIVIDENDS = ('PreferredStockDividendsIncomeStatementImpact',)
+# (us-gaap:NetIncomeLoss, else ProfitLoss less the noncontrolling share, history.py's
+# rule) less preferred dividends, under any of the concepts filers use for them
+# (JPMorgan and Citigroup: DividendsPreferredStock; Bank of America and Wells Fargo:
+# PreferredStockDividendsAndOtherAdjustments). Not the two-class "available to
+# common" amount: market value counts every outstanding share, including the
+# participating restricted shares that method sets aside (Kroger fiscal 2025:
+# $1,016m, not $1,009m).
+PREFERRED_DIVIDENDS = tuple(_history.PREFERRED_DIVIDENDS)
+PREFERRED_BALANCES = tuple(_history.PREFERRED_BALANCES)
 OPERATING_LEASE_TOTAL = 'OperatingLeaseLiability'
 OPERATING_LEASE_PARTS = ('OperatingLeaseLiabilityCurrent', 'OperatingLeaseLiabilityNoncurrent')
 NOT_MEANINGFUL_CEILING = 100.0
@@ -147,7 +174,8 @@ FIGURES = ('revenue', 'operating_income', 'one_time_items', 'operating_income_be
            'return_on_invested_capital', 'return_on_invested_capital_five_year_average', 'price',
            'shares_outstanding', 'market_value', 'debt', 'operating_lease_liabilities', 'debt_including_leases',
            'cash', 'noncontrolling_interests', 'preferred_stock', 'enterprise_value',
-           'enterprise_value_excluding_operating_leases')
+           'enterprise_value_excluding_operating_leases', 'preferred_dividends', 'common_equity', 'goodwill',
+           'intangible_assets', 'tangible_common_equity')
 MULTIPLES = {
     'price_to_earnings': ('market_value', 'net_income', 'market value / net income'),
     'ev_to_operating_income': ('enterprise_value', 'operating_income', 'enterprise value / operating income'),
@@ -161,7 +189,20 @@ MULTIPLES = {
     'ev_excluding_operating_leases_to_operating_income': (
         'enterprise_value_excluding_operating_leases', 'operating_income',
         'enterprise value without operating lease liabilities / operating income'),
+    'price_to_book': ('market_value', 'common_equity', 'market value / common equity (equity less preferred stock)'),
+    'price_to_tangible_book': ('market_value', 'tangible_common_equity',
+                               'market value / tangible common equity (common equity less goodwill and other intangibles)'),
 }
+# Multiples and figures that mean nothing for a bank, insurer or broker-dealer (history.issuer_kind).
+EV_MULTIPLES = tuple(name for name, (numerator, _, _) in MULTIPLES.items() if numerator.startswith('enterprise_value'))
+EV_FIGURES = ('enterprise_value', 'enterprise_value_excluding_operating_leases', 'debt_including_leases', 'invested_capital',
+              'average_invested_capital', 'capital_turnover', 'invested_capital_per_sales', 'return_on_invested_capital',
+              'return_on_invested_capital_five_year_average', 'operating_income', 'operating_margin',
+              'operating_income_before_one_time_items', 'operating_margin_before_one_time_items')
+# Medians of these would mean nothing beside the peers' own figures; they are left blank.
+MEDIAN_NOT_MEANINGFUL = ('price', 'shares_outstanding', 'debt', 'operating_lease_liabilities', 'debt_including_leases',
+                         'cash', 'noncontrolling_interests', 'preferred_stock', 'one_time_items', 'preferred_dividends',
+                         'goodwill', 'intangible_assets')
 RULES = {
     'alignment': ('Each company at its latest completed fiscal year (latest annual period whose 10-K was filed by the '
                   'valuation date), end date recorded; series column k is the fiscal year k years earlier, within '
@@ -182,9 +223,21 @@ RULES = {
     'shares': ("The count that goes with the balance-sheet basis (latest: the latest balance-sheet or cover count filed "
                "by the valuation date); a count filed before a stock split is multiplied by the split ratio from the "
                "chart's split events; Yahoo's ordinary shares only where the SEC record holds no entity-wide count."),
-    'net_income': ('us-gaap:NetIncomeLoss less preferred dividends; ProfitLoss less the noncontrolling share where '
-                   'NetIncomeLoss is not tagged.'),
-    'median': 'Median of the included peers; the subject is excluded; n.m. and n.a. are left out.',
+    'net_income': ('us-gaap:NetIncomeLoss less preferred dividends (PreferredStockDividendsIncomeStatementImpact, '
+                   'PreferredStockDividendsAndOtherAdjustments, DividendsPreferredStock or DividendsPreferredStockCash); '
+                   'ProfitLoss less the noncontrolling share where NetIncomeLoss is not tagged (history.py\'s rule).'),
+    'median': ('Median of the included peers; the subject is excluded; n.m. and n.a. are left out. A peer whose latest '
+               f'fiscal year ends more than {STALE_FISCAL_YEAR_DAYS} days before the valuation date is excluded. Medians '
+               'of price, share count, debt, cash and other claims are not given.'),
+    'financial_issuers': ('Banks, insurers and broker-dealers (history.issuer_kind: SIC code and balance-sheet structure) '
+                          'get P/E, price to book and price to tangible book; enterprise value, EV multiples, operating '
+                          'income and ROIC are n.m. for them.'),
+    'split_basis': ("Share count and price on one split basis at the valuation date: the count times the splits after its "
+                    "basis date (its filing date; a cover count's own date) through the valuation date, and Yahoo's close, "
+                    "which is restated for every later split, times the splits after the valuation date. A count whose ratio "
+                    "to the latest diluted share count is a split ratio is refused."),
+    'operating_income': ('us-gaap:OperatingIncomeLoss only where it is the income statement\'s operating income '
+                         '(history.check_operating_income); a segment or non-GAAP total is not carried.'),
     'one_time_items': ('Only items the caller supplies from the filing, each with its accession; tagged candidates are '
                        'listed and not applied.'),
 }
@@ -308,12 +361,26 @@ def _pick_instant(gaap, concepts, end, unit_name, as_of):
     return None, None, None
 
 
-def annual_periods(gaap, as_of=None):
-    """Every annual revenue period, oldest first, by evidence_tables._fiscal_years's rule.
+def _bare(concept):
+    """A history.py concept string without the us-gaap prefix ('SalesRevenueGoodsNet + SalesRevenueServicesNet')."""
+    return re.sub(r'\bus-gaap:', '', concept or '')
 
-    The package's revenue concepts come first in its order; reported total revenues
-    above every narrower amount for the period are selected. ``LEGACY_REVENUE`` is
-    tried only where none of the package's concepts is reported for the year.
+
+def _reading_row(reading, start, end):
+    """A companyfacts-shaped row for a history.py reading, for ``_fact``."""
+    return {'accn': reading['accession'], 'form': reading['form'], 'filed': reading['filed'], 'start': start, 'end': end,
+            'val': _number(reading['value'])}
+
+
+def annual_periods(gaap, as_of=None):
+    """Every annual revenue period, oldest first, with history.py's revenue reading for it.
+
+    Periods are the annual (350-380 day) spans the revenue concepts report, the
+    start taken from the first concept in the package order. The figure for each
+    is history.py's: each annual filing's reading by its rule (narrower concepts
+    unless a total is above them all, the bank total, legacy concepts only alone),
+    the latest filing's reading, or the more precise one where later filings only
+    rounded it.
     """
     by_end = {}
     for concept in REVENUE_CONCEPTS:
@@ -326,18 +393,19 @@ def annual_periods(gaap, as_of=None):
             if current is None or row['filed'] > current[0]['filed']:
                 options[concept] = (row, unit)
     periods = []
+    report_ends = _history.filing_period_ends(gaap, as_of)
     for end in sorted(by_end):
         options = by_end[end]
         chosen = next(concept for concept in REVENUE_CONCEPTS if concept in options)
-        total = options.get('Revenues')
-        if (total and chosen != 'Revenues' and
-                all(row['start'] == total[0]['start'] and unit == total[1] and row['val'] <= total[0]['val']
-                    for row, unit in options.values()) and
-                any(row['val'] != total[0]['val'] for row, _ in options.values())):
-            chosen = 'Revenues'
         row, unit = options[chosen]
-        periods.append({'start': row['start'], 'end': end, 'revenue': row['val'], 'revenue_concept': chosen,
-                        'currency': unit, 'row': row})
+        readings = _history._readings(gaap, REVENUE_CONCEPTS, 'revenue', 'money', unit, (row['start'], end), as_of,
+                                      report_ends)
+        if not readings:
+            continue
+        reading = _history.select_reading(readings, 'money', ())[0]
+        periods.append({'start': row['start'], 'end': end, 'revenue': _number(reading['value']),
+                        'revenue_concept': _bare(reading['concept']), 'currency': unit,
+                        'row': _reading_row(reading, row['start'], end)})
     return periods
 
 
@@ -364,17 +432,62 @@ def _roic_sources(gaap, period, inputs, as_of, cik, url):
             basis = inputs.get('deferred_tax_basis') if name == 'deferred_tax_expense' else None
             facts.append({'field': name, 'value': _number(value),
                           'basis': basis or ('derived: net income plus income tax expense' if name == 'pretax_income'
+                                             else 'history.py reading (see the row\'s sources)' if name == 'operating_income'
                                              else 'derived by evidence_tables')})
     return facts
 
 
-def history(payload, *, as_of, years=YEARS, cik=None):
-    """Fifteen fiscal years aligned on the latest completed one, oldest first, with sources."""
+ROW_LINES = ('revenue', 'operating_income', 'net_income', 'capital_expenditure', 'preferred_dividends', 'diluted_shares',
+             'shares_outstanding')
+
+
+def _line_source(line, year, period, cik, url, currency):
+    """A peers source for one history.py annual value."""
+    source = line['sources'].get(year) or (line.get('not_carried', {}).get(year) or {}).get('source')
+    value = line['values'].get(year, (line.get('not_carried', {}).get(year) or {}).get('value'))
+    if not source:
+        return None
+    if source.get('derived_from'):
+        facts = [{'kind': 'sec_companyfacts', 'concept': part['concept'], 'value': part['value'],
+                  'accession': source['accession'], 'form': source['form'], 'filed': source['filed'],
+                  'start': period['start'], 'end': period['end'], 'unit': currency, 'url': url,
+                  'filing_index': _filing_index(cik, source['accession'])} for part in source['derived_from']]
+        return _computed('us-gaap:NetIncomeLoss not tagged: ProfitLoss - net income attributable to noncontrolling interests'
+                         + ('' if len(source['derived_from']) > 1 else ' (no noncontrolling interest is reported)'), facts)
+    row = {'accn': source['accession'], 'form': source['form'], 'filed': source['filed'], 'val': value}
+    if line['kind'] == 'duration':
+        row.update(start=period['start'], end=period['end'])
+    else:
+        row['end'] = period['end']
+    fact = _fact(row, source['concept'], cik, url, currency if line['unit'] != 'shares' else None)
+    if source.get('later_rounded_reading'):
+        fact['later_rounded_reading'] = source['later_rounded_reading']
+    return fact
+
+
+def history(payload, *, as_of, years=YEARS, cik=None, issuer=None):
+    """Fifteen fiscal years aligned on the latest completed one, oldest first, with sources.
+
+    Revenue, operating income, net income, capital expenditure and preferred
+    dividends are history.annual_record's readings for each period, so the two
+    modules agree; operating income that history.check_operating_income does not
+    carry (a segment or non-GAAP total, or a bank's) is blank with its reason. ROIC
+    is roic.history on evidence_tables' inputs, with that operating income; for a
+    bank or insurer it is not meaningful.
+    """
     gaap = ((payload or {}).get('facts') or {}).get('us-gaap') or {}
     url = COMPANYFACTS.format(int(cik)) if cik else None
     periods = annual_periods(gaap, as_of)
     if not periods:
         return None
+    issuer = issuer or _history.issuer_kind(gaap, None, as_of)
+    financial = _history.financial_reason(issuer)
+    calendar = [{'fiscal_year': index, 'start': period['start'], 'end': period['end'],
+                 'days': (_day(period['end']) - _day(period['start'])).days} for index, period in enumerate(periods)]
+    annual = _history.annual_record(payload, cik=int(cik or 0), calendar=calendar, as_of=as_of, issuer=issuer)
+    lines = annual['lines']
+    for index, period in enumerate(periods):
+        period['index'] = str(index)
     latest = _day(periods[-1]['end'])
     slots = {}
     for period in periods:
@@ -386,6 +499,10 @@ def history(payload, *, as_of, years=YEARS, cik=None):
                 slots[offset] = period
     chronological = [slots[offset] for offset in sorted(slots, reverse=True)]
     inputs = [_roic_inputs(gaap, period, as_of) for period in chronological]
+    for period, row in zip(chronological, inputs):
+        # The operating income ROIC is built on is the one the row shows; where it is not carried,
+        # roic.history takes pretax income plus net interest.
+        row['operating_income'] = lines['operating_income']['values'].get(period['index'])
     measures, _ = roic.history(inputs)
     by_end = {period['end']: (period, row, measure) for period, row, measure in zip(chronological, inputs, measures)}
     rows = []
@@ -395,69 +512,114 @@ def history(payload, *, as_of, years=YEARS, cik=None):
             rows.append({'offset': -offset, 'fiscal_year_end': None, 'status': 'no annual figures for this fiscal year'})
             continue
         _, inputs_row, measure = by_end[period['end']]
-        start, end, currency = period['start'], period['end'], period['currency']
+        start, end, currency, year = period['start'], period['end'], period['currency'], period['index']
         revenue = period['revenue']
-        operating, oi_concept, oi_row = _pick_duration(gaap, DURATIONS['operating_income'], start, end, currency, as_of)
-        capex, cx_concept, cx_row = _pick_duration(gaap, DURATIONS['capital_expenditure'], start, end, currency, as_of)
-        net, ni_concept, ni_row = _pick_duration(gaap, DURATIONS['net_income'], start, end, currency, as_of)
+        operating = lines['operating_income']['values'].get(year)
+        check = lines['operating_income'].get('checks', {}).get(year)
+        capex = lines['capital_expenditure']['values'].get(year)
+        net = lines['net_income']['values'].get(year)
+        preferred = lines['preferred_dividends']['values'].get(year)
+        preferred_stock = lines['preferred_stock']['values'].get(year)
         prior = slots.get(offset + 1)
         growth = None
         if prior and roic._consecutive({'fiscal_year_end': prior['end']}, {'fiscal_year_end': end}) and prior['revenue'] > 0:
             growth = (revenue - prior['revenue']) / prior['revenue']
         sources = {'revenue': _fact(period['row'], period['revenue_concept'], cik, url, currency)}
-        for name, row, concept in (('operating_income', oi_row, oi_concept), ('capital_expenditure', cx_row, cx_concept),
-                                   ('net_income', ni_row, ni_concept)):
-            if row is not None:
-                sources[name] = _fact(row, concept, cik, url, currency)
+        for name in ('operating_income', 'capital_expenditure', 'net_income', 'preferred_dividends'):
+            source = _line_source(lines[name], year, period, cik, url, currency)
+            if source is not None:
+                sources[name] = source
         if prior:
             sources['prior_revenue'] = _fact(prior['row'], prior['revenue_concept'], cik, url, currency)
-        roic_value = measure.get('return_on_invested_capital')
-        rows.append({
+        days = (_day(end) - _day(start)).days
+        prior_days = (_day(prior['end']) - _day(prior['start'])).days if prior else None
+        row = {
             'offset': -offset, 'fiscal_year_start': start, 'fiscal_year_end': end, 'currency': currency,
             'status': 'reported', 'revenue': _number(revenue), 'revenue_concept': period['revenue_concept'],
             'operating_income': _number(operating), 'net_income': _number(net), 'capital_expenditure': _number(capex),
+            'preferred_dividends': _number(preferred), 'preferred_stock_year_end': _number(preferred_stock),
             'operating_margin': _ratio(operating, revenue), 'capital_expenditure_to_revenue': _ratio(capex, revenue),
             'revenue_growth': growth, 'nopat': measure.get('nopat'), 'nopat_tax_rate': measure.get('nopat_tax_rate'),
             'nopat_tax_basis': measure.get('nopat_tax_basis'),
             'operating_lease_interest': measure.get('operating_lease_interest'),
             'invested_capital': measure.get('invested_capital'),
             'average_invested_capital': measure.get('average_invested_capital'),
-            'capital_turnover': measure.get('capital_turnover'), 'return_on_invested_capital': roic_value,
+            'capital_turnover': measure.get('capital_turnover'), 'return_on_invested_capital': measure.get('return_on_invested_capital'),
             'return_on_capital_unbounded': bool(measure.get('return_on_capital_unbounded')),
+            'ebit_basis': measure.get('ebit_basis'), 'days': days, 'fifty_three_weeks': days >= 369,
             'sources': sources,
             'roic_source': _computed('roic.history: NOPAT / average of opening and closing invested capital '
                                      '(Mauboussin and Callahan, 2022)',
                                      _roic_sources(gaap, period, inputs_row, as_of, cik, url)),
-        })
+        }
+        if check and check['status'] != 'consistent':
+            row['operating_income_check'] = check
+        if operating is None and year in lines['operating_income'].get('not_carried', {}):
+            row['operating_income_status'] = 'n.m.'
+            row['operating_income_reason'] = lines['operating_income']['not_carried'][year]['reason']
+        if prior_days is not None and (days >= 369) != (prior_days >= 369):
+            row['revenue_growth_note'] = (f'This fiscal year has {days + 1} days against {prior_days + 1} the year before: '
+                                          'growth includes or omits a 53rd week (about 1.9% of a year).')
+        if financial:
+            for name in ('nopat', 'invested_capital', 'average_invested_capital', 'capital_turnover',
+                         'return_on_invested_capital', 'operating_margin'):
+                row[name] = None
+            row['return_on_invested_capital_status'] = 'n.m.'
+            row['return_on_invested_capital_reason'] = financial
+        rows.append(row)
     return {'offsets': [row['offset'] for row in rows], 'latest_end': periods[-1]['end'],
             'fiscal_year_end': [row['fiscal_year_end'] for row in rows],
             **{series: [row.get(series) for row in rows] for series in SERIES},
-            'rows': rows, 'latest_period': periods[-1]}
+            'rows': rows, 'latest_period': periods[-1], 'annual_record': annual}
 
 
 # --------------------------------------------------------------------------- market price
 
-def chart_url(symbol, valuation_date, since=None):
-    """Daily bars and split events from ``since`` (or two weeks before) through the valuation date."""
+def chart_url(symbol, valuation_date, since=None, through=None):
+    """Daily bars and split events from ``since`` (or two weeks before the valuation date) through ``through``.
+
+    ``through`` (default the valuation date) is today in collect_peers: Yahoo's
+    close is restated for every split up to today, so the splits after the
+    valuation date must be seen to put the close back on that date's basis.
+    """
     day = _day(valuation_date)
     midnight = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
     start = midnight - timedelta(days=14)
     since = _day(since)
     if since and since < start.date():
         start = datetime(since.year, since.month, since.day, tzinfo=timezone.utc)
+    through = _day(through)
+    last = midnight if not through or through <= day else datetime(through.year, through.month, through.day, tzinfo=timezone.utc)
     query = urlencode({'interval': '1d', 'period1': int(start.timestamp()),
-                       'period2': int((midnight + timedelta(days=1)).timestamp()), 'events': 'split'})
+                       'period2': int((last + timedelta(days=1)).timestamp()), 'events': 'split'})
     return CHART + quote(symbol, safe='') + '?' + query
+
+
+def _exchange_zone(meta):
+    """The exchange's time zone; the chart's fixed GMT offset where zoneinfo has no data (Windows without tzdata)."""
+    try:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    except ImportError:  # pragma: no cover - Python 3.8
+        ZoneInfo, ZoneInfoNotFoundError = None, Exception
+    name = (meta or {}).get('exchangeTimezoneName')
+    if ZoneInfo is not None and name:
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            pass
+    offset = _finite((meta or {}).get('gmtoffset'))
+    if offset is not None and abs(offset) <= 14 * 3600:
+        return timezone(timedelta(seconds=int(offset)))
+    return None
 
 
 def splits(chart, after, through):
     """[(date, ratio)] of stock splits dated after ``after`` and on or before ``through`` (exchange dates)."""
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     try:
         result = chart['chart']['result'][0]
-        zone = ZoneInfo(result['meta'].get('exchangeTimezoneName') or 'America/New_York')
+        zone = _exchange_zone(result.get('meta')) or timezone(timedelta(hours=-5))
         events = ((result.get('events') or {}).get('splits') or {}).values()
-    except (KeyError, IndexError, TypeError, AttributeError, ZoneInfoNotFoundError, ValueError):
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
         return []
     found = []
     for event in events:
@@ -475,10 +637,9 @@ def closing_price(chart, symbol, valuation_date, *, now=None):
 
     The bar date is the exchange-local date of Yahoo's daily timestamp (the session
     open). A bar for a session still open at ``now`` is not a close. The close is
-    Yahoo's ``close`` series (split-adjusted, not dividend-adjusted) rounded to the
-    quote's own price precision (``priceHint``).
+    Yahoo's ``close`` series (restated for splits up to the request, not for
+    dividends) rounded to the quote's own price precision (``priceHint``).
     """
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     try:
         result = chart['chart']['result'][0]
         meta, stamps = result['meta'], result['timestamp']
@@ -489,10 +650,9 @@ def closing_price(chart, symbol, valuation_date, *, now=None):
         return None, 'Yahoo chart identifies a different symbol'
     if meta.get('currency') != 'USD':
         return None, f'Yahoo quote currency is {meta.get("currency")}, not USD'
-    try:
-        zone = ZoneInfo(meta.get('exchangeTimezoneName') or '')
-    except (ZoneInfoNotFoundError, ValueError):
-        return None, 'Yahoo chart has no exchange timezone'
+    zone = _exchange_zone(meta)
+    if zone is None:
+        return None, 'Yahoo chart has no exchange timezone or GMT offset'
     day, now = _day(valuation_date), time.time() if now is None else now
     session = (meta.get('currentTradingPeriod') or {}).get('regular') or {}
     bars = []
@@ -510,7 +670,15 @@ def closing_price(chart, symbol, valuation_date, *, now=None):
     hint = meta.get('priceHint')
     digits = hint if isinstance(hint, int) and not isinstance(hint, bool) and 0 <= hint <= 6 else 4
     return {'value': round(close, digits), 'close_date': local.isoformat(), 'timestamp': int(stamp),
-            'exchange': meta.get('fullExchangeName') or meta.get('exchangeName'), 'rounded_to_decimals': digits}, None
+            'exchange': meta.get('fullExchangeName') or meta.get('exchangeName'), 'rounded_to_decimals': digits,
+            'raw_close': close}, None
+
+
+# A count whose ratio to the latest diluted share count is within this of a split ratio
+# is on another split basis than the price (Nvidia, 2024-05-31: a count of 2,460m
+# before the June 2024 10-for-1 split beside a close already restated for it).
+SPLIT_BASIS_TOLERANCE = .05
+SHARE_CHANGE_NOTE = .35
 
 
 # --------------------------------------------------------------------------- balance sheet
@@ -591,8 +759,14 @@ DEBT_READINGS = (
     ('LongTermDebtAndCapitalLeaseObligationsCurrent', 'LongTermDebtAndCapitalLeaseObligations', 'SHORT_TERM'),
     ('DebtCurrent', 'LongTermDebtAndCapitalLeaseObligations'),
     ('DebtCurrent', 'LongTermDebtNoncurrent', 'FINANCE_NONCURRENT'),
+    # The balance-sheet lines without a current-debt total: noncurrent long-term debt, its current
+    # maturities and short-term borrowings where tagged, and finance leases (Tractor Supply,
+    # 2025-12-27: $1,765m of long-term debt and $36m of finance leases; its us-gaap:LongTermDebt of
+    # $150m is a note tag for one facility).
+    ('LongTermDebtNoncurrent', '?LongTermDebtCurrent', 'SHORT_TERM', 'FINANCE_PARTS'),
     # Last, and never beside a reported current-debt total: a short-term borrowings line
-    # can repeat current debt including current maturities (PepsiCo: $6,861m both).
+    # can repeat current debt including current maturities (PepsiCo: $6,861m both). Refused
+    # where LongTermDebt is below LongTermDebtNoncurrent on the date (a note tag).
     ('LongTermDebt', 'SHORT_TERM', 'FINANCE_TOTAL'),
 )
 SHORT_TERM = (('ShortTermBorrowings',), ('CommercialPaper', 'OtherShortTermBorrowings'), ('CommercialPaper',))
@@ -630,8 +804,22 @@ def peer_reading(gaap, day, *, as_of, cik):
         return []
     out = {}
     current_debt = _balance(gaap, 'DebtCurrent', day, as_of) is not None
+    noncurrent = _balance(gaap, 'LongTermDebtNoncurrent', day, as_of)
+    total = _balance(gaap, 'LongTermDebt', day, as_of)
+    # LongTermDebt below LongTermDebtNoncurrent on one date is a note tag, not the total.
+    note_tag = total is not None and noncurrent is not None and total['val'] < noncurrent['val']
+    if note_tag:
+        out['debt_refused'] = (f'us-gaap:LongTermDebt ({_number(total["val"])}) is below us-gaap:LongTermDebtNoncurrent '
+                               f'({_number(noncurrent["val"])}) on {day}: a note tag, not the balance-sheet total, so it is '
+                               'not used')
     for rule in DEBT_READINGS:
-        if rule[0] == 'LongTermDebt' and current_debt:
+        if rule[0] in ('LongTermDebt', 'LongTermDebtNoncurrent') and current_debt:
+            continue
+        if rule[0] == 'LongTermDebtNoncurrent' and total is not None and not note_tag:
+            # A long-term debt total that covers the noncurrent line is read by the last rule, with
+            # its current maturities whatever concept tags them.
+            continue
+        if rule[0] == 'LongTermDebt' and note_tag:
             continue
         parts, complete = [], True
         for name in rule:
@@ -643,6 +831,16 @@ def peer_reading(gaap, day, *, as_of, cik):
             elif name == 'FINANCE_TOTAL':
                 row = _balance(gaap, 'FinanceLeaseLiability', day, as_of)
                 parts += [('FinanceLeaseLiability', row)] if row is not None else []
+            elif name == 'FINANCE_PARTS':
+                row = _balance(gaap, 'FinanceLeaseLiability', day, as_of)
+                if row is not None:
+                    parts.append(('FinanceLeaseLiability', row))
+                else:
+                    parts += [(concept, found) for concept in ('FinanceLeaseLiabilityCurrent', 'FinanceLeaseLiabilityNoncurrent')
+                              if (found := _balance(gaap, concept, day, as_of)) is not None]
+            elif name.startswith('?'):
+                row = _balance(gaap, name[1:], day, as_of)
+                parts += [(name[1:], row)] if row is not None else []
             else:
                 row = _balance(gaap, name, day, as_of)
                 complete = complete and row is not None
@@ -683,12 +881,26 @@ def peer_reading(gaap, day, *, as_of, cik):
         'peer reading: ' + (' + '.join(name for name, _ in nci) if nci else
                             'no noncontrolling interest reported; zero by assumption'), facts(nci)),
         ['us-gaap:' + name for name, _ in nci])
-    preferred = _balance(gaap, 'PreferredStockValue', day, as_of)
-    out['preferred_stock'] = _line(preferred['val'] if preferred else 0, _computed(
-        'peer reading: ' + ('PreferredStockValue' if preferred else 'no preferred stock reported; zero by assumption'),
-        facts([('PreferredStockValue', preferred)] if preferred else [])),
-        ['us-gaap:PreferredStockValue'] if preferred and preferred['val'] else [])
+    out['preferred_stock'] = preferred_reading(gaap, day, as_of=as_of, cik=cik) or _line(0, _computed(
+        'peer reading: no preferred stock concept (' + ', '.join(PREFERRED_BALANCES) + ') reported; zero by assumption'), [])
     return out
+
+
+def preferred_reading(gaap, day, *, as_of, cik):
+    """Preferred stock on ``day``: the largest of the preferred balance concepts tagged, or None when none is.
+
+    JPMorgan tags its $21,040m (2026-09-30) as PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount
+    and Bank of America its $25,992m as PreferredStockIncludingAdditionalPaidInCapital; a filer
+    can tag par value as PreferredStockValue beside the carrying amount, so the largest is taken.
+    """
+    url = COMPANYFACTS.format(int(cik))
+    found = [(name, row) for name in PREFERRED_BALANCES if (row := _balance(gaap, name, day, as_of)) is not None]
+    if not found:
+        return None
+    name, row = max(found, key=lambda pair: (pair[1]['val'], -PREFERRED_BALANCES.index(pair[0])))
+    return _line(row['val'], _computed('peer reading: us-gaap:' + name + (
+        ' (the largest of ' + ', '.join('us-gaap:' + other for other, _ in found) + ')' if len(found) > 1 else ''),
+        [_fact(row, name, cik, url, 'USD')]), ['us-gaap:' + name] if row['val'] else [])
 
 
 def shares_reading(payload, day, *, as_of, cik):
@@ -1115,23 +1327,33 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
             f' in {currency}' if currency else '')
         return _exclusion(record, f'Files annual reports on Form {filing["form"]} (latest filed {filing["filed"]}){detail} '
                                   'as a foreign private issuer; the comparison needs a 10-K in US dollars.')
-    hist = history(payload, as_of=valuation_date, years=years, cik=cik)
+    gaap_all = (payload.get('facts') or {}).get('us-gaap') or {}
+    issuer = _history.issuer_kind(gaap_all, record.get('sic'), valuation_date)
+    record['issuer_kind'] = issuer
+    financial = _history.financial_reason(issuer)
+    hist = history(payload, as_of=valuation_date, years=years, cik=cik, issuer=issuer)
     if hist is None:
         taxonomy, currency = _reporting_currency(payload)
-        return _exclusion(record, 'No annual revenue in the US GAAP companyfacts record' +
+        return _exclusion(record, 'No annual revenue in the US GAAP companyfacts record under any of ' +
+                          ', '.join('us-gaap:' + concept for concept in REVENUE_CONCEPTS) +
                           (f' (it reports {currency} under {taxonomy})' if currency else '') + '.')
     period = hist.pop('latest_period')
+    annual = hist.pop('annual_record')
     if period['currency'] != 'USD':
         return _exclusion(record, f'Latest annual report is in {period["currency"]}, not US dollars.')
     gaap = payload['facts']['us-gaap']
     end = period['end']
     record['fiscal_year'] = {'start': period['start'], 'end': end, 'revenue_concept': period['revenue_concept'],
                              'accession': period['row'].get('accn'), 'form': period['row'].get('form'),
-                             'filed': period['row'].get('filed')}
-    if (_day(valuation_date) - _day(end)).days > STALE_FISCAL_YEAR_DAYS:
-        record['notes'].append(f'Latest completed fiscal year ends {end}, more than fifteen months before the '
-                               'valuation date.')
-    if any(row.get('revenue_concept') in LEGACY_REVENUE for row in hist['rows']):
+                             'filed': period['row'].get('filed'),
+                             'days_before_valuation_date': (_day(valuation_date) - _day(end)).days}
+    stale = (_day(valuation_date) - _day(end)).days > STALE_FISCAL_YEAR_DAYS
+    if stale:
+        record['stale'] = True
+        record['notes'].append(f'Latest completed fiscal year with a 10-K filed by the valuation date ends {end}, '
+                               f'{(_day(valuation_date) - _day(end)).days} days before it (more than fifteen months).')
+    if any(row.get('revenue_concept') in LEGACY_REVENUE or '+' in str(row.get('revenue_concept'))
+           for row in hist['rows']):
         record['notes'].append('Revenue for fiscal years before 2018 is tagged only as us-gaap:SalesRevenueGoodsNet, '
                                'the pre-ASC 606 name; it is used for those years.')
     record['history'] = hist
@@ -1140,34 +1362,32 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
     figures = {}
     src = latest['sources']
     figures['revenue'] = _figure(latest['revenue'], 'USD', src['revenue'])
-    figures['operating_income'] = _figure(latest['operating_income'], 'USD', src.get('operating_income') or
-                                          _computed('us-gaap:OperatingIncomeLoss not reported for the year'))
-    preferred, preferred_concept, preferred_row = _pick_duration(gaap, PREFERRED_DIVIDENDS, period['start'], end,
-                                                                 'USD', valuation_date)
-    if latest['net_income'] is None:
-        # Monster tags its net income only as us-gaap:ProfitLoss (consolidated, before noncontrolling interests).
-        profit, _, profit_row = _pick_duration(gaap, ('ProfitLoss',), period['start'], end, 'USD', valuation_date)
-        minority, _, minority_row = _pick_duration(gaap, ('NetIncomeLossAttributableToNoncontrollingInterest',),
-                                                   period['start'], end, 'USD', valuation_date)
-        holders = (_balance(gaap, 'MinorityInterest', end, valuation_date) or
-                   _balance(gaap, 'RedeemableNoncontrollingInterestEquityCarryingAmount', end, valuation_date))
-        if profit_row is not None and (minority_row is not None or holders is None):
-            facts = [_fact(profit_row, 'ProfitLoss', cik, url, 'USD')] + (
-                [_fact(minority_row, 'NetIncomeLossAttributableToNoncontrollingInterest', cik, url, 'USD')]
-                if minority_row is not None else [])
-            latest['net_income'] = profit - (minority or 0)
-            src['net_income'] = _computed('us-gaap:NetIncomeLoss not tagged: ProfitLoss - net income attributable to '
-                                          'noncontrolling interests' + ('' if minority_row is not None else
-                                                                         ' (no noncontrolling interest is reported)'), facts)
-            record['notes'].append('Net income is tagged only as us-gaap:ProfitLoss; that less the noncontrolling '
-                                   'interests\' share is used.')
-    if latest['net_income'] is not None and preferred_row is not None and preferred:
-        figures['net_income'] = _figure(latest['net_income'] - preferred, 'USD', _computed(
-            'net income attributable to the parent - preferred dividends',
-            [src['net_income'], _fact(preferred_row, preferred_concept, cik, url, 'USD')]))
+    if latest.get('operating_income_status') == 'n.m.':
+        figures['operating_income'] = _figure(None, 'USD', dict(src.get('operating_income') or {}, not_carried=True),
+                                              status='n.m.', reason=latest['operating_income_reason'])
+        if not financial:
+            record['notes'].append('Operating income not carried: ' + latest['operating_income_reason'])
     else:
-        figures['net_income'] = _figure(latest['net_income'], 'USD', src.get('net_income') or
+        figures['operating_income'] = _figure(latest['operating_income'], 'USD', src.get('operating_income') or
+                                              _computed('us-gaap:OperatingIncomeLoss not reported for the year'))
+    net = latest['net_income']
+    if net is not None and 'ProfitLoss' in str((src.get('net_income') or {}).get('formula')):
+        # Monster tags its net income only as us-gaap:ProfitLoss (consolidated, before noncontrolling interests).
+        record['notes'].append('Net income is tagged only as us-gaap:ProfitLoss; that less the noncontrolling '
+                               'interests\' share is used.')
+    preferred = latest.get('preferred_dividends')
+    if net is not None and preferred:
+        figures['net_income'] = _figure(net - preferred, 'USD', _computed(
+            'net income attributable to the parent - preferred dividends',
+            [src['net_income'], src['preferred_dividends']]))
+    else:
+        figures['net_income'] = _figure(net, 'USD', src.get('net_income') or
                                         _computed('us-gaap:NetIncomeLoss not reported for the year'))
+    if net is not None and not preferred and (latest.get('preferred_stock_year_end') or 0) > 0:
+        record['notes'].append('Preferred stock is outstanding at the fiscal year end but no preferred dividend is tagged; '
+                               'the P/E numerator is net income before any preferred dividends.')
+    figures['preferred_dividends'] = _figure(preferred, 'USD', src.get('preferred_dividends') or _computed(
+        'no preferred dividend concept (' + ', '.join(PREFERRED_DIVIDENDS) + ') reported for the year'))
     items, rejected = _supplied_items((one_time_items or {}).get(ticker), ticker, end)
     record['one_time_items'] = items
     if rejected:
@@ -1205,7 +1425,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         _computed('mean of the latest five fiscal years\' ROIC that are reported', ()),
         years_used=[row['fiscal_year_end'] for row in window if row.get('return_on_invested_capital') is not None],
         count=len(values))
-    if len(values) < 5:
+    if len(values) < 5 and not financial:
         record['notes'].append(f'Five-year average ROIC uses {len(values)} of the five years.')
     # --- balance sheet and market value
     identity_row = dict(identity, ticker=identity.get('ticker') or ticker)
@@ -1216,7 +1436,15 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
     for key in ('debt', 'cash', 'noncontrolling_interests', 'preferred_stock'):
         if key in fiscal:
             fiscal[key]['basis'] = 'package_bridge'
-    if fiscal.get('date') and fiscal['date'] != end:
+    if fiscal.get('date') and _day(fiscal['date']) and (_day(end) - _day(fiscal['date'])).days > ANNIVERSARY_DAYS:
+        # The package bridge anchors on the last year its own revenue concepts report (Wells Fargo:
+        # 2019, before it moved to RevenuesNetOfInterestExpense); its lines and share count would
+        # sit years before the earnings beside them.
+        record['notes'].append(f'The package equity bridge is anchored on {fiscal["date"]}, before the latest fiscal year '
+                               f'end {end}; it is not used, and the balance sheet on {end} is read by the peer-reading rules.')
+        fiscal = {'date': end, 'coverage': dict(fiscal.get('coverage') or {}, status='not_used',
+                                                notes=[f'bridge anchored on {fiscal["date"]}, before {end}'])}
+    elif fiscal.get('date') and fiscal['date'] != end:
         record['notes'].append(f'The equity bridge is dated {fiscal["date"]}, not the fiscal year end {end}.')
     day = fiscal.get('date') or end
     fiscal['date'] = day
@@ -1236,8 +1464,11 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                 fiscal.pop('debt', None), fiscal.pop('cash', None)
                 missing = ('debt (reported: ' + ', '.join(reading['debt_unread']) + ')' if 'debt_unread' in reading
                            else 'debt' if 'debt' not in reading else 'cash')
-                record['notes'].append(f'Net debt unavailable: the package bridge declined it ({why[:300]}) and no '
-                                       f'peer-reading rule covers the {missing}.')
+                if not financial:
+                    record['notes'].append(f'Net debt unavailable: the package bridge declined it ({why[:300]}) and no '
+                                           f'peer-reading rule covers the {missing}.')
+            if reading.get('debt_refused'):
+                record['notes'].append('Debt: ' + reading['debt_refused'] + '.')
         for key in ('noncontrolling_interests', 'preferred_stock'):
             if key in declined:
                 fiscal[key] = dict(reading[key], basis='peer_reading')
@@ -1245,6 +1476,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         if used:
             record['notes'].append(f'The package equity bridge declined {", ".join(name.replace("_", " ") for name in used)} '
                                    f'on {day} ({why[:300]}); read directly from the balance sheet (peer reading).')
+    _check_preferred(fiscal, gaap, day, valuation_date, cik, record)
     if 'shares' not in fiscal:
         found = shares_reading(payload, day, as_of=valuation_date, cik=cik)
         if found:
@@ -1252,12 +1484,31 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
             record['notes'].append(f'The package bridge selected no share count; {found[3]} is used (peer reading).')
     fiscal['operating_lease_liabilities'], lease_note = _operating_leases(gaap, day, 'USD', valuation_date, cik, url)
     fiscal['operating_lease_liabilities']['basis'] = 'reported'
-    if lease_note:
+    if lease_note and not financial:
         record['notes'].append(lease_note)
     lines = {key: fiscal[key] for key in ('debt', 'cash', 'noncontrolling_interests', 'preferred_stock',
                                           'operating_lease_liabilities') if key in fiscal}
     shares, sheet_date, basis = fiscal.get('shares'), day, 'fiscal_year_end'
-    if balance_sheet == 'latest' and fiscal.get('debt'):
+    if balance_sheet == 'latest' and financial:
+        # A bank's net debt is not read, but its equity, preferred stock and share count are, on the
+        # latest balance sheet filed by the valuation date.
+        later = _latest_balance_date(gaap, day, valuation_date)
+        if later:
+            sheet_date, basis = later, 'latest'
+            later_date, later_lines, later_shares, _ = latest_bridge(payload, dict(fiscal, currency='USD'),
+                                                                    as_of=valuation_date, cik=cik)
+            for key in list(lines):
+                line = later_lines.get(key) if later_date == later else None
+                if line and not line.get('kept_fiscal_year_value') and not line.get('carried_from'):
+                    lines[key] = dict(line, basis=line.get('basis') or lines[key].get('basis'))
+                else:
+                    lines[key] = dict(lines[key], carried_from=day)
+            preferred_line = preferred_reading(gaap, later, as_of=valuation_date, cik=cik)
+            if preferred_line is not None:
+                lines['preferred_stock'] = dict(preferred_line, basis='peer_reading')
+            if later_shares:
+                shares = later_shares
+    elif balance_sheet == 'latest' and fiscal.get('debt'):
         later_date, later_lines, later_shares, later_notes = latest_bridge(
             payload, dict(fiscal, currency='USD'), as_of=valuation_date, cik=cik)
         record['notes'] += later_notes
@@ -1273,6 +1524,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                     f'Total assets changed {after["val"] / before["val"] - 1:+.0%} between {day} and {later_date}: '
                     'the enterprise value is on the later balance sheet, the earnings on the fiscal year, so an '
                     'acquisition or disposal in between is in one and not the other.')
+            _check_preferred(lines, gaap, later_date, valuation_date, cik, record)
         elif later_date:
             record['notes'].append(f'Debt and cash cannot both be read on the {later_date} balance sheet; the whole '
                                    f'fiscal-year bridge ({day}) and its share count are kept, so the '
@@ -1290,6 +1542,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         line = lines.get(key)
         figures[key] = (_figure(line['value'], 'USD', line['source'], as_of=sheet_date, basis=line.get('basis'))
                         if line else _figure(None, 'USD', _computed('not available; see notes'), as_of=sheet_date))
+    _equity_figures(figures, gaap, sheet_date, day, valuation_date, cik, url, record)
     if shares is None:
         link = timeseries_url(ticker, valuation_date)
         try:
@@ -1301,42 +1554,11 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
             record['balance_sheet'].update(shares_date=shares[2], shares_basis=shares[3])
             record['notes'].append(f'No entity-wide share count in the SEC record; Yahoo\'s ordinary shares dated '
                                    f'{shares[2]} are used (secondary source).')
-    # --- price, and the share count on the price's split basis
-    filed = (shares[1].get('filed') if shares and isinstance(shares[1], dict) else None) or sheet_date
-    chart_link = chart_url(ticker, valuation_date, since=filed)
-    price, price_reason, chart = None, None, None
-    try:
-        chart = fetch_json(chart_link)
-        price, price_reason = closing_price(chart, ticker, valuation_date, now=now)
-    except (RuntimeError, OSError, ValueError, TypeError) as error:
-        price_reason = f'Yahoo chart unavailable: {str(error)[:160]}'
-    count, count_source = (shares[0], shares[1]) if shares else (None, _computed('no reported share count on the date'))
-    if price and count and filed:
-        events = splits(chart, filed, price['close_date'])
-        if events:
-            factor = math.prod(ratio for _, ratio in events)
-            count_source = _computed(f'reported count x {factor:g} for stock splits after it was filed ({filed}): ' +
-                                     ', '.join(f'{ratio:g}-for-1 on {when}' for when, ratio in events),
-                                     [shares[1], {'kind': 'yahoo_chart', 'url': chart_link, 'events': events}])
-            count = count * factor
-            record['notes'].append(f'Share count adjusted x{factor:g} for splits after {filed}, to the basis of the price.')
-    figures['shares_outstanding'] = _figure(count, 'shares', count_source, as_of=shares[2] if shares else None,
-                                            basis=shares[3] if shares else None)
-    if price:
-        figures['price'] = _figure(price['value'], 'USD/share', {
-            'kind': 'yahoo_chart', 'url': chart_link, 'retrieved_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-            'close_date': price['close_date'], 'timestamp': price['timestamp'],
-            'field': 'chart.result[0].indicators.quote[0].close', 'rounded_to_decimals': price['rounded_to_decimals']},
-            as_of=price['close_date'])
-        if price['close_date'] != valuation_date:
-            record['notes'].append(f'No session closed on {valuation_date}; the close of {price["close_date"]} is used.')
-    else:
-        figures['price'] = _figure(None, 'USD/share', _computed(price_reason or 'no price'))
-        record['notes'].append(price_reason or 'No price.')
+    _market_value(record, figures, shares, sheet_date, ticker, valuation_date, gaap, fetch_json, now)
+
     def value(name):
         return (figures.get(name) or {}).get('value')
-    market = value('price') * value('shares_outstanding') if value('price') and value('shares_outstanding') else None
-    figures['market_value'] = _figure(market, 'USD', _computed('price x shares outstanding'))
+    market = value('market_value')
     debt, leases = value('debt'), value('operating_lease_liabilities')
     figures['debt_including_leases'] = _figure(debt + (leases or 0) if debt is not None else None, 'USD',
                                                _computed('debt (financial and finance leases) + operating lease liabilities'),
@@ -1348,12 +1570,282 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         'market value + debt + noncontrolling interests + preferred stock - cash'))
     figures['enterprise_value'] = _figure(excluding + (leases or 0) if excluding is not None else None, 'USD',
                                           _computed(RULES['enterprise_value']))
+    if financial:
+        for name in EV_FIGURES:
+            if name in figures:
+                figures[name] = dict(figures[name], value=None, status='n.m.', reason=financial)
+        record['notes'].append(financial + ' Price to book and price to tangible book are given instead.')
     record['figures'] = {name: figures[name] for name in FIGURES if name in figures}
     record['multiples'] = {}
     for name, (numerator, denominator, formula) in MULTIPLES.items():
         words = (numerator.replace('_', ' '), denominator.replace('_', ' '))
+        if financial and name in EV_MULTIPLES:
+            record['multiples'][name] = {'value': None, 'numerator': None, 'denominator': None, 'formula': formula,
+                                         'status': 'n.m.', 'reason': financial}
+            continue
+        if denominator.startswith('operating_income') and (figures.get('operating_income') or {}).get('status') == 'n.m.':
+            record['multiples'][name] = {'value': None, 'numerator': _number(value(numerator)), 'denominator': None,
+                                         'formula': formula, 'status': 'n.m.',
+                                         'reason': figures['operating_income']['reason']}
+            continue
         record['multiples'][name] = multiple(value(numerator), value(denominator), formula, words)
+        if (figures.get('market_value') or {}).get('status') == 'n.a.' and numerator in ('market_value', 'enterprise_value',
+                                                                                         'enterprise_value_excluding_operating_leases'):
+            record['multiples'][name]['reason'] = figures['market_value'].get('reason')
+    record['history_agreement'] = history_agreement(record, payload, annual, valuation_date, cik)
+    if stale and role == 'peer':
+        record.update(status='excluded', reason=(
+            f'Latest fiscal year with a 10-K filed by the valuation date ends {end}, '
+            f'{(_day(valuation_date) - _day(end)).days} days before it: more than {STALE_FISCAL_YEAR_DAYS} days, so its '
+            'figures would be stale beside the peers\'. Figures are kept in the record; it is left out of the median.'))
     return record
+
+
+def _latest_balance_date(gaap, anchor, as_of):
+    dates = [row['end'] for row in _balance_rows_any(gaap, 'StockholdersEquity', as_of, 'USD')]
+    later = max(dates) if dates else None
+    return later if later and later > anchor else None
+
+
+def _check_preferred(lines, gaap, day, as_of, cik, record):
+    """Preferred stock is never zero by assumption where a preferred balance concept is tagged on the date."""
+    if not day:
+        return
+    reading = preferred_reading(gaap, day, as_of=as_of, cik=cik)
+    current = lines.get('preferred_stock')
+    if reading is None:
+        return
+    if current is None or reading['value'] > float(current.get('value') or 0) + 0.5:
+        lines['preferred_stock'] = dict(reading, basis='peer_reading')
+        record['notes'].append(f'Preferred stock on {day} read as {reading["source"]["formula"].replace("peer reading: ", "")}'
+                               + (f' ({_number(reading["value"])}), not the bridge\'s {_number(current.get("value"))}'
+                                  if current is not None else '') + '.')
+
+
+INTANGIBLES = (('IntangibleAssetsNetExcludingGoodwill',),
+               ('FiniteLivedIntangibleAssetsNet', 'IndefiniteLivedIntangibleAssetsExcludingGoodwill'),
+               ('FiniteLivedIntangibleAssetsNet',), ('OtherIntangibleAssetsNet',))
+
+
+def _equity_figures(figures, gaap, sheet_date, fiscal_date, as_of, cik, url, record):
+    """Common equity, goodwill, other intangibles and tangible common equity on the balance-sheet date."""
+    def read(concepts, day):
+        found = [(name, _balance(gaap, name, day, as_of)) for name in concepts]
+        return found if all(row is not None for _, row in found) else None
+    def at(concept_groups):
+        for day in dict.fromkeys(date for date in (sheet_date, fiscal_date) if date):
+            for group in concept_groups:
+                found = read(group, day)
+                if found:
+                    return day, found
+        return None, None
+    equity_day, equity = at((('StockholdersEquity',),))
+    if not equity:
+        # Equity tagged only including noncontrolling interests (Broadcom's February 2024 10-Q): less those interests.
+        total_day, total = at((('StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',),))
+        nci = (figures.get('noncontrolling_interests') or {}).get('value')
+        if total and nci is not None:
+            equity_day, equity = total_day, [(name, dict(row, val=row['val'] - nci)) for name, row in total]
+    goodwill_day, goodwill = at((('Goodwill',),))
+    intangible_day, intangibles = at(INTANGIBLES)
+    preferred = (figures.get('preferred_stock') or {}).get('value')
+    def facts(found):
+        return [_fact(row, name, cik, url, 'USD') for name, row in found or []]
+    common = equity[0][1]['val'] - (preferred or 0) if equity else None
+    figures['common_equity'] = _figure(common, 'USD', _computed(
+        ('us-gaap:StockholdersEquity' if equity and equity[0][0] == 'StockholdersEquity' else
+         'us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest - noncontrolling interests') +
+        ' - preferred stock', facts(equity)), as_of=equity_day)
+    figures['goodwill'] = _figure(goodwill[0][1]['val'] if goodwill else (0 if equity else None), 'USD', _computed(
+        'us-gaap:Goodwill' if goodwill else 'no goodwill tagged; zero', facts(goodwill)), as_of=goodwill_day or equity_day)
+    other = sum(row['val'] for _, row in intangibles) if intangibles else 0
+    figures['intangible_assets'] = _figure(other if equity else None, 'USD', _computed(
+        ' + '.join('us-gaap:' + name for name, _ in intangibles) + ' (mortgage servicing rights are not deducted)'
+        if intangibles else 'no other intangible assets tagged; zero', facts(intangibles)), as_of=intangible_day or equity_day)
+    tangible = common - figures['goodwill']['value'] - other if common is not None else None
+    figures['tangible_common_equity'] = _figure(tangible, 'USD', _computed(
+        'common equity - goodwill - other intangible assets, before the deferred tax liabilities issuers net in their '
+        'own tangible book value'), as_of=equity_day)
+    carried = [label for label, when in (('goodwill', goodwill_day), ('other intangibles', intangible_day))
+               if when and equity_day and when != equity_day]
+    if carried:
+        record['notes'].append(f'Tangible book: {", ".join(carried)} not tagged on {equity_day}; the {fiscal_date} '
+                               'amount is used.')
+
+
+def _count_basis_day(shares):
+    """The date a share count's split basis is set: its filing date, or a cover count's own date.
+
+    A balance-sheet count in statements issued after a split is restated for it
+    (SAB Topic 4C); a cover-page count is the number outstanding on its own date.
+    """
+    source = shares[1] if isinstance(shares[1], dict) else {}
+    if str(source.get('concept', '')).startswith('dei:'):
+        return shares[2]
+    return source.get('filed') or shares[2]
+
+
+def _market_value(record, figures, shares, sheet_date, ticker, valuation_date, gaap, fetch_json, now):
+    """Price and share count on the valuation date's split basis, and the market value (rules['split_basis'])."""
+    today = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).date()
+    basis_day = _count_basis_day(shares) if shares else sheet_date
+    reference = _diluted_reference(gaap, valuation_date)
+    since = min(day for day in (basis_day, reference['filed'] if reference else None) if day) if basis_day else None
+    chart_link = chart_url(ticker, valuation_date, since=since, through=today.isoformat())
+    price, price_reason, chart = None, None, None
+    try:
+        chart = fetch_json(chart_link)
+        price, price_reason = closing_price(chart, ticker, valuation_date, now=now)
+    except (RuntimeError, OSError, ValueError, TypeError) as error:
+        price_reason = f'Yahoo chart unavailable: {str(error)[:160]}'
+    count, count_source = (shares[0], shares[1]) if shares else (None, _computed('no reported share count on the date'))
+    if price and count and basis_day:
+        events = splits(chart, basis_day, valuation_date)
+        if events:
+            factor = math.prod(ratio for _, ratio in events)
+            count_source = _computed(f'reported count x {factor:g} for stock splits after its basis date ({basis_day}): ' +
+                                     ', '.join(f'{ratio:g}-for-1 on {when}' for when, ratio in events),
+                                     [shares[1], {'kind': 'yahoo_chart', 'url': chart_link, 'events': events}])
+            count = count * factor
+            record['notes'].append(f'Share count adjusted x{factor:g} for splits after {basis_day}, to the valuation '
+                                   'date\'s basis.')
+    figures['shares_outstanding'] = _figure(count, 'shares', count_source, as_of=shares[2] if shares else None,
+                                            basis=shares[3] if shares else None)
+    refused = None
+    if price:
+        later = splits(chart, valuation_date, today.isoformat())
+        factor = math.prod(ratio for _, ratio in later) if later else 1.0
+        value = round(price['raw_close'] * factor, price['rounded_to_decimals']) if later else price['value']
+        source = {'kind': 'yahoo_chart', 'url': chart_link, 'retrieved_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                  'close_date': price['close_date'], 'timestamp': price['timestamp'],
+                  'field': 'chart.result[0].indicators.quote[0].close', 'rounded_to_decimals': price['rounded_to_decimals']}
+        if later:
+            source.update(yahoo_close=price['value'], splits_after_valuation_date=later, close_multiplied_by=factor,
+                          basis=f"Yahoo's close is restated for later splits; x{factor:g} puts it on the "
+                                f"{valuation_date} basis")
+            record['notes'].append(f'Yahoo\'s close of {price["value"]} is on the basis after the '
+                                   f'{", ".join(f"{ratio:g}-for-1 split on {when}" for when, ratio in later)}; '
+                                   f'x{factor:g} gives {value} on the valuation date\'s basis.')
+        figures['price'] = _figure(value, 'USD/share', source, as_of=price['close_date'])
+        if price['close_date'] != valuation_date:
+            record['notes'].append(f'No session closed on {valuation_date}; the close of {price["close_date"]} is used.')
+        if count and reference:
+            # The reference on the valuation date's basis too: splits after its own filing.
+            reference_factor = math.prod(ratio_ for _, ratio_ in splits(chart, reference['filed'], valuation_date)) or 1.0
+            ratio = count / (reference['count'] * reference_factor)
+            known = [ratio_ for _, ratio_ in splits(chart, '1900-01-01', today.isoformat())]
+            near = [r for r in known if abs(ratio / r - 1) <= SPLIT_BASIS_TOLERANCE or abs(ratio * r - 1) <= SPLIT_BASIS_TOLERANCE]
+            if near and abs(ratio - 1) > SHARE_CHANGE_NOTE:
+                refused = (f'The share count ({_number(count)}) is {ratio:.3g} times the latest diluted share count '
+                           f'({_number(reference["count"])}, filed {reference["filed"]}, on the valuation date\'s basis), a '
+                           'stock-split ratio: the count and the price are on different split bases, so no market value '
+                           'is given.')
+            elif abs(ratio - 1) > SHARE_CHANGE_NOTE:
+                record['notes'].append(f'The share count is {ratio:.3g} times the latest diluted share count; check '
+                                       'for an issue or buyback between them.')
+    else:
+        figures['price'] = _figure(None, 'USD/share', _computed(price_reason or 'no price'))
+        record['notes'].append(price_reason or 'No price.')
+    price_value, count_value = figures['price']['value'], figures['shares_outstanding']['value']
+    if refused:
+        figures['market_value'] = _figure(None, 'USD', _computed('price x shares outstanding'), status='n.a.', reason=refused)
+        record['notes'].append(refused)
+    else:
+        market = price_value * count_value if price_value and count_value else None
+        figures['market_value'] = _figure(market, 'USD', _computed('price x shares outstanding (one split basis, the '
+                                                                   'valuation date\'s)'))
+
+
+def _diluted_reference(gaap, as_of):
+    """The latest weighted diluted share count filed by ``as_of`` (any report), with its filing date, or None."""
+    best = None
+    for row in (((gaap.get('WeightedAverageNumberOfDilutedSharesOutstanding') or {}).get('units') or {}).get('shares') or []):
+        if (isinstance(row, dict) and row.get('start') and _day(row.get('end')) and _day(row.get('filed')) and
+                row['filed'] <= as_of and _finite(row.get('val')) and row['val'] > 0):
+            if best is None or (row['end'], row['filed']) > (best['end'], best['filed']):
+                best = row
+    return {'count': best['val'], 'filed': best['filed'], 'end': best['end']} if best else None
+
+
+def history_agreement(record, payload, annual, as_of, cik):
+    """The record's revenue, operating income, net income and share count against history.py's on the same payload.
+
+    history.collect_history labels each fiscal year with its own calendar; each
+    row here is matched to it by fiscal-year end. The figures come from the same
+    readings, so a difference means a different period or basis, and its reason is
+    recorded.
+    """
+    gaap = ((payload or {}).get('facts') or {}).get('us-gaap') or {}
+    calendar, _ = _history.fiscal_calendar(gaap, as_of)
+    own = _history.annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, issuer=record.get('issuer_kind'))
+    by_end = {entry['end']: entry for entry in calendar}
+    compared, differences = 0, []
+    for row in record['history']['rows']:
+        if row.get('status') != 'reported':
+            continue
+        entry = by_end.get(row['fiscal_year_end'])
+        if entry is None:
+            # Two annual periods under one label (Keurig Dr Pepper: Dr Pepper Snapple's calendar 2017
+            # and Keurig's year to September 2017, the accounting acquirer's): history.py keeps one.
+            year = _history._nominal_year(row['fiscal_year_end'])
+            other = next((item for item in calendar if _history._nominal_year(item['end']) == year), None)
+            differences.append({'fiscal_year_end': row['fiscal_year_end'], 'line': 'all', 'explained': other is not None,
+                                'reason': (f'history.py\'s fiscal {other["fiscal_year"]} is the period {other["start"]} to '
+                                           f'{other["end"]}, another annual period the record holds for that year; this '
+                                           f'row is the period {row["fiscal_year_start"]} to {row["fiscal_year_end"]}'
+                                           if other else 'history.py has no fiscal year ending on this date')})
+            continue
+        year = str(entry['fiscal_year'])
+        for name in ('revenue', 'operating_income', 'net_income', 'capital_expenditure'):
+            mine, theirs = row.get(name), own['lines'][name]['values'].get(year)
+            compared += 1
+            if mine is None and theirs is None or (mine is not None and theirs is not None and abs(mine - theirs) <= .5):
+                continue
+            reason = ('history.py\'s fiscal year runs from ' + entry['start'] + ', this period from ' + row['fiscal_year_start']
+                      if entry['start'] != row['fiscal_year_start'] else 'the readings differ')
+            differences.append({'fiscal_year_end': row['fiscal_year_end'], 'fiscal_year': entry['fiscal_year'], 'line': name,
+                                'peers': mine, 'history': theirs, 'reason': reason})
+    figures = record.get('figures') or {}
+    latest = record['history']['rows'][-1]
+    entry = by_end.get(latest.get('fiscal_year_end'))
+    if entry:
+        year = str(entry['fiscal_year'])
+        common = own['lines']['net_income_to_common']['values'].get(year)
+        compared += 1
+        mine = (figures.get('net_income') or {}).get('value')
+        if mine != common and not (common is not None and mine is not None and abs(mine - common) <= .5):
+            preferred_untagged = common is None and own['lines']['net_income']['values'].get(year) is not None and \
+                own['lines']['preferred_stock']['values'].get(year)
+            differences.append({'fiscal_year_end': latest['fiscal_year_end'], 'line': 'net_income (P/E numerator)',
+                                'peers': mine, 'history': common, 'explained': bool(preferred_untagged),
+                                'reason': ('preferred stock is outstanding at the year end and no preferred dividend is '
+                                           'tagged: the P/E numerator is net income before any preferred dividends, and '
+                                           'history.py leaves net income to common blank' if preferred_untagged else
+                                           'the P/E numerator and history.py\'s net_income_to_common differ')})
+    shares = figures.get('shares_outstanding') or {}
+    sheet = record.get('balance_sheet') or {}
+    share_check = {'peers': shares.get('value'), 'peers_date': sheet.get('shares_date')}
+    entry = by_end.get(sheet.get('shares_date'))
+    if entry and str(entry['fiscal_year']) in own['lines']['shares_outstanding']['values']:
+        year = str(entry['fiscal_year'])
+        theirs = own['lines']['shares_outstanding']['values'][year]
+        adjusted = own['lines']['shares_outstanding'].get('values_split_adjusted', {}).get(year)
+        share_check.update(history=theirs, history_split_adjusted=adjusted)
+        compared += 1
+        if shares.get('value') not in (theirs, adjusted):
+            share_check['reason'] = ('the count is put on the valuation date\'s split basis' if 'stock splits' in str(
+                (shares.get('source') or {}).get('formula')) else 'the counts differ')
+            if share_check['reason'] == 'the counts differ':
+                differences.append(dict(share_check, line='shares_outstanding', fiscal_year_end=sheet.get('shares_date')))
+    else:
+        share_check['reason'] = ('history.py carries the balance-sheet count at each fiscal year end; this count is dated '
+                                 f'{sheet.get("shares_date")} ({sheet.get("shares_basis")}), so the two are not on one '
+                                 'date and are not compared')
+    return {'compared': compared, 'agree': compared - len([item for item in differences if item['line'] != 'all']),
+            'differences': differences, 'unexplained': [item for item in differences if not item.get('explained')],
+            'shares': share_check,
+            'basis': ('history.annual_record on the same companyfacts payload and as_of, matched by fiscal-year end; '
+                      'the P/E numerator against its net_income_to_common')}
 
 
 # --------------------------------------------------------------------------- peer set fallback
@@ -1452,8 +1944,49 @@ def _median(values):
     return {'value': statistics.median(values) if values else None, 'count': len(values)}
 
 
+class _SECCache:
+    """SEC JSON responses (companyfacts, submissions, frames, the ticker directory) cached on disk.
+
+    Each response is kept under ``cache_dir`` by a hash of its URL and reused for
+    ``max_age_hours``; Yahoo responses are never cached. A failed fetch reuses a
+    stale copy where one exists, and says so.
+    """
+
+    def __init__(self, fetch_json, cache_dir, max_age_hours=24):
+        import hashlib
+        from pathlib import Path
+        self.fetch, self.root, self.max_age = fetch_json, Path(cache_dir), float(max_age_hours) * 3600
+        self.hash = hashlib.sha256
+        self.hits, self.requests, self.stale = 0, 0, []
+
+    def __call__(self, url):
+        import json
+        import os
+        if not re.match(r'https://(?:data|www)\.sec\.gov/', str(url)):
+            return self.fetch(url)
+        path = self.root / (self.hash(url.encode()).hexdigest()[:32] + '.json')
+        if path.is_file() and time.time() - path.stat().st_mtime <= self.max_age:
+            self.hits += 1
+            return json.loads(path.read_text(encoding='utf-8'))
+        try:
+            value = self.fetch(url)
+        except (RuntimeError, OSError, ValueError):
+            if path.is_file():
+                self.stale.append(url)
+                self.hits += 1
+                return json.loads(path.read_text(encoding='utf-8'))
+            raise
+        self.requests += 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + '.part')
+        temporary.write_text(json.dumps(value), encoding='utf-8')
+        os.replace(temporary, path)
+        return value
+
+
 def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch_text=None, years=YEARS,
-                  balance_sheet='latest', one_time_items=None, fallback_count=5, now=None):
+                  balance_sheet='latest', one_time_items=None, fallback_count=5, now=None, cache_dir=None,
+                  cache_max_age_hours=24):
     """The peer comparison for ``subject`` against ``peers`` at ``valuation_date``.
 
     ``peers`` is the explicit list (the forecast plan's). Only when it is None does
@@ -1466,8 +1999,11 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
     sheet filed by the valuation date) or 'fiscal_year_end' (the prototype's basis).
     ``fetch_json(url)`` returns decoded JSON (default ``core.request_json``);
     ``fetch_text(url)`` returns text for the fallback's EDGAR browse. ``now`` (epoch
-    seconds) only decides whether a session is still open. Returns the dict the
-    module docstring describes; nothing is written to disk.
+    seconds, default the clock) decides whether a session is still open and is the
+    end of the price chart, whose later split events restate the close. With
+    ``cache_dir``, SEC JSON responses are kept there for ``cache_max_age_hours``
+    (Yahoo responses never are); otherwise nothing is written to disk. Returns the
+    dict the module docstring describes.
     """
     day = _day(valuation_date)
     if day is None:
@@ -1480,6 +2016,8 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
         raise ValueError('years must be an integer from 1 to 30')
     valuation_date = day.isoformat()
     fetch_json, fetch_text = _fetchers(fetch_json, fetch_text)
+    cache = _SECCache(fetch_json, cache_dir, cache_max_age_hours) if cache_dir else None
+    fetch_json = cache or fetch_json
     subject = _symbol(subject)
     directory, snapshot_used = load_directory(fetch_json)
     gaps = ['The SEC ticker directory came from the bundled snapshot; financial facts were fetched live.'] if snapshot_used else []
@@ -1518,20 +2056,34 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
     if records[0]['status'] != 'included':
         gaps.append(f'The subject {subject} is {records[0]["status"]}: {records[0]["reason"]}')
     rivals = [record for record in records[1:] if record['status'] == 'included']
+    figure_medians = {}
+    for name in FIGURES:
+        entry = _median([((record.get('figures') or {}).get(name) or {}).get('value') for record in rivals])
+        if name in MEDIAN_NOT_MEANINGFUL:
+            entry = {'value': None, 'count': entry['count'], 'not_meaningful': True,
+                     'reason': 'A median of this line across companies of different sizes means nothing.'}
+        figure_medians[name] = entry
     median = {'basis': RULES['median'], 'tickers': [record['ticker'] for record in rivals],
-              'figures': {name: _median([((record.get('figures') or {}).get(name) or {}).get('value') for record in rivals])
-                          for name in FIGURES},
+              'excluded_from_median': [{'ticker': record['ticker'], 'reason': record['reason']} for record in records[1:]
+                                       if record.get('stale') and record['status'] == 'excluded'],
+              'figures': figure_medians,
               'multiples': {name: _median([record['multiples'][name]['value'] for record in rivals
                                            if record['multiples'][name]['status'] == 'ok'])
                             for name in MULTIPLES},
               'history': {series: [_median([record['history'][series][index] for record in rivals])
                                    for index in range(years)] for series in SERIES}}
     for record in records:
-        if record['status'] == 'included' and not (record['figures'].get('enterprise_value') or {}).get('value'):
+        if (record['status'] == 'included' and not (record['figures'].get('enterprise_value') or {}).get('value') and
+                (record['figures'].get('enterprise_value') or {}).get('status') != 'n.m.'):
             gaps.append(f'{record["ticker"]}: enterprise value not available; see its notes.')
+    if records[0].get('stale'):
+        gaps.append(f'The subject {subject}\'s latest fiscal year is more than {STALE_FISCAL_YEAR_DAYS} days old at the '
+                    'valuation date.')
     return {'schema': SCHEMA, 'subject': subject, 'valuation_date': valuation_date, 'currency': 'USD',
             'balance_sheet_basis': balance_sheet, 'years': years,
             'peer_set': {'basis': 'sic_fallback' if fallback else 'explicit', 'requested': requested,
                          'included': included, 'excluded': excluded, **({'fallback': fallback} if fallback else {})},
             'companies': records, 'median': median, 'rules': RULES, 'gaps': gaps,
+            **({'cache': {'folder': str(cache_dir), 'sec_requests': cache.requests, 'cache_hits': cache.hits,
+                          'stale_reused': cache.stale}} if cache else {}),
             'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
