@@ -760,30 +760,37 @@ class Title:
 
 
 # Figures
+def _n(v, q, comma=False):
+    """v with q decimals, halves rounded away from zero as the tables round them (report_charts.formatter), so a title
+    and the table under it print one figure the same way (0.2515 is 25.2% in both)."""
+    r = rc._half_up(float(v), 'f', q)
+    return f'{r:,.{q}f}' if comma else f'{r:.{q}f}'
+
+
 def _amount(unit, value, p=None):
     v = float(value)
     if unit == 'pct':
-        return f'{v * 100:.{1 if p is None else p}f}%'
+        return f'{_n(v * 100, 1 if p is None else p)}%'
     if unit == 'bp':
-        return f'{v:.0f} bp'
+        return f'{_n(v, 0)} bp'
     if unit == 'usd':
         a, sign = abs(v), '-' if v < 0 else ''
         for scale, suffix, default in ((1e12, 'T', 1), (1e9, 'B', 1), (1e6, 'M', 0)):
             if a >= scale:
-                return f'{sign}${a / scale:,.{default if p is None else p}f}{suffix}'
-        return f'{sign}${a:,.{(2 if a < 1000 else 0) if p is None else p}f}'
+                return f'{sign}${_n(a / scale, default if p is None else p, True)}{suffix}'
+        return f'{sign}${_n(a, (2 if a < 1000 else 0) if p is None else p, True)}'
     if unit == 'usd_per_share':
-        return ('-' if v < 0 else '') + f'${abs(v):,.{(0 if abs(v) >= 10 else 2) if p is None else p}f}'
+        return ('-' if v < 0 else '') + f'${_n(abs(v), (0 if abs(v) >= 10 else 2) if p is None else p, True)}'
     if unit in ('x', 'ratio'):
-        return f'{v:.{(1 if abs(v) < 10 else 0) if p is None else p}f}x'
+        return f'{_n(v, (1 if abs(v) < 10 else 0) if p is None else p)}x'
     if unit == 'count':
-        return f'{v / 1e9:,.2f} billion' if abs(v) >= 1e9 else (f'{v / 1e6:,.0f} million' if abs(v) >= 1e6 else f'{v:,.{0 if p is None else p}f}')
+        return f'{_n(v / 1e9, 2, True)} billion' if abs(v) >= 1e9 else (f'{_n(v / 1e6, 0, True)} million' if abs(v) >= 1e6 else _n(v, 0 if p is None else p, True))
     if unit == 'number':
-        return f'{v:,.{2 if p is None else p}f}'
+        return _n(v, 2 if p is None else p, True)
     if unit == 'index':
-        return f'{v:,.{0 if p is None else p}f}'
+        return _n(v, 0 if p is None else p, True)
     if unit == 'years':
-        return f'{v:,.0f}'
+        return _n(v, 0, True)
     raise ClaimError(f'no figure form for the unit {unit}')
 
 
@@ -791,7 +798,7 @@ def _fv(f, value, p=None):
     """A fact's figure: a change of a share (``delta``) is in points, with its sign; anything else as its unit."""
     if f.get('delta') and f.get('unit') == 'pct':
         v = float(value) * 100
-        text = f'{v:.{1 if p is None else p}f}'
+        text = _n(v, 1 if p is None else p)
         return text + (' point' if re.fullmatch(r'-?1(\.0+)?', text) else ' points')
     return _amount(f['unit'], value, p)
 
@@ -817,11 +824,11 @@ def _size(unit, value, p=None):
     for extra in range(0, 3):
         if unit == 'pct':
             q = (p0 or 0) + extra
-            text = f'{v * 100:.{q}f}'
+            text = _n(v * 100, q)
             out = text + (' point' if re.fullmatch(r'1(\.0+)?', text) else ' points')
         elif unit == 'bp':
             q = extra
-            out = f'{v:.{q}f} bp'
+            out = f'{_n(v, q)} bp'
         else:
             q = p if extra == 0 else (p if p is not None else 1) + extra
             out = _amount(unit, v, q)
@@ -1164,7 +1171,7 @@ def _t_change(fs, p):
     if f.get('pct_change') is not None and f['unit'] in ('usd', 'usd_per_share', 'count') and float(f['start']) > 0:
         pc = abs(float(f['pct_change'])) * 100
         if pc >= 1:
-            out.append(_s(np_, verb, f'{pc:.0f}%', when + ',', 'to', end, cond) + tail)
+            out.append(_s(np_, verb, f'{_n(pc, 0)}%', when + ',', 'to', end, cond) + tail)
     return out
 
 
@@ -1296,7 +1303,7 @@ def _t_gap(fs, p):
         if float(b['value']) <= 0:
             raise ClaimError(f'{b["id"]} is not positive, so the gap cannot be stated as a share of it')
         pct = abs(float(a['value']) / float(b['value']) - 1) * 100
-        gap = f'{pct:.{0 if p is None else p}f}%'
+        gap = f'{_n(pct, 0 if p is None else p)}%'
         gap = None if _zero(gap) else gap
     else:
         gap = _size(a['unit'], diff, p)
