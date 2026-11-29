@@ -7,7 +7,9 @@ fiscal-year-end prices (exhibits.fiscal_year_prices). Walmart is built with its 
 and checked against the hand-built Walmart report v3.7; the others are built without cases, which
 keeps the suite fast, plus one Coca-Cola case run.
 """
+import contextlib
 import copy
+import io
 import json
 import math
 import os
@@ -412,7 +414,9 @@ class GalleryAndPrices(unittest.TestCase):
                 (run / f'{name}-record.json').write_text(json.dumps(data[name]), encoding='utf-8')
             args = [str(run), '--history', str(run / 'history-record.json'), '--peers', str(run / 'peers-record.json'),
                     '--prices', str(run / 'prices-record.json'), '--no-cases']
-            self.assertEqual(exhibits.main(['gallery'] + args + ['--out', str(run / 'g.html')]), 0)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(exhibits.main(['gallery'] + args + ['--out', str(run / 'g.html')]), 0)
+            self.assertIn('0 rendering problems', said.getvalue())
             self.assertTrue((run / 'g.html').exists())
             self.assertEqual(exhibits.main(['catalog'] + args + ['--out', str(run / 'c.json')]), 0)
             saved = json.loads((run / 'c.json').read_text(encoding='utf-8'))

@@ -1584,7 +1584,7 @@ def gallery_markdown(cat, max_facts=10):
             lines += [f'**Exhibit {{{r.key}}}. {r.name}**', '', f'*{r.subtitle or r.name}*', '', body, '', r.source, '']
             shown = [f for f in r.facts if f['kind'] != 'only'][:max_facts] + [f for f in r.facts if f['kind'] == 'only']
             if shown:
-                lines += [f'Facts in `{r.key}` ({len(r.facts)}): ' + '; '.join(_fact_line(f) for f in shown) + '.', '']
+                lines += [f'*Facts in {r.key} ({len(r.facts)} in all):* ' + '; '.join(_fact_line(f) for f in shown) + '.', '']
     if sk:
         lines += ['## Not available for this company', '']
         lines += [f'- {r.key} ({r.status}): {r.reason}' for r in sk]
