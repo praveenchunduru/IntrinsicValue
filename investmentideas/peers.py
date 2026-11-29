@@ -1700,7 +1700,7 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
                                        'enterprise value has one date.')
     face = _face_on(faces, sheet_date) if sheet_date else None
     record['face_statements']['balance_sheet'] = _face_guard(lines, face, sheet_date, gaap, valuation_date, cik, record,
-                                                            financial)
+                                                            financial, (figures.get('preferred_dividends') or {}).get('value'))
     if shares:
         shares = _check_shares(shares, gaap, payload, valuation_date, faces, cik, record)
     record['balance_sheet'] = {
@@ -1716,7 +1716,8 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         line = lines.get(key)
         figures[key] = (_figure(line['value'], 'USD', line['source'], as_of=sheet_date, basis=line.get('basis'),
                                 **{name: line[name] for name in ('face_check', 'status', 'reason', 'captive_finance_debt',
-                                                                 'claim_note', 'zero_basis', 'not_added') if line.get(name)})
+                                                                 'claim_note', 'zero_basis', 'not_added', 'preference_refused')
+                                   if line.get(name)})
                         if line else _figure(None, 'USD', _computed('not available; see notes'), as_of=sheet_date))
     _check_preferred_claim(figures, gaap, sheet_date, valuation_date, cik, record)
     _equity_figures(figures, gaap, sheet_date, day, valuation_date, cik, url, record)
@@ -1829,7 +1830,7 @@ FACE_LINES = {'debt': ('debt', lambda face, day: _history.face_debt(face, day, l
               'preferred_stock': ('preferred stock', _history.face_preferred)}
 
 
-def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None):
+def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None, preferred_dividends=None):
     """Debt, cash and preferred stock taken from and tied to the balance sheet the filing itself presents on ``day``.
 
     Each line's reading (the package bridge, the peer-reading rules, the later
@@ -1861,6 +1862,14 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None):
             if not financial:
                 record['notes'].append(f'{label.capitalize()} not available: {found["reason"]}')
             continue
+        if key == 'preferred_stock' and found.get('liquidation_preference') is not None and \
+                float(found.get('carrying_value') or 0) * 100 < float(found['value']) and not (preferred_dividends or 0) > 0:
+            # As history: a preference a hundred times the carrying amount needs the year's preferred dividends to confirm
+            # it (Bristol-Myers tags $50m for 2,953 shares of $2 convertible preferred worth $50 a share).
+            found = dict(found, value=found.get('carrying_value') or 0, liquidation_preference=None, preference_refused=(
+                f'A liquidation preference of {_number(found["value"]):,} is tagged, far above the carrying amount of '
+                f'{_number(found.get("carrying_value") or 0):,}, with no preferred dividends in the year: not confirmed '
+                'as the claim; the carrying amount stands.'))
         value = float(found['value'])
         tied = old is not None and abs(float(old) - value) <= max(1.0, .0005 * abs(value))
         status = 'tied' if tied else 'replaced' if old is not None else 'face_only'
@@ -1874,7 +1883,7 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None):
         if key == 'preferred_stock' and value and found.get('liquidation_preference') is None:
             extra['claim_note'] = ('Carried at its carrying amount; no liquidation preference is tagged, so the claim ahead '
                                    'of common equity may differ.')
-        for name in ('zero_basis', 'not_added'):
+        for name in ('zero_basis', 'not_added', 'preference_refused'):
             if found.get(name):
                 extra[name] = found[name]
         if tied:

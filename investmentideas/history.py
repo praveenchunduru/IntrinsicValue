@@ -1509,7 +1509,7 @@ def _section(line, lines, kind_position):
                 # Below the assets total but hung from the assets abstract (Mosaic's short-term borrowings): not an asset.
                 break
             current = next((other for other in lines if other['concept'] == 'us-gaap:AssetsCurrent' and
-                            other['parent'] == line['parent']), None)
+                            other['parent'] in (line['parent'], ancestor)), None)
             return 'current_assets' if current is not None and line['position'] < current['position'] else 'assets'
         if local.startswith('Liabilities') or local.startswith('CommitmentsAndContingencies'):
             return 'liabilities'
@@ -1561,8 +1561,18 @@ FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|I
                                r'Derivative|FairValue|Guarantee|Proceeds|Repayment|Payments|Deferred|Accrued|Covenant|Ratio|'
                                r'Percent|Rate|MaturitiesRepayment|RepaymentsOfPrincipal|Extinguish|Collateral|Deposit|'
                                r'Commitment|Remaining|Unused|Available|Maximum|Capacity|Fees?$|Expense|Income|Gain|Loss|'
-                               r'Reserve|Esop|Undrawn|LettersOfCredit|LetterOfCredit|Guarant|OtherThan|^Liabilities')
+                               r'Reserve|Esop|Undrawn|LettersOfCredit|LetterOfCredit|Guarant|OtherThan|^Liabilities|'
+                               r'Equity|Capitalization')
+# Equity|Capitalization: NextEra's total capitalization (us-gaap:CapitalizationLongtermDebtAndEquity, long-term debt plus
+# equity, 2011-2018) and Tesla's equity component of its convertible notes in temporary equity (2014-2015) are not debt.
 FACE_LEASE_ONLY = re.compile(r'^(?:FinanceLease|CapitalLease)')
+QUALIFIER = re.compile(r'(?<=[a-z])(?:Excluding|NetOf)[A-Z]\w*$')
+
+
+def _identity(local):
+    """A concept's local name without a trailing qualifier saying what it leaves out or nets (Deere's 2015 long-term
+    borrowings, ext:LongTermDebtNoncurrentExcludingDebtIssuanceCosts, are debt, not an issuance cost)."""
+    return QUALIFIER.sub('', local) or local
 # Face lines that already hold current maturities of long-term debt: a current-debt total, the current portion,
 # a current convertible or other current debt line (Salesforce's ConvertibleDebtCurrent), or a long-term total
 # that includes it.
@@ -1573,19 +1583,23 @@ FACE_CURRENT_COVER = re.compile(r'^DebtCurrent$|LongTerm\w*Current|CurrentMaturi
 FACE_NOTE_CURRENT = ('LongTermDebtCurrent', 'LongTermDebtAndCapitalLeaseObligationsCurrent')
 # Face lines that already hold short-term borrowings.
 FACE_SHORT_COVER = re.compile(r'^DebtCurrent$|ShortTerm|CommercialPaper|LinesOfCredit|LineOfCredit|NotesPayableCurrent|'
-                              r'BankLoans|LoansPayableCurrent|NotesAndLoansPayable|BankOverdraft|FederalFunds|OtherBorrowings|'
-                              r'LoansPayableToBank|BorrowingsCurrent')
+                              r'BankLoans|LoansPayableCurrent|NotesAndLoansPayable|LoansAndNotesPayable|BankOverdraft|FederalFunds|'
+                              r'OtherBorrowings|LoansPayableToBank|BorrowingsCurrent')
 # Cash lines: any concept, standard or extension, named for cash (GE presents 'Cash and equivalents' as
 # ext:CashAndEquivalentsExcludingAssetsHeldForSale). Restricted cash is read only where it is all there is.
 FACE_CASH = re.compile(r'^(?:Cash\w*|\w*CashAndCashEquivalents\w*|\w*CashCashEquivalents\w*|CashEquivalents\w*|'
                        r'\w*CashAndDueFromBanks|\w*CashAndEquivalents\w*)$')
 FACE_CASH_EXCLUDE = re.compile(r'Collateral|Segregated|SurrenderValue|FlowHedge|Dividend|Pledged|Settlement|Received|Paid|'
                                r'Payable|Deposits?Held|Customer|Escrow|Trust|(?<!Excluding)AssetsHeldForSale$|^(?!\w*IncludingDisposal)\w*(?:Disposal|Discontinued)|Reinsurance|'
-                               r'Funds|Fiduciary|Advances|Margin|Consideration|Proceeds|Obligation|Liabilit')
-FACE_CURRENT_INVESTMENT = re.compile(r'ShortTerm\w*Investment|Investments?Current|SecuritiesCurrent|MarketableSecurities|^Investments$|'
+                               r'(?<!Federal)Funds|Fiduciary|Advances|Margin|Consideration|Proceeds|Obligation|Liabilit')
+# (?<!Federal)Funds: American Express's 'Total cash and cash equivalents' (2011-2018) is
+# us-gaap:CashCashEquivalentsAndFederalFundsSold, the total of its cash group.
+FACE_CURRENT_INVESTMENT = re.compile(r'(?i:ShortTerm)\w*Investment|Investments?Current|SecuritiesCurrent|MarketableSecurities|^Investments$|'
                                      r'AvailableForSale|HeldToMaturity|TradingSecurities|DebtSecurities|TimeDeposits|'
                                      r'CertificatesOfDeposit|EquitySecuritiesFvNi|ShortTermInvestments')
 # Equity stakes held at fair value (GE's retained GE HealthCare shares) are investments, not cash or short-term investments.
+FACE_CASH_FAMILY = re.compile(r'Cash|(?i:ShortTerm)\w*Investment|Investments?Current|SecuritiesCurrent|MarketableSecurit|'
+                              r'TimeDeposit|CertificatesOfDeposit|AvailableForSale|HeldToMaturity|TradingSecurities')
 FACE_INVESTMENT_EXCLUDE = re.compile(r'Noncurrent|LongTerm|Restricted|Receivable|EquityMethod|Derivative|Collateral|Pledged|Payable|'
                                      r'EquitySecurities')
 FACE_PREFERRED = re.compile(r'^PreferredStock(?:Value|ValueOutstanding|IncludingAdditionalPaidInCapital\w*|Amount)?$|'
@@ -1601,14 +1615,29 @@ def _signed(line):
     return -1 if line.get('label') and 'negated' in line['label'].lower() else 1
 
 
+def _presented_as_total(line, lines):
+    """True where a line is laid out as the total of the others: a total label, or presented after all of them."""
+    if 'total' in str(line.get('label') or '').lower():
+        return True
+    position = line.get('position')
+    others = [other.get('position') for other in lines if other is not line]
+    if position is None or any(other is None for other in others):
+        return True
+    return all(other < position for other in others)
+
+
 def _without_covered(items):
     """(line, signed value) for the lines of one selection, a group's total kept and the lines it adds up left out.
 
     ``items`` are (line, value). Within one parent of three or more lines, a line
     equal to the signed sum of the others is their total (long-term debt less its
-    current portion, then long-term debt net of it) and only it counts; otherwise
-    every line counts with its sign (a 'less current portion' line subtracts). A
-    concept presented positively twice counts once.
+    current portion, then long-term debt net of it) and only it counts, where it is
+    presented as a total: after the lines it adds up, or with a total label. Equal
+    amounts alone are not enough: NextEra's 2018 short-term borrowings (5,465) sit
+    between commercial paper (2,749) and current maturities (2,716), and its note's
+    current debt of 10,930 is all three. Otherwise every line counts with its sign
+    (a 'less current portion' line subtracts). A concept presented positively twice
+    counts once.
     """
     groups = defaultdict(list)
     for line, value in items:
@@ -1618,7 +1647,7 @@ def _without_covered(items):
         chosen = None
         if len(group) >= 3:
             for line, value in group:
-                if _signed(line) < 0 or not value:
+                if _signed(line) < 0 or not value or not _presented_as_total(line, [other for other, _ in group]):
                     continue
                 total = sum(_signed(other) * amount for other, amount in group if other is not line)
                 if abs(value - total) <= max(Decimal('0.0005') * abs(value), Decimal(1)):
@@ -1636,7 +1665,7 @@ def _without_covered(items):
     # line by segment repeats debt payable within one year plus long-term debt); it alone counts.
     if len(unique) >= 3:
         for line, value in unique:
-            if value <= 0:
+            if value <= 0 or not _presented_as_total(line, [item for item, _ in unique]):
                 continue
             rest = sum(other for item, other in unique if item is not line)
             if abs(value - rest) <= max(Decimal('0.0005') * abs(value), Decimal(1)):
@@ -1644,7 +1673,54 @@ def _without_covered(items):
     return unique
 
 
-def _face_sum(face, kind, lines, period, what):
+def _run_totals(face, kind, items, period, family):
+    """Keys (concept, position) of the selected lines that are the total of the lines presented right above them.
+
+    A selected line is such a total where the lines immediately above it in its
+    group (two or more, contiguous, each of the line's family or in a group named
+    for it) add up to it with their signs: Kroger's 'long-term debt including
+    obligations under capital leases' (6,145) after long-term debt (6,141) and a
+    fair-value hedge adjustment (4); Cummins's 'cash, cash equivalents and
+    marketable securities' (2,741) after cash (2,179) and marketable securities
+    (562). Returns {total key: [covered keys]}.
+    """
+    every = _balance_lines(face, kind) if kind == 'balance' else (face['statements'].get(kind) or {}).get('lines', [])
+    by_parent = defaultdict(list)
+    for line in every:
+        by_parent[line['parent']].append(line)
+    for group in by_parent.values():
+        group.sort(key=lambda line: line['position'])
+    found = {}
+    for line, value in items:
+        if not value or value < 0 or _signed(line) < 0:
+            continue
+        group = by_parent.get(line['parent']) or []
+        place = next((index for index, other in enumerate(group) if other['concept'] == line['concept'] and
+                      other['position'] == line['position']), None)
+        if place is None:
+            continue
+        named = bool(family.search(_local(line['parent'] or '')))
+        total, run = Decimal(0), []
+        for other in reversed(group[:place]):
+            if not (named or family.search(_local(other['concept']))):
+                break
+            try:
+                amount, _ = _face_read(face, kind, other['concept'], period)
+            except ValueError:
+                break
+            if amount is None:
+                continue
+            total += _signed(other) * Decimal(str(amount))
+            run.append((other['concept'], other['position']))
+            if len(run) >= 2 and abs(Decimal(str(value)) - total) <= max(Decimal('0.0005') * abs(Decimal(str(value))), Decimal(1)):
+                found[(line['concept'], line['position'])] = run
+                break
+            if len(run) >= 8:
+                break
+    return found
+
+
+def _face_sum(face, kind, lines, period, what, family=None):
     """{'status': 'read' | 'gap', 'value', 'lines': [...], 'reason'?} for selected face lines on one date."""
     items, parts = [], []
     for line in lines:
@@ -1680,6 +1756,10 @@ def _face_sum(face, kind, lines, period, what):
         dropped = {id(line) for line in details}
         items = [(line, value) for line, value in items if id(line) not in dropped]
         parts = [part for part in parts if id(part[0]) not in dropped]
+    runs = _run_totals(face, kind, items, period, family) if family is not None else {}
+    inside = {key for covered in runs.values() for key in covered}
+    if inside:
+        items = [(line, value) for line, value in items if (line['concept'], line['position']) not in inside]
     kept = _without_covered(items)
     signed = {id(line): value for line, value in kept}
     out_lines = [dict({'concept': line['concept'], 'value': _plain(signed[id(line)])},
@@ -1688,6 +1768,7 @@ def _face_sum(face, kind, lines, period, what):
     left_out = [line['concept'] for line, value, _ in parts if id(line) not in signed]
     record = {'status': 'read', 'value': _plain(sum((value for _, value in kept), Decimal(0))), 'lines': out_lines,
               'filing': face['accession'], 'statement': face['statements'][kind]['title'], 'date': period[1]}
+    left_out += [concept for covered in runs.values() for concept, _ in covered if concept not in left_out]
     if left_out:
         record['lines_covered_by_a_total'] = left_out
     if details:
@@ -1733,8 +1814,8 @@ def face_debt(face, day, *, leases=True):
         return {'status': 'gap', 'value': None, 'filing': face.get('accession'), 'date': day,
                 'reason': f'The balance sheet of {face.get("accession")} has no values on {day}.'}
     every = _balance_lines(face)
-    debt_like = [line for line in every if FACE_DEBT.search(_local(line['concept'])) and
-                 not FACE_DEBT_EXCLUDE.search(_local(line['concept']))]
+    debt_like = [line for line in every if FACE_DEBT.search(_identity(_local(line['concept']))) and
+                 not FACE_DEBT_EXCLUDE.search(_identity(_local(line['concept'])))]
     misplaced = []
     for line in debt_like:
         if line['section'] not in ('liabilities', 'memo') and FACE_DEBT_STRONG.search(_local(line['concept'])):
@@ -1750,7 +1831,7 @@ def face_debt(face, day, *, leases=True):
                            + '; '.join(misplaced) + '. Debt is not taken from a structure read with doubt.')}
     lines = [line for line in debt_like if line['section'] == 'liabilities' and
              (leases or not FACE_LEASE_ONLY.search(_local(line['concept'])))]
-    record = _face_sum(face, 'balance', lines, (None, day), 'debt')
+    record = _face_sum(face, 'balance', lines, (None, day), 'debt', FACE_DEBT)
     if record['status'] != 'read':
         return record
     presented = [_local(item['concept']) for item in record['lines']] + [_local(line['concept']) for line in lines]
@@ -1810,9 +1891,22 @@ def face_debt(face, day, *, leases=True):
                     add('us-gaap:' + concept, found[0])
                 break
     if not any(FACE_SHORT_COVER.search(local) for local in presented):
+        # A presented current debt line other than current maturities, at least as large as the notes' amount, holds it
+        # (Coca-Cola's 'Loans and notes payable', ext:LoansAndNotesPayable 16,297 in 2012, is mostly its commercial paper
+        # of 16,204).
+        by_concept = {line['concept']: line for line in lines}
+        current_lines = [Decimal(str(item['value'])) for item in record['lines'] if item['concept'] in by_concept and
+                         not FACE_CURRENT_COVER.search(_local(item['concept'])) and
+                         any('Current' in _local(ancestor) for ancestor in by_concept[item['concept']].get('ancestors') or [])]
+        largest = max(current_lines, default=None)
         for group in (('ShortTermBorrowings',), ('CommercialPaper', 'OtherShortTermBorrowings'), ('CommercialPaper',)):
             found = [(concept, index.plain.get(('us-gaap:' + concept, (None, day)))) for concept in group]
             if all(item for _, item in found):
+                amount = sum((Decimal(str(item[0])) for _, item in found), Decimal(0))
+                if largest is not None and amount and largest >= amount:
+                    refused.append(', '.join(f'us-gaap:{concept} {_plain(item[0]):,}' for concept, item in found) +
+                                   f' (within a presented current debt line of {_plain(largest):,})')
+                    break
                 for concept, item in found:
                     if item[0]:
                         add('us-gaap:' + concept, item[0])
@@ -1898,12 +1992,15 @@ def face_cash(face, day):
         cash = totals[:1]
     else:
         cash = [line for line in every_cash if 'Restricted' not in _local(line['concept'])] or every_cash
-    covered = {line['parent'] for line in totals[:1]}
+    # Its parts are left out by group only where the total heads a group of its own (American Express's cash abstract);
+    # a total among the other current assets (Coca-Cola's cash and short-term investments, 13,459, above marketable
+    # securities of 3,092 that it does not include) covers the lines right above it that add up to it (_run_totals).
+    covered = {line['parent'] for line in totals[:1] if FACE_CASH_FAMILY.search(_local(line['parent'] or ''))}
     investments = [line for line in lines if classified and line['section'] == 'current_assets' and
                    FACE_CURRENT_INVESTMENT.search(_local(line['concept'])) and
                    not FACE_INVESTMENT_EXCLUDE.search(_local(line['concept'])) and line not in cash and
                    line['parent'] not in covered]
-    record = _face_sum(face, 'balance', cash + investments, (None, day), 'cash')
+    record = _face_sum(face, 'balance', cash + investments, (None, day), 'cash', FACE_CASH_FAMILY)
     if record['status'] != 'read':
         return record
     if covered:
@@ -2168,6 +2265,11 @@ def equity_statement_parent(face, day, kind='equity'):
                                                                                     'members': {'us-gaap:ParentMember': _plain(parent)}}}])
     total = (index.plain.get((total_key, period)) or (None,))[0]
     minority = next((value for member, value in by_member.items() if _local(member) == 'NoncontrollingInterestMember'), None)
+    columns = sum(by_member.values(), Decimal(0)) if len(by_member) >= 3 else None
+    if total is not None and columns and ((total < 0) != (columns < 0) or abs(total) < abs(columns) / 10):
+        # A total its own columns contradict is a mis-tagged row: Allstate's FY2023 10-K tags its 2020 closing total as
+        # -298 (the accounting-change adjustment, -21 - 277) while the columns on that date add to about 30,208.
+        return None
     if total is not None and minority is not None:
         return dict(base, status='derived', value=_plain(total - minority), basis='Total equity less the noncontrolling interests\' column',
                     lines=[{'concept': total_key, 'value': _plain(total)},
@@ -2264,7 +2366,10 @@ ANNUAL_LINES = (
     ('interest_net', 'duration', 'money', ('InterestIncomeExpenseNonoperatingNet', 'InterestIncomeExpenseNet'), 'first'),
     ('pretax_income', 'duration', 'money', evidence_tables.DURATIONS['pretax_income'], 'first'),
     ('income_tax_expense', 'duration', 'money', evidence_tables.DURATIONS['income_tax_expense'], 'first'),
-    ('deferred_tax_expense', 'duration', 'money', roic.DURATIONS['deferred_tax_expense'], 'first'),
+    # Apple tags no deferred tax total from fiscal 2023, only its federal, state and foreign parts: their sum, as
+    # evidence_tables reads it for the run's own history, so the two give one cash tax rate and one ROIC.
+    ('deferred_tax_expense', 'duration', 'money', tuple(roic.DURATIONS['deferred_tax_expense']) + tuple(dict.fromkeys(
+        concept for parts in evidence_tables.DEFERRED_TAX_PARTS for concept in parts)), 'deferred_tax'),
     ('net_income_including_noncontrolling', 'duration', 'money', ('ProfitLoss',), 'first'),
     ('net_income', 'duration', 'money', NET_INCOME + NET_INCOME_FALLBACK, 'net_income'),
     ('preferred_dividends', 'duration', 'money', PREFERRED_DIVIDENDS, 'first'),
@@ -2434,6 +2539,21 @@ def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of, report_e
                 continue
             else:
                 continue
+        elif rule == 'deferred_tax':
+            total = next((name for name in roic.DURATIONS['deferred_tax_expense'] if name in found), None)
+            if total is None:
+                parts = next((group for group in evidence_tables.DEFERRED_TAX_PARTS if all(name in found for name in group)), None)
+                if parts is None:
+                    continue
+                row = found[parts[0]][1]
+                readings.append({'value': sum(found[name][0] for name in parts),
+                                 'concept': ' + '.join('us-gaap:' + name for name in parts),
+                                 'accession': accession, 'filed': row['filed'], 'form': row['form'],
+                                 'derived_from': [{'concept': 'us-gaap:' + name, 'value': _plain(found[name][0])} for name in parts],
+                                 'derived': ('DeferredIncomeTaxExpenseBenefit not tagged: the sum of its parts, as '
+                                             'evidence_tables reads it')})
+                continue
+            concept = total
         elif rule == 'depreciation':
             totals = [name for name in found if name not in evidence_tables.DEPRECIATION_ONLY]
             if totals:
@@ -3375,6 +3495,19 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                     preference, where = _preference_on({key: other for key, other in faces.items() if other is not face},
                                                        gaap, day, as_of)
                     if preference is not None and preference < dividends:
+                        preference = None
+                if preference is not None and preference > carrying and carrying * 100 < preference:
+                    # A preference a hundred times the carrying amount needs the year's or the next year's preferred
+                    # dividends to confirm it: Bristol-Myers tags $50m for 2,953 shares of $2 convertible preferred whose
+                    # liquidation value is $50 a share (the per-share figure in millions), and pays no tagged dividends.
+                    following = lines['preferred_dividends']['values'].get(str(int(year) + 1))
+                    if not (dividends and dividends > 0) and not (following and following > 0):
+                        record = dict(record, preference_refused=(
+                            f'A liquidation preference of {_plain(preference):,} is tagged, far above the carrying amount of '
+                            f'{_plain(carrying):,}, but no preferred dividends are tagged for fiscal {year} or the next year: '
+                            'not confirmed as the claim; the carrying amount stands.'))
+                        record.pop('liquidation_preference', None)
+                        record['value'] = record.get('carrying_value')
                         preference = None
                 # Par only for an instrument outstanding at the date: a carrying amount, or preferred shares outstanding
                 # (MetLife's $0.01 par rounds to zero); a redeemed or converted one (Danaher 2023) is none.

@@ -96,7 +96,9 @@ class PanelSlice(unittest.TestCase):
     def test_nextera_revenue_and_capitalization_debt(self):
         lines = self.results['NEE']['annual']['lines']
         self.assertEqual(lines['revenue']['sources']['2018']['concept'], 'us-gaap:RegulatedAndUnregulatedOperatingRevenue')
-        self.assertIsNotNone(self.value('NEE', 'total_debt', 2017))
+        # Long-term debt in the capitalization section, never the total capitalization beside it (64,663 in 2018).
+        self.assertEqual(self.value('NEE', 'total_debt', 2017), 35025 * MILLION)
+        self.assertEqual(self.value('NEE', 'total_debt', 2018), 37712 * MILLION)
         self.assertEqual(self.results['NEE']['issuer_kind']['category'], 'utility')
 
     def test_temporary_equity_preferred_and_a_class_tagged_preference(self):

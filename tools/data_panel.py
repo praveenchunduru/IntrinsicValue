@@ -19,16 +19,21 @@ the invariants on every fiscal year:
   complete             every debt or cash line the balance sheet presents (any number of
                        dimensions) is in the figure, covered by a total in it, or excluded
                        by a named rule; no "of which" member is taken as the line
-  counted_once         no amount is counted twice (a note amount equal to a presented line)
+  counted_once         no amount is counted twice (a note amount equal to a presented line);
+                       a line left out as covered by a total has a line laid out as that total
+  bounded              debt is within the balance sheet's liabilities, cash and investments
+                       within its assets
   latest_value         a value is the latest filing's; a face check never reverts a restatement
-  preferred_claim      preferred stock is never below the year's preferred dividends
+  preferred_claim      preferred stock is never below the year's preferred dividends; a preference
+                       far above the carrying amount has the year's or next year's dividends
   issuer_kind          the issuer's category is the expected one (bank, insurer, REIT, utility,
                        captive finance, operating), year by year where history applies it
   captive_finance      a captive finance arm's debt is flagged in history, and peers marks the
                        EV multiples with the reason
   same_basis           peers on the fiscal-year-end basis equals history for that year (debt
                        less presented finance leases, cash, preferred stock, shares), and the
-                       record's history_agreement has no unexplained difference
+                       record's history_agreement has no unexplained difference; history's
+                       deferred tax is the run's reported history's (one cash tax rate for ROIC)
   summary_honest       face_checks counts equal the per-year statuses
 
 Every SEC and Yahoo response goes through the package's own fetchers and is kept
@@ -56,7 +61,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from investmentideas import history, peers  # noqa: E402
+from investmentideas import history, peers, roic  # noqa: E402
 
 # The fixed clock of the panel's peers runs: the chart's end and the session test (2026-11-29 12:00 UTC).
 NOW = 1795953600
@@ -261,8 +266,9 @@ DEBT_RULES = (  # (name, pattern on the concept's local name): presented lines l
     ('commitments and contingencies are not balances', re.compile(r'Commitment|Contingenc')),
     ('totals of liabilities are not debt', re.compile(r'^Liabilities|OtherLiabilit|OtherThan')),
     ('repurchase agreements and securities lending are a bank\'s or broker\'s funding', re.compile(r'Repurchase|SecuritiesLoaned|SecuritiesSold')),
+    ('total capitalization and a convertible note\'s equity component are not debt', re.compile(r'Capitalization|Equity')),
 )
-CASH_WORDS = re.compile(r'Cash|ShortTermInvest|MarketableSecurit|TimeDeposit|CertificatesOfDeposit|AvailableForSale\w*Current|'
+CASH_WORDS = re.compile(r'Cash|(?i:ShortTerm)\w*Invest|MarketableSecurit|TimeDeposit|CertificatesOfDeposit|AvailableForSale\w*Current|'
                         r'HeldToMaturity\w*Current|TradingSecurit|ShortTermInvestments')
 CASH_RULES = (
     ('restricted cash is not available cash', re.compile(r'Restricted')),
@@ -339,6 +345,16 @@ class Checks:
 
 def _local(concept):
     return str(concept).split(':', 1)[-1]
+
+
+QUALIFIER = re.compile(r'(?<=[a-z])(?:Excluding|NetOf)[A-Z]\w*$')
+
+
+def _identity(concept):
+    """The local name without a trailing 'Excluding...' or 'NetOf...' qualifier: Deere's
+    LongTermDebtNoncurrentExcludingDebtIssuanceCosts is long-term debt, not an issuance cost."""
+    local = _local(concept)
+    return QUALIFIER.sub('', local) or local
 
 
 def _face_lines_of(face, kind='balance'):
@@ -432,6 +448,15 @@ def check_history(ticker, result, faces):
                                                                     'while preferred stock is outstanding')
         else:
             checks.ok()
+        # A preference taken far above the carrying amount is confirmed by the year's or the next year's dividends.
+        following = (lines.get('preferred_dividends') or {}).get('values', {}).get(str(int(year) + 1))
+        carrying = _dec(source.get('carrying_value') or 0)
+        if source.get('liquidation_preference') and preferred and carrying * 100 < _dec(preferred) and \
+                not (dividends and _dec(dividends) > 0) and not (following and _dec(following) > 0):
+            checks.fail('preferred_claim', 'preferred_stock', year, f'a liquidation preference of {preferred:,} against a carrying '
+                                                                    f'amount of {carrying:,}, with no preferred dividends to confirm it')
+        else:
+            checks.ok()
         # A captive finance arm's debt is flagged.
         debt_source = (lines.get('total_debt') or {}).get('sources', {}).get(year) or {}
         if expected == 'captive_finance' and (lines.get('total_debt') or {}).get('values', {}).get(year):
@@ -439,6 +464,40 @@ def check_history(ticker, result, faces):
                 checks.ok()
             else:
                 checks.fail('captive_finance', 'total_debt', year, 'consolidated debt of a captive-finance manufacturer is not flagged')
+    # One cash tax rate for ROIC: history's deferred tax is the one the run's reported history (evidence_tables) reads, so
+    # a workbook's Historicals and the run's median return tie (Apple: 1.531 against 1.484 before the parts were summed).
+    from investmentideas import evidence_tables
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        revenue = (lines.get('revenue') or {}).get('values', {}).get(year)
+        if revenue is None or not payload_gaap:
+            continue
+        run_row = evidence_tables._roic_inputs(payload_gaap, {'start': entry['start'], 'end': entry['end'], 'currency':
+                                                              (annual.get('currency') or 'USD'), 'revenue': revenue},
+                                               result.get('as_of'))
+        mine = (lines.get('deferred_tax_expense') or {}).get('values', {}).get(year)
+        source = (lines.get('deferred_tax_expense') or {}).get('sources', {}).get(year) or {}
+        theirs = run_row.get('deferred_tax_expense')
+        if mine is None and theirs is None or (mine is not None and theirs is not None and _near(mine, theirs)):
+            checks.ok()
+            continue
+        if mine is not None and theirs is not None and history.change_kind(
+                {'value': mine, 'filed': ''}, {'value': theirs, 'filed': ''}, 'money', []) == 'rounding':
+            checks.ok()      # history keeps the more precise reading where a later filing only rounded it
+            continue
+        if mine is not None and theirs is None and source.get('registrant_cik'):
+            checks.ok()      # a predecessor registrant's filing, which the run's record does not hold
+            continue
+        _, _, their_filed = evidence_tables._duration(payload_gaap, roic.DURATIONS['deferred_tax_expense'], entry['start'],
+                                                      entry['end'], annual.get('currency') or 'USD', result.get('as_of'))
+        if mine is not None and their_filed and (source.get('filed') or '') > their_filed:
+            # The latest filing presents only the parts (GE's 2019, recast): history keeps that restatement; the run's
+            # record reads an older filing's total first. Stated, not a contradiction of the rule.
+            checks.notes.append(f'deferred tax {year}: history {mine} from {source.get("accession")} (filed {source.get("filed")}), '
+                                f'the reported history {theirs} from a filing of {their_filed}')
+            checks.ok()
+            continue
+        checks.fail('same_basis', 'deferred_tax_expense', year, f'history {mine} against the reported history {theirs}')
     # face_checks counts equal the per-year statuses.
     reported = annual.get('face_checks') or {}
     for name in HEADLINE_BALANCE:
@@ -570,6 +629,15 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
                                                   f'reported for the time ({sorted(set(int(ref) for ref in references))[:6]})')
         else:
             checks.ok()
+    # A restatement of equity keeps its sign and order of size: a later equity statement's figure that flips the sign of
+    # the balance sheet's, or is under a tenth of it, is a mis-tagged row (Allstate's -298 for 2020 against 30,217).
+    earlier = (source.get('restates_earlier_face') or {}).get('value')
+    if name == 'equity' and earlier:
+        if (_dec(earlier) < 0) != (_dec(value) < 0) or abs(_dec(value)) < abs(_dec(earlier)) / 10:
+            checks.fail('latest_value', name, year, f'{value:,} from the equity statement of {filing} restates the balance '
+                                                     f'sheet\'s {earlier:,}: a change of sign or of order of size')
+        else:
+            checks.ok()
     # The latest presented value: a later filing that presents the date differently would have to win.
     if name in ('equity',) and status not in ('unavailable', None) and face is not None:
         for other in faces.values():
@@ -602,7 +670,7 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
                     'cash_and_current_investments': (re.compile(CASH_WORDS.pattern + r'|AvailableForSale|HeldToMaturity|Securities|'
                                                                 r'Investments?$|InvestmentsCurrent'), CASH_RULES[2:])}.get(name, (None, ()))
     for item in items:
-        local = _local(item['concept'])
+        local = _identity(item['concept']) if name == 'total_debt' else _local(item['concept'])
         if words is None or _dec(item['value']) <= 0:
             continue
         rule = next((label for label, pattern in rules if pattern is not None and pattern.search(local)), None)
@@ -611,6 +679,10 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
                                                     + (f'of its kind: {rule}' if rule else 'named for it'))
         else:
             checks.ok()
+    if name in ('total_debt', 'cash_and_current_investments'):
+        _check_bounded(checks, name, year, day, value, face)
+        _check_covered_layout(checks, name, year, day, source, face)
+        _check_run_totals(checks, name, year, day, source, face)
     for item in items:
         concept = item['concept']
         if item.get('within_another_line'):
@@ -627,8 +699,10 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
             if shown:
                 checks.fail('counted_once', name, year, f'{concept} {item["value"]:,} added from the notes is the amount of '
                                                          f'presented line(s) {shown}')
-            elif name == 'total_debt' and re.search(r'Current', concept) and any(
-                    re.search(r'ShortTerm|CommercialPaper|DebtCurrent|BorrowingsCurrent', other['concept']) and
+            elif name == 'total_debt' and re.search(r'Current|CommercialPaper|ShortTermBorrowings', concept) and any(
+                    (re.search(r'ShortTerm|CommercialPaper|DebtCurrent|BorrowingsCurrent', other['concept']) or
+                     (not re.search(r'LongTerm\w*Current|CurrentMaturit|CurrentPortion', other['concept']) and
+                      _in_current(face, other['concept']))) and
                     not other.get('within_another_line') and _dec(other['value']) >= _dec(item['value']) for other in items):
                 checks.fail('counted_once', name, year, f'{concept} {item["value"]:,} added from the notes beside a presented '
                                                          'short-term debt line large enough to hold it')
@@ -675,14 +749,120 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
         _check_complete(checks, name, year, day, source, face, CASH_WORDS, CASH_RULES, ('assets', 'current_assets'), financial)
 
 
+def _face_total(face, day, concepts):
+    for concept in concepts:
+        got, _ = _read(face, 'us-gaap:' + concept, day)
+        if got not in (None, 'error'):
+            return _dec(got)
+    return None
+
+
+def _in_current(face, concept):
+    line = next((line for line in _face_lines_of(face) if line['concept'] == concept), None)
+    return bool(line) and any('Current' in _local(ancestor) for ancestor in line.get('ancestors') or [])
+
+
+def _check_run_totals(checks, name, year, day, source, face):
+    """Counted once: no line in the figure is the total of lines presented right above it that are in the figure too
+    (Kroger's 6,145 after 6,141 and a hedge adjustment of 4; Cummins's 2,741 after 2,179 and 562)."""
+    items = [item for item in source.get('face_lines') or [] if not item.get('within_another_line')]
+    used = {item['concept'] for item in items if item.get('value')}   # a zero line counted twice adds nothing (Visa 2016)
+    lines = _face_lines_of(face)
+    for item in items:
+        line = next((line for line in lines if line['concept'] == item['concept']), None)
+        if line is None or not item.get('value') or _dec(item['value']) <= 0:
+            continue
+        above = sorted((other for other in lines if other['parent'] == line['parent'] and other['position'] < line['position']),
+                       key=lambda other: -other['position'])
+        total, run, hit = Decimal(0), [], None
+        for other in above[:8]:
+            got, _ = _read(face, other['concept'], day)
+            if got in (None, 'error'):
+                if got == 'error':
+                    break
+                continue
+            sign = -1 if 'negated' in str(other.get('label') or '').lower() else 1
+            total += sign * _dec(got)
+            run.append(other['concept'])
+            if len(run) >= 2 and _near(total, item['value']):
+                hit = run
+                break
+        if hit and used.intersection(hit):
+            checks.fail('counted_once', name, year, f'{item["concept"]} ({item["value"]:,}) is the total of the lines above it, '
+                                                    f'and {sorted(used.intersection(hit))} of them are in the figure too')
+        else:
+            checks.ok()
+
+
+def _check_bounded(checks, name, year, day, value, face):
+    """A part is never above its whole: debt within the balance sheet's liabilities (total liabilities, else liabilities
+    and equity less equity), cash and investments within total assets."""
+    if name == 'total_debt':
+        whole, what = _face_total(face, day, ('Liabilities',)), 'total liabilities'
+        if whole is None:
+            total = _face_total(face, day, ('LiabilitiesAndStockholdersEquity',))
+            equity = _face_total(face, day, ('StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',
+                                             'StockholdersEquity'))
+            whole, what = (total - equity if total is not None and equity is not None else None), 'liabilities and equity less equity'
+    else:
+        whole, what = _face_total(face, day, ('Assets',)), 'total assets'
+    if whole is None:
+        return
+    if _dec(value) > whole + max(Decimal(1), TOLERANCE * abs(whole)):
+        checks.fail('bounded', name, year, f'{value:,} is above the {what} of {face["accession"]} ({whole:,})')
+    else:
+        checks.ok()
+
+
+def _check_covered_layout(checks, name, year, day, source, face):
+    """A presented line left out as covered by a total needs a line in the figure laid out as that total, after it
+    (Coca-Cola's marketable securities sit below its cash and short-term investments total). Equal amounts alone are not a total (NextEra 2018: short-term borrowings of 5,465 between
+    commercial paper of 2,749 and current maturities of 2,716)."""
+    covered = source.get('lines_covered_by_a_total') or []
+    if not covered:
+        return
+    lines = {line['concept']: line for line in _face_lines_of(face)}
+    used = [lines[item['concept']] for item in source.get('face_lines') or [] if item['concept'] in lines]
+    for concept in covered:
+        line = lines.get(concept)
+        if line is None or line.get('position') is None:
+            continue
+        if any((other.get('position') or -1) > line['position'] for other in used):
+            checks.ok()
+        else:
+            checks.fail('counted_once', name, year, f'{concept} is left out as covered by a total, but no line in the figure '
+                                                    f'is laid out as its total ({face["accession"]})')
+
+
 def _check_complete(checks, name, year, day, source, face, words, rules, sections, financial=False):
     used = {item['concept'] for item in source.get('face_lines') or []}
     covered = set(source.get('lines_covered_by_a_total') or []) | set(source.get('segment_details_left_out') or [])
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in _face_lines_of(face))
-    for line in _face_lines_of(face):
+    lines_all = _face_lines_of(face)
+    current_total = next((line['position'] for line in lines_all if line['concept'] == 'us-gaap:AssetsCurrent'), None)
+    if name == 'cash_and_current_investments':
+        # Any issuer: a cash total presented in the group of a line in the figure, and larger than the figure, is the
+        # figure (American Express's 'Total cash and cash equivalents', 2011-2018).
+        parents = {line['parent'] for line in lines_all if line['concept'] in used}
+        figure = sum((_dec(item['value']) for item in source.get('face_lines') or []), Decimal(0))
+        for line in lines_all:
+            if line['concept'] in used or line['parent'] not in parents or 'total' not in str(line.get('label') or '').lower() \
+                    or not _local(line['concept']).startswith('Cash'):
+                continue
+            got, _ = _read(face, line['concept'], day)
+            if got not in (None, 'error') and _dec(got) > figure + max(Decimal(1), TOLERANCE * abs(figure)):
+                checks.fail('complete', name, year, f'the cash total {line["concept"]} ({got:,}) is presented in the group of the '
+                                                    f'figure\'s lines but the figure is {figure:,} ({face["accession"]})')
+            else:
+                checks.ok()
+    for line in lines_all:
         concept = line['concept']
-        local = _local(concept)
-        if line['section'] not in sections or not words.search(local) or concept in used or concept in covered:
+        local = _identity(concept) if name == 'total_debt' else _local(concept)
+        section = line['section']
+        if name == 'cash_and_current_investments' and current_total is not None and section == 'assets' and \
+                line['position'] < current_total:
+            section = 'current_assets'   # above the current-assets total, whatever abstract it hangs from (Visa's securities)
+        if section not in sections or not words.search(local) or concept in used or concept in covered:
             continue
         got, members = _read(face, concept, day)
         if got is None or got == 0 or (got != 'error' and _dec(got) == 0):
@@ -696,7 +876,7 @@ def _check_complete(checks, name, year, day, source, face, words, rules, section
                     'liabilities (peers prints them n.m.)')
         if rule is None and name == 'cash_and_current_investments' and not classified and 'Cash' not in local:
             rule = rules[-1][0]
-        if rule is None and name == 'cash_and_current_investments' and line['section'] == 'assets' and classified:
+        if rule is None and name == 'cash_and_current_investments' and section == 'assets' and classified:
             rule = 'noncurrent or long-term securities are not short-term investments'
         if rule is None and name == 'cash_and_current_investments' and any(_local(other) .startswith('Cash') for other in used) and \
                 re.search(r'^Cash', local) and any(_local(other).startswith(local) or local.startswith(_local(other)) for other in used):

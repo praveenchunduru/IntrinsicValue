@@ -243,6 +243,150 @@ class CountedOnce(unittest.TestCase):
         self.assertAlmostEqual(history.face_debt(statement, D)['value'], 1874.1e6)
 
 
+class PanelSweep(unittest.TestCase):
+    """Shapes the panel's sweep of every face figure that replaced a company-facts reading found after review 3."""
+
+    def test_a_total_presented_after_its_parts_counts_alone(self):
+        # Kroger's fiscal 2012 balance sheet: long-term debt (6,141) and a fair-value hedge adjustment (4), then the
+        # total 'long-term debt including obligations under capital leases' (6,145). Debt: 2,734 current + 6,145.
+        group = 'us-gaap:LongTermDebtAndCapitalLeaseObligationsAbstract'
+        statement = balance([('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', LIABCUR, 'terseLabel'),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligations', group, 'terseLabel'),
+                             ('ext:AdjustmentRelatedToFairValueInterestRateHedges', group, 'terseLabel'),
+                             ('ext:LongTermDebtIncludingObligationsUnderCapitalLeasesAndFinancingObligations', group, 'totalLabel')],
+                            [('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', D, 2734e6, None),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligations', D, 6141e6, None),
+                             ('ext:AdjustmentRelatedToFairValueInterestRateHedges', D, 4e6, None),
+                             ('ext:LongTermDebtIncludingObligationsUnderCapitalLeasesAndFinancingObligations', D, 6145e6, None)])
+        debt = history.face_debt(statement, D)
+        self.assertEqual(debt['value'], (2734 + 6145) * MILLION)
+        self.assertEqual(sorted(debt['lines_covered_by_a_total']), ['ext:AdjustmentRelatedToFairValueInterestRateHedges',
+                                                                    'us-gaap:LongTermDebtAndCapitalLeaseObligations'])
+
+    def test_cash_and_securities_presented_with_their_total_count_once(self):
+        # Cummins 2023: cash (2,179), marketable securities (562), then 'cash, cash equivalents and marketable
+        # securities' (2,741).
+        lines = [('us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', CURRENT, 'terseLabel'),
+                 ('us-gaap:MarketableSecuritiesCurrent', CURRENT, 'terseLabel'),
+                 ('us-gaap:CashCashEquivalentsAndShortTermInvestments', CURRENT, 'terseLabel'),
+                 ('us-gaap:AssetsCurrent', CURRENT, 'totalLabel'), ('us-gaap:Assets', ASSETS, 'totalLabel'),
+                 ('us-gaap:Liabilities', LIAB, 'totalLabel'), ('us-gaap:StockholdersEquity', EQ, 'totalLabel')]
+        facts = [(concept, D, value, None) for concept, value in (
+            ('us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents', 2179e6),
+            ('us-gaap:MarketableSecuritiesCurrent', 562e6), ('us-gaap:CashCashEquivalentsAndShortTermInvestments', 2741e6),
+            ('us-gaap:AssetsCurrent', 15e9), ('us-gaap:Assets', 32e9), ('us-gaap:Liabilities', 22e9),
+            ('us-gaap:StockholdersEquity', 10e9))]
+        self.assertEqual(history.face_cash(face(lines, facts), D)['value'], 2741 * MILLION)
+
+    def test_securities_below_a_cash_total_are_not_inside_it(self):
+        # Coca-Cola 2012: cash (8,442) and short-term investments (5,017), their total (13,459), then marketable
+        # securities (3,092) that the total does not include: 16,551.
+        lines = [('us-gaap:CashAndCashEquivalentsAtCarryingValue', CURRENT, 'terseLabel'), ('us-gaap:OtherShortTermInvestments', CURRENT, 'terseLabel'),
+                 ('us-gaap:CashCashEquivalentsAndShortTermInvestments', CURRENT, 'totalLabel'),
+                 ('us-gaap:MarketableSecuritiesCurrent', CURRENT, 'terseLabel'), ('us-gaap:AssetsCurrent', CURRENT, 'totalLabel'),
+                 ('us-gaap:Assets', ASSETS, 'totalLabel'), ('us-gaap:Liabilities', LIAB, 'totalLabel'), ('us-gaap:StockholdersEquity', EQ, 'totalLabel')]
+        facts = [(concept, D, value, None) for concept, value in (
+            ('us-gaap:CashAndCashEquivalentsAtCarryingValue', 8442e6), ('us-gaap:OtherShortTermInvestments', 5017e6),
+            ('us-gaap:CashCashEquivalentsAndShortTermInvestments', 13459e6), ('us-gaap:MarketableSecuritiesCurrent', 3092e6),
+            ('us-gaap:AssetsCurrent', 30328e6), ('us-gaap:Assets', 86174e6), ('us-gaap:Liabilities', 53e9), ('us-gaap:StockholdersEquity', 33e9))]
+        cash = history.face_cash(face(lines, facts), D)
+        self.assertEqual(cash['value'], (13459 + 3092) * MILLION)
+        self.assertNotIn('us-gaap:MarketableSecuritiesCurrent', cash['lines_covered_by_a_total'])
+
+    def test_commercial_paper_inside_a_presented_loans_line_is_not_added(self):
+        # Coca-Cola 2012: 'Loans and notes payable' (ext:LoansAndNotesPayable, 16,297) holds commercial paper of 16,204
+        # that the notes tag.
+        statement = balance([('ext:LoansAndNotesPayable', LIABCUR, None, ['us-gaap:StatementOfFinancialPositionAbstract', LIABCUR]),
+                             ('us-gaap:LongTermDebtCurrent', LIABCUR, None), ('us-gaap:LongTermDebtNoncurrent', LIAB, None)],
+                            [('ext:LoansAndNotesPayable', D, 16297e6, None), ('us-gaap:LongTermDebtCurrent', D, 1577e6, None),
+                             ('us-gaap:LongTermDebtNoncurrent', D, 14736e6, None), ('us-gaap:CommercialPaper', D, 16204e6, None)])
+        debt = history.face_debt(statement, D)
+        self.assertEqual(debt['value'], (16297 + 1577 + 14736) * MILLION)
+        self.assertNotIn('us-gaap:CommercialPaper', [line['concept'] for line in debt['lines']])
+        # A current debt line under any other name holds it the same way, where it is at least as large.
+        statement = balance([('ext:BankDebtAndOtherNotes', LIABCUR, None), ('us-gaap:LongTermDebtNoncurrent', LIAB, None)],
+                            [('ext:BankDebtAndOtherNotes', D, 16297e6, None), ('us-gaap:LongTermDebtNoncurrent', D, 14736e6, None),
+                             ('us-gaap:CommercialPaper', D, 16204e6, None)])
+        debt = history.face_debt(statement, D)
+        self.assertEqual(debt['value'], (16297 + 14736) * MILLION)
+        self.assertIn('within a presented current debt line', debt['not_added'][0])
+
+    def test_a_qualifier_naming_what_a_line_leaves_out_keeps_it_debt(self):
+        # Deere's fiscal 2015 long-term borrowings: ext:LongTermDebtNoncurrentExcludingDebtIssuanceCosts (23,833).
+        statement = balance([('us-gaap:SecuredDebt', LIAB, None), ('ext:LongTermDebtNoncurrentExcludingDebtIssuanceCosts', LIAB, None)],
+                            [('us-gaap:SecuredDebt', D, 4590e6, None), ('ext:LongTermDebtNoncurrentExcludingDebtIssuanceCosts', D, 23832.8e6, None)])
+        self.assertAlmostEqual(float(history.face_debt(statement, D)['value']), 28422.8e6, places=0)
+        self.assertIsNone(history.FACE_DEBT_EXCLUDE.search(history._identity('LongTermDebtNoncurrentExcludingDebtIssuanceCosts')))
+        self.assertIsNotNone(history.FACE_DEBT_EXCLUDE.search(history._identity('UnamortizedDebtIssuanceCosts')))
+
+    def test_short_term_investments_with_an_odd_capital_are_read(self):
+        # ConocoPhillips 2020: ext:ShorTtermInvestmentsExcludingCenovus (3,609) beside cash of 2,991.
+        lines = [('us-gaap:CashAndCashEquivalentsAtCarryingValue', CURRENT, None), ('ext:ShorTtermInvestmentsExcludingCenovus', CURRENT, None),
+                 ('us-gaap:AssetsCurrent', CURRENT, 'totalLabel'), ('us-gaap:Assets', ASSETS, 'totalLabel'),
+                 ('us-gaap:Liabilities', LIAB, 'totalLabel'), ('us-gaap:StockholdersEquity', EQ, 'totalLabel')]
+        facts = [(concept, D, value, None) for concept, value in (
+            ('us-gaap:CashAndCashEquivalentsAtCarryingValue', 2991e6), ('ext:ShorTtermInvestmentsExcludingCenovus', 3609e6),
+            ('us-gaap:AssetsCurrent', 12e9), ('us-gaap:Assets', 62e9), ('us-gaap:Liabilities', 32e9), ('us-gaap:StockholdersEquity', 30e9))]
+        self.assertEqual(history.face_cash(face(lines, facts), D)['value'], 6600 * MILLION)
+
+    def test_securities_in_a_nested_group_above_the_current_total_are_current(self):
+        # Visa fiscal 2014: trading (69) and available-for-sale (1,910) investment securities under an
+        # 'Investment securities' abstract inside current assets, above the current-assets total.
+        root = 'us-gaap:StatementOfFinancialPositionAbstract'
+        nested = [root, ASSETS, 'us-gaap:InvestmentsAbstract']
+        lines = [('us-gaap:CashAndCashEquivalentsAtCarryingValue', ASSETS, None, [root, ASSETS]),
+                 ('us-gaap:TradingSecurities', 'us-gaap:InvestmentsAbstract', None, nested),
+                 ('us-gaap:AvailableForSaleSecuritiesCurrent', 'us-gaap:InvestmentsAbstract', None, nested),
+                 ('us-gaap:AssetsCurrent', ASSETS, 'totalLabel', [root, ASSETS]),
+                 ('us-gaap:AvailableForSaleSecuritiesNoncurrent', ASSETS, None, [root, ASSETS]),
+                 ('us-gaap:Assets', ASSETS, 'totalLabel', [root, ASSETS]), ('us-gaap:Liabilities', LIAB, 'totalLabel'),
+                 ('us-gaap:StockholdersEquity', EQ, 'totalLabel')]
+        facts = [(concept, D, value, None) for concept, value in (
+            ('us-gaap:CashAndCashEquivalentsAtCarryingValue', 1971e6), ('us-gaap:TradingSecurities', 69e6),
+            ('us-gaap:AvailableForSaleSecuritiesCurrent', 1910e6), ('us-gaap:AssetsCurrent', 9562e6),
+            ('us-gaap:AvailableForSaleSecuritiesNoncurrent', 3015e6), ('us-gaap:Assets', 38569e6),
+            ('us-gaap:Liabilities', 11e9), ('us-gaap:StockholdersEquity', 27e9))]
+        self.assertEqual(history.face_cash(face(lines, facts), D)['value'], (1971 + 69 + 1910) * MILLION)
+
+    def test_an_equity_statement_total_its_columns_contradict_is_not_read(self):
+        # Allstate's FY2023 10-K tags its 2020 closing total equity as -298 (the accounting-change adjustment) while
+        # its columns on the date add to about 30,208.
+        total = 'us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'
+        axis = 'us-gaap:StatementEquityComponentsAxis'
+        columns = (('us-gaap:PreferredStockIncludingAdditionalPaidInCapitalMember', 1970e6), ('us-gaap:AdditionalPaidInCapitalMember', 3498e6),
+                   ('us-gaap:RetainedEarningsMember', 52767e6), ('us-gaap:TreasuryStockCommonMember', -31331e6),
+                   ('us-gaap:AccumulatedOtherComprehensiveIncomeMember', 3304e6), ('us-gaap:NoncontrollingInterestMember', 0))
+        statement = face([(total, EQ, 'totalLabel')], [(total, P, -298e6, None)] + [(total, P, value, {axis: member}) for member, value in columns],
+                         kind='equity')
+        self.assertIsNone(history.equity_statement_parent(statement, P))
+        # The same columns under their true total are read.
+        statement = face([(total, EQ, 'totalLabel')], [(total, P, 30208e6, None)] + [(total, P, value, {axis: member}) for member, value in columns],
+                         kind='equity')
+        self.assertEqual(history.equity_statement_parent(statement, P)['value'], 30208e6)
+
+    def test_a_preference_far_above_the_carrying_amount_needs_dividends(self):
+        # Bristol-Myers tags a $50m preference for 2,953 shares of $2 convertible preferred carried at zero, with no
+        # preferred dividends tagged: the carrying amount stands.
+        claims = PreferredClaims()
+        statement = claims.preferred_face(0, extra_facts=[('us-gaap:PreferredStockLiquidationPreferenceValue', D, 50e6, None),
+                                                          ('us-gaap:PreferredStockSharesOutstanding', D, 2953, None)])
+        gaap = {**_rows('Revenues', [(K26[0], K26[1], *Y25, 48e9)])}
+        line = record(gaap, faces={K26[0]: statement})['lines']['preferred_stock']
+        self.assertEqual(line['values']['2025'], 0)
+        self.assertIn('not confirmed', line['sources']['2025']['preference_refused'])
+        # With the year's dividends the same preference is the claim (Boeing, GE).
+        line = record(claims.gaap(2e6), faces={K26[0]: statement})['lines']['preferred_stock']
+        self.assertEqual(line['values']['2025'], 50e6)
+        # Peers applies the same rule on its balance sheet.
+        lines = {'preferred_stock': {'value': 0, 'basis': 'package_bridge', 'source': {}}}
+        peers._face_guard(lines, statement, D, {}, '2026-11-27', 1, {'notes': []})
+        self.assertEqual(lines['preferred_stock']['face_check']['status'], 'tied')
+        self.assertIn('not confirmed', lines['preferred_stock']['preference_refused'])
+        lines = {'preferred_stock': {'value': 0, 'basis': 'package_bridge', 'source': {}}}
+        peers._face_guard(lines, statement, D, {}, '2026-11-27', 1, {'notes': []}, preferred_dividends=2e6)
+        self.assertEqual(lines['preferred_stock']['value'], 50e6)
+
+
 def _rows(concept, values, unit='USD'):
     """{concept: {'units': {unit: rows}}} from [(accession, filed, start, end, value, form?)]."""
     rows = []
@@ -375,15 +519,53 @@ class Utilities(unittest.TestCase):
         self.assertEqual(line['sources']['2025']['face_check']['status'], 'face_only')
 
     def test_long_term_debt_in_a_capitalization_section_is_debt(self):
+        # NextEra's 2018 balance sheet (FY2019 10-K 0000753308-20-000021): long-term debt in the capitalization section
+        # beside equity, then its total capitalization (64,663, long-term debt plus equity), which is not debt. The
+        # current lines are three: short-term borrowings of 5,465 equal commercial paper plus current maturities
+        # (2,749 + 2,716) by chance, and the notes' current debt of 10,930 is all three. Debt: 37,712.
         cap = ['us-gaap:StatementOfFinancialPositionAbstract', 'ext:TotalCapitalizationAbstract']
         statement = face([('us-gaap:Assets', ASSETS, 'totalLabel'), ('us-gaap:StockholdersEquity', 'ext:TotalCapitalizationAbstract', 'totalLabel', cap),
-                          ('us-gaap:LongTermDebtNoncurrent', 'ext:TotalCapitalizationAbstract', None, cap),
-                          ('us-gaap:CommercialPaper', LIABCUR, None), ('us-gaap:LiabilitiesAndStockholdersEquity', 'us-gaap:StatementLineItems', 'totalLabel')],
-                         [(concept, D, value, None) for concept, value in (('us-gaap:Assets', 100e9), ('us-gaap:StockholdersEquity', 30e9),
-                                                                           ('us-gaap:LongTermDebtNoncurrent', 31410e6),
-                                                                           ('us-gaap:CommercialPaper', 1e9),
-                                                                           ('us-gaap:LiabilitiesAndStockholdersEquity', 100e9))])
-        self.assertEqual(history.face_debt(statement, D)['value'], 32410 * MILLION)
+                          ('us-gaap:LongTermDebtNoncurrent', 'ext:TotalCapitalizationAbstract', 'terseLabel', cap),
+                          ('us-gaap:CapitalizationLongtermDebtAndEquity', 'ext:TotalCapitalizationAbstract', 'totalLabel', cap),
+                          ('us-gaap:CommercialPaper', LIABCUR, 'terseLabel'), ('us-gaap:ShortTermBorrowings', LIABCUR, 'terseLabel'),
+                          ('us-gaap:LongTermDebtCurrent', LIABCUR, 'verboseLabel'), ('us-gaap:LiabilitiesCurrent', LIABCUR, 'totalLabel'),
+                          ('us-gaap:LiabilitiesAndStockholdersEquity', 'us-gaap:StatementLineItems', 'totalLabel')],
+                         [(concept, D, value, None) for concept, value in (
+                             ('us-gaap:Assets', 103702e6), ('us-gaap:StockholdersEquity', 34144e6), ('us-gaap:LongTermDebtNoncurrent', 26782e6),
+                             ('us-gaap:CapitalizationLongtermDebtAndEquity', 64663e6), ('us-gaap:CommercialPaper', 2749e6),
+                             ('us-gaap:ShortTermBorrowings', 5465e6), ('us-gaap:LongTermDebtCurrent', 2716e6),
+                             ('us-gaap:LiabilitiesCurrent', 17563e6), ('us-gaap:DebtCurrent', 10930e6),
+                             ('us-gaap:LiabilitiesAndStockholdersEquity', 103702e6))])
+        debt = history.face_debt(statement, D)
+        self.assertEqual(debt['value'], 37712 * MILLION)
+        self.assertNotIn('us-gaap:CapitalizationLongtermDebtAndEquity', [line['concept'] for line in debt['lines']])
+        self.assertFalse(debt.get('lines_covered_by_a_total'))
+
+    def test_a_line_equal_to_the_others_is_their_total_only_when_laid_out_as_one(self):
+        # Gross long-term debt, less its current portion, then the net line: the net line is the total and counts alone.
+        statement = balance([('us-gaap:LongTermDebt', LIAB, 'terseLabel'), ('us-gaap:LongTermDebtCurrent', LIAB, 'negatedLabel'),
+                             ('us-gaap:LongTermDebtNoncurrent', LIAB, 'totalLabel')],
+                            [('us-gaap:LongTermDebt', D, 12e9, None), ('us-gaap:LongTermDebtCurrent', D, 2e9, None),
+                             ('us-gaap:LongTermDebtNoncurrent', D, 10e9, None)])
+        self.assertEqual(history.face_debt(statement, D)['value'], 10 * 1000 * MILLION)
+        # The same amounts with the equal line in the middle and no total label are three lines.
+        statement = balance([('us-gaap:CommercialPaper', LIABCUR, 'terseLabel'), ('us-gaap:ShortTermBorrowings', LIABCUR, 'terseLabel'),
+                             ('us-gaap:LongTermDebtCurrent', LIABCUR, 'terseLabel')],
+                            [('us-gaap:CommercialPaper', D, 2749e6, None), ('us-gaap:ShortTermBorrowings', D, 5465e6, None),
+                             ('us-gaap:LongTermDebtCurrent', D, 2716e6, None)])
+        self.assertEqual(history.face_debt(statement, D)['value'], 10930 * MILLION)
+
+    def test_a_convertible_notes_equity_component_is_not_debt(self):
+        # Tesla 2014-2015 presents the equity component of its currently convertible notes in temporary equity
+        # (us-gaap:DebtInstrumentConvertibleCarryingAmountOfTheEquityComponent, 58.2m in 2014).
+        statement = balance([('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', LIABCUR, None),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligations', LIAB, None)],
+                            [('us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', D, 611.099e6, None),
+                             ('us-gaap:LongTermDebtAndCapitalLeaseObligations', D, 1818.785e6, None),
+                             ('us-gaap:DebtInstrumentConvertibleCarryingAmountOfTheEquityComponent', D, 58.196e6, None)],
+                            extra_lines=[('us-gaap:DebtInstrumentConvertibleCarryingAmountOfTheEquityComponent',
+                                          'us-gaap:TemporaryEquityAbstract', None)])
+        self.assertAlmostEqual(float(history.face_debt(statement, D)['value']), 2429.884e6, places=0)
 
 
 class PreferredClaims(unittest.TestCase):
@@ -546,6 +728,43 @@ class PeersRules(unittest.TestCase):
         record = {'notes': []}
         peers._basic_check(3952757946, {}, (3952757946, {}, '2026-10-20', 'cover'), gaap, '2026-11-27', {}, None, record)
         self.assertIn('no market value is given', record['_unexplained_share_gap'])
+
+
+class DeferredTax(unittest.TestCase):
+    """The workbook's tie of the run's median return against Historicals (Apple, 1.484 against 1.531): one deferred tax."""
+
+    def gaap(self):
+        rows = {}
+        for concept, values in (('Revenues', (391035e6, 416161e6)), ('OperatingIncomeLoss', (123216e6, 133050e6)),
+                                ('IncomeTaxExpenseBenefit', (29749e6, 20719e6)),
+                                ('IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest',
+                                 (123485e6, 132729e6)),
+                                ('DeferredFederalIncomeTaxExpenseBenefit', (-3500e6, -1700e6)),
+                                ('DeferredStateAndLocalIncomeTaxExpenseBenefit', (-100e6, -39e6)),
+                                ('DeferredForeignIncomeTaxExpenseBenefit', (569e6, 400e6))):
+            rows.update(_rows(concept, [(K25[0], K25[1], *Y24, values[0]), (K26[0], K26[1], *Y25, values[1])]))
+        return rows
+
+    def test_deferred_tax_untagged_as_a_total_is_the_sum_of_its_parts(self):
+        # Apple tags no DeferredIncomeTaxExpenseBenefit from fiscal 2023, only federal, state and foreign parts.
+        line = record(self.gaap())['lines']['deferred_tax_expense']
+        self.assertEqual(line['values']['2024'], -3031e6)
+        self.assertEqual(line['values']['2025'], -1339e6)
+        self.assertIn('sum of its parts', line['sources']['2025']['basis'])
+        self.assertEqual(len(line['sources']['2025']['derived_from']), 3)
+
+    def test_history_and_the_runs_reported_history_give_one_cash_tax_rate(self):
+        from investmentideas import evidence_tables, roic
+        gaap = self.gaap()
+        lines = record(gaap)['lines']
+        for year, (start, end) in (('2024', Y24), ('2025', Y25)):
+            period = {'start': start, 'end': end, 'currency': 'USD', 'revenue': lines['revenue']['values'][year]}
+            run_row = evidence_tables._roic_inputs(gaap, period, None)
+            history_row = {name: lines[name]['values'].get(year) for name in ('income_tax_expense', 'pretax_income',
+                                                                              'deferred_tax_expense')}
+            self.assertEqual(history_row['deferred_tax_expense'], run_row['deferred_tax_expense'])
+            self.assertEqual(roic.cash_tax_rate(history_row), roic.cash_tax_rate(run_row))
+            self.assertEqual(roic.cash_tax_rate(history_row)[1], 'cash')
 
 
 class Calendar(unittest.TestCase):
