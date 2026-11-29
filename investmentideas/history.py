@@ -880,7 +880,8 @@ def issuer_kind(gaap, sic=None, as_of=None, end=None, face=None):
                                + (f' and liabilities {leverage:.1f} times equity' if leverage is not None else '') +
                                f' on {end}: not a bank balance sheet; it is treated as operating.')
     if code is not None and 6300 <= code <= 6399:
-        if reserves >= STRUCTURE_SHARE and not (evidence['face_presents_operating_income'] and reserves < INSURER_RESERVES_ALONE):
+        if (reserves >= STRUCTURE_SHARE or premiums >= .25) and \
+                not (evidence['face_presents_operating_income'] and reserves < INSURER_RESERVES_ALONE):
             return financial('insurer', f'SIC {code:04d} (insurance carriers) with claim and policy reserves {reserves:.0%} of '
                                         f'liabilities on {end}')
         result['flags'].append(f'SIC {code:04d} is an insurance code, but ' + (
@@ -1887,7 +1888,7 @@ QUALIFIER = re.compile(r'(?<=[a-z])(?:Excluding|NetOf)[A-Z]\w*$')
 # and short-term debt to affiliates') is a mixed line: not added, and stated.
 DEBT_LABEL = re.compile(r'\b(?:debt|borrowings?|borrowed funds|notes? payable|loans? payable|loans? from|bank loans?|term loans?|'
                         r'debentures?|bonds? payable|commercial paper|credit facilit\w*|revolving credit|lines? of credit|'
-                        r'senior (?:secured |unsecured )?notes|subordinated notes|convertible (?:senior )?notes|notes due|'
+                        r'\b(?:senior|subordinated|convertible|exchangeable|guaranteed|secured|unsecured|term)\b[\w\s,.-]{0,30}\bnotes\b|notes due|'
                         r'indebtedness|advances from (?:the )?federal home loan)', re.I)
 LABEL_NOT_DEBT = re.compile(r'operating lease|interest payable|accrued interest|repurchase|federal funds|securities sold|'
                             r'\bdeposits?\b|^(?:less:? )?(?:unamortized )?(?:debt )?(?:issuance costs?|discount)|'
@@ -1895,7 +1896,7 @@ LABEL_NOT_DEBT = re.compile(r'operating lease|interest payable|accrued interest|
 MIXED_LABEL = re.compile(r'\bpayables\b|accounts payable|accrued (?:liabilities|expenses)|other (?:current )?liabilities', re.I)
 # A label that names debt does not make debt of an equity, interest, lease, derivative or deferred line (Nvidia's 2016
 # convertible notes' conversion obligation in temporary equity, us-gaap:TemporaryEquityValueExcludingAdditionalPaidInCapital).
-LABEL_DEBT_CONCEPT_NOT = re.compile(r'Equity|Capitalization|Interest|Lease|Derivative|Deferred|Dividend|Tax|Premium|Discount|Issuance|Unamortized')
+LABEL_DEBT_CONCEPT_NOT = re.compile(r'Equity|Capitalization|Interest|Lease|Deferred|Dividend|Tax|Premium|Discount|Issuance|Unamortized')
 
 
 def debt_line_kind(line):
@@ -2366,6 +2367,17 @@ def face_cash(face, day):
             if value is not None and value in tagged:
                 every_cash, matched_by_value = [line], line['concept']
                 break
+    standard = [line for line in every_cash if line['concept'] in CASH_CONCEPTS[:2] or line['concept'] == 'us-gaap:CashAndDueFromBanks']
+    cash_left_out = []
+    if standard and not matched_by_value:
+        # A standard cash line is the cash; lines beside it named for cash under an extension (Euronet's 'ATM cash' and
+        # settlement cash) are operating balances the filer presents apart, not added. Stated on the figure.
+        extension = [line for line in every_cash if line['concept'].startswith('ext:') and
+                     not re.search(r'cash and cash equivalents', line.get('text') or '', re.I)]
+        if extension:
+            cash_left_out = [line['concept'] for line in extension]
+            every_cash = [line for line in every_cash if line not in extension]
+
     def consolidated(line):
         try:
             found = face['_index'].value(line['concept'], (None, day), face['statements']['balance']['members'])
@@ -2401,6 +2413,8 @@ def face_cash(face, day):
                            (f' (lines named for cash: {", ".join(line["concept"] for line in every_cash)})' if every_cash else '') +
                            ': cash is not read as zero.')}
     record['classified'] = classified
+    if cash_left_out:
+        record['cash_lines_left_out'] = cash_left_out
     if any('Restricted' in _local(item['concept']) for item in record['lines']):
         # The one cash line includes restricted cash (GE: 'Cash, cash equivalents and restricted cash'); the restricted
         # part the notes tag on the date is taken out, as cash that cannot settle claims.
@@ -3414,6 +3428,7 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _check_net_income(lines, calendar, faces, gaps, cik)
     _check_restatements(lines, restatements, all_readings, splits, gaps)
     _derive(lines, calendar)
+    _face_diluted_shares(lines, calendar, faces, cik)
     _check_eps_identity(lines, calendar, gaps)
     _check_operating_income(lines, calendar, by_year, gaps)
     face_checks = _face_balance(lines, calendar, faces, records[0][1], as_of, currency,
@@ -3465,7 +3480,9 @@ FACE_REVENUE_EXCLUDE = re.compile(r'Cost|Expense|Deferred|Unearned|Receivable|Ga
                                   r'Intersegment|Interest(?!AndDividendIncome)|Payable|Liabilit|Asset')
 
 
-FACE_REVENUE_AND_OTHER = re.compile(r'(?:revenues?|sales)\s+and\s+other|and other (?:income|revenues?)\b', re.I)
+# A total named for revenue and other income ('Total revenues and other', 'Total revenues and other income'), not a revenue
+# line that says 'other' (ConocoPhillips' and Murphy's 'Sales and other operating revenues').
+FACE_REVENUE_AND_OTHER = re.compile(r'\band other\s*(?:income)?\s*$|\band other income\b', re.I)
 # Lines a total of revenue must not hold for an operating company (Regulation S-X Article 5): gains on the sale of
 # assets or businesses, derivative results, losses on properties sold (APA's 'Total revenues and other', 12,132 for
 # 2022, holds a 1,180 gain on divestitures over its 11,075 of revenue). An insurer's revenue holds its realized
@@ -3931,6 +3948,21 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
                     'reason': (f'Only issued shares ({_plain(found["issued"][1]):,}) are tagged on the date, while treasury '
                                f'stock of {_plain(held):,} is presented and no treasury share count is tagged: shares '
                                'outstanding cannot be read.')}
+    extra = classes.get('outstanding')
+    if extra and 'outstanding' in found and found['outstanding'][2] == 'face' and references:
+        # An undimensioned count beside other classes presented by class (Altice USA's class A without a member and its
+        # class B by member): the references (cover, weighted shares) decide whether the classes are added.
+        alone = Decimal(str(found['outstanding'][1]))
+        together = alone + Decimal(str(extra[1]))
+        if _nearest(together, references) is not None and _nearest(together, references) < (_nearest(alone, references) or 1):
+            parts = {'outstanding': {'concept': found['outstanding'][0], 'value': _plain(alone)},
+                     **{f'outstanding_{_local(member)}': {'concept': extra[0], 'value': _plain(value)}
+                        for member, value in extra[2]['members'].items()}}
+            return {'value': _plain(together), 'status': 'derived', 'parts': parts, 'source': 'face',
+                    'filed': face.get('filed') if face else None,
+                    'basis': ('Shares outstanding as presented, plus the other classes presented by class (' + ', '.join(
+                        f'{_local(member)} {_plain(value):,}' for member, value in extra[2]['members'].items()) +
+                              '): the cover count and weighted shares agree with the sum.')}
     result = share_count({name: item[:3] for name, item in found.items()}, references=references)
     if result and precision:
         result['label_precision'] = precision
@@ -4350,7 +4382,8 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             record = _earlier_if_unreadable(face_cash(face, day), faces, day, lambda other: face_cash(other, day))
             if record['status'] == 'read':
                 source = _face_source(record, 'face balance sheet: ' + ' + '.join(line['concept'] for line in record['lines']))
-                for key in ('cash_line_basis', 'latest_face_unreadable', 'segment_details_left_out', 'totals_over_lines_left_out'):
+                for key in ('cash_line_basis', 'latest_face_unreadable', 'segment_details_left_out', 'totals_over_lines_left_out',
+                            'cash_lines_left_out'):
                     if record.get(key):
                         source[key] = record[key]
                 before = lines['cash']['values'].get(year)
@@ -4695,6 +4728,43 @@ def _check_operating_income(lines, calendar, issuer, gaps):
 EPS_IDENTITY_SHARE = .02
 
 
+def _face_diluted_shares(lines, calendar, faces, cik):
+    """Diluted shares where the record has none but the income statement gives them by class (Hershey: its common
+    stock's diluted count, which assumes its Class B converts): the class whose diluted EPS times diluted shares is net
+    income, within 2%. The identity is the check; a class that does not meet it is not used."""
+    ordered = sorted((face for face in faces.values() if (face.get('statements') or {}).get('income')),
+                     key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        income = lines['net_income']['values'].get(year)
+        if year in lines['diluted_shares']['values'] or income is None:
+            continue
+        period = (entry['start'], entry['end'])
+        for face in ordered:
+            index = face['_index']
+            shares = {next(iter(dims))[1]: value for dims, (value, unit) in
+                      (index.dimensioned.get(('us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding', period)) or {}).items()
+                      if len(dims) == 1 and 'ClassOfStock' in next(iter(dims))[0] and unit == 'shares'}
+            eps = {next(iter(dims))[1]: value for dims, (value, unit) in
+                   (index.dimensioned.get(('us-gaap:EarningsPerShareDiluted', period)) or {}).items()
+                   if len(dims) == 1 and 'ClassOfStock' in next(iter(dims))[0]}
+            fits = [(member, count) for member, count in shares.items() if member in eps and count and
+                    abs(float(eps[member]) * float(count) - float(income)) <= max(EPS_IDENTITY_SHARE * abs(float(income)),
+                                                                              .006 * float(count))]
+            if fits:
+                member, count = max(fits, key=lambda item: item[1])
+                lines['diluted_shares']['values'][year] = _plain(count)
+                lines['diluted_shares']['sources'][year] = {
+                    'concept': 'us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding', 'member': member,
+                    'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+                    'filing_url': filing_index_url(cik, face['accession']),
+                    'basis': (f'Diluted shares are given only by class: {_local(member)}\'s diluted count, whose diluted EPS '
+                              f'({_plain(eps[member])}) times it is net income within 2%.')}
+                lines['diluted_shares'].get('gap_reasons', {}).pop(year, None)
+                lines['diluted_shares'].setdefault('values_split_adjusted', {})[year] = _plain(count)
+                break
+
+
 def _check_eps_identity(lines, calendar, gaps):
     """Diluted EPS times diluted shares against net income: a check independent of each figure's own source.
 
@@ -4990,8 +5060,43 @@ def _geographic_segments(facts):
                    for axis, member in fact['dims'].items()) for fact in facts)
 
 
+def _without_group_axis(facts):
+    """Segment facts that also carry the segment's group on one more axis (Emerson from fiscal 2023 tags each segment's
+    revenue with its business group, Intelligent Devices or Software and Control, on srt:ProductOrServiceAxis): where every
+    segment of a concept and period has exactly one member of that axis and no fact without it, the group is a label of
+    the segment, not a breakdown, and the fact is read as the segment's."""
+    plain, grouped = set(), defaultdict(set)
+    for fact in facts:
+        dims = fact['dims']
+        segment = next(((axis, member) for axis, member in dims.items() if _local(axis) in SEGMENT_AXES), None)
+        if not segment:
+            continue
+        extra = [axis for axis in dims if _local(axis) not in SEGMENT_AXES and _local(axis) != CONSOLIDATION_AXIS]
+        key = (fact['concept'], fact['start'], fact['end'], segment)
+        if not extra:
+            plain.add(key)
+        elif len(extra) == 1:
+            grouped[key + (extra[0],)].add(dims[extra[0]])
+    collapsible = {key for key, members in grouped.items() if len(members) == 1 and key[:4] not in plain}
+    by_axis = defaultdict(set)
+    for key in grouped:
+        by_axis[(key[0], key[1], key[2], key[4])].add(key in collapsible)
+    out = []
+    for fact in facts:
+        dims = fact['dims']
+        segment = next(((axis, member) for axis, member in dims.items() if _local(axis) in SEGMENT_AXES), None)
+        extra = [axis for axis in dims if _local(axis) not in SEGMENT_AXES and _local(axis) != CONSOLIDATION_AXIS] if segment else []
+        if segment and len(extra) == 1:
+            key = (fact['concept'], fact['start'], fact['end'], segment, extra[0])
+            if key in collapsible and by_axis[(key[0], key[1], key[2], key[4])] == {True}:
+                fact = dict(fact, dims={axis: member for axis, member in dims.items() if axis != extra[0]})
+        out.append(fact)
+    return out
+
+
 def _filing_observations(facts, ends, offset):
     """Per line and concept, the filing's segment-axis and reconciling observations by fiscal year."""
+    facts = _without_group_axis(facts)
     geographic = _geographic_segments(facts)
     axes = SEGMENT_AXES | ({GEOGRAPHIC_AXIS} if geographic else set())
     groups = set()
