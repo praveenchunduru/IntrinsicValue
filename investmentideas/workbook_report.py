@@ -745,7 +745,7 @@ def build_checks(b):
     # The row tests of Checks (first sum) are placed with the typed-over section; their row is reserved now.
     rt_rows = {}
     # Error values are counted first, so the status reads ERROR rather than the error itself (IF is lazy).
-    m2_formula = ('=IF(%s+SUMPRODUCT(--ISERROR(I%d))>0,"ERROR",IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d,E{rt_a}=0),"OK","ERROR"))' % (
+    m2_formula = ('=IF(%s+SUMPRODUCT(--ISERROR(I%d))>0,"ERROR",IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d,IF(ISERROR(E{rt_a}),1,E{rt_a})=0),"OK","ERROR"))' % (
         errors, mr, fails, mr, first, last, stated))
     assert s.row(None, 'Status cells the builder wrote, as typed when built', 'count') == stated
     s.v('E', stated, I.link('st_status'), F_CNT)
@@ -814,10 +814,11 @@ def build_checks(b):
     s.put('I%d' % m2, m2_formula.replace('{rt_a}', str(rt_a)), bold=True, h='center')
     ta = s.one('typed_all', 'Formulas and links typed over, every sheet, and Checks formulas edited', 'count', None,
                '=E%d+E%d+%s' % (tr, rt_b, '+'.join('E%d' % r for r in b.typed_tests.values())), F_CNT)
-    ts = s.one('typed_status', 'Status', None, None, '=IF(E%d=0,"OK","ERROR")' % ta, F_TXT, h='center')
+    # An error value anywhere the total reads (a row test of a cell holding one) reads ERROR, never the error itself.
+    ts = s.one('typed_status', 'Status', None, None, '=IF(ISERROR(E%d),"ERROR",IF(E%d=0,"OK","ERROR"))' % (ta, ta), F_TXT, h='center')
     sa = s.one('settings_all', 'Check settings, engine figures and saved sums changed since the build, every sheet', 'count', None,
                '=E%d' % settings_row + ('+E%d' % hist_settings if hist_settings else ''), F_CNT)
-    ss = s.one('settings_status', 'Status', None, None, '=IF(E%d=0,"OK","ERROR")' % sa, F_TXT, h='center')
+    ss = s.one('settings_status', 'Status', None, None, '=IF(ISERROR(E%d),"ERROR",IF(E%d=0,"OK","ERROR"))' % (sa, sa), F_TXT, h='center')
     status_format(s.ws, 'E%d:E%d' % (ts, ss))
     src = {'master': ('I', mr), 'master2': ('I', m2), 'typed': ('E', ts), 'settings': ('E', ss), 'engine': ('I', er),
            'changed': ('E', changed_row)}
