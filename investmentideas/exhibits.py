@@ -18,9 +18,9 @@ Each available record carries
     form       'chart', 'table' or 'grid'
     spec       {'primitive': a ``report_charts`` function or 'table', 'args': its arguments}
     data       the exhibit's numbers as a table: {'columns': [...], 'rows': [[...]]}
-    facts      what the exhibit establishes, each with a stable id, for the writer to cite
-               and for ``bind_title`` to fill a takeaway title from
-    cells      every number shown, with where it sits and its trace
+    facts      what the exhibit establishes, each with a stable id and a claim frame (``FRAME``: the line, whose
+               it is, when, on which version of the method), for the writer to cite and for ``compose_title``
+    cells      every number shown, with where it sits (row and column) and its trace
 
 Every number is a traced value (``T``): a float that remembers where it came from. A
 leaf names its record and path (``{"src": "history", "path": ["annual", "lines",
@@ -29,22 +29,34 @@ leaf names its record and path (``{"src": "history", "path": ["annual", "lines",
 ``{"src": "case", "case": {...}, "path": [...]}`` and a solved margin is
 ``{"src": "solve", ...}``, proved by recalculating at the solution. ``trace_check``
 resolves every trace from the records again, recalculates every case, and checks
-each displayed number against it. Records: ``valuation``, ``assumptions``,
-``sources`` (the run), ``history``, ``peers``, ``prices``.
+each displayed number against it: its value, its exact text (not a substring of the
+cell), and its place (the row and column it was built for, the column its builder
+named, and, in a row or column labelled with a fiscal year, a figure computed from that
+year). Records: ``valuation``, ``assumptions``, ``sources`` (the run), ``history``,
+``peers``, ``prices``, ``index_prices``.
 
-Takeaway titles are the writer's, written bound to the facts: ``bind_title(record,
-template)`` takes text with placeholders that name facts ("Operating profit [grew:op_growth]
-{op_growth} a year") and fills each from the fact, so no number can be wrong or
-misattributed. Claim words come only from a fixed vocabulary and each must name the fact
-that supports it; free text may hold no digits, number words or claim words, and each
-clause may name only the entities, periods and metrics of the figures it cites. A title
-that fails gets a plain reason for each problem. See ``TITLE_DOC``.
+Takeaway titles are composed, not written. The interface for the writer (``TITLE_DOC``):
+
+    compose_title(exhibit, {"type": "change", "facts": ["walmart_revenue_change_fy2026"]}) -> Title
+    candidate_claims(exhibit) -> [{"claim": {...}, "text": "..."}]   (every claim the exhibit supports)
+
+A claim holds only a claim type, the fact ids it rests on, and optionally a phrasing
+``variant`` and a ``precision``; it holds no words. Python writes the whole sentence from
+fixed grammar per type (level, change, growth_rate, share, ratio, average, median, total,
+effect, compare, gap, values, rank, extreme, range, since, streak, only, requirement,
+crossing), naming the line, the company, the period, the version and every qualifier from
+the facts' frames, and computing every direction and relation. Each type checks its facts
+first (one unit for a comparison, a rank fact for a rank, a stated window and an unbroken
+record for a superlative, a period spanned for a change) and refuses with a plain reason.
+``Title`` has ok, text, problems, facts, variant. ``bind_title`` is retired: it accepts
+only bare placeholders and refuses any word.
 
 Evidence the generic sources do not hold (fee lines, a deal ledger, management's
 targets) comes from the writer as an evidence table: ``evidence_exhibit(spec,
 inputs)`` validates it (every cell sourced to a run source ``S#`` or a dossier
-document ``D#``, every number found in the cited text, derived cells recomputed)
-and returns a record of the same form. See ``EVIDENCE_SCHEMA``.
+document ``D#``, every number found in the cited text next to the words of its row's
+label and written as its column's kind, derived cells recomputed) and returns a record of
+the same form. See ``EVIDENCE_SCHEMA`` and ``EVIDENCE_DOC``.
 
 ``write_gallery(catalog, path)`` renders every available exhibit, with its facts and
 the skipped list, into one HTML page through ``report_html`` for review. The command
@@ -61,6 +73,7 @@ import math
 from pathlib import Path
 import re
 import statistics
+import zlib
 
 from . import report_charts as rc
 
@@ -68,7 +81,7 @@ SCHEMA = 'intrinsicvalue.exhibits/1'
 PRICES_SCHEMA = 'intrinsicvalue.exhibits.prices/1'
 EVIDENCE_SCHEMA = 'intrinsicvalue.evidence-table/1'
 SHEETS = ('Summary', 'Inputs', 'DCF', 'Cases', 'Sensitivity', 'History', 'Peers')
-RECORDS = ('valuation', 'assumptions', 'sources', 'history', 'peers', 'prices')
+RECORDS = ('valuation', 'assumptions', 'sources', 'history', 'peers', 'prices', 'index_prices')
 REL_TOL = 1e-9
 
 
@@ -279,12 +292,16 @@ def fmt(value, name):
 
 
 class F:
-    """A formatted number in a table cell or label: the text is fmt(value), the value stays traced."""
+    """A formatted number in a table cell or label: the text is fmt(value), the value stays traced.
+
+    ``col`` is the column the builder meant the number for (set by ``table_row``); the tracer checks the
+    number sits under that column.
+    """
 
     def __init__(self, value, form, bold=False):
         if form not in FORMATS:
             raise ExhibitError(f'unknown format {form}')
-        self.value, self.form, self.bold = lift(value), form, bold
+        self.value, self.form, self.bold, self.col = lift(value), form, bold, None
 
     def text(self):
         out = fmt(self.value, self.form)
@@ -295,7 +312,7 @@ class Txt:
     """Text with formatted numbers in it: Txt('{} of sales', F(share, 'pct0'))."""
 
     def __init__(self, template, *parts):
-        self.template, self.parts = template, parts
+        self.template, self.parts, self.col = template, parts, None
 
     def text(self):
         return self.template.format(*[part.text() if isinstance(part, (F, Txt)) else str(part) for part in self.parts])
@@ -305,20 +322,95 @@ NA = 'n.a.'
 NM = 'n.m.'
 
 
+def table_row(columns, cells):
+    """A data-table row from {column name: cell}: each cell lands under the column it names, a column not named is
+    blank, and a name that is not a column is an error. The tracer later checks every number is still there."""
+    unknown = [name for name in cells if name not in columns]
+    if unknown:
+        raise ExhibitError(f'no column {unknown[0]!r} in {columns!r}')
+    row = []
+    for name in columns:
+        cell = cells.get(name, '')
+        if isinstance(cell, (F, Txt)):
+            cell.col = name
+        row.append(cell)
+    return row
+
+
 # ---------------------------------------------------------------- facts
-UNITS = ('pct', 'usd', 'usd_per_share', 'x', 'bp', 'count', 'index', 'ratio', 'years')
+UNITS = ('pct', 'usd', 'usd_per_share', 'x', 'bp', 'count', 'index', 'ratio', 'years', 'number')
+# What a figure is, for the title composer: a level of a line at a time, a compound growth rate over a window,
+# a share of a total, a ratio of two lines, an average or a total over a window, a signed effect of one thing on
+# another, or the level the share price requires.
+MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'effect', 'requirement')
+# The claim frame: what the composer reads to write a sentence about a fact. Every phrase in it is written by the
+# builder, from the records, never by the writer.
+#   noun        the line in prose ("operating margin")
+#   measure     one of MEASURES (a change fact is its own kind)
+#   subject     whose figure it is: the company, a segment, a peer, the index; None for a market rate
+#   when        the time phrase ("in FY2026", "from FY2012 to FY2026", "in the latest fiscal year"); at / span
+#               hold the same periods for validation
+#   conditions  the version of the method or the case ("in the base case", "at November 2026 rates")
+#   part, of    for a share: what is the share, and of what ("dividends", "Walmart's operating cash flow")
+#   on          for an effect: what it moves ("Walmart's operating margin")
+#   caveat      a qualification the sentence must carry ("across 4 changes of segment basis")
+#   tense       'past' for what was reported, 'present' for the model and the price
+#   delta       the figures are changes of the line (a percent figure is then a number of points)
+#   link        'be' when a share reads "is 27% of" rather than "accounts for 27% of"
+FRAME = ('noun', 'measure', 'subject', 'when', 'at', 'span', 'conditions', 'part', 'of', 'on', 'caveat', 'tense', 'suffix', 'delta', 'link')
+_PERIOD_LABEL = re.compile(r'^(?:FY)?\d{4}$|^(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$|'
+                           r'^Q[1-4] (?:FY)?\d{4}$')
 
 
-def level(metric, value, unit, basis, entity=None, period=None, fid=None, window=None):
-    """A number the exhibit shows: a margin, an amount, a multiple. ``window`` (from, to) for a figure over years."""
+def is_period(label):
+    """A fiscal year ("FY2026", "2025") or a month ("November 2026")."""
+    return bool(label) and bool(_PERIOD_LABEL.match(str(label)))
+
+
+def when_phrase(at=None, span=None):
+    if span:
+        return f'from {span[0]} to {span[1]}'
+    if at == 'latest fiscal year':
+        return 'in the latest fiscal year'
+    return f'in {at}' if at else ''
+
+
+def _frame(fact, frame, entity, period, window=None):
+    """Fill the claim frame from the builder's frame keywords; the defaults read the fact's own fields."""
+    unknown = set(frame) - set(FRAME)
+    if unknown:
+        raise ExhibitError(f'unknown frame keys {sorted(unknown)}')
+    fact['noun'] = frame.get('noun') or fact['metric']
+    fact['measure'] = frame.get('measure') or ('level' if fact['kind'] == 'level' else fact['kind'])
+    if fact['measure'] not in MEASURES + ('change', 'extreme', 'since', 'all', 'only', 'rank', 'crossing'):
+        raise ExhibitError(f'unknown measure {fact["measure"]}')
+    fact['subject'] = frame['subject'] if 'subject' in frame else entity
+    span = frame.get('span', list(window) if window else None)
+    at = frame.get('at', period if not span and (is_period(period) or period == 'latest fiscal year') else None)
+    fact['at'], fact['span'] = at, (list(span) if span else None)
+    fact['when'] = frame['when'] if 'when' in frame else when_phrase(at, span)
+    fact['conditions'] = list(frame.get('conditions') or ())
+    for key in ('part', 'of', 'on', 'caveat', 'suffix', 'delta', 'link'):
+        if frame.get(key):
+            fact[key] = frame[key]
+    fact['tense'] = frame.get('tense')
+    return fact
+
+
+def level(metric, value, unit, basis, entity=None, period=None, fid=None, window=None, **frame):
+    """A number the exhibit shows: a margin, an amount, a multiple. ``window`` (from, to) for a figure over years.
+
+    The legacy ``entity`` and ``period`` keep their labels (the gallery and the tests look facts up by them);
+    the composer reads only the claim frame (``FRAME``).
+    """
     fact = {'kind': 'level', 'id': fid or _fid(metric, entity, period), 'metric': metric, 'entity': entity,
             'period': period, 'value': lift(value), 'unit': unit, 'basis': basis}
     if window:
         fact['from'], fact['to'] = window
-    return fact
+    return _frame(fact, frame, entity, period, window)
 
 
-def change(metric, start, end, unit, basis, entity=None, start_period=None, end_period=None, fid=None):
+def change(metric, start, end, unit, basis, entity=None, start_period=None, end_period=None, fid=None, **frame):
     """A move from one value to another; the direction is computed, never stated."""
     start, end = lift(start), lift(end)
     delta = end - start
@@ -329,35 +421,48 @@ def change(metric, start, end, unit, basis, entity=None, start_period=None, end_
     if unit in ('usd', 'usd_per_share', 'count', 'index', 'x', 'pct') and float(start) > 0 and float(end) >= 0:
         fact['pct_change'] = end / start - 1
         fact['multiple'] = end / start
-    return fact
+    if 'span' not in frame and is_period(start_period) and is_period(end_period):
+        frame = dict(frame, span=[start_period, end_period])
+    frame.setdefault('measure', 'change')
+    return _frame(fact, frame, entity, None)
 
 
-def extreme(metric, items, which, unit, basis, among):
-    """The highest or lowest of ``items`` [(entity or period, value)], with the gap to the next one."""
-    items = [(name, lift(v)) for name, v in items if v is not None]
+def extreme(metric, items, which, unit, basis, among, **frame):
+    """The highest or lowest of ``items`` [(entity or period, value)] or [(name, value, conditions)], with the gap to the next one."""
+    conds = {item[0]: list(item[2]) for item in items if len(item) > 2 and item[1] is not None}
+    items = [(item[0], lift(item[1])) for item in items if item[1] is not None]
     if len(items) < 2:
         return None
     ordered = sorted(items, key=lambda item: float(item[1]), reverse=(which == 'highest'))
     (top, value), (second, runner) = ordered[0], ordered[1]
-    return {'kind': 'extreme', 'id': _fid(f'{which} {metric}', None, among), 'metric': metric, 'which': which,
+    fact = {'kind': 'extreme', 'id': _fid(f'{which} {metric}', None, among), 'metric': metric, 'which': which,
             'entity': top, 'value': value, 'runner_up': second, 'runner_up_value': runner,
             'gap': abs(value - runner), 'unit': unit, 'basis': basis, 'among': among, 'count': len(items)}
+    if conds:
+        fact['leader_conditions'], fact['runner_conditions'] = conds.get(top, []), conds.get(second, [])
+    frame.setdefault('measure', 'extreme')
+    frame.setdefault('subject', None)
+    return _frame(fact, frame, None, None)
 
 
-def series_facts(metric, items, unit, basis, entity, missing=()):
+def series_facts(metric, items, unit, basis, entity, missing=(), **frame):
     """Rank, "since" and every-year facts for a series [(period label, value)] in order.
 
-    The extremes carry ``missing`` (labels of interior years without a figure), and a rank
-    word cannot be bound to them. The "since" fact says the latest value is the highest (or
-    lowest) since the last earlier period at or beyond it; every-year facts are emitted only
-    for an unbroken record, and only when true.
+    The extremes carry ``missing`` (labels of interior years without a figure), and no rank claim can be
+    composed on them. The "since" fact says the latest value is the highest (or lowest) since the last
+    earlier period at or beyond it; every-year facts are emitted only for an unbroken record, and only when true.
     """
     items = [(name, lift(v)) for name, v in items if v is not None]
     out = []
+    if not items:
+        return out
+    span = [items[0][0], items[-1][0]]
+    among = frame.pop('among', 'years')
+    frame.setdefault('subject', entity)
     for which in ('highest', 'lowest'):
-        fact = extreme(metric, items, which, unit, basis, 'years')
+        fact = extreme(metric, items, which, unit, basis, among, span=span, **frame)
         if fact:
-            fact['from'], fact['to'] = items[0][0], items[-1][0]
+            fact['from'], fact['to'] = span
             if missing:
                 fact['missing'] = ', '.join(missing)
             out.append(fact)
@@ -366,33 +471,58 @@ def series_facts(metric, items, unit, basis, entity, missing=()):
         for which, beyond in (('highest', lambda a, b: a >= b), ('lowest', lambda a, b: a <= b)):
             hits = [name for name, v in earlier if beyond(float(v), float(value))]
             if hits and hits[-1] != earlier[-1][0]:
-                out.append({'kind': 'since', 'id': _fid(f'{which} since', None, metric), 'metric': metric, 'which': which,
-                            'entity': last, 'value': value, 'since': hits[-1], 'unit': unit, 'basis': basis})
+                fact = {'kind': 'since', 'id': _fid(f'{which} since', None, metric), 'metric': metric, 'which': which,
+                        'entity': last, 'value': value, 'since': hits[-1], 'unit': unit, 'basis': basis,
+                        'first': items[0][0]}
+                out.append(_frame(fact, dict(frame, measure='since', at=last, span=span), entity, None))
         steps = [float(items[i][1]) - float(items[i - 1][1]) for i in range(1, len(items))]
         claims = []
         if all(s > 0 for s in steps):
             claims.append('up every year')
         if all(s < 0 for s in steps):
             claims.append('down every year')
-        if all(s >= 0 for s in steps):
+        if all(s >= 0 for s in steps) and not all(s > 0 for s in steps):
             claims.append('never down')
-        if all(s <= 0 for s in steps):
+        if all(s <= 0 for s in steps) and not all(s < 0 for s in steps):
             claims.append('never up')
         for claim in claims:
-            out.append({'kind': 'all', 'id': _fid(claim.replace(' ', '_'), None, metric), 'metric': metric, 'claim': claim,
-                        'entity': entity, 'from': items[0][0], 'to': items[-1][0], 'unit': unit, 'basis': basis})
+            fact = {'kind': 'all', 'id': _fid(claim.replace(' ', '_'), None, metric), 'metric': metric, 'claim': claim,
+                    'entity': entity, 'from': span[0], 'to': span[1], 'unit': unit, 'basis': basis}
+            out.append(_frame(fact, dict(frame, measure='all', span=span), entity, None))
     return out
 
 
-def term(fid, text, names=(), basis='a defined term'):
-    """A numeral that is part of a name or a defined term ("15% return", "FY2036"), with the names it stands for."""
-    return {'kind': 'term', 'id': fid, 'metric': 'term', 'text': text, 'names': list(names), 'basis': basis}
-
-
-def only(metric, entity, predicate, basis, among):
+def only(metric, entity, predicate, basis, among, count=None, **frame):
     """The one item of ``among`` for which ``predicate`` (words) holds."""
-    return {'kind': 'only', 'id': _fid(f'only {metric}', entity, among), 'metric': metric, 'entity': entity,
-            'predicate': predicate, 'basis': basis, 'among': among}
+    fact = {'kind': 'only', 'id': _fid(f'only {metric}', entity, among), 'metric': metric, 'entity': entity,
+            'predicate': predicate, 'basis': basis, 'among': among, 'count': count}
+    return _frame(fact, dict(frame, measure='only'), entity, None)
+
+
+def rank(metric, items, name, unit, basis, among, **frame):
+    """Where ``name`` stands among ``items`` [(name, value)], highest first: its position, the count and the leader."""
+    items = [(n, lift(v)) for n, v in items if v is not None]
+    if name not in [n for n, _ in items] or len(items) < 3:
+        return None
+    ordered = sorted(items, key=lambda item: -float(item[1]))
+    position = [n for n, _ in ordered].index(name) + 1
+    value = dict(items)[name]
+    if any(float(v) == float(value) for n, v in items if n != name):
+        return None
+    fact = {'kind': 'rank', 'id': _fid(f'{name} rank {metric}', None, among), 'metric': metric, 'entity': name,
+            'value': value, 'position': position, 'count': len(items), 'leader': ordered[0][0], 'leader_value': ordered[0][1],
+            'unit': unit, 'basis': basis, 'among': among}
+    return _frame(fact, dict(frame, measure='rank'), name, None)
+
+
+def crossing(metric, path, mark, basis, **frame):
+    """The first year a path [(period, value)] reaches ``mark`` (value, words), or None within the path."""
+    value, words = lift(mark[0]), mark[1]
+    hit = next((label for label, v in path if float(v) >= float(value)), None)
+    fact = {'kind': 'crossing', 'id': _fid(f'{metric} crosses', None, words), 'metric': metric, 'value': value,
+            'mark': words, 'year': hit, 'first': path[0][0], 'last': path[-1][0], 'unit': 'pct', 'basis': basis,
+            'start_value': path[0][1], 'end_value': path[-1][1]}
+    return _frame(fact, dict(frame, measure='crossing'), None, None)
 
 
 def _fid(metric, entity, period):
@@ -430,13 +560,20 @@ class Exhibit:
     def _finish(self):
         def walk(node, where):
             if isinstance(node, (F, Txt)):
+                whole = node.text()
                 for index, part in enumerate(node.parts if isinstance(node, Txt) else [node]):
                     if isinstance(part, F):
-                        self.cells.append({'where': where, 'part': index, 'value': float(part.value), 'format': part.form,
-                                           'text': fmt(part.value, part.form), 'trace': part.value.t})
+                        cell = {'where': where, 'part': index, 'value': float(part.value), 'format': part.form,
+                                'text': fmt(part.value, part.form), 'trace': part.value.t, 'shown': whole}
+                        if isinstance(node, Txt):
+                            cell['template'] = node.template
+                            cell['parts'] = [p.text() if isinstance(p, (F, Txt)) else str(p) for p in node.parts]
+                        if node.col is not None:
+                            cell['column'] = node.col
+                        self.cells.append(cell)
                     elif isinstance(part, Txt):
                         walk(part, where)
-                return node.text()
+                return whole
             if isinstance(node, T):
                 self.cells.append({'where': where, 'value': float(node), 'trace': node.t})
                 return float(node)
@@ -450,6 +587,14 @@ class Exhibit:
             return node
         self.args = walk(self.args, 'args')
         self.data = walk(self.data, 'data')
+        # Where each table number sits: its row's label and its column's header, as built.
+        for cell in self.cells:
+            m = re.match(r'^data\.rows\[(\d+)\]\[(\d+)\]$', cell['where'])
+            if m:
+                r, c = int(m.group(1)), int(m.group(2))
+                cell['row_label'] = str(self.data['rows'][r][0])
+                columns = self.data.get('columns') or []
+                cell['column_label'] = str(columns[c]) if c < len(columns) else None
         facts = []
         for index, fact in enumerate(self.facts):
             out = {}
@@ -502,6 +647,9 @@ class Exhibit:
             return function(args['panels'], args.get('spec'))
         raise ExhibitError(f'unknown primitive {self.primitive}')
 
+    def compose_title(self, claim):
+        return compose_title(self, claim)
+
     def bind_title(self, template):
         return bind_title(self, template)
 
@@ -510,722 +658,998 @@ def skipped(key, name, reason, kind='generic'):
     return Exhibit(key, name, status='skipped', reason=reason, kind=kind)
 
 
-# ---------------------------------------------------------------- takeaway titles, bound to the facts
-# A title is a template: text with placeholders that name the exhibit's facts, "{id}" or "{id.field}"
-# or "{id.field:form}", and claim words written as "[word:id]" or "[word:id,id2]" from a fixed
-# vocabulary. Python fills each placeholder with the fact's formatted value and keeps a claim word
-# only when its fact supports it, so no number can be wrong and no word can claim more than a fact
-# establishes. Free text may hold no digits, number words or claim words, and the names in each
-# clause must be the names of the facts it cites.
+# ---------------------------------------------------------------- takeaway titles, composed from claims
+# The writer does not write a title's words. It names a claim (a type and the facts it rests on) and Python
+# writes the whole sentence from fixed grammar, taking the line, the company, the period, the version of the
+# method and every qualifier from the facts' own claim frame (``FRAME``). Each claim type checks its facts
+# before it writes: one unit for a comparison, a window for a superlative, a period spanned for a change.
+# Free words, negation, look-alike letters, unlisted claims and swapped names cannot be written at all.
 
-TITLE_DOC = """Bound titles: ``bind_title(record, template)``.
+TITLE_DOC = """Composed titles: ``compose_title(exhibit, claim)``.
 
-Placeholders  {id} the fact's value; {id.field} one of its parts; {id.field:form} at a chosen precision.
-  number fields  value (default), size (a change without its sign; needs a direction word on the same
-                 fact), start, end, gap, runner_up_value, pct_change, multiple
-  text fields    entity, runner_up, period, from, to, since, predicate (an "only" fact), text (a term)
-  forms          pct0 pct1 pct2 (a share or margin), pts0 pts1 pts2 bp (a change in a share),
-                 usd0 usd1 usd2 usdM0 usdB0 usdB1 usdT1 (an amount), x0 x1 x2 (a multiple), num0 num1
-Claim words   [word:id] for one fact, [word:a,b] for a comparison of a with b (a on the left of the word)
-  direction   rose grew increased gained climbed expanded widened added adds lifted raised rise gain
-              increase expansion growth | fell declined dropped shrank narrowed contracted eased lost
-              cut cuts lowered reduced fall decline drop contraction | held unchanged was flat
-              (a change fact, or a growth, step or effect figure, moving that way)
-  comparison  above below higher than lower than more than less than greater than larger than smaller
-              than exceeds tops over under trails behind ahead of faster than slower than at least
-              at most level with in line with the same as (two facts in the same unit)
-  ratio       doubled tripled halved more than doubled more than tripled more than halved twice
-              more than twice three times half less than half (a change's end over its start, or a
-              multiple or share)
-  rank        highest largest most biggest greatest top peak peaked fastest leads led | lowest
-              smallest least fewest slowest low bottom trough; second-highest second-largest
-              second-lowest second-smallest (an extreme fact, its leader or runner-up named)
-  since       highest since, lowest since (a "since" fact, with {id.since} after it)
-  only        only, the only (an "only" fact, with {id.entity} and {id.predicate} in the clause)
-  every year  rose every year, grew every year, increased every year, fell every year, declined every
-              year, never fell, never declined, never rose (an "all" fact)
-Terms (kind "term") hold numerals that are part of a name or a defined term: {return15} is "15% return".
+A claim is a dict with no free text:
+    {"type": <claim type>, "facts": [<fact id>, ...], "variant": <int, optional>, "precision": <0-2, optional>}
+``type`` and ``facts`` are required; no other key is accepted. ``variant`` picks one of the type's phrasings
+(each states the same thing); without it the phrasing is chosen from the exhibit key and the fact ids, so a
+report does not read as one mould but the same claim always gives the same sentence. ``precision`` sets the
+decimals of every figure in the sentence (a change that rounds to zero is shown with more decimals, or as
+unchanged). The result is a ``Title``: ok, text, problems (each a plain sentence), facts, variant.
+
+Claim types (n = number of facts):
+  level        1   a figure at a time                     Walmart's operating margin was 4.2% in FY2026
+  change       1   a change over the period it spans      Walmart's revenue rose $266.7B from FY2012 to FY2026, to $713.2B
+  growth_rate  1   compound growth over its window        Walmart's revenue grew 3.4% a year from FY2012 to FY2026
+  share        1-3 a share of a total                     Dividends accounted for 31% of Walmart's operating cash flow ...
+  ratio        1   one line over another                  Walmart's capital expenditure was 2.1x its depreciation ...
+  average      1   an average over its window             Walmart's ROIC averaged 12.9% from FY2021 to FY2025
+  median       1   a median over its window               The Treasury rate had a median of 2.9% over the 120 months ...
+  total        1   a sum over its window                  Walmart's operating cash flow totaled $388.1B from ...
+  effect       1   what one thing adds to another         The change in gross margin took 0.1 points from Walmart's ...
+  compare      2   two figures of one unit, the relation computed: one line across companies, periods or versions
+                   (one respect at a time), two lines of one company at one time, a value against the share price,
+                   or a figure against its own average or median
+  gap          2   the difference between two figures of one unit
+  values       2-4 sibling figures that differ in one respect (company, period or version)
+  rank         1   the leader of a group, or the company's place in it, with the group named
+  extreme      1   the highest or lowest of a series, with the window stated (no rank with a year missing)
+  range        2   the lowest and highest of one series
+  since        1   the latest figure is the highest (or lowest) since a year of the record
+  streak       1   rose (or fell) in every year of the window, or every company in the group did
+  only         1   the one company of the group for which a stated thing holds
+  requirement  1-2 what the share price requires, optionally against a record or a forecast of the same line
+  crossing     1   the year a path reaches a level, or that it does not within the forecast
+
+``candidate_claims(exhibit)`` lists every claim the exhibit supports, each with its sentence, for the writer
+to choose from. ``bind_title`` is retired: it accepts only bare placeholders and refuses any word.
 """
 
-_DIR_WORDS = {'up': ('rose', 'rises', 'rise', 'grew', 'grows', 'increased', 'increases', 'increase', 'gained', 'gains', 'gain',
-                     'climbed', 'climbs', 'expanded', 'expands', 'expansion', 'widened', 'widens', 'added', 'adds', 'add',
-                     'lifted', 'lifts', 'raised', 'raises', 'growth'),
-              'down': ('fell', 'falls', 'fall', 'declined', 'declines', 'decline', 'dropped', 'drops', 'drop', 'shrank', 'shrinks',
-                       'narrowed', 'narrows', 'contracted', 'contracts', 'contraction', 'eased', 'eases', 'lost', 'loses', 'cut',
-                       'cuts', 'lowered', 'lowers', 'reduced', 'reduces', 'subtracts', 'takes away'),
-              'flat': ('held', 'holds', 'held steady', 'unchanged', 'was flat', 'is flat')}
-_CMP_WORDS = {'above': '>', 'higher than': '>', 'more than': '>', 'greater than': '>', 'larger than': '>', 'bigger than': '>',
-              'exceeds': '>', 'exceeded': '>', 'tops': '>', 'topped': '>', 'over': '>', 'ahead of': '>', 'faster than': '>',
-              'below': '<', 'lower than': '<', 'less than': '<', 'smaller than': '<', 'under': '<', 'trails': '<', 'trailed': '<',
-              'behind': '<', 'slower than': '<', 'at least': '>=', 'at most': '<=', 'level with': '=', 'in line with': '=',
-              'the same as': '=', 'matches': '=', 'matched': '='}
-_RATIO_WORDS = {'doubled': ('~', 2.0), 'tripled': ('~', 3.0), 'halved': ('~', 0.5), 'twice': ('~', 2.0), 'three times': ('~', 3.0),
-                'half': ('~', 0.5), 'more than doubled': ('>', 2.0), 'more than tripled': ('>', 3.0), 'more than halved': ('<', 0.5),
-                'more than twice': ('>', 2.0), 'more than three times': ('>', 3.0), 'less than half': ('<', 0.5)}
-_RANK_WORDS = {'highest': 'highest', 'largest': 'highest', 'most': 'highest', 'biggest': 'highest', 'greatest': 'highest', 'top': 'highest',
-               'peak': 'highest', 'peaked': 'highest', 'fastest': 'highest', 'leads': 'highest', 'led': 'highest',
-               'lowest': 'lowest', 'smallest': 'lowest', 'least': 'lowest', 'fewest': 'lowest', 'slowest': 'lowest', 'low': 'lowest',
-               'bottom': 'lowest', 'trough': 'lowest'}
-_RUNNER_WORDS = {'second-highest': 'highest', 'second-largest': 'highest', 'second-lowest': 'lowest', 'second-smallest': 'lowest'}
-_SINCE_WORDS = {'highest since': 'highest', 'lowest since': 'lowest'}
-_ONLY_WORDS = ('only', 'the only')
-_ALL_WORDS = {'rose every year': 'up every year', 'rose in every year': 'up every year', 'grew every year': 'up every year',
-              'grew in every year': 'up every year', 'increased every year': 'up every year', 'fell every year': 'down every year',
-              'fell in every year': 'down every year', 'declined every year': 'down every year', 'never fell': 'never down',
-              'never declined': 'never down', 'never rose': 'never up', 'every company raised': 'up for every company',
-              'every company in the group raised': 'up for every company', 'every company lowered': 'down for every company',
-              'every company in the group lowered': 'down for every company'}
-VOCABULARY = {**{w: ('direction', d) for d, words in _DIR_WORDS.items() for w in words},
-              **{w: ('compare', op) for w, op in _CMP_WORDS.items()}, **{w: ('ratio', r) for w, r in _RATIO_WORDS.items()},
-              **{w: ('rank', r) for w, r in _RANK_WORDS.items()}, **{w: ('runner_up', r) for w, r in _RUNNER_WORDS.items()},
-              **{w: ('since', r) for w, r in _SINCE_WORDS.items()}, **{w: ('only', None) for w in _ONLY_WORDS},
-              **{w: ('all', c) for w, c in _ALL_WORDS.items()}}
+CLAIM_KEYS = ('type', 'facts', 'variant', 'precision')
+_TIME_AMONG = ('years', 'fiscal year ends', 'months', 'two-year windows')
+_AMONG_WORDS = {'years': 'fiscal years', 'fiscal year ends': 'fiscal year ends', 'months': 'months', 'two-year windows': 'two-year windows',
+                'companies': 'companies', 'segments': 'segments', 'conventions': 'conventions changed one at a time',
+                'rows': 'lines', 'cells': 'versions of the method and rates'}
+_MEASURE_TYPE = {'level': 'level', 'rate': 'growth_rate', 'share': 'share', 'ratio': 'ratio', 'average': 'average', 'median': 'median', 'total': 'total',
+                 'effect': 'effect', 'requirement': 'requirement', 'change': 'change', 'since': 'since', 'all': 'streak', 'only': 'only',
+                 'rank': 'rank', 'crossing': 'crossing'}
+_MEASURE_NAME = {'level': 'a level', 'rate': 'a compound growth rate over a window', 'share': 'a share of a total', 'ratio': 'a ratio of two lines',
+                 'average': 'an average over a window', 'median': 'a median over a window', 'total': 'a total over a window', 'effect': 'an effect of one thing on another',
+                 'requirement': 'what the share price requires', 'change': 'a change over a period', 'since': 'a "since" fact',
+                 'all': 'an every-year fact', 'only': 'an "only" fact', 'rank': "a company's place in its group", 'crossing': 'a crossing',
+                 'extreme': 'a highest or lowest'}
 
-_NUMBER_WORDS = re.compile(
-    r"\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
-    r"nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|dozens?|"
-    r"half|halves|thirds?|quarters?|fifths?|tenths?|twice|thrice|double[sd]?|doubling|triple[sd]?|tripling|quadrupled?|"
-    r"second|fourth|sixth|seventh|eighth|ninth|percent|percentage|bps?|basis)\b", re.I)
-_CLAIM_WORDS = re.compile(
-    r"\b(ris(?:e|es|en|ing)|rose|gr[eo]w|grows|growing|grown|gain(?:s|ed|ing)?|increas\w*|climb\w*|expand\w*|expansion|widen\w*|"
-    r"add(?:s|ed|ing)?|lift(?:s|ed|ing)?|rais(?:e|es|ed|ing)|boost\w*|jump\w*|surg\w*|soar\w*|spik(?:e|es|ed|ing)|swell\w*|swollen|"
-    r"balloon\w*|rall(?:y|ies|ied)|rebound\w*|recover\w*|improv\w*|accelerat\w*|"
-    r"fall(?:s|en|ing)?|fell|drop\w*|declin\w*|slump\w*|plung\w*|sink\w*|sank|sunk|tumbl\w*|dip(?:s|ped|ping)?|eas(?:e|es|ed|ing)|"
-    r"compress\w*|contract(?:s|ed|ing|ion)?|shr[iau]nk\w*|narrow\w*|cut(?:s|ting)?|los(?:e|es|ing|t|s)|loss(?:es)?|slid(?:e|es|ing)?|"
-    r"slip\w*|erod\w*|erosion|collaps\w*|crash\w*|deteriorat\w*|worsen\w*|decelerat\w*|slow\w*|shed(?:s|ding)?|trim(?:s|med|ming)?|"
-    r"reduc\w*|lower\w*|weaken\w*|fad(?:e|es|ed|ing)|retreat\w*|halv\w*|subtract\w*|held|holds?|unchanged|flat|steady|stable|"
-    r"high(?:er|est|s)?|low(?:er|est|s)?|top(?:s|ped|ping)?|bottom\w*|peak\w*|trough\w*|records?|best|worst|most|least|more|less|"
-    r"fewer|few|greater|greatest|larg(?:er|est)|small(?:er|est)|bigg(?:er|est)|fast(?:er|est)|lead(?:s|ing)?|led|trail\w*|lag\w*|"
-    r"beat\w*|outpac\w*|outgr\w*|outperform\w*|underperform\w*|surpass\w*|overtak\w*|exceed\w*|above|below|beyond|ahead|behind|"
-    r"match(?:es|ed)?|equal\w*|same|level|nearly|almost|barely|just|near|close|up|down|"
-    r"only|alone|sole(?:ly)?|unique\w*|every|each|never|always|ever|all|any|none|nobody|unprecedented|unmatched|"
-    r"strong\w*|weak\w*|better|worse|negative|positive|not|no|nor|neither|without|hardly|scarcely|nothing|since|over|under)\b", re.I)
-_EXEMPT = re.compile(r"\b(?:make|makes|made|making) up\b|\btrailing(?=\s+(?:diluted\s+)?(?:earnings|eps)\b)", re.I)
-_SPLIT = re.compile(r'[;:,—]|\b(?:while|whereas|but|and|against|versus|vs\.?|though|although|yet)\b', re.I)
-_TOKEN = re.compile(r'\{([^{}]*)\}|\[([^\[\]]*)\]')
-_COMMON = {'the', 'our', 'a', 'an', 'at', 'in', 'on', 'of', 'for', 'with', 'from', 'to', 'by', 'as', 'its', 'their', 'this', 'that',
-           'these', 'those', 'it', 'they', 'we', 'what', 'where', 'how', 'why', 'which', 'who', 'when', 'if', 'what', 'there', 'here',
-           'between', 'across', 'after', 'before', 'through', 'within', 'into', 'per', 'cash', 'free', 'capital', 'return', 'returns',
-           'net', 'debt', 'enterprise', 'equity', 'terminal', 'base', 'case', 'standard', 'method', 'value', 'values', 'price', 'share',
-           'shares', 'margin', 'margins', 'revenue', 'sales', 'operating', 'gross', 'profit', 'income', 'growth', 'new', 'reported',
-           'segment', 'segments', 'peers', 'peer', 'company', 'companies', 'group', 'business', 'paths', 'path', 'signposts', 'pessimistic',
-           'optimistic', 'bull', 'bear', 'dividends', 'repurchases', 'buybacks', 'capex', 'depreciation', 'treasury', 'nopat', 'roic',
-           'eps', 'ebit', 'p/e', 'rates', 'rate', 'median', 'at', 'even', 'each', 'investors', 'market', 'buying', 'paying', 'pays'}
 
-# Metric nouns a title may name, each with the words that name it.
-METRIC_NOUNS = {
-    'revenue': ('revenue', 'revenues', 'sales', 'net sales'),
-    'operating profit': ('operating profit', 'operating income', 'operating earnings', 'ebit'),
-    'operating margin': ('operating margin', 'operating margins', 'ebit margin'),
-    'gross margin': ('gross margin', 'gross margins'), 'gross profit': ('gross profit',),
-    'operating expenses': ('operating expenses', 'operating expense', 'expense ratio', 'operating expense ratio', 'opex'),
-    'cost of revenue': ('cost of revenue', 'cost of sales'),
-    'capital expenditure': ('capital expenditure', 'capital expenditures', 'capex', 'capital spending'),
-    'depreciation': ('depreciation', 'depreciation and amortization', 'amortization'),
-    'return on invested capital': ('return on invested capital', 'roic', 'return on capital', 'returns on capital'),
-    'return on capital added': ('return on capital added', 'return on the capital added'),
-    'capital turnover': ('capital turnover', 'turnover'), 'invested capital': ('invested capital',),
-    'free cash flow': ('free cash flow', 'fcff'), 'operating cash flow': ('operating cash flow', 'cash from operations'),
-    'nopat': ('nopat', 'after-tax operating profit'), 'net new investment': ('net new investment', 'reinvestment', 'reinvests', 'reinvested'),
-    'dividends': ('dividends', 'dividend'), 'repurchases': ('repurchases', 'buybacks', 'share repurchases', 'repurchase price'),
-    'acquisitions': ('acquisitions',), 'debt': ('debt', 'borrowings'), 'leases': ('leases', 'lease liabilities'),
-    'working capital': ('working capital',), 'enterprise value': ('enterprise value',), 'equity value': ('equity value',),
-    'terminal value': ('terminal value',), 'value': ('value', 'values', 'value per share', 'worth'),
-    'share price': ('share price', 'price', 'stock price'),
-    'earnings': ('earnings', 'eps', 'net income', 'earnings per share', 'p/e', 'multiple of earnings', 'price-earnings', 'trailing earnings',
-                 'trailing diluted eps', 'trailing diluted earnings'),
-    'treasury rate': ('treasury rate', 'risk-free rate'), 'equity risk premium': ('equity risk premium', 'risk premium', 'premium'),
-    'discount rate': ('discount rate', 'cost of capital'), 'tax rate': ('tax rate',),
-    'research and development': ('research and development', 'r&d'),
-    'selling, general and administrative': ('selling, general and administrative', 'sg&a'), 'margin': ('margin', 'margins'),
-    'growth': ('growth',), 'cash': ('cash',)}
-_IMPLIED = (('margin', ('revenue',)), ('operating margin', ('operating profit',)), ('gross margin', ('gross profit',)),
-            ('price over', ('earnings',)), ('multiple', ('earnings',)))
-SCENARIO_ALIASES = {'Base': ('base case', 'base forecast', 'central case'),
-                    'Optimistic': ('optimistic', 'optimistic case', 'bull case', 'bull', 'upside case', 'upside'),
-                    'Pessimistic': ('pessimistic', 'pessimistic case', 'bear case', 'bear', 'downside case', 'downside')}
-
-TITLE_FORMS = {'pct0': (100, '{:.0f}%'), 'pct1': (100, '{:.1f}%'), 'pct2': (100, '{:.2f}%'),
-               'pts0': (100, '{:.0f} points'), 'pts1': (100, '{:.1f} points'), 'pts2': (100, '{:.2f} points'), 'bp': (1e4, '{:.0f} bp'),
-               'usd0': (1, '${:,.0f}'), 'usd1': (1, '${:,.1f}'), 'usd2': (1, '${:,.2f}'), 'usdM0': (1e-6, '${:,.0f}M'),
-               'usdB0': (1e-9, '${:,.0f}B'), 'usdB1': (1e-9, '${:,.1f}B'), 'usdT1': (1e-12, '${:,.1f}T'),
-               'x0': (1, '{:.0f}x'), 'x1': (1, '{:.1f}x'), 'x2': (1, '{:.2f}x'), 'num0': (1, '{:,.0f}'), 'num1': (1, '{:,.1f}'),
-               'count': (1e-9, '{:,.2f} billion')}
-_UNIT_FORMS = {'pct': ('pct0', 'pct1', 'pct2'), 'pct_delta': ('pts0', 'pts1', 'pts2', 'bp'), 'bp': ('bp', 'pts0', 'pts1', 'pts2'),
-               'usd': ('usd0', 'usd1', 'usd2', 'usdM0', 'usdB0', 'usdB1', 'usdT1'), 'usd_per_share': ('usd0', 'usd2'),
-               'x': ('x0', 'x1', 'x2'), 'index': ('num0', 'num1'), 'count': ('count', 'num0'), 'years': ('num0', 'num1'),
-               'ratio': ('x1', 'x2')}
-NUMBER_FIELDS = ('value', 'size', 'start', 'end', 'gap', 'runner_up_value', 'pct_change', 'multiple')
-TEXT_FIELDS = ('entity', 'runner_up', 'period', 'from', 'to', 'since', 'predicate', 'text')
-_SIGNED_LEVEL = re.compile(r'growth|change|return on capital added|\bstep\b|effect|added operating profit|steps', re.I)
-_SCENARIOS = ('Base', 'Optimistic', 'Pessimistic')
+class ClaimError(ValueError):
+    """A claim its facts do not support; the message says why in a plain sentence."""
 
 
 class Title:
-    """A bound title: ok, the rendered text, the problems (each a plain sentence) and the facts it cites."""
+    """A composed title: ok, the text, the problems (each a plain sentence), the facts it cites, the phrasing used."""
 
-    def __init__(self, template):
-        self.template, self.problems, self.facts, self.parts = template, [], [], []
+    def __init__(self, claim):
+        self.claim, self.problems, self.facts, self._text, self.variant, self.variants = claim, [], [], None, None, 0
 
     @property
     def ok(self):
-        return not self.problems
+        return not self.problems and self._text is not None
 
     @property
     def text(self):
-        out = ''.join(self.parts)
-        return out[:1].upper() + out[1:] if out else out
+        return self._text if self.ok else ''
 
     def to_dict(self):
-        return {'template': self.template, 'ok': self.ok, 'text': self.text if self.ok else None, 'problems': self.problems,
-                'facts': self.facts}
+        return {'claim': self.claim, 'ok': self.ok, 'text': self.text if self.ok else None, 'problems': self.problems,
+                'facts': self.facts, 'variant': self.variant, 'variants': self.variants}
 
     def __repr__(self):
         return f'Title(ok={self.ok}, text={self.text!r}, problems={self.problems})'
 
 
-def _delta_unit(fact):
-    return 'pct_delta' if fact.get('unit') == 'pct' and (fact['kind'] == 'change' or fact.get('signed_pct')) else fact.get('unit')
-
-
-def _default_form(fact, field, value):
-    unit = fact.get('unit')
-    if field == 'pct_change':
-        return 'pct0'
-    if field == 'multiple':
-        return 'x1'
+# Figures
+def _amount(unit, value, p=None):
+    v = float(value)
     if unit == 'pct':
-        return 'pts1' if field in ('value', 'size', 'gap') and fact['kind'] in ('change', 'extreme') and (fact['kind'] == 'change' or field == 'gap') else 'pct1'
+        return f'{v * 100:.{1 if p is None else p}f}%'
     if unit == 'bp':
-        return 'bp'
+        return f'{v:.0f} bp'
     if unit == 'usd':
-        v = abs(value)
-        return 'usdT1' if v >= 1e12 else ('usdB1' if v >= 1e9 else ('usdM0' if v >= 1e6 else 'usd2'))
-    return {'usd_per_share': 'usd0', 'x': 'x1', 'index': 'num0', 'count': 'count', 'years': 'num1', 'ratio': 'x2'}.get(unit, 'num1')
+        a, sign = abs(v), '-' if v < 0 else ''
+        for scale, suffix, default in ((1e12, 'T', 1), (1e9, 'B', 1), (1e6, 'M', 0)):
+            if a >= scale:
+                return f'{sign}${a / scale:,.{default if p is None else p}f}{suffix}'
+        return f'{sign}${a:,.{(2 if a < 1000 else 0) if p is None else p}f}'
+    if unit == 'usd_per_share':
+        return ('-' if v < 0 else '') + f'${abs(v):,.{(0 if abs(v) >= 10 else 2) if p is None else p}f}'
+    if unit in ('x', 'ratio'):
+        return f'{v:.{(1 if abs(v) < 10 else 0) if p is None else p}f}x'
+    if unit == 'count':
+        return f'{v / 1e9:,.2f} billion' if abs(v) >= 1e9 else (f'{v / 1e6:,.0f} million' if abs(v) >= 1e6 else f'{v:,.{0 if p is None else p}f}')
+    if unit == 'number':
+        return f'{v:,.{2 if p is None else p}f}'
+    if unit == 'index':
+        return f'{v:,.{0 if p is None else p}f}'
+    if unit == 'years':
+        return f'{v:,.0f}'
+    raise ClaimError(f'no figure form for the unit {unit}')
 
 
-def _title_number(fact, field, form, value, signed):
-    unit = fact.get('unit')
-    if field == 'pct_change':
-        allowed = _UNIT_FORMS['pct']
-    elif field == 'multiple':
-        allowed = _UNIT_FORMS['x']
-    elif unit == 'pct' and (fact['kind'] == 'change' and field in ('value', 'size', 'gap') or field == 'gap'):
-        allowed = _UNIT_FORMS['pct_delta']
-    else:
-        allowed = _UNIT_FORMS.get(unit, ('num0', 'num1'))
-    form = form or _default_form(fact, field, value)
-    if form not in allowed:
-        return None, f'"{form}" is not a form for this figure; use one of {", ".join(allowed)}'
-    scale, pattern = TITLE_FORMS[form]
-    if unit == 'bp' and form.startswith('pts'):
-        scale = 0.01
-    if unit == 'bp' and form == 'bp':
-        scale = 1
-    shown = value * scale
-    text = pattern.format(abs(shown) if (signed is False or shown == 0) else shown)
-    digits = re.sub(r'[^0-9]', '', text)
-    if form.startswith('pts') and re.match(r'^-?1(\.0+)? points$', text.lstrip('+-')):
-        text = text.replace('points', 'point')
-    if signed is True and shown > 0 and not set(digits) <= {'0'}:
-        text = '+' + text
-    if signed is True and shown < 0 and not text.startswith('-'):
-        text = '-' + text
-    return text, None
+def _fv(f, value, p=None):
+    """A fact's figure: a change of a share (``delta``) is in points, with its sign; anything else as its unit."""
+    if f.get('delta') and f.get('unit') == 'pct':
+        v = float(value) * 100
+        text = f'{v:.{1 if p is None else p}f}'
+        return text + (' point' if re.fullmatch(r'-?1(\.0+)?', text) else ' points')
+    return _amount(f['unit'], value, p)
 
 
-def _norm_name(text):
-    return re.sub(r"\s+", ' ', str(text).strip().lower().replace('’', "'"))
+def _delta_words(f):
+    """How a highest or lowest change reads: rose the most, fell the most, rose the least, fell the least."""
+    v = float(f['value'])
+    if v == 0:
+        raise ClaimError(f'the {f["which"]} change of {f["noun"]} is no change at all')
+    if f['which'] == 'highest':
+        return 'rose the most' if v > 0 else 'fell the least'
+    return 'fell the most' if v < 0 else 'rose the least'
 
 
-class _Lexicon:
-    """The names a title can use for an exhibit: entities, periods and metric nouns, each to what it names."""
-
-    def __init__(self, facts, names, subject):
-        self.subject = subject
-        entities, periods = {}, {}
-        for fact in facts:
-            for key in ('entity', 'runner_up'):
-                if fact.get(key) and fact['kind'] not in ('term',):
-                    target = periods if fact['kind'] == 'extreme' and fact.get('among') in ('years', 'fiscal year ends', 'months',
-                                                                                            'two-year windows', 'cells') else entities
-                    target.setdefault(_norm_name(fact[key]), {fact[key]})
-            for key in ('period', 'from', 'to', 'since'):
-                if fact.get(key):
-                    periods.setdefault(_norm_name(fact[key]), {fact[key]})
-        for name in names or ():
-            entities.setdefault(_norm_name(name), {name})
-        if subject:
-            entities.setdefault(_norm_name(subject), {subject})
-        for canon, aliases in SCENARIO_ALIASES.items():
-            if any(fact.get('entity') == canon for fact in facts):
-                for alias in aliases:
-                    entities.setdefault(alias, {canon})
-        for key, values in list(entities.items()):
-            words = key.split()
-            first = words[0].rstrip("',.") if words else ''
-            if len(words) > 1 and len(first) >= 5 and first.isalpha() and first not in entities and first not in _COMMON:
-                entities.setdefault(first, set()).update(values)
-        all_names = [str(fact.get(key)) for fact in facts for key in ('entity', 'runner_up', 'period', 'from', 'to', 'since') if fact.get(key)]
-        for key, values in list(periods.items()):
-            head = key.split(',')[0].strip()
-            if head != key and len(head) > 6 and not re.search(r'\d', head):
-                periods.setdefault(head, set()).update(values)
-        if any('standard method' in _norm_name(n) for n in all_names):
-            entities.setdefault('standard method', set()).update(n for n in all_names if 'standard method' in _norm_name(n))
-        if any(_norm_name(n).startswith('median rates') for n in all_names):
-            periods.setdefault('median rates', set()).update(n for n in all_names if 'median rates' in _norm_name(n))
-        self.entities, self.periods = entities, periods
-        metrics = {}
-        for canon, words in METRIC_NOUNS.items():
-            for word in words:
-                metrics.setdefault(word, {canon})
-        for fact in facts:
-            key = _norm_name(fact.get('metric') or '')
-            if key and fact['kind'] != 'term' and key not in metrics:
-                metrics[key] = set(self.carried(fact)[0]) - {'growth'} if fact['kind'] == 'change' and 'growth' not in key else set(self.carried(fact)[0])
-        self.metrics = metrics
-        keys = [(k, 'entity') for k in entities] + [(k, 'period') for k in periods] + [(k, 'metric') for k in metrics]
-        keys.sort(key=lambda item: -len(item[0]))
-        self.pattern = [(re.compile(r"(?<![\w&])" + re.escape(k).replace(r'\ ', r'\s+') + r"(?:'s|')?(?![\w&])", re.I), k, kind)
-                        for k, kind in keys]
-
-    @staticmethod
-    def carried(fact):
-        """(direct, implied): the metric nouns a fact's figure is about."""
-        text = _norm_name(fact.get('metric') or '')
-        direct = {canon for canon, words in METRIC_NOUNS.items() for w in words if re.search(r'(?<![\w&])' + re.escape(w) + r'(?![\w&])', text)}
-        if fact['kind'] == 'change':
-            direct |= {'growth'}
-        implied = set()
-        for key, extra in _IMPLIED:
-            if key in text:
-                implied |= set(extra)
-        return direct, implied - direct
-
-    def mentions(self, text):
-        """[(start, end, kind, names)] of the longest names in free text."""
-        found, taken = [], []
-        for pattern, key, kind in self.pattern:
-            for m in pattern.finditer(text):
-                if any(m.start() < b and a < m.end() for a, b in taken):
-                    continue
-                taken.append((m.start(), m.end()))
-                names = (self.entities if kind == 'entity' else self.periods if kind == 'period' else self.metrics)[key]
-                found.append((m.start(), m.end(), kind, set(names), m.group(0)))
-        return sorted(found)
+def _zero(text):
+    return not re.sub(r'[^1-9]', '', text)
 
 
-def _parse(template):
-    """Items: ('text', s), ('ph', id, field, form, raw), ('word', word, [ids], raw)."""
-    items, pos = [], 0
-    for m in _TOKEN.finditer(template):
-        if m.start() > pos:
-            items.append(('text', template[pos:m.start()]))
-        if m.group(1) is not None:
-            body = m.group(1).strip()
-            ref, _, form = body.partition(':')
-            fid, _, field = ref.partition('.')
-            items.append(('ph', fid.strip(), field.strip() or None, form.strip() or None, m.group(0)))
+def _size(unit, value, p=None):
+    """The size of a change or effect (no sign), with more decimals while it rounds to zero; None when it is zero."""
+    v = abs(float(value))
+    p0 = (1 if p is None else p) if unit in ('pct',) else p
+    for extra in range(0, 3):
+        if unit == 'pct':
+            q = (p0 or 0) + extra
+            text = f'{v * 100:.{q}f}'
+            out = text + (' point' if re.fullmatch(r'1(\.0+)?', text) else ' points')
+        elif unit == 'bp':
+            q = extra
+            out = f'{v:.{q}f} bp'
         else:
-            word, _, ids = m.group(2).partition(':')
-            items.append(('word', word.strip(), [i.strip() for i in ids.split(',') if i.strip()], m.group(0)))
-        pos = m.end()
-    if pos < len(template):
-        items.append(('text', template[pos:]))
-    return items
+            q = p if extra == 0 else (p if p is not None else 1) + extra
+            out = _amount(unit, v, q)
+        if not _zero(out.split(' ')[0] if unit in ('pct', 'bp') else out):
+            return out
+    return None
 
 
-def _entity_kind(name, subject):
-    if name is None:
-        return 'none'
-    if name == subject:
-        return 'company'
-    if name in _SCENARIOS:
-        return 'scenario'
-    text = str(name).lower()
-    if any(w in text for w in ('method', 'after the forecast', 'return', 'the price,', 'rates')):
-        return 'method'
-    return 'named'
+def _pair(f, a, b, p=None):
+    """Two figures of one line at a precision that tells them apart (up to two more decimals), or None if they never differ."""
+    base = (1 if f.get('unit') in ('pct', 'x', 'ratio') else None) if p is None else p
+    for extra in range(0, 3):
+        q = None if (base is None and extra == 0) else (base or 0) + extra
+        ta, tb = _amount(f['unit'], a, q), _amount(f['unit'], b, q)
+        if ta != tb:
+            return ta, tb
+    return None
 
 
-def _attributes(fact, runner=False):
-    keys = ('entity', 'period', 'from', 'to', 'since') if fact['kind'] != 'extreme' else ('entity', 'from', 'to')
-    out = {fact.get(k) for k in keys if fact.get(k)}
-    if fact['kind'] == 'extreme' and runner:
-        out = {fact.get('runner_up')}
-    # A company figure from one scenario's forecast belongs to that scenario too.
-    basis = str(fact.get('basis') or '').lower()
-    for name in _SCENARIOS:
-        if f'{name.lower()} case' in basis:
-            out.add(name)
+def _poss(name):
+    return name + ("'" if name.endswith('s') else "'s")
+
+
+def _np(f, noun=None):
+    noun = noun or f['noun']
+    return f'{_poss(f["subject"])} {noun}' if f.get('subject') else f'the {noun}'
+
+
+def _join_conditions(items):
+    """Conditions in a sentence: "at ... rates" stays with the phrase before it; other phrases are set off by commas."""
+    out = []
+    for c in items:
+        c = str(c).strip().rstrip(',')
+        if out and (c.startswith('at ') or c.startswith('on the share price')):
+            out[-1] = out[-1] + ' ' + c
+        else:
+            out.append(c)
+    return ', '.join(out)
+
+
+def _cond(f):
+    return _join_conditions(f.get('conditions') or ())
+
+
+def _past(f):
+    return f.get('tense') in (None, 'past')
+
+
+# Line names that take a plural verb. A name is plural only when listed: a guess from its last letter would make
+# "the operating margin the share price requires" plural.
+PLURAL_LINES = ('dividends', 'share repurchases', 'acquisitions', 'dividends and share repurchases', 'short-term borrowings',
+                'finance lease liabilities', 'operating lease liabilities', 'cash and short-term investments', 'operating expenses',
+                'other operating costs', 'selling, general and administrative expenses')
+
+
+def _plural(text):
+    """A line name that takes a plural verb ("dividends were"), by the list above; "... per $100 of revenue" keeps it."""
+    text = str(text or '').strip().lower()
+    return any(text == line or text.startswith(line + ' per ') for line in PLURAL_LINES)
+
+
+def _be(f, plural=None):
+    plural = _plural(f.get('noun')) if plural is None else plural
+    return ('were' if plural else 'was') if _past(f) else ('are' if plural else 'is')
+
+
+def _verb(f, past, present):
+    return past if _past(f) else present
+
+
+def _s(*parts):
+    """A sentence from parts: empties dropped, spaces before commas removed, the first letter capitalized."""
+    text = ' '.join(str(p).strip() for p in parts if p and str(p).strip())
+    text = re.sub(r'\s+([,;:])', r'\1', re.sub(r'\s+', ' ', text)).replace(',,', ',').strip(' ,')
+    return text[:1].upper() + text[1:]
+
+
+def _at(label):
+    return 'in' if is_period(label) else 'at'
+
+
+def _lead(phrase):
+    return phrase + ',' if phrase else ''
+
+
+def _list(items):
+    items = [i for i in items if i]
+    return items[0] if len(items) == 1 else ', '.join(items[:-1]) + ' and ' + items[-1]
+
+
+def _article(noun):
+    if noun.endswith('growth'):
+        return noun
+    return ('an ' if noun[:1].lower() in 'aeio' else 'a ') + noun
+
+
+def _one(facts):
+    if len(facts) != 1:
+        raise ClaimError(f'this claim is about one fact, not {len(facts)}')
+    return facts[0]
+
+
+def _need(f, kinds, measures, claim):
+    if f['kind'] not in kinds or (measures and f.get('measure') not in measures):
+        what = _MEASURE_NAME.get(f.get('measure') if f['kind'] in ('level', 'change') else f['kind'], f['kind'])
+        hint = _MEASURE_TYPE.get(f.get('measure') if f['kind'] == 'level' else f['kind'])
+        if f['kind'] == 'extreme':
+            hint = 'extreme' if f.get('among') in _TIME_AMONG else 'rank'
+        raise ClaimError(f'{f["id"]} is {what}, so a "{claim}" claim cannot be made on it' + (f'; use "{hint}"' if hint and hint != claim else ''))
+
+
+def _dims(a, b):
+    return {k: (a.get(k) or None) != (b.get(k) or None) for k in ('subject', 'noun', 'when', 'conditions', 'part', 'of')}
+
+
+_REFERENCE = ('level', 'average', 'median')
+
+
+def _against_price(a, b):
+    """A value per share set against the share price: the comparison the method exists to make."""
+    return a.get('unit') == b.get('unit') == 'usd_per_share' and b.get('noun') == 'share price' and a.get('measure') == b.get('measure') == 'level'
+
+
+def _against_reference(a, b):
+    """A figure against its own average or median over a window: one line, one company."""
+    return ({a.get('measure'), b.get('measure')} <= set(_REFERENCE) and a.get('measure') != b.get('measure') and a.get('noun') == b.get('noun')
+            and a.get('subject') == b.get('subject') and a.get('unit') == b.get('unit'))
+
+
+def _versions(f):
+    """The conditions that name a version of the method or a case (not a qualifier such as "before one-time items")."""
+    return [c for c in f.get('conditions') or () if re.search(r'\b(case|method|rates|return|path|forecast|convention|growth|margin of|held)\b', c)]
+
+
+def _comparable(a, b, claim):
+    if a['kind'] != b['kind']:
+        raise ClaimError(f'{a["id"]} and {b["id"]} are different kinds of figure ({a["kind"]} and {b["kind"]})')
+    if a.get('unit') != b.get('unit'):
+        raise ClaimError(f'{a["id"]} and {b["id"]} are in different units ({a.get("unit")} and {b.get("unit")})')
+    if _against_price(a, b) or _against_reference(a, b):
+        return dict(_dims(a, b), special=True)
+    if a.get('measure') != b.get('measure'):
+        raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"))} and {b["id"]} {_MEASURE_NAME.get(b.get("measure"))}')
+    d = _dims(a, b)
+    if not any(d[k] for k in ('subject', 'noun', 'when', 'conditions', 'part', 'of')):
+        raise ClaimError(f'{a["id"]} and {b["id"]} are the same figure')
+    if d['noun'] and (d['subject'] or d['when'] or d['conditions']):
+        raise ClaimError(f'{a["id"]} ({a["noun"]}) and {b["id"]} ({b["noun"]}) are different lines; compare one line across '
+                         'companies, periods or versions, or two lines of one company at one time')
+    va, vb = _versions(a), _versions(b)
+    # Each part of the version that differs is a respect of its own: the 15% return at one month's rates set against the
+    # 25% return at the medians differs in two, and says nothing about either.
+    respects = sum(1 for k in ('subject', 'when') if d[k]) + max(len([c for c in va if c not in vb]), len([c for c in vb if c not in va]))
+    if respects > 1:
+        raise ClaimError(f'{a["id"]} and {b["id"]} differ in more than one respect (company, period, version); compare figures that differ in one')
+    if a.get('measure') == 'ratio' and d['of']:
+        raise ClaimError(f'{a["id"]} and {b["id"]} are ratios to different lines')
+    if bool(a.get('delta')) != bool(b.get('delta')):
+        raise ClaimError(f'{a["id"]} and {b["id"]} are not both changes')
+    if a.get('measure') == 'share' and d['of'] and d['part']:
+        raise ClaimError(f'{a["id"]} and {b["id"]} are shares of different totals')
+    if d['when'] and a.get('measure') in ('rate', 'average', 'total') and d['subject']:
+        raise ClaimError(f'{a["id"]} and {b["id"]} cover different windows')
+    return d
+
+
+def _other(a, b, d):
+    """How the second figure is named against the first: only what differs."""
+    if d['subject']:
+        head = _poss(b['subject']) if b.get('subject') else 'the'
+    else:
+        head = 'its' if a.get('subject') else 'the'
+    noun = b['noun'] if d['noun'] or (not d['subject'] and not b.get('subject')) else ''
+    if d['part'] and a.get('measure') == 'share':
+        noun = b.get('part', '')
+        head = ''
+    return ' '.join(x for x in (head, noun) if x)
+
+
+def _ref(other, figure):
+    """The second figure after its name: "Costco Wholesale's 3.9%", "its 5.9%", "the equity risk premium of 4.4%"."""
+    if not other or other.endswith(("'s", "'")) or other in ('its', 'Its'):
+        return f'{other} {figure}' if other else figure
+    return f'{other} of {figure}'
+
+
+def _split_conditions(a, b):
+    """(a's own conditions, b's own, the shared ones): a version both figures are on is said once."""
+    ca, cb = list(a.get('conditions') or ()), list(b.get('conditions') or ())
+    common = [c for c in ca if c in cb]
+    return (_join_conditions([c for c in ca if c not in common]), _join_conditions([c for c in cb if c not in common]),
+            _join_conditions(common))
+
+
+def _shared(a, b, d, key):
+    if d[key]:
+        return ''
+    text = a.get(key) if key == 'when' else _cond(a)
+    if key == 'when' and d['subject'] and text and ' its ' in f' {text} ':
+        text = ', each ' + text
+    return text or ''
+
+
+def _rel(a, b, ta, tb, rate=False):
+    if ta == tb:
+        return 'as fast as' if rate else 'level with'
+    up = float(a['value']) > float(b['value'])
+    return ('faster than' if up else 'slower than') if rate else ('above' if up else 'below')
+
+
+# The claim types: each takes the facts and the precision and returns its phrasings, or raises ClaimError.
+def _t_level(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('level',), 'level')
+    v, np_, be, when, cond = _fv(f, f['value'], p), _np(f), _be(f), f['when'], _cond(f)
+    return [_s(np_, be, v, f.get('suffix'), when, cond),
+            _s(_lead(when), np_, be, v, f.get('suffix'), cond) if when else None,
+            _s(_lead(cond), np_, be, v, f.get('suffix'), when) if cond else None]
+
+
+def _t_growth_rate(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('rate',), 'growth_rate')
+    if not f.get('span'):
+        raise ClaimError(f'{f["id"]} states no window, so no growth rate can be claimed on it')
+    size = _size('pct', f['value'], p)
+    np_, when, cond = _np(f), f['when'], _cond(f)
+    if size is None:
+        return [_s(np_, _verb(f, 'was flat', 'is flat'), when, cond)]
+    up = float(f['value']) > 0
+    verb = _verb(f, 'grew', 'grows') if up else _verb(f, 'fell', 'falls')
+    size = size.replace(' points', '%').replace(' point', '%')
+    tail = (', ' + f['caveat']) if f.get('caveat') else ''
+    out = [_s(np_, verb, size, 'a year', when, cond) + tail, _s(_lead(when), np_, verb, size, 'a year', cond) + tail]
+    if up:
+        out.append(_s(np_, _verb(f, 'compounded at', 'compounds at'), size, 'a year', when, cond) + tail)
+    return out
+
+
+def _t_ratio(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('ratio',), 'ratio')
+    v, np_, be, when, cond = _amount(f['unit'], f['value'], p), _np(f), _be(f), f['when'], _cond(f)
+    return [_s(np_, be, v, f['of'], when, cond), _s(_lead(when), np_, be, v, f['of'], cond) if when else None]
+
+
+def _t_average(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('average',), 'average')
+    if not f.get('when'):
+        raise ClaimError(f'{f["id"]} states no window')
+    v, np_, cond = _amount(f['unit'], f['value'], p), _np(f), _cond(f)
+    verb = _verb(f, 'averaged', 'averages')
+    return [_s(np_, verb, v, f.get('suffix'), f['when'], cond), _s(_lead(f['when']), np_, verb, v, f.get('suffix'), cond)]
+
+
+def _t_median(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('median',), 'median')
+    if not f.get('when'):
+        raise ClaimError(f'{f["id"]} states no window')
+    v, np_, cond = _amount(f['unit'], f['value'], p), _np(f), _cond(f)
+    verb = _verb(f, 'had a median of', 'has a median of')
+    return [_s(np_, verb, v, f['when'], cond), _s(_lead(f['when']), np_, verb, v, cond)]
+
+
+def _t_total(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('total',), 'total')
+    if not f.get('when'):
+        raise ClaimError(f'{f["id"]} states no window')
+    v, np_, cond = _amount(f['unit'], f['value'], p), _np(f), _cond(f)
+    verb = _verb(f, 'totaled', 'totals')
+    return [_s(np_, verb, v, f['when'], cond), _s(_lead(f['when']), np_, verb, v, cond)]
+
+
+def _t_share(fs, p):
+    if not 1 <= len(fs) <= 3:
+        raise ClaimError('a share claim names one to three shares')
+    for f in fs:
+        _need(f, ('level',), ('share',), 'share')
+    a = fs[0]
+    for b in fs[1:]:
+        d = _dims(a, b)
+        if d['when'] or _versions(a) != _versions(b):
+            raise ClaimError(f'{a["id"]} and {b["id"]} are for different periods or versions')
+        if d['part'] and d['of']:
+            raise ClaimError(f'{a["id"]} and {b["id"]} share neither the part nor the total')
+        if not d['part'] and not d['of']:
+            raise ClaimError(f'{a["id"]} and {b["id"]} are the same share')
+    verb = _be(a, _plural(a['part'])) if a.get('link') == 'be' else _verb(a, 'accounted for', 'accounts for')
+    when, cond = a['when'], _cond(a)
+    figure = lambda f: _amount(f['unit'], f['value'], p)
+    if len(fs) == 1:
+        return [_s(a['part'], verb, figure(a), 'of', a['of'], when, cond), _s(_lead(when), a['part'], verb, figure(a), 'of', a['of'], cond) if when else None,
+                _s(a['part'], _be(a, _plural(a['part'])), figure(a), 'of', a['of'], when, cond)]
+    if all(f['part'] == a['part'] for f in fs):
+        items = _list([f'{figure(f)} of {f["of"]}' for f in fs])
+        return [_s(a['part'], verb, items, when, cond), _s(_lead(when), a['part'], verb, items, cond) if when else None]
+    if len({f['part'] for f in fs}) != len(fs) or not all(f['of'] == a['of'] for f in fs):
+        raise ClaimError('the shares must have one part or one total')
+    # A qualifier one share has and another lacks ("counting the 9 of the 15 years with a figure") stays with its own figure.
+    own = len({_cond(f) for f in fs}) > 1
+    cond = '' if own else cond
+    rest = _list([_s(f['part'], 'for', figure(f), _cond(f) if own else '') for f in fs[1:]])
+    rest = rest[:1].lower() + rest[1:] if not fs[1]['part'][:1].isupper() else rest
+    first = _cond(a) if own else ''
+    return [_s(a['part'], verb, figure(a), 'of', a['of'], when, cond, first + ',', 'and' if len(fs) == 2 else '', rest),
+            _s(_lead(when), a['part'], verb, figure(a), 'of', a['of'], cond, first + ',', 'and' if len(fs) == 2 else '', rest) if when else None]
+
+
+def _t_change(fs, p):
+    f = _one(fs)
+    _need(f, ('change',), None, 'change')
+    if not f.get('when'):
+        raise ClaimError(f'{f["id"]} names no period, so no change can be claimed on it')
+    np_, when, cond, cav = _np(f), f['when'], _cond(f), f.get('caveat')
+    end = _amount(f['unit'], f['end'], p)
+    size = _size(f['unit'], f['value'], p)
+    if size is None:
+        return [_s(np_, _verb(f, 'was unchanged at', 'is unchanged at'), end, when, cond) + ((', ' + cav) if cav else '')]
+    up = f['direction'] == 'up'
+    verb = _verb(f, 'rose', 'rises') if up else _verb(f, 'fell', 'falls')
+    tail = (', ' + cav) if cav else ''
+    if f['unit'] in ('x', 'ratio'):
+        # A change in a multiple is told from one level to the other: "rose 23.4x" would read as a multiplication.
+        pair = _pair(f, f['start'], f['end'], p)
+        if pair is None:
+            return [_s(np_, _verb(f, 'was unchanged at', 'is unchanged at'), end, when, cond) + tail]
+        start, end = pair
+        span = f.get('span')
+        if span:
+            return [_s(np_, verb, 'from', start, _at(span[0]), span[0], 'to', end, _at(span[1]), span[1], cond) + tail]
+        return [_s(np_, verb, 'from', start, 'to', end, when, cond) + tail]
+    out = [_s(np_, verb, size, when + ',', 'to', end, cond) + tail, _s(_lead(when), np_, verb, size, 'to', end, cond) + tail]
+    span = f.get('span')
+    pair = _pair(f, f['start'], f['end'], p)
+    if span and pair:
+        out.append(_s(np_, verb, 'from', pair[0], _at(span[0]), span[0], 'to', pair[1], _at(span[1]), span[1], cond) + tail)
+    if f.get('pct_change') is not None and f['unit'] in ('usd', 'usd_per_share', 'count') and float(f['start']) > 0:
+        pc = abs(float(f['pct_change'])) * 100
+        if pc >= 1:
+            out.append(_s(np_, verb, f'{pc:.0f}%', when + ',', 'to', end, cond) + tail)
+    return out
+
+
+def _t_effect(fs, p):
+    f = _one(fs)
+    _need(f, ('level',), ('effect',), 'effect')
+    size = _size(f['unit'], f['value'], p)
+    when, cond = f['when'], _cond(f)
+    if size is None:
+        return [_s(f['noun'], _verb(f, 'left', 'leaves'), f['on'], 'unchanged', when, cond)]
+    up = float(f['value']) > 0
+    verb = (_verb(f, 'added', 'adds'), 'to') if up else (_verb(f, 'took', 'takes'), 'from')
+    return [_s(f['noun'], verb[0], size, verb[1], f['on'], when, cond), _s(_lead(when), f['noun'], verb[0], size, verb[1], f['on'], cond) if when else None]
+
+
+def _ratio_np(f):
+    """A ratio named with what it is over, so a multiple cannot read as an amount: "Walmart's market value over its net income"."""
+    return _np(f, f"{f['noun']} over {f['of']}") if f.get('measure') == 'ratio' else _np(f)
+
+
+def _no_effects(a, claim):
+    if a.get('measure') == 'effect':
+        raise ClaimError(f'{a["id"]} is an effect of one thing on another; state each with an "effect" claim, not a {claim}')
+
+
+def _requirements(a, b, d, p, ta, tb):
+    """Two levels the share price requires, on two versions of the method: the requirement is said as one."""
+    if d['subject'] or d['noun']:
+        raise ClaimError(f'{a["id"]} and {b["id"]} are not one requirement on two versions')
+    ca, cb, common = _split_conditions(a, b)
+    wa, wb = (a['when'], b['when']) if d['when'] else ('', '')
+    rel = _rel(a, b, ta, tb)
+    return [_s('the share price', _verb(a, 'required', 'requires'), _article(a['noun']), 'of', ta, a.get('suffix'), wa, ca + ',', rel, 'the', tb,
+               _verb(b, 'it required', 'it requires'), wb, cb + (',' if (common or not d['when']) and a['when'] else ''), common,
+               a['when'] if not d['when'] else '')]
+
+
+def _t_compare(fs, p):
+    if len(fs) != 2:
+        raise ClaimError('a comparison names two facts')
+    a, b = fs
+    _no_effects(a, 'comparison')
+    d = _comparable(a, b, 'compare')
+    if a.get('measure') == 'requirement':
+        return _requirements(a, b, d, p, _fv(a, a['value'], p), _fv(b, b['value'], p))
+    if a['kind'] == 'change':
+        return _compare_changes(a, b, d, p)
+    if a['kind'] != 'level':
+        raise ClaimError(f'{a["id"]} is not a level or a change; compare levels or changes')
+    ta, tb = _fv(a, a['value'], p), _fv(b, b['value'], p)
+    other = _other(a, b, d)
+    wa, wb = (a['when'], b['when']) if d['when'] else ('', '')
+    ca, cb, common = _split_conditions(a, b) if d['conditions'] else ('', '', '')
+    sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
+    if a.get('measure') == 'rate':
+        if (float(a['value']) > 0) != (float(b['value']) > 0):
+            va = _verb(a, 'grew', 'grows') if float(a['value']) > 0 else _verb(a, 'fell', 'falls')
+            vb = _verb(b, 'grew', 'grows') if float(b['value']) > 0 else _verb(b, 'fell', 'falls')
+            return [_s(_np(a), va, ta.lstrip('-'), 'a year', wa, ca, 'while', other, vb, tb.lstrip('-'), 'a year', wb, cb, sw, sc)]
+        if float(a['value']) < 0:
+            raise ClaimError('both figures fall; compare the falls as levels of a change instead')
+        rel = _rel(a, b, ta, tb, rate=True)
+        verb = _verb(a, 'grew', 'grows')
+        if other in ('its', ''):
+            # The same line on another version or period: "slower than its 4.0% a year in our base case".
+            return [_s(_np(a), verb, ta, 'a year', wa, ca, sw, sc + ',', rel, 'its', tb, 'a year', wb, cb)]
+        return [_s(_np(a), verb, ta, 'a year', wa, ca, sw, sc + ',', rel, other + ',', 'at', tb, wb, cb),
+                _s(_lead(sw), _np(a), verb, ta, 'a year', wa, ca, sc + ',', rel, other, wb, cb, 'at', tb)]
+    rel = _rel(a, b, ta, tb)
+    be = _be(a)
+    if d.get('special'):
+        if _against_price(a, b):
+            ref = ' '.join(x for x in ('its share price of', tb, b['when']) if x)
+            return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _cond(a), be, rel, ref)]
+        word = 'average' if b['measure'] == 'average' else ('median' if b['measure'] == 'median' else 'level')
+        ref = ' '.join(x for x in (f'its {word} of', tb, b['when'], _cond(b)) if x)
+        return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref)]
+    if a.get('measure') == 'share':
+        return [_s(a['part'], _verb(a, 'accounted for', 'accounts for'), ta, 'of', a['of'], wa, ca, sw, sc + ',', rel,
+                   (b['part'] if d['part'] else 'its'), tb, ('of ' + b['of']) if d['of'] else '', wb, cb)]
+    ref = _ref(other, tb)
+    ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
+    return [_s(_ratio_np(a), 'of', ta, wa, ca, be, rel, ref, wb, cb, sw, sc),
+            _s('At', ta + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
+
+
+def _compare_changes(a, b, d, p):
+    sa, sb = _size(a['unit'], a['value'], p), _size(b['unit'], b['value'], p)
+    other = _other(a, b, d)
+    wa, wb = (a['when'], b['when']) if d['when'] else ('', '')
+    ca, cb, common = _split_conditions(a, b) if d['conditions'] else ('', '', '')
+    sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
+    word = lambda f, s: ('unchanged' if s is None else None)
+    va = _verb(a, 'rose', 'rises') if a['direction'] == 'up' else _verb(a, 'fell', 'falls')
+    vb = _verb(b, 'rose', 'rises') if b['direction'] == 'up' else _verb(b, 'fell', 'falls')
+    if sa is None or sb is None or a['direction'] != b['direction']:
+        left = _s(_np(a), _verb(a, 'was unchanged', 'is unchanged')) if sa is None else _s(_np(a), va, sa)
+        right = _s(other, _verb(b, 'was unchanged', 'is unchanged')) if sb is None else _s(other, vb, sb)
+        return [_s(left, wa, ca, 'while', right[:1].lower() + right[1:] if not b.get('subject') else right, wb, cb, sw, sc)]
+    if sa == sb:
+        rel = 'as much as'
+    else:
+        rel = 'more than' if abs(float(a['value'])) > abs(float(b['value'])) else 'less than'
+    noun = 'rise' if a['direction'] == 'up' else 'fall'
+    return [_s(_np(a), va, sa, wa, ca, sw, sc + ',', rel, other, noun, 'of', sb, wb, cb)]
+
+
+def _t_gap(fs, p):
+    if len(fs) != 2:
+        raise ClaimError('a gap names two facts')
+    a, b = fs
+    _no_effects(a, 'gap')
+    if a.get('measure') == 'requirement':
+        raise ClaimError(f'{a["id"]} is what the share price requires; set two requirements side by side with a "compare" claim')
+    d = _comparable(a, b, 'gap')
+    if d.get('special'):
+        ta, tb = _fv(a, a['value'], p), _fv(b, b['value'], p)
+        gap = _size(a['unit'], float(a['value']) - float(b['value']), p)
+        word = 'its share price' if _against_price(a, b) else 'its ' + ('average' if b['measure'] == 'average' else 'median' if b['measure'] == 'median' else 'level')
+        if gap is None:
+            return [_s(_np(a), 'of', ta, a['when'], _cond(a), _be(a), 'level with', word, 'of', tb, b['when'])]
+        rel = 'above' if float(a['value']) > float(b['value']) else 'below'
+        return [_s(_np(a), 'of', ta, a['when'], _cond(a), _be(a), gap, rel, word, 'of', tb, b['when'], _cond(b) if not _against_price(a, b) else '')]
+    if a['kind'] != 'level' or a.get('measure') not in ('level', 'requirement', 'average', 'total', 'share'):
+        raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"), a["kind"])}; a gap is between two levels')
+    ta, tb = _amount(a['unit'], a['value'], p), _amount(b['unit'], b['value'], p)
+    diff = float(a['value']) - float(b['value'])
+    if a['unit'] in ('x', 'ratio'):
+        if float(b['value']) <= 0:
+            raise ClaimError(f'{b["id"]} is not positive, so the gap cannot be stated as a share of it')
+        pct = abs(float(a['value']) / float(b['value']) - 1) * 100
+        gap = f'{pct:.{0 if p is None else p}f}%'
+        gap = None if _zero(gap) else gap
+    else:
+        gap = _size(a['unit'], diff, p)
+    other = _other(a, b, d)
+    wa, wb = (a['when'], b['when']) if d['when'] else ('', '')
+    ca, cb, common = _split_conditions(a, b) if d['conditions'] else ('', '', '')
+    sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
+    be = _be(a)
+    if gap is None:
+        return [_s(_ratio_np(a), 'of', ta, wa, ca, be, 'level with', _ref(other, tb), wb, cb, sw, sc)]
+    rel = 'above' if diff > 0 else 'below'
+    ref = _ref(other, tb)
+    ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
+    return [_s(_ratio_np(a), 'of', ta, wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
+            _s(_ratio_np(a), wa, ca, be, gap, rel, ('its level' if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', ta, 'against', tb)]
+
+
+def _t_values(fs, p):
+    if not 2 <= len(fs) <= 4:
+        raise ClaimError('a values claim names two to four facts')
+    a = fs[0]
+    varying = set()
+    for b in fs[1:]:
+        d = _comparable(a, b, 'values')
+        if d['noun'] or d['part'] or d['of']:
+            raise ClaimError(f'{a["id"]} and {b["id"]} are different lines; a values claim gives one line')
+        varying |= {k for k in ('subject', 'when', 'conditions') if d[k]}
+    if len(varying) != 1:
+        raise ClaimError('the facts must differ in exactly one respect: the company, the period or the version')
+    if len({json.dumps([f.get('subject'), f.get('when'), f.get('conditions')]) for f in fs}) != len(fs):
+        raise ClaimError('two of the facts are the same figure')
+    if a['kind'] != 'level' or a.get('measure') not in ('level', 'rate', 'share', 'average', 'total', 'ratio', 'requirement'):
+        raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"), a["kind"])}; a values claim gives levels')
+    if a.get('measure') == 'requirement' and varying != {'conditions'}:
+        raise ClaimError('a values claim on what the share price requires varies the version of the method only')
+    key = varying.pop()
+    fig = lambda f: _fv(f, f['value'], p) + (f' {f["of"]}' if f.get('measure') == 'ratio' and (f is a or key == 'subject') else '')
+    common = [c for c in a.get('conditions') or () if all(c in (f.get('conditions') or ()) for f in fs)]
+    tail = lambda f: f['when'] if key == 'when' else (_join_conditions([c for c in f.get('conditions') or () if c not in common]) if key == 'conditions' else '')
+    verb = _be(a)
+    if a.get('measure') == 'rate':
+        if len({float(f['value']) > 0 for f in fs}) != 1:
+            raise ClaimError('the rates do not all move one way')
+        verb = (_verb(a, 'grew', 'grows') if float(a['value']) > 0 else _verb(a, 'fell', 'falls'))
+        fig = lambda f: _amount('pct', abs(float(f['value'])), p) + (' a year' if f is a else '')
+    elif a.get('measure') in ('average', 'total'):
+        verb = _verb(a, 'averaged', 'averages') if a['measure'] == 'average' else _verb(a, 'totaled', 'totals')
+    shared_when = a['when'] if key != 'when' else ''
+    shared_cond = _cond(a) if key != 'conditions' else _join_conditions(common)
+    if key == 'subject':
+        if shared_when and ' its ' in f' {shared_when} ':
+            shared_when = ', each ' + shared_when
+        rest = _list([f'{_poss(f["subject"])} {fig(f)}' for f in fs[1:]])
+        head = a['part'] if a.get('measure') == 'share' else _ratio_np(a)
+        if a.get('measure') == 'share':
+            rest = _list([f'{f["part"]} {fig(f)}' for f in fs[1:]])
+            return [_s(head, _verb(a, 'accounted for', 'accounts for'), fig(a), 'of', a['of'] + ',', rest, shared_when, shared_cond)]
+        return [_s(head, verb, fig(a), shared_when, shared_cond + ',', rest)]
+    items = _list([_s(fig(f), tail(f)) for f in fs])
+    if a.get('measure') == 'requirement':
+        return [_s('the share price', _verb(a, 'required', 'requires'), _article(a['noun']), 'of', items + ',', a.get('suffix'), shared_when, shared_cond)]
+    if a.get('measure') == 'share':
+        return [_s(a['part'], _verb(a, 'accounted for', 'accounts for'), items.replace('%', '% of ' + a['of'], 1), shared_when, shared_cond)]
+    return [_s(_np(a), verb, items, shared_when, shared_cond), _s(_lead(shared_when or shared_cond), _np(a), verb, items, shared_cond if shared_when else '')]
+
+
+def _extreme_ok(f, p):
+    """The precision at which the leader is told from the runner-up (more decimals while they tie), or ClaimError."""
+    if f.get('missing'):
+        raise ClaimError(f'the record has no figure for {f["missing"]}, so no highest or lowest is established')
+    tries = [p] if p is not None else [None] + [q for q in (1, 2, 3) if f.get('unit') not in ('bp',)]
+    for q in tries:
+        if _fv(f, f['value'], q) != _fv(f, f['runner_up_value'], q):
+            return q
+    raise ClaimError(f'{f["entity"]} and {f["runner_up"]} tie' + (' at this precision' if p is not None else ''))
+
+
+def _t_extreme(fs, p):
+    f = _one(fs)
+    _need(f, ('extreme',), None, 'extreme')
+    if f.get('among') not in _TIME_AMONG:
+        raise ClaimError(f'{f["id"]} ranks {f.get("among")}, not years; use "rank"')
+    if not f.get('span'):
+        raise ClaimError(f'{f["id"]} states no window, so no highest or lowest can be claimed')
+    p = _extreme_ok(f, p)
+    v, np_, be = _fv(f, f['value'], p), _np(f), _be(f)
+    where = f'of the {f["count"]} {_AMONG_WORDS[f["among"]]}'
+    if f.get('delta'):
+        size = _size(f['unit'], f['value'], p)
+        words = _delta_words(f)
+        if not _past(f):
+            words = words.replace('rose', 'rises').replace('fell', 'falls')
+        return [_s(np_, words, 'in', f['entity'] + ',', 'by', size + ',', where, f['when'], _cond(f)),
+                _s(_lead(f['when']), np_, words, 'in', f['entity'] + ',', 'by', size, _cond(f))]
+    return [_s(np_, be, f['which'], 'in', f['entity'] + ',', 'at', v + ',', where, f['when'], _cond(f)),
+            _s(_lead(f['when']), np_, be, f['which'], 'in', f['entity'] + ',', 'at', v, _cond(f))]
+
+
+def _t_rank(fs, p):
+    f = _one(fs)
+    if f['kind'] == 'rank':
+        v = _amount(f['unit'], f['value'], p)
+        where = f'of the {f["count"]} {_AMONG_WORDS.get(f["among"], f["among"])}'
+        ordinal = lambda n: f'{n}{"th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")}'
+        behind = '' if f['position'] == 1 else f', behind {_poss(f["leader"])} {_amount(f["unit"], f["leader_value"], p)}'
+        when = (', each ' + f['when']) if ' its ' in f' {f["when"]} ' else f['when']
+        return [_s(_np(f), 'of', v, _verb(f, 'ranked', 'ranks'), ordinal(f['position']), where, when, _cond(f)) + behind]
+    _need(f, ('extreme',), None, 'rank')
+    if f.get('among') in _TIME_AMONG:
+        raise ClaimError(f'{f["id"]} ranks {f.get("among")}; a highest or lowest over time is an "extreme" claim, with its window')
+    p = _extreme_ok(f, p)
+    v, rv = _fv(f, f['value'], p), _fv(f, f['runner_up_value'], p)
+    where = f'of the {f["count"]} {_AMONG_WORDS.get(f["among"], f["among"])}'
+    if f.get('delta'):
+        size = _size(f['unit'], f['value'], p)
+        words = _delta_words(f)
+        if not _past(f):
+            words = words.replace('rose', 'rises').replace('fell', 'falls')
+        return [_s('Of the', f['count'], _AMONG_WORDS.get(f['among'], f['among']) + ',', _poss(f['entity']), f['noun'], words, f['when'] + ',', size, _cond(f)),
+                _s(_poss(f['entity']), f['noun'], words, where, f['when'] + ',', size, _cond(f))]
+    when = f['when']
+    beyond = 'ahead of' if f['which'] == 'highest' else 'below'
+    if f.get('among') in ('cells', 'conventions'):
+        if not f.get('leader_conditions'):
+            raise ClaimError(f'{f["id"]} does not say which version leads')
+        lead = ' '.join(f['leader_conditions'])
+        runner = ' '.join(f.get('runner_conditions') or [])
+        owner = _poss(f['subject']) if f.get('subject') else 'the'
+        return [_s(owner, f['which'], f['noun'], where, when + ',' if when else '', _be(f), v + ',', lead, _cond(f)),
+                _s(owner, f['which'], f['noun'], where, when + ',' if when else '', _be(f), v + ',', lead + (', against ' + rv + ' ' + runner if runner else ''), _cond(f))]
+    has = _verb(f, 'had', 'has')
+    return [_s(f['entity'], has, 'the', f['which'], f['noun'], where, when, _cond(f) + ',', v + ',', beyond, _poss(f['runner_up']), rv),
+            _s('Of the', f['count'], _AMONG_WORDS.get(f['among'], f['among']) + ',', f['entity'], has, 'the', f['which'], f['noun'], when, _cond(f) + ',', v)]
+
+
+def _t_range(fs, p):
+    if len(fs) != 2:
+        raise ClaimError('a range names the highest and the lowest of one series')
+    for f in fs:
+        _need(f, ('extreme',), None, 'range')
+    p = max((q for q in (_extreme_ok(f, p) for f in fs) if q is not None), default=p)
+    hi, lo = sorted(fs, key=lambda f: f['which'] != 'highest')
+    if {hi['which'], lo['which']} != {'highest', 'lowest'}:
+        raise ClaimError('a range needs one highest and one lowest')
+    if hi.get('delta') or lo.get('delta'):
+        raise ClaimError(f'{hi["id"]} and {lo["id"]} rank changes, which rise and fall; state each end with a "rank" or "extreme" claim')
+    if any(hi.get(k) != lo.get(k) for k in ('metric', 'noun', 'subject', 'among', 'span', 'when', 'unit', 'conditions')):
+        raise ClaimError(f'{hi["id"]} and {lo["id"]} are not the same series')
+    lv, hv = _amount(lo['unit'], lo['value'], p), _amount(hi['unit'], hi['value'], p)
+    if hi.get('among') in _TIME_AMONG:
+        return [_s(_lead(hi['when']), _np(hi), _verb(hi, 'ranged from', 'ranges from'), lv, 'in', lo['entity'], 'to', hv, 'in', hi['entity'], _cond(hi)),
+                _s(_np(hi), _verb(hi, 'ranged from', 'ranges from'), lv, 'in', lo['entity'], 'to', hv, 'in', hi['entity'],
+                   f'over the {hi["count"]} {_AMONG_WORDS[hi["among"]]}', hi['when'], _cond(hi))]
+    if hi.get('among') in ('cells', 'conventions'):
+        raise ClaimError('a range over versions of the method is given by a rank claim on each end')
+    when = (', each ' + hi['when']) if ' its ' in f' {hi["when"]} ' else hi['when']
+    return [_s(hi['noun'], _verb(hi, 'ranged from', 'ranges from'), lv, 'at', lo['entity'], 'to', hv, 'at', hi['entity'],
+               f'among the {hi["count"]} {_AMONG_WORDS.get(hi["among"], hi["among"])}', when, _cond(hi))]
+
+
+def _t_since(fs, p):
+    f = _one(fs)
+    _need(f, ('since',), None, 'since')
+    v, np_, be = _amount(f['unit'], f['value'], p), _np(f), _be(f)
+    return [_s(np_, 'in', f['entity'] + ',', v + ',', be, 'the', f['which'], 'since', f['since']),
+            _s('At', v + ',', np_, 'in', f['entity'], be, 'the', f['which'], 'since', f['since'])]
+
+
+def _t_streak(fs, p):
+    f = _one(fs)
+    _need(f, ('all',), None, 'streak')
+    claim, when = f['claim'], f['when']
+    if claim in ('up for every company', 'down for every company'):
+        verb = _verb(f, 'raised', 'raises') if claim.startswith('up') else _verb(f, 'lowered', 'lowers')
+        return [_s('every company in the group', verb, 'its', f['noun'], when)]
+    words = {'up every year': (_verb(f, 'rose', 'rises') + ' every year'), 'down every year': (_verb(f, 'fell', 'falls') + ' every year'),
+             'never down': _verb(f, 'did not fall in any year', 'does not fall in any year'),
+             'never up': _verb(f, 'did not rise in any year', 'does not rise in any year')}[claim]
+    return [_s(_np(f), words, when, _cond(f)), _s(_lead(when), _np(f), words, _cond(f))]
+
+
+def _t_only(fs, p):
+    f = _one(fs)
+    _need(f, ('only',), None, 'only')
+    group = f'of the {f["count"]} {_AMONG_WORDS.get(f["among"], f["among"])}' if f.get('count') else f'in the {f["among"]}'
+    return [_s(f['entity'], 'is the only one', group, 'that', f['predicate'])]
+
+
+def _t_requirement(fs, p):
+    if not 1 <= len(fs) <= 2:
+        raise ClaimError('a requirement claim names the requirement and, optionally, one record or forecast to set it against')
+    a = fs[0]
+    _need(a, ('level',), ('requirement',), 'requirement')
+    v = _amount(a['unit'], a['value'], p)
+    when = a['when'] + (',' if ',' in a['when'] and _cond(a) else '')
+    head = _s('the share price', _verb(a, 'required', 'requires'), _article(a['noun']), 'of', v, a.get('suffix'), when, _cond(a))
+    if len(fs) == 1:
+        return [head, _s(_lead(_cond(a)), 'the share price', _verb(a, 'required', 'requires'), _article(a['noun']), 'of', v, a.get('suffix'), a['when'])
+                if _cond(a) else None]
+    b = fs[1]
+    line = lambda f: re.sub(r'^(reported|base-case|forecast) ', '', f['noun'])
+    if b.get('unit') != a.get('unit') or line(b) != line(a):
+        raise ClaimError(f'{b["id"]} ({b["noun"]}) is not the line the price requires ({a["noun"]})')
+    bv = _amount(b['unit'], b['value'], p)
+    rel = 'level with' if bv == v else ('above' if float(a['value']) > float(b['value']) else 'below')
+    if b['kind'] == 'extreme':
+        if b.get('among') not in _TIME_AMONG or not b.get('span'):
+            raise ClaimError(f'{b["id"]} is not a record over years')
+        p_b = _extreme_ok(b, p)
+        bv = _amount(b['unit'], b['value'], p_b)
+        ref = _s(_poss(b['subject']) if b.get('subject') else 'the', b['which'], line(b), b['when'] + ',', bv, 'in', b['entity'])
+    elif b['kind'] == 'level' and b.get('measure') in ('level', 'average'):
+        ref = _s(_np(b), 'of', bv, b['when'], _cond(b))
+    else:
+        raise ClaimError(f'{b["id"]} is neither a record over years nor a level of the same line')
+    ref = ref[:1].lower() + ref[1:] if not b.get('subject') else ref
+    return [_s(head + ',', rel, ref)]
+
+
+def _t_crossing(fs, p):
+    f = _one(fs)
+    _need(f, ('crossing',), None, 'crossing')
+    mark = _amount('pct', f['value'], p)
+    lead = _lead(_cond(f))
+    if f.get('year'):
+        return [_s(lead, _np(f), _verb(f, 'reached', 'reaches'), mark + ',', f['mark'] + ',', 'in', f['year'])]
+    return [_s(lead, _np(f), _verb(f, 'stayed below', 'stays below'), mark + ',', f['mark'] + ',', 'through', f['last'])]
+
+
+CLAIM_TYPES = {'level': _t_level, 'change': _t_change, 'growth_rate': _t_growth_rate, 'share': _t_share, 'ratio': _t_ratio,
+               'average': _t_average, 'median': _t_median, 'total': _t_total, 'effect': _t_effect, 'compare': _t_compare, 'gap': _t_gap,
+               'values': _t_values, 'rank': _t_rank, 'extreme': _t_extreme, 'range': _t_range, 'since': _t_since,
+               'streak': _t_streak, 'only': _t_only, 'requirement': _t_requirement, 'crossing': _t_crossing}
+
+
+def _record_facts(exhibit):
+    if isinstance(exhibit, Exhibit):
+        return (exhibit.facts, exhibit.key, None) if exhibit.available else (None, exhibit.key, exhibit.reason)
+    if isinstance(exhibit, dict):
+        return (exhibit['facts'], exhibit.get('key'), None) if exhibit.get('status') == 'available' else (None, exhibit.get('key'), exhibit.get('reason'))
+    return list(exhibit), '', None
+
+
+def compose_title(exhibit, claim):
+    """Write a takeaway title from a claim (see ``TITLE_DOC``). Returns a ``Title``; nothing in it is the writer's words."""
+    title = Title(claim)
+    bad = title.problems.append
+    facts, key, reason = _record_facts(exhibit)
+    if facts is None:
+        bad(f'Exhibit {key} is skipped: {reason}')
+        return title
+    if not isinstance(claim, dict):
+        bad('a claim is a dict: {"type": ..., "facts": [...]}')
+        return title
+    extra = sorted(set(claim) - set(CLAIM_KEYS))
+    if extra:
+        bad(f'a claim holds only {", ".join(CLAIM_KEYS)}; not {", ".join(extra)}')
+    kind, ids = claim.get('type'), claim.get('facts')
+    if kind not in CLAIM_TYPES:
+        bad(f'"{kind}" is not a claim type; use one of {", ".join(CLAIM_TYPES)}')
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        bad('name the facts as a list of fact ids')
+        ids = []
+    precision = claim.get('precision')
+    if precision is not None and (isinstance(precision, bool) or not isinstance(precision, int) or not 0 <= precision <= 2):
+        bad('precision is a whole number from 0 to 2')
+    variant = claim.get('variant')
+    if variant is not None and (isinstance(variant, bool) or not isinstance(variant, int) or variant < 0):
+        bad('variant is a whole number from 0')
+    by_id = {f['id']: f for f in facts}
+    cited = []
+    for i in ids:
+        if i not in by_id:
+            bad(f'no fact "{i}" in this exhibit')
+        else:
+            cited.append(by_id[i])
+    if len(set(ids)) != len(ids):
+        bad('a fact is named twice')
+    if title.problems:
+        return title
+    if any(f['kind'] == 'term' or 'noun' not in f for f in cited):
+        bad('a fact without a claim frame cannot be cited')
+        return title
+    try:
+        phrasings = [t for t in CLAIM_TYPES[kind](cited, precision) if t]
+    except ClaimError as error:
+        bad(str(error))
+        return title
+    phrasings = list(dict.fromkeys(phrasings))
+    title.variants = len(phrasings)
+    if variant is None:
+        variant = zlib.crc32(f'{key}|{kind}|{",".join(ids)}'.encode('utf-8')) % len(phrasings)
+    elif variant >= len(phrasings):
+        bad(f'this claim has {len(phrasings)} phrasings; variant runs from 0 to {len(phrasings) - 1}')
+        return title
+    title.variant, title._text, title.facts = variant, phrasings[variant], list(ids)
+    return title
+
+
+def candidate_claims(exhibit, precision=None):
+    """Every claim the exhibit supports, each with its sentence: [{'claim': {...}, 'text': ...}]."""
+    facts, key, _ = _record_facts(exhibit)
+    if not facts:
+        return []
+    out = []
+
+    def attempt(kind, ids):
+        claim = {'type': kind, 'facts': ids}
+        if precision is not None:
+            claim['precision'] = precision
+        title = compose_title(exhibit, claim)
+        if title.ok:
+            out.append({'claim': claim, 'text': title.text})
+    for f in facts:
+        if f['kind'] == 'term' or 'noun' not in f:
+            continue
+        if f['kind'] == 'level':
+            attempt(_MEASURE_TYPE[f['measure']], [f['id']])
+        elif f['kind'] == 'extreme':
+            attempt('extreme' if f.get('among') in _TIME_AMONG else 'rank', [f['id']])
+        else:
+            attempt(_MEASURE_TYPE.get(f['kind'], f['kind']), [f['id']])
+    extremes = [f for f in facts if f['kind'] == 'extreme']
+    for hi in extremes:
+        for lo in extremes:
+            if hi['which'] == 'highest' and lo['which'] == 'lowest' and hi['metric'] == lo['metric'] and hi.get('span') == lo.get('span'):
+                attempt('range', [lo['id'], hi['id']])
+    groups = {}
+    for f in facts:
+        if f['kind'] == 'level' and 'noun' in f:
+            groups.setdefault((f['noun'], f['unit'], f['measure'], f.get('part'), f.get('of')), []).append(f)
+    for members in groups.values():
+        for i, a in enumerate(members):
+            for b in members[i + 1:i + 3]:
+                attempt('compare', [a['id'], b['id']])
+                attempt('gap', [a['id'], b['id']])
+        if 2 <= len(members) <= 4:
+            attempt('values', [f['id'] for f in members])
     return out
 
 
 def bind_title(exhibit, template):
-    """Bind a takeaway title template to an exhibit's facts (see ``TITLE_DOC``). Returns a ``Title``."""
-    title = Title(template)
-    if isinstance(exhibit, Exhibit):
-        if not exhibit.available:
-            title.problems.append(f'Exhibit {exhibit.key} is skipped: {exhibit.reason}')
-            return title
-        facts, names, subject = exhibit.facts, getattr(exhibit, 'names', ()), getattr(exhibit, 'subject', None)
-    elif isinstance(exhibit, dict):
-        if exhibit.get('status') != 'available':
-            title.problems.append(f'Exhibit {exhibit.get("key")} is skipped: {exhibit.get("reason")}')
-            return title
-        facts, names, subject = exhibit['facts'], exhibit.get('names') or (), exhibit.get('subject')
-    else:
-        facts, names, subject = list(exhibit), (), None
+    """Retired: titles are composed from claims (``compose_title``). Only bare placeholders, "{id}", are accepted."""
+    title = Title({'template': template})
+    facts, key, reason = _record_facts(exhibit)
+    if facts is None:
+        title.problems.append(f'Exhibit {key} is skipped: {reason}')
+        return title
     by_id = {f['id']: f for f in facts}
-    lex = _Lexicon(facts, names, subject)
-    items = _parse(template)
-    bad = title.problems.append
-    # Pass 1: free text, placeholders and words, each to a token with what it names and cites.
-    tokens = []
-    for item in items:
-        if item[0] == 'text':
-            text = item[1]
-            if re.search(r'[{}\[\]]', text):
-                bad(f'"{text.strip()}": an unclosed placeholder or claim word')
-            cursor = 0
-            for start, end, kind, found, raw in lex.mentions(text):
-                tokens.append(('free', text[cursor:start]))
-                tokens.append(('name', kind, found, raw))
-                cursor = end
-            tokens.append(('free', text[cursor:]))
-            continue
-        if item[0] == 'ph':
-            _, fid, field, form, raw = item
-            fact = by_id.get(fid)
-            if fact is None:
-                bad(f'{raw}: no fact "{fid}" in this exhibit')
-                continue
-            field = field or ('text' if fact['kind'] == 'term' else 'value')
-            if field not in NUMBER_FIELDS + TEXT_FIELDS:
-                bad(f'{raw}: "{field}" is not a field; use one of {", ".join(NUMBER_FIELDS + TEXT_FIELDS)}')
-                continue
-            tokens.append(('ph', fact, field, form, raw))
-        else:
-            _, word, ids, raw = item
-            entry = VOCABULARY.get(word.lower())
-            if entry is None:
-                bad(f'{raw}: "{word}" is not in the claim vocabulary')
-                continue
-            cited = [by_id.get(i) for i in ids]
-            if not ids or None in cited:
-                missing = [i for i, f in zip(ids, cited) if f is None]
-                bad(f'{raw}: ' + (f'no fact "{missing[0]}" in this exhibit' if missing else 'name the fact it is about, as [word:id]'))
-                continue
-            tokens.append(('word', word, entry, cited, raw))
-    if title.problems:
+    rest = re.sub(r'\{[a-z0-9_]+\}', '', str(template))
+    if re.search(r'[^\s,;]', rest) or not re.search(r'\{[a-z0-9_]+\}', str(template)):
+        title.problems.append('bind_title is retired: compose the title from a claim with compose_title(exhibit, claim); '
+                              'only bare placeholders such as {fact_id}, with no words, are accepted here')
         return title
-    # Pass 2: free text holds no numbers and no claims.
-    for index, token in enumerate(tokens):
-        if token[0] != 'free':
-            continue
-        text = _EXEMPT.sub(' ', token[1])
-        if re.search(r'\d', text):
-            bad(f'"{token[1].strip()}": a number outside a placeholder; write it as {{fact}} or a term')
-        if re.search(r'[%$]', text):
-            bad(f'"{token[1].strip()}": a figure sign outside a placeholder')
-        nxt0 = tokens[index + 1] if index + 1 < len(tokens) else None
-        if re.search(r'[+\-\u2212(]\s*$', text) and nxt0 and nxt0[0] == 'ph' and nxt0[2] in NUMBER_FIELDS:
-            bad(f'"{token[1].strip()}": a sign written beside a figure; the placeholder carries the sign')
-        for m in _NUMBER_WORDS.finditer(text):
-            bad(f'"{m.group(0)}": a number in words; write it as {{fact}} or a term')
-        nxt = next((t for t in tokens[index + 1:] if not (t[0] == 'free' and not t[1].strip())), None)
-        for m in _CLAIM_WORDS.finditer(text):
-            word = m.group(0).lower()
-            rest = text[m.end():]
-            if word == 'since' and not rest.strip() and nxt and nxt[0] == 'ph' and nxt[2] in ('from', 'period', 'since', 'to'):
+    parts = []
+    for m in re.finditer(r'\{([a-z0-9_]+)\}|([^{}]+)', str(template)):
+        if m.group(1):
+            f = by_id.get(m.group(1))
+            if f is None or f['kind'] not in ('level', 'change', 'extreme', 'since', 'rank'):
+                title.problems.append(f'no figure "{m.group(1)}" in this exhibit')
                 continue
-            if word in ('over', 'under') and not rest.strip() and nxt and nxt[0] == 'ph' and nxt[2] in TEXT_FIELDS:
-                continue
-            if word == 'over' and re.match(r'\s+the\s+(?:forecast|record|years|history)\b', rest, re.I):
-                continue
-            if word == 'under' and re.match(r'\s+the\s+(?:standard\s+)?method\b', rest, re.I):
-                continue
-            if word == 'each' and re.match(r'\s+(?:segment|company|scenario|path|method)\b', rest, re.I) is None:
-                pass
-            bad(f'"{m.group(0)}" makes a claim in free text; use the vocabulary, as [word:fact]')
-        for m in re.finditer(r"\b([A-Z][\w&.'-]*)", text):
-            word = m.group(1).rstrip("'s").rstrip("'").rstrip('.')
-            if word.lower() in _COMMON or word.lower() in VOCABULARY or not word:
-                continue
-            bad(f'"{m.group(1)}" is a name the exhibit\'s facts do not hold')
-    if title.problems:
-        return title
-    # Pass 3: clauses. Split the free text at clause breaks; a clause that cites no figure joins the next one.
-    clauses, current = [], []
-    for token in tokens:
-        if token[0] == 'free':
-            pieces = _SPLIT.split(token[1])
-            for k, piece in enumerate(pieces):
-                if k:
-                    clauses.append(current)
-                    current = []
-                current.append(('free', piece))
+            title.facts.append(f['id'])
+            parts.append(_amount(f['unit'], f['value']))
         else:
-            current.append(token)
-    clauses.append(current)
-    def cites(clause):
-        return any(t[0] == 'word' or (t[0] == 'ph' and t[2] in NUMBER_FIELDS) for t in clause)
-    merged, carry = [], []
-    for clause in clauses:
-        carry += clause
-        if cites(carry):
-            merged.append(carry)
-            carry = []
-    if carry:
-        if merged:
-            merged[-1] += carry
-        else:
-            merged.append(carry)
-    # Pass 4: each clause (or each side of a comparison) names only what its facts are about.
-    words_on = {}
-    for clause in merged:
-        for t in clause:
-            if t[0] == 'word':
-                for f in t[3]:
-                    words_on.setdefault(f['id'], []).append(t[2])
-    previous = {'names': set(), 'metric': set()}
-    for clause in merged:
-        compare = next((i for i, t in enumerate(clause) if t[0] == 'word' and t[2][0] == 'compare'), None)
-        sides = [clause] if compare is None else [clause[:compare], clause[compare + 1:]]
-        side_facts = []
-        for s, side in enumerate(sides):
-            cited = []
-            for t in side:
-                if t[0] == 'ph' and t[2] in NUMBER_FIELDS:
-                    cited.append((t[1], False))
-            if compare is not None:
-                cmp_facts = clause[compare][3]
-                if len(cmp_facts) != 2:
-                    bad(f'{clause[compare][4]}: a comparison names two facts, as [word:a,b]')
-                    continue
-                cited.append((cmp_facts[s], False))
-            for t in side:
-                if t[0] == 'word' and t[2][0] != 'compare':
-                    for f in t[3]:
-                        if (f, False) not in cited and (f, True) not in cited:
-                            cited.append((f, t[2][0] == 'runner_up'))
-            side_facts.append(cited)
-            named = {'names': [], 'metric': []}
-            for pos, t in enumerate(side):
-                if t[0] == 'name':
-                    if t[1] == 'metric':
-                        named['metric'].append((pos, t[2], t[3]))
-                    else:
-                        named['names'].append((set(t[2]), t[3].strip()))
-                elif t[0] == 'ph' and t[2] in TEXT_FIELDS:
-                    fact, field = t[1], t[2]
-                    if fact['kind'] == 'term':
-                        if fact.get('names'):
-                            named['names'].append((set(fact['names']), fact.get('text')))
-                    elif field in ('entity', 'runner_up', 'period', 'from', 'to', 'since') and fact.get(field):
-                        named['names'].append(({fact.get(field)}, str(fact.get(field))))
-            # Names that belong to none of the figures cited here.
-            attrs = set()
-            for f, runner in cited:
-                attrs |= _attributes(f, runner)
-                if f['kind'] in ('only', 'all', 'since'):
-                    attrs |= {f.get('entity')}
-            subject_ok = all(_entity_kind(f.get('entity'), subject) in ('company', 'scenario', 'method', 'none') or
-                             (f['kind'] == 'extreme' and f.get('entity') == subject) for f, _ in cited)
-            for group, raw in named['names']:
-                if not cited or group & attrs or (subject in group and subject_ok):
-                    continue
-                owners = ', '.join(sorted(str(a) for a in attrs if a)) or 'no named item or period'
-                bad(f'"{raw}" is named beside figures of {owners}')
-            own_metrics = [m for m in named['metric']]
-            carried = [_Lexicon.carried(f) for f, _ in cited]
-            direct = set().union(*[c[0] for c in carried]) if carried else set()
-            implied = set().union(*[c[1] for c in carried]) if carried else set()
-            if not own_metrics and s == 0 and previous['metric'] and cited and not any(previous['metric'] <= (c[0] | c[1]) for c in carried):
-                bad(f'a clause that names no metric reads as {", ".join(sorted(previous["metric"]))}, from the clause before it, '
-                    f'but cites {", ".join(sorted({f.get("metric") for f, _ in cited if f.get("metric")}))}')
-            for pos, canon, raw in own_metrics:
-                if cited and not any(canon <= (c[0] | c[1]) for c in carried):
-                    what = ', '.join(sorted({f.get('metric') for f, _ in cited if f.get('metric')}))
-                    bad(f'"{raw.strip()}" is named beside a figure of {what}')
-            # The metric named just before a figure or a claim word must be that figure's own.
-            last_metric = None
-            for pos, t in enumerate(side):
-                if t[0] == 'name' and t[1] == 'metric':
-                    last_metric = t
-                elif last_metric is not None and ((t[0] == 'ph' and t[2] in NUMBER_FIELDS) or (t[0] == 'word' and t[2][0] in ('direction', 'ratio', 'rank', 'runner_up'))):
-                    targets = [t[1]] if t[0] == 'ph' else t[3][:1]
-                    for f in targets:
-                        d, _ = _Lexicon.carried(f)
-                        if not last_metric[2] <= d:
-                            bad(f'"{last_metric[3].strip()}" comes just before a figure of {f.get("metric")}')
-            # Which figure it is: a fact that has siblings must be told apart by name.
-            own = set().union(*[g for g, _ in named['names']]) if named['names'] else set()
-            ent_named = per_named = own or (previous['names'] if s == 0 else set())
-            for f, runner in cited:
-                if f['kind'] in ('extreme',):
-                    who = f.get('runner_up') if runner else f.get('entity')
-                    if who not in ent_named and who not in per_named:
-                        bad(f'the {"runner-up" if runner else "leader"} of {f.get("metric")} is {who}; name it, as {{{f["id"]}.{"runner_up" if runner else "entity"}}}')
-                    continue
-                if f['kind'] in ('term', 'only', 'all', 'since'):
-                    continue
-                sibs = [g for g in facts if g is not f and g['kind'] == f['kind'] and g.get('metric') == f.get('metric') and g.get('unit') == f.get('unit')]
-                if f.get('entity') and any(g.get('entity') != f.get('entity') for g in sibs):
-                    if f['entity'] not in ent_named and not (f['entity'] == subject and not ent_named and _entity_kind(f['entity'], subject) == 'company' and
-                                                               all(_entity_kind(g.get('entity'), subject) not in ('named',) for g in sibs if g.get('entity') != f['entity'])):
-                        bad(f'which figure: {f.get("metric")} is given for several {"cases" if f["entity"] in _SCENARIOS else "items"}; name {f["entity"]}')
-                same = [g for g in sibs if g.get('entity') == f.get('entity')]
-                for key in (('period',) if f['kind'] == 'level' else ('from', 'to')):
-                    if f.get(key) and any(g.get(key) != f.get(key) for g in same) and f[key] not in per_named:
-                        bad(f'which figure: {f.get("metric")} is given for several periods; name {f[key]}')
-            if s == 0:
-                previous = {'names': own or previous['names'],
-                            'metric': set().union(*[c for _, c, _ in named['metric']]) or previous['metric']}
-    if title.problems:
-        return title
-    # Pass 5: every claim word against its fact, and render.
-    signed_off = {fid for fid, kinds in words_on.items() if any(k[0] in ('direction',) for k in kinds)}
-    for clause in merged:
-        for t in clause:
-            if t[0] == 'word':
-                problem = _word_problem(t[1], t[2], t[3], clause)
-                if problem:
-                    bad(f'{t[4]}: {problem}')
-    for t in tokens:
-        if True:
-            if t[0] == 'free':
-                title.parts.append(t[1])
-            elif t[0] == 'name':
-                title.parts.append(t[3])
-            elif t[0] == 'word':
-                title.parts.append(t[1])
-                for f in t[3]:
-                    if f['id'] not in title.facts:
-                        title.facts.append(f['id'])
-            else:
-                fact, field, form, raw = t[1], t[2], t[3], t[4]
-                if fact['id'] not in title.facts:
-                    title.facts.append(fact['id'])
-                if field in TEXT_FIELDS:
-                    value = fact.get(field)
-                    if value is None:
-                        bad(f'{raw}: this fact has no {field}')
-                        continue
-                    text = str(value)
-                    if field != 'text' and (value in _SCENARIOS or _entity_kind(value, subject) == 'method' or field in ('period', 'from', 'to', 'since')):
-                        text = text if re.match(r'(FY)?\d', text) or text.split(' ')[0] in MONTHS else text[:1].lower() + text[1:]
-                    title.parts.append(text)
-                    continue
-                if fact['kind'] in ('term', 'only', 'all'):
-                    bad(f'{raw}: this fact has no figure; use {{{fact["id"]}.{"text" if fact["kind"] == "term" else "entity"}}}')
-                    continue
-                value = fact.get(field) if field != 'size' else fact.get('value')
-                if value is None:
-                    bad(f'{raw}: this fact has no {field}')
-                    continue
-                directional = fact['kind'] == 'change' or (fact['kind'] == 'level' and _SIGNED_LEVEL.search(str(fact.get('metric'))))
-                if field == 'size':
-                    if fact['id'] not in signed_off:
-                        bad(f'{raw}: a size without its sign needs a direction word on {fact["id"]}, as [rose:{fact["id"]}]')
-                        continue
-                    signed = False
-                elif field in ('value', 'gap') and directional:
-                    signed = False if fact['id'] in signed_off else (True if fact['kind'] == 'change' else None)
-                else:
-                    signed = None
-                text, problem = _title_number(fact, field, form, float(value), signed)
-                if problem:
-                    bad(f'{raw}: {problem}')
-                    continue
-                if signed is False and fact['id'] in signed_off and set(re.sub(r'[^0-9]', '', text)) <= {'0'}:
-                    bad(f'{raw}: the change rounds to zero at this precision, so no direction can be claimed')
-                    continue
-                title.parts.append(text)
+            parts.append(m.group(2))
+    if not title.problems:
+        title._text = ''.join(parts)
     return title
-
-
-def _close(a, b, tol=0.05):
-    return abs(a - b) <= tol * abs(b)
-
-
-def _word_problem(word, entry, cited, clause):
-    """Why a claim word is not supported by its fact(s), or None."""
-    kind, arg = entry
-    f = cited[0]
-    if kind == 'direction':
-        if len(cited) != 1:
-            return 'a direction word is about one fact'
-        if f['kind'] == 'change':
-            direction = f['direction']
-            if arg == 'flat':
-                return None if abs(float(f['value'])) < (0.0005 if f.get('unit') == 'pct' else 0.005 * max(abs(float(f['start'])), 1e-12)) else f'{f["metric"]} moved'
-        elif f['kind'] == 'level' and _SIGNED_LEVEL.search(str(f.get('metric'))):
-            v = float(f['value'])
-            direction = 'up' if v > 0 else ('down' if v < 0 else 'flat')
-        else:
-            return f'{f["id"]} is a level, not a change; a direction word needs a change or a growth figure'
-        if arg == 'flat':
-            return None if direction == 'flat' else f'{f["metric"]} moved'
-        if direction != arg:
-            return f'{f.get("metric")} {"rose" if direction == "up" else "fell" if direction == "down" else "did not move"}' + \
-                   (f' from {f.get("from")} to {f.get("to")}' if f.get('from') else '')
-        return None
-    if kind == 'compare':
-        if len(cited) != 2:
-            return 'a comparison names two facts, as [word:a,b]'
-        a, b = cited
-        if a.get('unit') != b.get('unit'):
-            return f'{a["id"]} and {b["id"]} are in different units'
-        x, y = float(a['value']), float(b['value'])
-        ok = {'>': x > y, '<': x < y, '>=': x >= y, '<=': x <= y,
-              '=': abs(x - y) <= (0.001 if a.get('unit') == 'pct' else 0.05 if a.get('unit') == 'x' else 0.01 * max(abs(x), abs(y)))}[arg]
-        return None if ok else f'{a.get("entity") or a["id"]} ({a.get("metric")}) is not {word} {b.get("entity") or b["id"]}'
-    if len(cited) != 1:
-        return f'"{word}" is about one fact'
-    if kind == 'ratio':
-        op, target = arg
-        if f['kind'] == 'change':
-            ratio_value = f.get('multiple')
-        elif f['kind'] == 'level' and f.get('unit') in ('x', 'pct', 'ratio'):
-            ratio_value = f.get('value')
-        else:
-            ratio_value = None
-        if ratio_value is None:
-            return f'{f["id"]} holds no ratio of one figure to another'
-        r = float(ratio_value)
-        ok = _close(r, target) if op == '~' else (r > target if op == '>' else r < target)
-        return None if ok else f'the ratio is {r:.2f}, not {word}'
-    if kind in ('rank', 'runner_up'):
-        if f['kind'] != 'extreme':
-            return f'{f["id"]} is not a ranking'
-        if f['which'] != arg:
-            return f'{f["id"]} ranks the {f["which"]}, not the {arg}'
-        if f.get('missing'):
-            return f'the record has no figure for {f["missing"]}, so the rank is not established over the record'
-        if not kind == 'runner_up' and f.get('gap') is not None and float(f['gap']) == 0:
-            return f'{f["entity"]} ties with {f["runner_up"]}'
-        return None
-    if kind == 'since':
-        if f['kind'] != 'since' or f.get('which') != arg:
-            return f'{f["id"]} is not a "{word}" fact'
-        if not any(t[0] == 'ph' and t[1] is f and t[2] == 'since' for t in clause):
-            return f'say since when, as {{{f["id"]}.since}}'
-        return None
-    if kind == 'only':
-        if f['kind'] != 'only':
-            return f'{f["id"]} does not establish that only one item qualifies'
-        if not any(t[0] == 'ph' and t[1] is f and t[2] == 'predicate' for t in clause):
-            return f'say what only it does, as {{{f["id"]}.predicate}}'
-        return None
-    if kind == 'all':
-        if f['kind'] != 'all':
-            return f'{f["id"]} does not establish a claim about every year'
-        if f.get('claim') != arg:
-            return f'the record shows "{f.get("claim")}", not "{arg}"'
-        return None
-    return 'unknown claim word'
 
 
 # ---------------------------------------------------------------- inputs
@@ -1280,17 +1704,18 @@ class Inputs:
     """One company's records for the catalog, with the helpers every builder uses."""
 
     def __init__(self, valuation, assumptions=None, sources=None, history=None, peers=None, prices=None, dossier=None,
-                 evidence=(), names=None):
-        valuation, assumptions, history, peers, prices, dossier = (_load(x) for x in (valuation, assumptions, history, peers,
-                                                                                    prices, dossier))
+                 evidence=(), names=None, index_prices=None):
+        valuation, assumptions, history, peers, prices, dossier, index_prices = (_load(x) for x in (valuation, assumptions, history, peers,
+                                                                                                  prices, dossier, index_prices))
         sources = _load(sources) if not isinstance(sources, list) else sources
         if not isinstance(valuation, dict) or 'scenarios' not in valuation:
             raise ExhibitError('valuation.json with scenarios is required')
         self.records = {'valuation': valuation, 'assumptions': assumptions, 'sources': sources, 'history': history,
-                        'peers': peers, 'prices': prices}
+                        'peers': peers, 'prices': prices, 'index_prices': index_prices}
         self.docs = {name: Doc(name, data) for name, data in self.records.items() if data is not None}
         self.v, self.a = self.docs['valuation'], self.docs.get('assumptions')
         self.hd, self.pd, self.xd = self.docs.get('history'), self.docs.get('peers'), self.docs.get('prices')
+        self.ixd = self.docs.get('index_prices')
         self.dossier, self.evidence, self.names = dossier, list(evidence or ()), dict(names or {})
         self.text = self._filing_text()
         self.ticker = (peers or {}).get('subject') or (prices or {}).get('symbol')
@@ -1304,11 +1729,11 @@ class Inputs:
         self._calendar()
 
     @classmethod
-    def load(cls, run_dir, history=None, peers=None, prices=None, dossier=None, evidence=(), names=None):
+    def load(cls, run_dir, history=None, peers=None, prices=None, dossier=None, evidence=(), names=None, index_prices=None):
         run = Path(run_dir)
         need = lambda name: _load(str(run / name)) if (run / name).exists() else None
         return cls(need('valuation.json'), need('assumptions.json'), need('sources.json'), history, peers, prices,
-                   dossier, evidence, names)
+                   dossier, evidence, names, index_prices)
 
     def _filing_text(self):
         parts = []
@@ -1317,7 +1742,7 @@ class Inputs:
                 parts += [section.get('text', '') for section in doc.get('sections', [])]
         for source in self.records.get('sources') or []:
             data = source.get('data') if isinstance(source, dict) else None
-            if isinstance(data, dict) and source.get('kind') == 'sec_filing':
+            if isinstance(data, dict) and source.get('kind') in ('sec_filing', 'issuer_release'):
                 parts += [item.get('text', '') for item in data.get('excerpts') or [] if isinstance(item, dict)]
         return '\n'.join(parts)[:2_000_000]
 
@@ -1370,7 +1795,7 @@ class Inputs:
         if ticker == self.ticker:
             return self.name
         record = self.peer(ticker) or {}
-        return self.names.get(ticker) or short_name(record.get('issuer')) or ticker
+        return self.names.get(ticker) or short_name(record.get('issuer'), self.text) or ticker
 
     def scenario(self, name='base'):
         return self.v.raw('scenarios', name) or {}
@@ -1413,14 +1838,26 @@ def sheets_phrase(sheets):
     return 'Model sheets: ' + ', '.join(sheets[:-1]) + ' and ' + sheets[-1] + '.'
 
 
-def source_line(inp, documents, sheets, note=None):
-    """'Source: <who published the figures>. <note> Model sheet: X.' from document keys and free phrases."""
+def source_line(inp, documents, sheets, note=None, span=None):
+    """'Source: <who published the figures>. <note> Model sheet: X.' from document keys and free phrases.
+
+    ``span`` is the years the exhibit uses: a list of fiscal years, or (first label, last label); the filings
+    are named for those years only (one year: "annual report for FY2026").
+    """
     phrases = []
+    if span is None:
+        years_text = inp.history_span()
+    elif isinstance(span, tuple):
+        years_text = span[0] if span[0] == span[1] else f'{span[0]} to {span[1]}'
+    else:
+        years_text = inp.fy(span[0]) if len(span) == 1 else f'{inp.fy(span[0])} to {inp.fy(span[-1])}'
+    single = (isinstance(span, tuple) and span[0] == span[1]) or (isinstance(span, list) and len(span) == 1)
+    reports = 'annual report' if single else 'annual reports'
     for item in documents:
         if item == 'filings':
-            phrases.append(f"{inp.possessive()} annual reports, {inp.history_span()}, as reported to the SEC")
+            phrases.append(f"{inp.possessive()} {reports}, {years_text}, as reported to the SEC")
         elif item == 'segment_note':
-            phrases.append(f"{inp.possessive()} annual reports, segment note, {inp.history_span()}")
+            phrases.append(f"{inp.possessive()} {reports}, segment note, {years_text}")
         elif item in ('peers', 'peers_latest', 'peers_history', 'peers_both'):
             # 'peers': the latest fiscal year and prices; 'peers_latest': the latest year only;
             # 'peers_history': the annual reports over the span shown; 'peers_both': both, no prices.
@@ -1459,6 +1896,7 @@ class Cases:
          "terminal_roic": {"value", "trace"} (a fixed return on new capital after the forecast),
          "rates": {"risk_free_rate": {...}, "equity_risk_premium": {...}, "basis": "plan" | "median" | "month:YYYY-MM-01"},
          "margins": {"shape": "level" | "ramp", "added": {...}} | {"held": {...}},
+         "margins_from": "base" (another scenario's margin path),
          "growth_added": {...}}
 
     Rates move as the engine's own rate rows move them: the pretax debt cost moves with the
@@ -1506,6 +1944,9 @@ class Cases:
             rate['risk_free_rate'] = dict(rate['risk_free_rate'], value=rf)
             rate['equity_risk_premium'] = dict(rate['equity_risk_premium'], value=erp)
             rate['pretax_cost_of_debt'] = dict(rate['pretax_cost_of_debt'], value=rate['pretax_cost_of_debt']['value'] + rf - old)
+        if spec.get('margins_from'):
+            # Another scenario's margin path, the rest of this scenario kept: how much of a scenario's value is its margins.
+            scenario['ebit_margins'] = list(self.plan['scenarios'][spec['margins_from']]['ebit_margins'])
         margins = spec.get('margins')
         if margins:
             base = list(scenario['ebit_margins'])
@@ -1624,7 +2065,10 @@ def catalog(inputs, cases=True):
     for record in records:
         if record.available:
             record.names, record.subject = universe, inputs.name
-            record.facts += _terms(inputs, context, record)
+            for fact in record.facts:
+                # What was reported is told in the past tense; the model, its cases and the price in the present.
+                if fact.get('tense') is None:
+                    fact['tense'] = 'present' if record.group == 'valuation' else 'past'
     for spec in inputs.evidence:
         record, problems = evidence_exhibit(spec, inputs)
         record.group = 'evidence'
@@ -1634,55 +2078,18 @@ def catalog(inputs, cases=True):
     return Catalog(inputs, records, context)
 
 
-_WORD_NUMBERS = {1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten',
-                 11: 'eleven', 12: 'twelve', 13: 'thirteen', 14: 'fourteen', 15: 'fifteen'}
-
-
 def _names_universe(inp, ctx, records):
-    """Every company, segment and scenario name the catalog uses, so a title cannot name one beside another's figure."""
+    """Every company, segment and scenario name the catalog uses."""
     names = {inp.name}
     for c in (inp.records.get('peers') or {}).get('companies') or []:
         names.add(inp.peer_name(c['ticker']))
-    for s in ctx.segments or []:
-        names.add(s['label'])
+    for seg in ctx.segments or []:
+        names.add(seg['label'])
     for record in records:
         for fact in record.facts if record.available else ():
-            if fact.get('entity') and fact['kind'] in ('level', 'change'):
-                names.add(fact['entity'])
+            if fact.get('subject'):
+                names.add(fact['subject'])
     return sorted(n for n in names if n)
-
-
-def _terms(inp, ctx, record):
-    """The defined terms a title may use in this exhibit: fiscal years, the methods and rate sets, windows in words."""
-    out, held = [], set()
-    strings = [str(f.get(k)) for f in record.facts for k in ('entity', 'runner_up', 'period', 'from', 'to', 'since') if f.get(k)]
-    def add(fid, text, names):
-        if fid not in held and fid not in {f['id'] for f in record.facts}:
-            held.add(fid)
-            out.append(term(fid, text, names))
-    if inp.base_fy:
-        for fid, label in (('base_year', inp.fy(inp.base_fy)), ('first_forecast_year', inp.forecast_fy(1)),
-                           ('last_forecast_year', inp.forecast_fy(inp.horizon) if inp.horizon else None)):
-            if label and label in strings:
-                add(fid, label, [label])
-    low = lambda s: s.lower()
-    for fid, text, test in (('standard_method', 'standard method', lambda s: 'standard method' in low(s) or s == ctx.standard_label),
-                            ('return15', '15% return', lambda s: low(s).startswith('15%') or ' 15%' in low(s) or 'earns 15%' in low(s)),
-                            ('return25', '25% return', lambda s: low(s).startswith('25%') or ' 25%' in low(s))):
-        names = sorted({s for s in strings if test(s)})
-        if names:
-            add(fid, text, names)
-    for key, rates in ctx.rates.items():
-        names = sorted({s for s in strings if rates['label'].lower() in s.lower()})
-        if names:
-            add(f'rates_{key}', rates['label'][:1].lower() + rates['label'][1:] if rates['label'].split(' ')[0] not in MONTHS else rates['label'], names)
-    for s in strings:
-        m = re.match(r'^(\d+) (?:fiscal )?years earlier$', s)
-        if m and int(m.group(1)) in _WORD_NUMBERS:
-            add(f'years_{m.group(1)}', f'{_WORD_NUMBERS[int(m.group(1))]} years', [s])
-    if record.key == 'cost_per_100':
-        add('per_100', '$100', [])
-    return out
 
 
 # ---------------------------------------------------------------- tracing
@@ -1778,10 +2185,56 @@ def _locate(record, where):
     return node
 
 
-def trace_record(record_dict, tracer):
-    """Problems with one exhibit's numbers: each cell recomputed from the records and found where it is shown."""
+_YEAR_LABEL = re.compile(r'^(?:FY)?(\d{4})$')
+
+
+def _label_year(label):
+    m = _YEAR_LABEL.match(re.sub(r'[*]', '', str(label or '')).strip())
+    return int(m.group(1)) if m else None
+
+
+def _trace_years(trace, base_fy, out=None):
+    """The fiscal years a trace reads: history and segment values by year, fiscal-year-end prices, forecast cash flows."""
+    out = set() if out is None else out
+    if not isinstance(trace, dict):
+        return out
+    path = trace.get('path') or []
+    src = trace.get('src')
+    if src == 'history' and len(path) >= 2 and path[-2] in ('values', 'values_split_adjusted') and str(path[-1]).isdigit():
+        out.add(int(path[-1]))
+    elif src in ('prices', 'index_prices') and len(path) >= 2 and path[0] == 'closes' and str(path[1]).isdigit():
+        out.add(int(path[1]))
+    elif src == 'valuation' and base_fy and 'cashflows' in path:
+        i = path.index('cashflows')
+        if i + 1 < len(path) and isinstance(path[i + 1], int):
+            out.add(base_fy + path[i + 1] + 1)
+    for arg in trace.get('a') or []:
+        _trace_years(arg, base_fy, out)
+    return out
+
+
+def _base_fiscal_year(records):
+    history, assumptions = records.get('history') or {}, records.get('assumptions') or {}
+    end = ((assumptions.get('input_dates') or {}).get('revenue') or {}).get('end_date')
+    years = [row['fiscal_year'] for row in history.get('fiscal_years') or [] if row.get('fiscal_year') is not None and (not end or row['end'] <= end)]
+    return years[-1] if years else None
+
+
+def _strip_bold(text):
+    return text[2:-2] if isinstance(text, str) and text.startswith('**') and text.endswith('**') and len(text) >= 4 else text
+
+
+def trace_record(record_dict, tracer, base_fy=None):
+    """Problems with one exhibit's numbers: each cell recomputed from the records and found exactly where it is shown.
+
+    A number is checked by its value (recomputed from the records), its text (formatted again, and equal to the
+    whole cell or label, not merely inside it), and its place: a table number must still sit in the row and under
+    the column it was built for, under the column its builder named, and in a row or column labelled with a fiscal
+    year it must be computed from that year's figures.
+    """
     problems = []
     view = {'args': record_dict['spec']['args'], 'data': record_dict['data'], 'facts': record_dict['facts']}
+    data = record_dict.get('data') or {}
     for cell in record_dict['cells']:
         local = []
         got = tracer.number(cell['trace'], local)
@@ -1795,10 +2248,34 @@ def trace_record(record_dict, tracer):
             local.append('not found where the record says it is shown')
             shown = None
         if cell.get('format'):
-            if not isinstance(shown, str) or cell['text'] not in shown:
-                local.append(f'text {cell["text"]!r} is not in {shown!r}')
+            if 'template' in cell:
+                parts = list(cell['parts'])
+                if cell['part'] >= len(parts) or _strip_bold(parts[cell['part']]) != cell['text']:
+                    local.append(f'part {cell["part"]} of {shown!r} is not {cell["text"]!r}')
+                expected = cell['template'].format(*parts)
+            else:
+                expected = cell['text']
+            if not isinstance(shown, str) or _strip_bold(shown) != expected:
+                local.append(f'shows {shown!r} where {expected!r} belongs')
         elif shown is not None and not (isinstance(shown, (int, float)) and math.isclose(shown, cell['value'], rel_tol=1e-12, abs_tol=1e-12)):
             local.append(f'shown {shown!r}, cell {cell["value"]!r}')
+        m = re.match(r'^data\.rows\[(\d+)\]\[(\d+)\]$', cell['where'])
+        if m and shown is not None:
+            r, c = int(m.group(1)), int(m.group(2))
+            columns = data.get('columns') or []
+            row_label = str(data['rows'][r][0]) if data.get('rows') and r < len(data['rows']) else None
+            column_label = str(columns[c]) if c < len(columns) else None
+            if 'row_label' in cell and row_label != cell['row_label']:
+                local.append(f'sits in row {row_label!r}, built for row {cell["row_label"]!r}')
+            if 'column_label' in cell and column_label != cell['column_label']:
+                local.append(f'sits under {column_label!r}, built under {cell["column_label"]!r}')
+            if cell.get('column') is not None and column_label != cell['column']:
+                local.append(f'sits under {column_label!r}, made for the column {cell["column"]!r}')
+            years = _trace_years(cell['trace'], base_fy)
+            for label in (row_label, column_label):
+                year = _label_year(label)
+                if year is not None and years and year not in years:
+                    local.append(f'in {label}, but computed from {", ".join(str(y) for y in sorted(years))}')
         problems += [f'{record_dict["key"]} {cell["where"]}: {p}' for p in local]
     return problems
 
@@ -1810,20 +2287,22 @@ def trace_check(catalog_or_dicts, records, evidence=()):
     """
     tracer = Tracer(records, evidence)
     items = catalog_or_dicts.to_dict()['exhibits'] if isinstance(catalog_or_dicts, Catalog) else catalog_or_dicts
+    base_fy = _base_fiscal_year(records)
     problems, numbers, count = [], 0, 0
     for item in items:
         if item.get('status') != 'available':
             continue
         count += 1
         numbers += len(item['cells'])
-        problems += trace_record(item, tracer)
+        problems += trace_record(item, tracer, base_fy)
     return {'exhibits': count, 'numbers': numbers, 'case_recalculations': tracer.case_runs, 'problems': problems}
 
 
 # ---------------------------------------------------------------- evidence tables from the writer
 EVIDENCE_KINDS = ('label', 'text', 'number', 'percent', 'usd', 'usd_per_share', 'multiple', 'bp', 'date')
 _SCALE_WORDS = {'': 1.0, 'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}
-_QUOTE_NUMBER = re.compile(r'(?P<neg>[(−-])?\$?\s?(?P<n>\d[\d,]*(?:\.\d+)?)\s?(?P<unit>%|percent|bps?|basis points?|x|times|'
+# A number in a quote: a sign only when it stands apart ("EX-99" is a name, not minus 99; "business2" is a footnote mark).
+_QUOTE_NUMBER = re.compile(r'(?<![\w.])(?<![\w.][-−])(?P<neg>\((?=\$?\s?\d)|[−-](?=\$?\d))?(?P<dollar>\$)?\s?(?P<n>\d[\d,]*(?:\.\d+)?)\s?(?P<unit>%|percent|bps?|basis points?|x|times|'
                            r'trillion|billion|million|thousand|bn|T|B|M|K)?(?![\w.])', re.I)
 _UNIT_SCALE = {'trillion': 1e12, 't': 1e12, 'billion': 1e9, 'bn': 1e9, 'b': 1e9, 'million': 1e6, 'm': 1e6, 'thousand': 1e3, 'k': 1e3}
 EVIDENCE_DOC = """An evidence table the writer supplies (``EVIDENCE_SCHEMA``):
@@ -1842,6 +2321,11 @@ EVIDENCE_DOC = """An evidence table the writer supplies (``EVIDENCE_SCHEMA``):
      "sheet": "History" | null,
      "chart": null | {"primitive": "column_chart" | "hbar_chart" | "line_chart", "label_column": 0, "value_columns": [1, 2, 3]}}
 
+A row's label names its line as the source does: every number cell's quote must hold the label's words, and the
+cell's number must be the one nearest them (``"quote_index": n``, from 0, picks the nth number of its kind in a
+table line that holds several). A percent cell takes a number written with %, a bp cell one written in basis points,
+an amount one written with $, a scale word or the stated ``quote_unit``. A row marked ``"total": true`` is shown but
+left out of the highest and lowest.
 Kinds: label (row names, unsourced), text, number, percent (a fraction: 0.46), usd (dollars;
 ``scale`` B/M/K sets the display), usd_per_share, multiple, bp, date. Every cell other than a
 label is sourced: ``source`` is a run source id (S#, sources.json) or a dossier document id (D#,
@@ -1879,8 +2363,12 @@ def _source_texts(inputs, source_id, section=None):
     return None
 
 
-def quote_numbers(quote, unit=None):
-    """[(value, tolerance)] of the numbers in a quote, scaled by their own words (billion, %, bp)."""
+def quote_figures(quote, unit=None):
+    """[{'value', 'tol', 'class', 'start', 'end'}] of the numbers in a quote, scaled by their own words.
+
+    ``class`` is what the number is written as: 'percent' (% or percent), 'bp', 'usd' ($ or a scale word, or a
+    bare table number with ``unit`` given), 'multiple' (x, times) or 'number'.
+    """
     out = []
     for m in _QUOTE_NUMBER.finditer(quote):
         digits = m.group('n').replace(',', '')
@@ -1890,20 +2378,87 @@ def quote_numbers(quote, unit=None):
             continue
         decimals = len(digits.split('.')[1]) if '.' in digits else 0
         word = (m.group('unit') or '').lower()
-        scale = 1.0
+        scale, kind = 1.0, 'number'
         if word in ('%', 'percent'):
-            scale = 0.01
+            scale, kind = 0.01, 'percent'
         elif word in ('bp', 'bps', 'basis point', 'basis points'):
-            scale = 1e-4
+            scale, kind = 1e-4, 'bp'
+        elif word in ('x', 'times'):
+            kind = 'multiple'
         elif word in _UNIT_SCALE:
-            scale = _UNIT_SCALE[word]
+            scale, kind = _UNIT_SCALE[word], 'usd'
         elif unit:
-            scale = _SCALE_WORDS.get(unit.upper(), 1.0)
+            scale, kind = _SCALE_WORDS.get(unit.upper(), 1.0), 'usd'
+        if m.group('dollar') and kind == 'number':
+            kind = 'usd'
         sign = -1 if m.group('neg') else 1
-        out.append((sign * value * scale, 0.5 * 10 ** -decimals * scale))
+        figure = {'value': sign * value * scale, 'tol': 0.5 * 10 ** -decimals * scale, 'class': kind, 'start': m.start(), 'end': m.end(),
+                  'dollar': bool(m.group('dollar'))}
+        out.append(figure)
         if m.group('neg'):
-            out.append((value * scale, 0.5 * 10 ** -decimals * scale))
+            out.append(dict(figure, value=value * scale))
     return out
+
+
+def quote_numbers(quote, unit=None):
+    """[(value, tolerance)] of the numbers in a quote, scaled by their own words (billion, %, bp)."""
+    return [(f['value'], f['tol']) for f in quote_figures(quote, unit)]
+
+
+_CELL_CLASSES = {'percent': ('percent',), 'bp': ('bp',), 'usd': ('usd',), 'usd_per_share': ('usd',), 'multiple': ('multiple', 'number'),
+                 'number': ('number', 'usd')}
+_LABEL_STOP = {'and', 'the', 'for', 'with', 'from', 'other', 'total', 'net', 'its', 'our', 'per', 'inc', 'ltd'}
+
+
+def _label_words(label):
+    return [w for w in re.findall(r'[a-z0-9]+', _norm(label)) if len(w) >= 3 and w not in _LABEL_STOP]
+
+
+def _quote_belongs(quote, value, kind, label, others, cell):
+    """Why a number cell's quote does not tie the number to its row, or None.
+
+    The quote must name the row's line (every word of its label but "and", "the", "other", "total" and the like), and the
+    number must be written as the column's kind (a percent cell takes a number written with %, an amount one written
+    with $ or a scale word or the stated table unit). Of the numbers of that kind, the one nearest the line's name must
+    be the cell's; in a table line holding several numbers, ``quote_index`` names which one, counted from 0.
+    """
+    words = _label_words(label)
+    if not words:
+        return None
+    norm = _norm(quote)
+    own = [w for w in words if not any(w in _label_words(o) for o in others)] or words
+    present = [w for w in words if re.search(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', norm)]
+    if not present:
+        return f'the quote does not name the row\'s line ("{label}")'
+    if len(present) < len(words):
+        missing = [w for w in words if w not in present]
+        return f'the quote does not name the row\'s line ("{label}": no "{missing[0]}" in it); label the row as the source names it'
+    figures = [f for f in quote_figures(quote, cell.get('quote_unit')) if f['class'] in _CELL_CLASSES.get(kind, ('number',))]
+    if not figures:
+        return f'the quote holds no number written as a {kind} figure'
+    matches = lambda f: abs(f['value'] - value) <= f['tol'] + 1e-12 * abs(value)
+    if 'quote_index' in cell:
+        index = cell['quote_index']
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(figures):
+            return f'quote_index {index!r} is not one of the {len(figures)} {kind} numbers of the quote'
+        chosen = figures[index]
+        if not matches(chosen):
+            return f'{value!r} is not number {index} of the quote'
+        before = norm[:chosen['start']]
+        anchor = max((m.end() for w in own for m in re.finditer(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', before)), default=None)
+        if anchor is None or re.search(r'[a-z]{3,}', re.sub(r'\b(?:billion|million|thousand|percent|bps?|basis|points?|times)\b', ' ', before[anchor:])):
+            return 'the chosen number does not follow the row\'s line in the quote'
+        return None
+    spots = [m.start() for w in own for m in re.finditer(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', norm)]
+    if not spots:
+        spots = [m.start() for w in present for m in re.finditer(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', norm)]
+    distance = lambda f: min(abs(f['start'] - p) for p in spots)
+    nearest = min(figures, key=distance)
+    if not matches(nearest):
+        return f'the number nearest "{label}" in the quote is {nearest["value"]!r}, not {value!r}'
+    if sum(1 for f in figures if distance(f) == distance(nearest)) > 1:
+        return 'two numbers sit as near the row\'s line; name the one meant with quote_index'
+    return None
 
 
 def _evidence_value(cell, kind):
@@ -1959,7 +2514,7 @@ def _evidence_format(column, value):
     if kind == 'multiple':
         return F(value, 'x1' if decimals != 0 else 'x0')
     if kind == 'bp':
-        return F(value * 1e-4, 'bp')
+        return F(value, 'bp')   # the cell holds a fraction (0.0025); the bp form shows it as 25 bp
     return F(value, {0: 'num0', 2: 'num2'}.get(decimals, 'num1'))
 
 
@@ -1995,8 +2550,11 @@ def evidence_exhibit(spec, inputs):
             raise ExhibitError(f'r{r}c{c} is not a number cell')
         return values[(r, c)]
     pending = []
+    label_col = next((i for i, c in enumerate(columns) if c.get('kind') == 'label'), None)
     for r, row in enumerate(rows):
         cells = row.get('cells') or []
+        if label_col is not None and len(cells) > label_col and 'derived' not in cells[label_col]:
+            texts[(r, label_col)] = str(cells[label_col].get('value', cells[label_col].get('text', '')))
         if len(cells) != len(columns):
             problems.append(f'row {r}: {len(cells)} cells for {len(columns)} columns')
             continue
@@ -2026,9 +2584,15 @@ def evidence_exhibit(spec, inputs):
             if value is None:
                 problems.append(f'r{r}c{c}: a {kind} cell needs a numeric value (or a text such as "not disclosed")')
                 continue
-            stored = value * (1e4 if kind == 'bp' else 1.0)
             if not any(abs(q - value) <= tol + 1e-12 * abs(value) for q, tol in quote_numbers(quote, cell.get('quote_unit'))):
                 problems.append(f'r{r}c{c}: {value!r} is not among the numbers of the quote')
+                continue
+            label = texts.get((r, label_col)) if label_col is not None else None
+            others = [str(o.get('cells', [{}])[label_col].get('value', '')) for k, o in enumerate(rows) if k != r and label_col is not None
+                      and len(o.get('cells') or []) > label_col]
+            why = _quote_belongs(quote, value, kind, label, others, cell) if label else None
+            if why:
+                problems.append(f'r{r}c{c}: {why}')
                 continue
             values[(r, c)] = T(value, {'src': 'evidence', 'key': key, 'cell': [r, c], 'source': source})
     for r, c, cell in pending:
@@ -2042,7 +2606,9 @@ def evidence_exhibit(spec, inputs):
         return record, problems
     head = [c['name'] for c in columns]
     table, data, facts = [], [], []
-    label_col = next((i for i, c in enumerate(columns) if c['kind'] == 'label'), None)
+    series = spec.get('series_columns') or []
+    subject = inputs.name
+    lower = lambda t: t if not t or (len(t) > 1 and t[1:2].isupper()) else t[:1].lower() + t[1:]
     for r, row in enumerate(rows):
         line = []
         for c, column in enumerate(columns):
@@ -2064,11 +2630,16 @@ def evidence_exhibit(spec, inputs):
             if (r, c) in values:
                 entity = texts.get((r, label_col)) if label_col is not None else f'row {r + 1}'
                 v = values[(r, c)] * (1e4 if column['kind'] == 'bp' else 1)
-                facts.append(level(column['name'] or 'value', v, unit, spec.get('source_line'), entity, column['name']))
-                items.append((entity, v))
-        facts.append(extreme(column['name'] or 'value', items, 'highest', unit, spec.get('source_line'), 'rows'))
-        facts.append(extreme(column['name'] or 'value', items, 'lowest', unit, spec.get('source_line'), 'rows'))
-    series = spec.get('series_columns') or []
+                period = column['name'] if (c in series or is_period(column['name'])) else None
+                noun = lower(entity) if period else f'{lower(entity)} {column["name"].lower()}'.strip()
+                facts.append(level(column['name'] or 'value', v, unit, spec.get('source_line'), entity, column['name'], subject=subject, noun=noun,
+                                   at=period, when=f'in {period}' if period else '', tense='past', delta=column['kind'] == 'bp' or None))
+                if not row.get('total'):
+                    items.append((entity, v))
+        period = column['name'] if (c in series or is_period(column['name'])) else None
+        for which in ('highest', 'lowest'):
+            facts.append(extreme(column['name'] or 'value', items, which, unit, spec.get('source_line'), 'rows', subject=subject,
+                                 noun=(column['name'].lower() if not period else 'figure'), when=f'in {period}' if period else '', tense='past'))
     if len(series) >= 2:
         first, last = series[0], series[-1]
         for r in range(len(rows)):
@@ -2076,7 +2647,8 @@ def evidence_exhibit(spec, inputs):
                 unit = EVIDENCE_FORMATS.get(columns[last]['kind'], ('count',))[0]
                 entity = texts.get((r, label_col)) if label_col is not None else f'row {r + 1}'
                 facts.append(change(entity or 'value', values[(r, first)], values[(r, last)], unit, spec.get('source_line'), entity,
-                                    columns[first]['name'], columns[last]['name']))
+                                    columns[first]['name'], columns[last]['name'], subject=subject, noun=lower(entity or 'value'), tense='past',
+                                    span=[columns[first]['name'], columns[last]['name']]))
     chart = spec.get('chart') or None
     source = 'Source: ' + spec['source_line'].strip().rstrip('.') + '.' + ((' ' + sheets_phrase([spec['sheet']])) if spec.get('sheet') else '')
     common = dict(subtitle=spec.get('subtitle', ''), source=source, sheets=[spec['sheet']] if spec.get('sheet') else [], units='as stated',
@@ -2159,8 +2731,10 @@ def _fact_line(fact):
         return f'{fact["which"]} {fact["metric"]} among {fact["among"]}: {fact["entity"]} {show(fact["value"])}, next {fact["runner_up"]} {show(fact["runner_up_value"])}'
     if fact['kind'] == 'only':
         return f'only {fact["entity"]} {fact["predicate"]}'
-    if fact['kind'] == 'term':
-        return f'term {{{fact["id"]}}}: {fact["text"]}'
+    if fact['kind'] == 'rank':
+        return f'{fact["metric"]}: {fact["entity"]} ranks {fact["position"]} of {fact["count"]}'
+    if fact['kind'] == 'crossing':
+        return f'{fact["metric"]} reaches {show(fact["value"])} ({fact["mark"]}) in {fact["year"] or "no year to " + fact["last"]}'
     if fact['kind'] == 'all':
         return f'{fact["metric"]}: {fact["claim"]}, {fact["from"]} to {fact["to"]}'
     if fact['kind'] == 'since':
@@ -2173,8 +2747,8 @@ def gallery_markdown(cat, max_facts=10):
     av, sk = cat.available(), cat.skipped()
     lines = [f'# {inp.name}: the exhibit catalog', '',
              f'Every exhibit the house style can show for {inp.name}, computed from the saved run valued {long_date(inp.v.raw("valuation_date"))}, '
-             f'its history and its peers: {len(av)} available and {len(sk)} skipped. Titles here name each exhibit; the writer supplies '
-             f'the takeaway title bound to the facts listed under each exhibit (each with its id).', '']
+             f'its history and its peers: {len(av)} available and {len(sk)} skipped. Titles here name each exhibit; the takeaway title '
+             f'is composed from a claim on the facts listed under each exhibit (each with its id).', '']
     for group, heading in GROUPS:
         members = [r for r in av if getattr(r, 'group', '') == group]
         if not members:
@@ -2183,9 +2757,12 @@ def gallery_markdown(cat, max_facts=10):
         for r in members:
             body = f'[[table:{r.key}]]' if r.primitive == 'table' else f'[[chart:{r.key}]]'
             lines += [f'**Exhibit {{{r.key}}}. {r.name}**', '', f'*{r.subtitle or r.name}*', '', body, '', r.source, '']
-            shown = [f for f in r.facts if f['kind'] not in ('only', 'term')][:max_facts] + [f for f in r.facts if f['kind'] in ('only', 'term')]
+            shown = [f for f in r.facts if f['kind'] != 'only'][:max_facts] + [f for f in r.facts if f['kind'] == 'only']
             if shown:
                 lines += [f'*Facts in {r.key} ({len(r.facts)} in all):* ' + '; '.join(_fact_line(f) for f in shown) + '.', '']
+            claims = candidate_claims(r)
+            if claims:
+                lines += [f'*Titles its facts support ({len(claims)} claims; the first few):* ' + ' | '.join(c['text'] for c in claims[:4]) + '.', '']
     if sk:
         lines += ['## Not available for this company', '']
         lines += [f'- {r.key} ({r.status}): {r.reason}' for r in sk]
@@ -2214,13 +2791,15 @@ def main(argv=None):
         p.add_argument('--history')
         p.add_argument('--peers')
         p.add_argument('--prices')
+        p.add_argument('--index-prices')
         p.add_argument('--dossier')
         p.add_argument('--evidence', action='append', default=[])
         p.add_argument('--no-cases', action='store_true')
         p.add_argument('--out')
     args = parser.parse_args(argv)
     evidence = [_load(path) for path in args.evidence]
-    inputs = Inputs.load(args.run_dir, history=args.history, peers=args.peers, prices=args.prices, dossier=args.dossier, evidence=evidence)
+    inputs = Inputs.load(args.run_dir, history=args.history, peers=args.peers, prices=args.prices, dossier=args.dossier, evidence=evidence,
+                         index_prices=args.index_prices)
     cat = catalog(inputs, cases=not args.no_cases)
     if args.command == 'gallery':
         out = args.out or str(Path(args.run_dir) / 'exhibit-gallery.html')
