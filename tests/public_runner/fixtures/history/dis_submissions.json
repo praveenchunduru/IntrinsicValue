@@ -1,0 +1,39 @@
+{
+"cik": "0001744489",
+"name": "Walt Disney Co",
+"sic": "7990",
+"sicDescription": "Services-Miscellaneous Amusement & Recreation",
+"filings": {
+"recent": {
+"accessionNumber": [
+"0001744489-24-000276",
+"0001744489-23-000216"
+],
+"filingDate": [
+"2024-11-14",
+"2023-11-21"
+],
+"reportDate": [
+"2024-09-28",
+"2023-09-30"
+],
+"form": [
+"10-K",
+"10-K"
+],
+"primaryDocument": [
+"dis-20240928.htm",
+"dis-20230930.htm"
+],
+"isXBRL": [
+1,
+1
+],
+"isInlineXBRL": [
+1,
+1
+]
+},
+"files": []
+}
+}
