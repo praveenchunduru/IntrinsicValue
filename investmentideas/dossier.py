@@ -88,7 +88,7 @@ paragraph boundary before ``full_end_char``.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import bisect
 from functools import lru_cache
 import hashlib
@@ -632,7 +632,7 @@ def page_layout(text):
         if len(found) >= 3 and len(core) >= 10 and not _FIGURE.search(core) and \
                 sum(1 <= step <= 3 for step in steps) >= 0.6 * len(steps):
             breaks.update(index for index, _ in found)
-    near = Counter()
+    near, positions = Counter(), {}
     for index in sorted(breaks):
         seen = set()
         window = set(range(max(0, index - 3), min(len(lines), index + 4)))
@@ -653,10 +653,39 @@ def page_layout(text):
                 continue  # one word in lower case is a table label ("Thereafter", "Carrying"), not a header
             seen.add(core)
             near[core] += 1
+            positions.setdefault(core, []).append(other)
     # Only a line that lives at page breaks: a table's column header or a row label ("Total", "GEICO",
     # "December 31, 2025") also sits under some page breaks, but far more often elsewhere.
     totals = Counter(_edge_strip(line) for _, _, line in lines if len(line) <= 120)
-    furniture = frozenset(core for core, count in near.items() if count >= 3 and count >= 0.8 * totals[core])
+    # A running header or footer recurs at most of the page breaks between its first and last appearance
+    # (a page break is a cluster of break lines within six lines); a subheading that happens to sit beside
+    # a few of them does not (Costco's "Commodity Price Risk", "OVERVIEW").
+    clusters, last = [], None
+    for index in sorted(breaks):
+        if last is None or index - last > 6:
+            clusters.append(index)
+        last = index
+    furniture = set()
+    for core, count in near.items():
+        if count < 3 or count < 0.8 * totals[core]:
+            continue
+        # Its longest run: occurrences each within three page breaks of the one before (a contents page's
+        # entry for "Notes to Consolidated Financial Statements" is not part of the notes' run of headers).
+        slots = sorted({bisect.bisect_right(clusters, position + 4) for position in positions[core]})
+        best, run = 1, 1
+        for earlier, later in zip(slots, slots[1:]):
+            run = run + 1 if later - earlier <= 3 else 1
+            best = max(best, run)
+        runs, run_start = [], slots[0]
+        for earlier, later in zip(slots, slots[1:]):
+            if later - earlier > 3:
+                runs.append((run_start, earlier))
+                run_start = later
+        runs.append((run_start, slots[-1]))
+        dense = any(sum(1 for slot in slots if low <= slot <= high) >= max(3, 0.5 * (high - low + 1)) for low, high in runs)
+        if dense:
+            furniture.add(core)
+    furniture = frozenset(furniture)
     starts = tuple(sorted(lines[index][0] for index in breaks))
     return starts, furniture
 
@@ -668,6 +697,14 @@ def _nav_line(line):
 
 def _furniture_of(text):
     return page_layout(text)[1]
+
+
+def _is_page_break(text, start):
+    """True when the line starting at ``start`` is a page break: a page number, a contents link or a numbered footer
+    ("2026 Proxy Statement 39")."""
+    breaks = page_layout(text)[0]
+    position = bisect.bisect_left(breaks, start)
+    return position < len(breaks) and breaks[position] == start
 
 
 def _is_furniture(line, text):
@@ -753,6 +790,12 @@ def _expected_words(form, item):
     return set(' '.join(entry[2] for entry in table if entry[1] == item).split())
 
 
+_CANONICAL_TITLES = {'1': r'(?i)business\b', '1A': r'(?i)risk\s+factors\b',
+                     '7': r"(?i)management.{0,2}s\s+discussion\s+(?:and|&)\s+analysis(?:\s+of\s+financial\s+condition\s+and\s+"
+                          r"results\s+of\s+operations)?\b",
+                     '7A': r'(?i)quantitative\s+and\s+qualitative\s+disclosures?\s+about\s+market\s+risk\b'}
+
+
 def _item_heading(line, form, following=()):
     """(part or None, item, also-items, toc-like) of an item heading line, or None.
 
@@ -793,6 +836,14 @@ def _item_heading(line, form, following=()):
     # 10-K and Note 2 to the Financial Statements provides additional product category sales information.").
     if re.match(r'(?i)^(?:\S+\s+){0,5}?(?:of|in)\s+this\s+(?:form|report|annual|quarterly|document)\b', stripped):
         return None
+    # The title run on into a sentence with no separator is a reference (Exxon Mobil's 2015 10-K: "Item 1A.
+    # Risk Factors for a more complete discussion ...").
+    title = _CANONICAL_TITLES.get(item) if form != '10-Q' else None
+    if title:
+        lead = re.match(title, stripped)
+        if lead and len(stripped.split()) >= 8 and \
+                re.match(r'\s+(?:for|in|of|to|is|are|which|that|as|on|under|and|or|by|with|at)\s+[a-z]', stripped[lead.end():]):
+            return None
     return match.group('part'), item, [value.upper() for value in also], toc
 
 
@@ -924,8 +975,12 @@ def _item_heading_candidates(text, form):
         inline_part, item, also, toc = parsed
         rest = _ITEM_HEAD.match(_STRAY_PREFIX.sub('', line)).group('rest').strip()
         # A heading over a list of contents entries is the contents (Wells Fargo's 10-Q: "Item 2. ...
-        # (Financial Review)" / "Summary Financial Data" / "2" / ...).
-        if toc or index in block:
+        # (Financial Review)" / "Summary Financial Data" / "2" / ...), unless the list is its own and names
+        # no other item (Home Depot: "Item 8. Financial Statements ..." / "TABLE OF CONTENTS" / "Report of
+        # Independent Registered Public Accounting Firm" / "37" / ...).
+        if toc:
+            continue
+        if index in block and not (rest and _own_contents(lines, index, block)):
             continue
         if form == '10-Q':
             part = (inline_part or current_part).upper()
@@ -936,6 +991,25 @@ def _item_heading_candidates(text, form):
         candidates.append({'start': start, 'line_end': end, 'line': line, 'part': part, 'item': item, 'also': also,
                            'key': (part, item), 'order': order[(part, item)]})
     return candidates
+
+
+def _own_contents(lines, index, block):
+    """True when the heading at ``index`` heads its own contents list: no page number follows it, and the run of
+    contents lines after it names no item or part (Home Depot's Item 8 over its statements, PepsiCo's Item 7 over
+    its MD&A sections; Wells Fargo's 10-Q front contents run on to Items 3 and 4)."""
+    if index + 1 < len(lines) and _PAGE_ONLY.match(lines[index + 1][2]):
+        return False
+    gap, other = 0, index + 1
+    while other < len(lines) and gap <= 2:
+        if other in block:
+            gap = 0
+            line = lines[other][2]
+            if _ITEM_HEAD.match(line) or (len(line) <= 60 and _PART_LINE.match(line)):
+                return False
+        else:
+            gap += 1
+        other += 1
+    return True
 
 
 _CROSS_REFERENCE_TITLE = re.compile(r'(?i)^(?:form\s+10-k\s+)?(?:cross[- ]reference\s+(?:index|table|guide|sheet)|'
@@ -979,7 +1053,8 @@ def _trim(text, start, end):
         line_start = text.rfind('\n', start, end - 1) + 1
         line_start = max(line_start, start)
         line = ' '.join(text[line_start:end].strip(_ZERO_WIDTH + ' ').split())
-        if line.strip(_ZERO_WIDTH) and not _NOISE_LINE.match(line) and not _is_furniture(line, text):
+        if line.strip(_ZERO_WIDTH) and not _NOISE_LINE.match(line) and not _is_furniture(line, text) and \
+                not (_is_page_break(text, line_start) and not _FIGURE.search(_edge_strip(line))):
             break
         end = line_start - 1 if line_start > start else start
     return max(start, end)
@@ -1182,7 +1257,8 @@ NOTE_KEYS = (('segment_note', r'segment'),
                            r'loans?\s+payable|term\s+loans?|mortgages?\s+(?:payable|notes|loans)|senior\s+(?:unsecured\s+)?notes|'
                            r'commercial\s+paper|convertible\s+(?:senior\s+)?notes|debentures'),
              ('commitments_note', r'commitment|guarantees'),
-             ('income_tax_note', r'income\s+tax|taxes\s+on\s+income|provision\s+for\s+(?:income\s+)?taxes|^taxes$|taxation'))
+             ('income_tax_note', r'income\s+tax|income\s+and\s+other\s+taxes|taxes\s+on\s+income|provision\s+for\s+(?:income\s+)?taxes|'
+                                 r'^taxes$|taxation'))
 _NOTE_EXCLUDE = {
     'revenue_note': re.compile(r'(?i)unearned|deferred|cost\s+of\s+(?:revenue|sales)|income\s+tax|\btax(?:es|ation)?\b|'
                                r'interest\s+income\s+and\s+interest\s+expense|accounting\s+polic'),
@@ -1550,6 +1626,7 @@ def overview_span(text, start, end, max_words):
     opening = text[begin:text.find('\n', begin) if text.find('\n', begin) >= 0 else end].strip()
     capitals = located != 'MD&A opening' and opening.isupper()
     fallback = None
+    repeats = Counter(' '.join(line.split()).lower() for _, _, line in lines if len(line) <= 120)
     for index, (line_start, _, line) in enumerate(lines):
         if _is_furniture(line, text) or _PAGE_ONLY.match(line):
             continue  # Chevron's running MD&A title sits between the last prose line and "Results of Operations"
@@ -1563,8 +1640,10 @@ def overview_span(text, start, end, max_words):
             heading = f'{line} {lines[index + 1][2]}'
         # Not a running "(Continued)" header (Berkshire), nor a list item (U.S. Bancorp's "Liquidity risk,
         # including funding projections under various stressed scenarios;").
+        # A results heading repeated in the MD&A heads a part of each segment (Intel's 2020 "Financial
+        # Performance" under every business), not the end of the overview.
         results = _RESULTS_HEAD.match(heading) and _heading_like(heading, 160) and \
-            not re.search(r'(?i)\(continued\)', heading)
+            not re.search(r'(?i)\(continued\)', heading) and repeats.get(' '.join(line.split()).lower(), 0) < 2
         # An overview headed in capitals with no results heading after it ends at the next heading in capitals
         # over prose (U.S. Bancorp's 2015 "OVERVIEW", then "STATEMENT OF INCOME ANALYSIS").
         sibling = capitals and line.isupper() and _heading_like(line, 80) and not _FIGURE.search(line) and \
@@ -1675,7 +1754,7 @@ def pointer_reference(body):
         return None
     joined = ' '.join(pointing)
     quote = ' '.join(joined.split())[:400]
-    titles = _quoted_titles(joined) or _quoted_titles(body)
+    titles = _quoted_titles(joined) or _quoted_titles(body) or _quoted_titles(' '.join(body.split()))
     if not titles:
         titles = [[match.group('title').strip()] for match in _NAMED_SECTION.finditer(joined)]
     flat = ' '.join(joined.split())
@@ -1756,7 +1835,8 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
             return key.startswith(wanted + ' ') and len(key.split()) - len(wanted.split()) <= 3
 
         starts = [index for index, (line_start, _, line) in enumerate(lines)
-                  if span_low <= line_start < span_high and len(line) <= 200 and index not in block and matches(line)]
+                  if span_low <= line_start < span_high and len(line) <= 200 and index not in block and
+                  (matches(line) or matches(_wrapped_heading(lines, index)))]
         if not starts and depth > 0 or not starts and not top and not mdna:
             starts = [index for index, (line_start, _, line) in enumerate(lines)
                       if span_low <= line_start < span_high and len(line) <= 200 and index not in block and
@@ -1764,6 +1844,10 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
         candidates = []
         for index in starts:
             line_start, line_end, line = lines[index]
+            if not matches(line):
+                # A title wrapped over two lines (Exxon Mobil's 2015 "MANAGEMENT’S DISCUSSION AND ANALYSIS OF" /
+                # "FINANCIAL CONDITION AND RESULTS OF OPERATIONS").
+                line, line_end = _wrapped_heading(lines, index), lines[index + 1][1]
             if exclude and exclude[0] <= line_start < exclude[1]:
                 continue
             if re.search(r'\s\d{1,3}$', line) and _norm_title(_PAGE_TAIL.sub('', line)) != _norm_title(line):
@@ -1803,6 +1887,14 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
         span_low, span_high = best[1], best[2]
     start, heading_end, stop, line = found
     return start, heading_end, _trim(text, start, stop), line
+
+
+def _wrapped_heading(lines, index):
+    """The heading at ``index`` joined to the next line when it breaks after "of", "and", "&", "the" or a comma."""
+    line = lines[index][2]
+    if index + 1 < len(lines) and re.search(r'(?i)(?:\b(?:of|and|the|for|to|in)|&|,)$', line) and len(lines[index + 1][2]) <= 120:
+        return f'{line} {lines[index + 1][2]}'
+    return line
 
 
 def _index_row(text, heading_end, end):
@@ -1930,6 +2022,10 @@ def _next_enumerated(heading, line):
     return mine[0] == other[0] and other[1] > mine[1] and line.isupper() == heading.isupper()
 
 
+_BANNER = re.compile(r'(?i)\b(?:corporation|company|companies|inc\.?|incorporated|subsidiaries|group|holdings|plc|limited|'
+                     r'ltd\.?|bancorp|trust)$')
+
+
 def _page_top_heading(lines, index, text):
     """A heading at the top of a page: a short line in title case or capitals with no figure, right after a page
     break or a running header, over prose or a table. Progressive's annual report starts each of its closing
@@ -1939,8 +2035,9 @@ def _page_top_heading(lines, index, text):
             _is_furniture(line, text) or len(line.split()) < 2:
         return False
     above = lines[index - 1][2]
-    if _TOC_LINK.match(above) or _PAGE_ONLY.match(above) or not (_is_furniture(above, text) and
-                                                                 _near_break(text, lines[index - 1][0])):
+    # The line above is a banner: the company's name printed atop each major section, three times or more.
+    if _TOC_LINK.match(above) or _PAGE_ONLY.match(above) or not _near_break(text, lines[index - 1][0]) or \
+            not _BANNER.search(above) or '(' in above or text.count('\n' + above + '\n') < 3:
         return False
     # A header that opens sections, not one atop every page (that would end a section at any page-top subheading).
     return text.count('\n' + above + '\n') <= 0.25 * max(1, len(page_layout(text)[0]))
@@ -2082,7 +2179,9 @@ _TOPIC_YEAR = r"(?:(?:20\d\d|fiscal\s+(?:year\s+)?20\d\d|fy\s?\d{2,4})\s+)?"
 _TOPIC_TAIL = (r"(?:\s+(?:plans?|programs?|awards?|compensation|payouts?|design|metrics|goals|results|opportunit(?:y|ies)|measures|"
                r"performance|grants?|granted|decisions|structure|overview|framework|amounts|vesting|elements|components|mix|"
                r"weightings?|achievement|funding))*(?:\s+(?:and|&)\s+[\w’'-]+(?:\s+[\w’'-]+){0,3})?"
-               r"(?:\s*[:\-–—]\s*.{1,80})?(?:\s*\((?:\d|[a-z]{1,8}|continued)\))?")
+               r"(?:\s*[:\-–—]\s*.{1,80})?(?:\s*\((?:\d|[a-z]{1,8}|continued)\))?"
+               # A parenthetical name: Chevron's "annual incentive plan (Chevron Incentive Plan, or “CIP”)".
+               r"(?:\s*\([^()]{2,60}\)(?:\(\d\))?)?")
 # Topics inside the Compensation Discussion and Analysis: key, heading core, substance, maximum words.
 CDNA_TOPICS = (
     ('pay_mix',
@@ -2100,7 +2199,7 @@ CDNA_TOPICS = (
     ('long_term_incentive',
      r"long[- ]term\s+(?:equity\s+)?incentives?|(?:long[- ]term\s+)?performance[- ](?:based\s+)?(?:share|stock|restricted\s+stock|equity)"
      r"(?:\s+(?:units?|awards?))?|performance\s+shares|psus?|psas?|(?:long[- ]term\s+)?equity(?:\s+incentive)?\s+awards?|"
-     r"(?:long[- ]term\s+)?equity\s+compensation|ltip?\b(?:\s+equity)?",
+     r"(?:long[- ]term\s+)?equity(?:\s+incentive)?\s+compensation|ltip?\b(?:\s+equity)?",
      r'(?is)perform|metric|measure|goal|vest', 1500),
 )
 # Other parts of a CD&A; a topic window ends at the first of them.
@@ -2231,8 +2330,9 @@ def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), g
         return lines[index][0]
 
     for index, (start, _, line) in enumerate(lines):
-        if start <= position or index in contents or not _heading_like(line) or _TOC_LINK.match(line):
-            continue
+        if start <= position or index in contents or not _heading_like(line) or _TOC_LINK.match(line) or \
+                _is_page_break(text, start):
+            continue  # Simon Property's footer "2026 Proxy Statement 39" is no heading
         if exclude and exclude.match(line):
             continue
         if _is_furniture(line, text):
@@ -2263,8 +2363,13 @@ def _cdna_span(text, lines, contents):
     heads = [(index, start, end, line) for index, (start, end, line) in enumerate(lines)
              if len(line) <= 160 and _CDNA_HEAD.match(line)]
     body = [head for head in heads if head[0] not in entries]
-    ends = [start for index, (start, _, line) in enumerate(lines)
-            if index not in contents and len(line) <= 160 and _CDNA_END.match(line)]
+    # A summary compensation table heading ends the CD&A only over the table itself: American Express's CD&A
+    # carries its own chart "Summary Compensation Table*" / "Total Direct Compensation" 2,600 characters before
+    # the table's "Name and Principal Position" column.
+    ends = [start for index, (start, end, line) in enumerate(lines)
+            if index not in contents and len(line) <= 160 and _CDNA_END.match(line) and
+            (not re.search(r'(?i)summary compensation', line) or
+             'principal position' in ' '.join(text[end:end + 1500].lower().split()))]
     groups = {}
     for head in body:
         stop = next((end for end in ends if end > head[1]), len(text))
@@ -2275,8 +2380,20 @@ def _cdna_span(text, lines, contents):
         for head in reversed(group[:-1]):
             if _words(text[head[1]:chosen[-1][1]]) <= CDNA_PAGE_GAP_WORDS:
                 chosen.append(head)
-            else:
-                break
+                continue
+            # An earlier head further away is the CD&A's own opening when it is a heading over prose and no
+            # other proxy section lies between (Chevron: "compensation discussion and analysis" / "executive
+            # summary" / prose, 2,500 words before its "... / in detail"); else the run ends here.
+            between = [line for index, (start, _, line) in enumerate(lines)
+                       if head[1] < start < chosen[-1][1] and index not in contents and _PROXY_BOUNDARY.match(line) and
+                       not _CDNA_HEAD.match(line) and not _is_furniture(line, text)]
+            following = [line for _, _, line in lines[head[0] + 1:head[0] + 3]]
+            if following and len(following[0].split()) <= 6 and _heading_like(following[0], 60):
+                following = following[1:]  # a subheading in any case ("executive summary")
+            if not between and following and _has_prose_sentence(following[0]):
+                chosen.append(head)
+                continue
+            break
         first = chosen[-1]
         # Only the CD&A's own contents: Apple's "Compensation" contents also list the committee's letter,
         # its report and the tables, so its CD&A entry is not where the CD&A begins.
@@ -2317,8 +2434,14 @@ def proxy_sections(text):
     contents = _contents_block(lines, _contents_entries(lines))
     found, reasons = {}, {}
     cdna = _cdna_span(text, lines, contents)
+    # Pages set as one line each (Exxon Mobil's 2026 proxy: "EXECUTIVE COMPENSATION COMPENSATION DISCUSSION AND
+    # ANALYSIS Executive Summary ..." in a line of thousands of characters) have no heading lines to split.
+    wide = next((line for _, _, line in lines if len(line) > 1500 and
+                 re.search(r'(?i)compensation discussion (?:and|&) analysis|summary compensation table', line)), None)
+    layout = (f'; its compensation pages are set as page-wide lines (the title appears inside a line of {len(wide):,} '
+              'characters), so their headings could not be split') if wide else ''
     if cdna is None:
-        reasons.update({key: 'no "Compensation Discussion and Analysis" heading is followed by its discussion'
+        reasons.update({key: 'no "Compensation Discussion and Analysis" heading is followed by its discussion' + layout
                         for key in ('compensation_discussion',) + tuple(topic[0] for topic in CDNA_TOPICS)})
     else:
         stop = _trim(text, cdna[0], cdna[2])
@@ -2331,7 +2454,8 @@ def proxy_sections(text):
             continue
         window = text[end:end + 6000]
         flat = ' '.join(window[:3000].lower().split())
-        score = (bool(_GRANTS_HEAD.search(text, end, end + 25000)), 'principal position' in flat,
+        score = ('principal position' in ' '.join(window[:1500].lower().split()),
+                 bool(_GRANTS_HEAD.search(text, end, end + 25000)), 'principal position' in flat,
                  bool(re.search(r'(?is)salary.{0,3000}?(?:stock|share)\s+awards', window)),
                  bool(re.search(r'(?is)salary.{0,3000}?\btotal\b', window)))
         if any(score) and (best is None or score > best[0]):
@@ -2342,7 +2466,7 @@ def proxy_sections(text):
         found['summary_compensation_table'] = (start, end, bounded_end(text, start, stop, 2500), stop, line, 'proxy heading')
     else:
         reasons['summary_compensation_table'] = ('no "Summary Compensation Table" heading is followed by the table '
-                                                 '(salary with stock awards or total columns)')
+                                                 '(salary with stock awards or total columns)' + layout)
     if cdna:
         inside = [(index, start, end, line) for index, (start, end, line) in enumerate(lines)
                   if cdna[0] < start < cdna[2] and index not in contents and _heading_like(line) and not _is_furniture(line, text)]
@@ -2360,6 +2484,11 @@ def proxy_sections(text):
             best = None
             candidates = []
             own_starts = {start for _, start, _, line in inside if _topic_heading(line, core)}
+            # The latest year any heading of this topic names: a heading for earlier years only is an older grant's
+            # (Intel: "2023 PSUs and 2024 PSUs" beside "2025 PSU Awards").
+            topic_years = [int(year) for _, _, _, line in inside if _topic_heading(line, core)
+                           for year in re.findall(r'\b(20\d\d)\b', line)]
+            topic_latest = max(topic_years) if topic_years else None
             # A part that names this topic is inside it (U.S. Bancorp: "How we determine our NEOs' annual cash
             # incentive awards" under "Annual cash incentive awards").
             stops = [other for other, other_line in other_parts if not re.search('(?i)' + core, other_line)]
@@ -2385,11 +2514,12 @@ def proxy_sections(text):
                 cell = _table_cell(lines, index, text)
                 if cell:
                     strong = weak = prose = False
-                candidates.append((start, end, line, prose))
+                heading_years = [int(year) for year in re.findall(r'\b(20\d\d)\b', line)]
+                stale = bool(latest and heading_years and max(heading_years) < latest - 1) or \
+                    bool(topic_latest and heading_years and max(heading_years) < topic_latest)
+                candidates.append((start, end, line, prose and not stale))
                 if not (prose or span >= 80 or strong):
                     continue
-                heading_years = [int(year) for year in re.findall(r'\b(20\d\d)\b', line)]
-                stale = bool(latest and heading_years and max(heading_years) < latest - 1)
                 points = ((5 if strong else 1 if weak else 0) + (2 if prose else 0) +
                           (2 if span >= 150 else 1 if span >= 60 else 0) +
                           (2 if density >= 2 else 1 if density >= 0.8 else 0) - (2 if stale else 0))
@@ -2498,6 +2628,8 @@ def _tenure_window(text, lines, contents):
             continue  # Realty Income's board matrix: "Average Tenure (years): 11" names no board
         near = ' '.join(other for _, _, other in lines[index:index + 3])
         rank = 2 if _TENURE_STAT.search(near) and not _TENURE_OTHER.search(near) else 1 if _heading_like(line, 60) else 0
+        if rank == 0 and not any(_TENURE_LINE.search(sentence) and _YEARS.search(sentence) for sentence in _sentences(line)):
+            continue  # Nike's letter: "the right mix of experience, skills, tenure and fresh perspectives" states no tenure
         if best is None or rank > best[0]:
             best = (rank, index, start, end, line)
         if rank == 2:
@@ -2509,7 +2641,8 @@ def _tenure_window(text, lines, contents):
         start = lines[index - 1][0]  # Wells Fargo: "6 Years" sits on the line before its label
     stop = _trim(text, start, _boundary_after(text, lines, end + 100, None, contents, generic=True))
     stop = min(stop, next((other for other, _, other_line in lines if other > start and
-                           re.search(r'(?i)recommends a vote', other_line)), stop))
+                           re.search(r'(?i)recommends a vote|^notice of (?:the )?(?:\d{4} )?annual meeting', other_line)), stop))
+    stop = _sentence_end(text, start, _trim(text, start, stop))
     return (start, end, bounded_end(text, start, stop, 300), stop, line, 'proxy "tenure" statement')
 
 
@@ -2583,6 +2716,8 @@ def check_section(key, text, profile=None):
         warns.append('the filer states it omits or scales this disclosure')
     if warn_above and words > warn_above * scale:
         warns.append(f'long for its kind ({words} words), so it may run past its end')
+    if key == 'beneficial_ownership' and not (_FIVE_PERCENT.search(text) or re.search(r'(?i)\b(?:5|five)\s*(?:%|percent)', text)):
+        warns.append('it names no holder of more than 5%, so the principal holders\' table may be elsewhere')
     if key in ('beneficial_ownership', 'board_tenure', 'summary_compensation_table') and _QA_HEADING.search(text):
         warns.append('it contains a question-and-answer heading, so it may run into the voting information')
     if key.endswith('_note') and _NOTES_END.search(text):
@@ -2692,6 +2827,7 @@ def boundary_guard(text, key, start, end, full_end, context):
             own = family == 'proxy' and key == 'compensation_discussion' and \
                 sum(1 for line in listing if _PROXY_BOUNDARY.match(_PAGE_TAIL.sub('', line).strip()) and
                     not _CDNA_HEAD.match(line)) < 2
+            own = own or (family in ('item', 'overview') and first in contents and _own_contents(list(lines), first, contents))
             if not own:
                 failures.append(f'it starts at a contents entry ({_quote(head)})')
         names = False
@@ -2700,13 +2836,16 @@ def boundary_guard(text, key, start, end, full_end, context):
             items = set(context.get('items') or ())
             names = bool(parsed and (parsed[1] in items or set(parsed[2]) & items or not items))
             if not names and named:
-                names = _title_key(head) == _title_key(named) or _title_key(head).startswith(_title_key(named) + ' ') or \
-                    (key == 'mdna' and bool(_MDNA_TITLE.match(head)))
+                for candidate in (head, _wrapped_heading(lines, first)):
+                    names = names or _title_key(candidate) == _title_key(named) or \
+                        _title_key(candidate).startswith(_title_key(named) + ' ') or \
+                        (key == 'mdna' and bool(_MDNA_TITLE.match(candidate)))
         elif family == 'note':
             names = note_style is not None
         elif family == 'overview':
-            names = bool(_OVERVIEW_HEAD.match(head)) or head == context.get('mdna_line') or bool(_MDNA_TITLE.match(head)) \
-                or bool(_item_heading(head, form))
+            joined = _wrapped_heading(lines, first)
+            names = bool(_OVERVIEW_HEAD.match(head)) or context.get('mdna_line') in (head, joined) or \
+                bool(_MDNA_TITLE.match(head) or _MDNA_TITLE.match(joined)) or bool(_item_heading(head, form))
         elif family == 'letter':
             names = bool(_LETTER_HEAD.match(head))
         elif family == 'statement':
@@ -2748,10 +2887,6 @@ def boundary_guard(text, key, start, end, full_end, context):
             continue
         found = None
         if family not in ('proxy', 'whole', 'statement'):
-            parsed = _item_heading(line, form)
-            if parsed and not parsed[3] and not _followed_by_page(list(lines[index:index + 3]), 0) and own_items and \
-                    parsed[1] not in own_items and not (set(parsed[2]) & own_items) and lines[index][0] - start >= 200:
-                found = f'the heading of another item, {_quote(line)}'
             if found is None and note_style is not None and covered:
                 match = note_style.match(line)
                 if match and match.group('title') and max(covered) < int(match.group('num')) <= max(covered) + 3 and \
@@ -2767,12 +2902,32 @@ def boundary_guard(text, key, start, end, full_end, context):
         if found:
             failures.append(f'it holds {found} at offset {lines[index][0]}')
             break
+    # Another item's body heading inside (the same headings the item locator ends at).
+    if family not in ('proxy', 'whole', 'statement') and own_items and not failures:
+        for candidate in item_heading_candidates(text, form):
+            item = candidate['item']
+            if start + 200 <= candidate['start'] < full_end and item not in own_items and \
+                    not (set(candidate['also']) & own_items):
+                failures.append(f'it holds the heading of another item, {_quote(candidate["line"])} at offset '
+                                f'{candidate["start"]}')
+                break
     # A contents page inside that lists items or notes.
     if family not in ('proxy', 'whole', 'statement'):
-        inner = [index for index in range(first + 2, last) if index in contents]
+        # The section's own contents list right under its heading (PepsiCo's MD&A lists its sections and the
+        # statements it is filed with) is not another document's contents.
+        opening, gap, other = set(), 0, first + 1
+        while other < last and gap <= 2 and (first in contents or other - first <= 3):
+            if other in contents:
+                opening.add(other)
+                gap = 0
+            else:
+                gap += 1
+            other += 1
+        inner = [index for index in range(first + 2, last) if index in contents and index not in opening]
         labelled = [index for index in inner if re.match(r'(?i)^(?:part\s+(?:i{1,3}|iv)\b|items?\s*\d|notes?\s*\d)', lines[index][2])]
         if len(inner) >= 6 and len(labelled) >= 2:
-            failures.append(f'it holds a table of contents (at offset {lines[inner[0]][0]})')
+            failures.append(f'it holds a table of contents (at offset {lines[inner[0]][0]}; it lists '
+                            f'{_quote(lines[labelled[0]][2], 50)})')
     # ---- end
     after = last
 
@@ -2783,7 +2938,7 @@ def boundary_guard(text, key, start, end, full_end, context):
 
     while after < len(lines) and not marks_end(after) and (
             _is_furniture(lines[after][2], text) or _PAGE_ONLY.match(lines[after][2]) or _TOC_LINK.match(lines[after][2]) or
-            _NOISE_LINE.match(lines[after][2])):
+            _NOISE_LINE.match(lines[after][2]) or _is_page_break(text, lines[after][0])):
         after += 1
     bounded = end < full_end
     if after >= len(lines):
@@ -2827,8 +2982,13 @@ def boundary_guard(text, key, start, end, full_end, context):
                       any(_topic_heading(following, core) for _, core, _, _ in CDNA_TOPICS) or titled or
                       _OWNERSHIP_HEAD.match(following) or (_heading_like(following, 120) and _prose_follows(lines, after)))
         if not ok and family == 'statement':
-            tail = text[max(start, full_end - 3):full_end].strip()
-            ok = bool(re.search(r'[.!?)”"%]$', tail)) or titled or bool(_PROXY_BOUNDARY.match(following))
+            # A statement ends at a sentence end (or a short label or figure line), never mid-sentence.
+            closing = lines[last - 1][2] if last - 1 >= first else ''
+            ok = bool(re.search(r'[.!?)”"%\d]$', closing)) or len(closing.split()) <= 12
+        if ok and family == 'statement':
+            closing = lines[last - 1][2] if last - 1 >= first else ''
+            if len(closing.split()) > 12 and not re.search(r'[.!?)”"%\d:]$', closing):
+                ok = False
         if not ok:
             failures.append(f'it ends before {_quote(following)}, which is not the next heading of its kind '
                             '(it may stop inside the section)')
@@ -2855,6 +3015,13 @@ _SUPPLEMENT_WORDS = re.compile(r'(?i)supplement|presentation|slides?|prepared\s+
                                r'fact\s+book|financial\s+data')
 _RELEASE_OPENING = re.compile(r'(?is)\b(?:reports?|announces?|posts?|delivers?|declares?)\b.{0,160}?\b(?:results|earnings|quarter)\b|'
                               r'press\s+release|news\s+release|for\s+immediate\s+release')
+
+
+def _plain_name(value):
+    """A company name for matching: lower case, punctuation dropped, "Corp" read as "corporation"."""
+    value = re.sub(r'[^a-z0-9 ]+', ' ', str(value or '').lower())
+    words = {'corp': 'corporation', 'inc': 'incorporated', 'co': 'company', 'ltd': 'limited', 'cos': 'companies'}
+    return ' '.join(words.get(word, word) for word in value.split())
 
 
 class _Collector:
@@ -2886,14 +3053,71 @@ class _Collector:
                     if row['ticker'].replace('-', '.').upper() == ticker.replace('-', '.')), None)
         if row is None:
             raise LookupError(f'{ticker} is not in the SEC ticker directory')
-        cik = int(row['cik_str'])
+        return self.company_by_cik(int(row['cik_str']), ticker, row['title'])
+
+    def company_by_cik(self, cik, ticker, title=None):
         url = f'https://data.sec.gov/submissions/CIK{cik:010d}.json'
         submissions = self.cache.fetch_json(url)
         if not isinstance(submissions, dict) or int(submissions.get('cik', cik)) != cik:
             raise DossierFetchError('SEC submission history is malformed or names another issuer')
-        return {'ticker': ticker, 'cik': cik, 'issuer': submissions.get('name') or row['title'],
+        return {'ticker': ticker, 'cik': cik, 'issuer': submissions.get('name') or title,
                 'submissions': submissions, 'submissions_url': url, 'profile': filer_profile(submissions),
                 'rows': filing_rows(submissions.get('filings', {}).get('recent', {})), 'older_loaded': set()}
+
+    def predecessor(self, company):
+        """(succession row, predecessor company or None, why not) for a successor registrant, or None.
+
+        A holding company that succeeds a registrant (Form 8-K12B or 8-K12G3: ExxonMobil Holdings Corp,
+        CIK 2115436, succeeded Exxon Mobil Corporation, CIK 34088, on 2026-07-01) holds no annual report
+        of its own yet: the ticker maps to it, and its 10-K, proxy and history are the predecessor's. The
+        predecessor is a co-registrant named on the filing index of the successor's filings since the
+        succession (its first 10-Q is filed jointly), or the registrant whose accession numbers the
+        successor's filings carry; it is taken only when the 8-K12B text names it (or it co-filed) and it
+        has an annual report on file.
+        """
+        rows = [row for row in company['rows'] if row['form'] in ('8-K12B', '8-K12G3', '8-K12B/A', '8-K12G3/A')]
+        if not rows:
+            return None
+        succession = rows[0]
+        since = [row for row in company['rows'] if row['form'] in ('10-Q', '10-K', '8-K') and
+                 row['filingDate'] >= succession['filingDate']]
+        notice = ''
+        try:
+            notice = ' '.join(clean_document(self.cache.fetch_text(self.folder(company, succession) +
+                                                                   succession['primaryDocument']))[0].split())
+        except SECContactRequired:
+            raise
+        except (RuntimeError, OSError, ValueError):
+            pass
+        cofilers, candidates = set(), []
+        for row in [row for row in since if row['form'] in ('10-Q', '10-K')][-2:] + [succession]:
+            try:
+                index = self.cache.fetch_text(f"{self.folder(company, row)}{row['accessionNumber']}-index.htm")
+            except SECContactRequired:
+                raise
+            except (RuntimeError, OSError, ValueError):
+                continue
+            for value in re.findall(r'(?i)CIK[=:]\s*(\d{10})\b', index):
+                if int(value) != company['cik'] and int(value) not in candidates:
+                    candidates.append(int(value))
+                    cofilers.add(int(value))
+        prefixes = Counter(int(row['accessionNumber'][:10]) for row in company['rows'])
+        candidates += [value for value, _ in prefixes.most_common() if value != company['cik'] and value not in candidates]
+        normalized = _plain_name(notice)
+        for cik in candidates[:6]:
+            try:
+                other = self.company_by_cik(cik, company['ticker'])
+            except SECContactRequired:
+                raise
+            except (RuntimeError, OSError, ValueError, TypeError):
+                continue
+            named = bool(normalized) and _plain_name(other['issuer']) in normalized
+            annual = any(row['form'] in ('10-K', '20-F', '40-F') for row in other['rows'])
+            if (named or cik in cofilers) and annual:
+                return succession, other, None
+        why = ('no co-registrant on its filings since then, and no registrant named in the 8-K12B, has an annual report '
+               'on file' if candidates else 'its filings name no other registrant')
+        return succession, None, why
 
     def all_rows(self, company, targets=None):
         """Recent rows plus the older submission files that can hold an annual report for ``targets``."""
@@ -3008,15 +3232,15 @@ class _Collector:
         doc['sections'].append(entry)
         return entry
 
-    def same_as(self, doc, key, other):
+    def same_as(self, doc, key, other, doubt=None):
         source = next(section for section in doc['sections'] if section['key'] == other)
         entry = {'key': key, 'title': source['title'], 'start_char': source['start_char'],
                  'end_char': source['end_char'], 'words': source['words'],
                  'text_sha256': source['text_sha256'], 'located_by': source['located_by'],
                  'bounded': source['bounded'], 'full_end_char': source['full_end_char'],
                  'full_words': source['full_words'], 'same_as': other}
-        if source.get('warnings'):
-            entry['warnings'] = source['warnings']
+        if source.get('warnings') or doubt:
+            entry['warnings'] = list(source.get('warnings') or []) + ([doubt] if doubt else [])
         doc['sections'].append(entry)
 
     # -- annual reports ---------------------------------------------------
@@ -3259,6 +3483,10 @@ class _Collector:
                              located, max_words=bounds.get('mdna_overview'), full_end=stop,
                              guard={'family': 'overview', 'mdna_line': ' '.join(mdna_line.split()), 'mdna_end': end,
                                     'items': [ITEM_KEYS[form]['mdna']]})
+            elif not mdna_failures and 'mdna' in failures:
+                pointer, item = failures['mdna']
+                self.gap(role, ticker, f'item {item} only points elsewhere ("{pointer["quote"][:200]}") and the text it names '
+                                       'could not be located, so no MD&A overview was taken', section='mdna_overview', doc=doc)
             elif not mdna_failures:
                 self.gap(role, ticker, 'no MD&A was located, so no MD&A overview was taken', section='mdna_overview',
                          doc=doc)
@@ -3332,7 +3560,13 @@ class _Collector:
                 accepted.append((run, start, end, label))
             for part, (run, start, end, label) in enumerate(accepted, 1):
                 if (start, end) in registered and len(accepted) == 1:
-                    self.same_as(owner, key, registered[(start, end)])
+                    other = registered[(start, end)]
+                    # Revenue disaggregated inside the segment note is by design; any other shared note is a doubt
+                    # (Chevron's commitments resolved to its lease note).
+                    doubt = None if {key, other} == {'revenue_note', 'segment_note'} else (
+                        f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): the filing '
+                        f'has no separate note on this topic')
+                    self.same_as(owner, key, other, doubt)
                     continue
                 title = f"{label}. " + '; '.join(note['title'] for note in run)
                 located = 'note heading' + where
@@ -3412,10 +3646,31 @@ class _Collector:
         self.gap('quarterly_report', ticker, (why + ', and no MD&A title heading was found in the body') if why else
                  'no Part I Item 2 (MD&A) heading or MD&A title heading was found', section='mdna', doc=doc)
 
-    def quarterlies(self, company, annual_row):
-        rows = [row for row in company['rows'] if row['form'] == '10-Q' and row['reportDate'] and
-                annual_row['reportDate'] and row['reportDate'] > annual_row['reportDate']]
+    def quarterlies(self, company, annual_row, others=()):
+        """Every 10-Q for a period after the annual report (``others``: further companies whose 10-Qs count, a
+        predecessor's). With no annual report at all, the 10-Qs filed in the last twelve months."""
+        sources = [company] + [other for other in others if other is not company]
+        if annual_row is None:
+            filed = [row['filingDate'] for source in sources for row in source['rows']]
+            cutoff = (_iso(max(filed)) - timedelta(days=365)).isoformat() if filed else ''
+            keep = lambda row: row['filingDate'] >= cutoff  # noqa: E731
+        else:
+            keep = lambda row: bool(row['reportDate'] and annual_row['reportDate'] and  # noqa: E731
+                                    row['reportDate'] > annual_row['reportDate'])
+        pairs, seen = [], set()
+        for source in sources:
+            for row in source['rows']:
+                if row['form'] == '10-Q' and row['reportDate'] and keep(row) and row['accessionNumber'] not in seen:
+                    seen.add(row['accessionNumber'])
+                    pairs.append((source, row))
+        pairs.sort(key=lambda pair: (pair[1]['reportDate'], pair[1]['filingDate']), reverse=True)
+        rows = [row for _, row in pairs]
+        owner = {row['accessionNumber']: source for source, row in pairs}
         latest = _filing_records(company['submissions'])
+        if not rows and annual_row is None:
+            self.gap('quarterly_report', company['ticker'], 'no annual report and no 10-Q filed in the last twelve months '
+                                                            'is in the SEC filing history')
+            return
         if not rows:
             if annual_row['form'] in ('20-F', '40-F'):
                 self.gap('quarterly_report', company['ticker'], 'a foreign private issuer files no 10-Q; its interim results '
@@ -3424,11 +3679,11 @@ class _Collector:
                 self.gap('quarterly_report', company['ticker'], f"no 10-Q has been filed for a period after the annual report "
                                                                 f"of {annual_row['reportDate']}")
             return
-        if len(latest) > 1 and latest[1]['accessionNumber'] != rows[0]['accessionNumber']:
+        if len(latest) > 1 and latest[1]['accessionNumber'] != rows[0]['accessionNumber'] and not others:
             self.gap('quarterly_report', company['ticker'], 'the latest 10-Q chosen here differs from research.py\'s choice')
         for row in rows[:self.max_quarterly_reports]:
             try:
-                doc, text = self.document('quarterly_report', company, row)
+                doc, text = self.document('quarterly_report', owner[row['accessionNumber']], row)
             except (RuntimeError, OSError, ValueError) as error:
                 if isinstance(error, SECContactRequired):
                     raise
@@ -3518,9 +3773,20 @@ class _Collector:
                          f"{company['issuer']} {other_kind} {described.get(other_name) or ''}".strip(), 'whole exhibit',
                          guard={'family': 'whole'})
 
-    def proxy(self, company, foreign_form=None):
+    def proxy(self, company, foreign_form=None, predecessor=None):
         ticker = company['ticker']
         rows = [row for row in company['rows'] if row['form'] == 'DEF 14A']
+        if not rows and predecessor is not None:
+            company = predecessor  # a successor's first proxy may not be filed yet: the predecessor's latest
+            rows = [row for row in company['rows'] if row['form'] == 'DEF 14A']
+        amendment = None
+        if not rows and not foreign_form:
+            # Part III filed in a 10-K/A instead of a proxy (Shopify's 10-K says Items 10-14 are in a 10-K/A).
+            annual = next((row for row in company['rows'] if row['form'] in ('10-K', '10-K405')), None)
+            amendment = next((row for row in company['rows'] if row['form'] == '10-K/A' and annual and
+                              row['filingDate'] >= annual['filingDate']), None)
+            if amendment:
+                rows = [amendment]
         if not rows:
             if foreign_form == '20-F':
                 reason = ('no DEF 14A proxy statement: a foreign private issuer files none, and reports compensation and '
@@ -3540,6 +3806,11 @@ class _Collector:
                     raise
                 self.gap('proxy', ticker, f"the DEF 14A filed {row['filingDate']} could not be read ({_reason(error)})")
                 continue
+            if amendment and 'summary compensation' not in text.lower():
+                self.gap('proxy', ticker, f"no DEF 14A proxy statement is in the recent filing history, and the 10-K/A filed "
+                                          f"{row['filingDate']} holds no summary compensation table (it does not carry Part III)",
+                         doc=doc)
+                return
             if 'summary compensation' not in text.lower() and attempt == 0 and len(rows) > 1:
                 self.documents.pop()
                 del self.texts[doc['doc_id']]
@@ -3569,6 +3840,22 @@ class _Collector:
         row = earlier_annual_row(company['rows'], annual_row, years)
         if row is None:
             row = earlier_annual_row(self.all_rows(company, [target]), annual_row, years)
+        if row is None:
+            # Filed on another annual form then (Shopify filed 40-Fs until it became a 10-K filer).
+            other = earlier_annual_row([dict(r, form=annual_row['form']) if r['form'] in ('40-F', '20-F', '10-K', '10-KT')
+                                        else r for r in company['rows']], annual_row, years)
+            if other is not None:
+                original = next((r for r in company['rows'] if r['accessionNumber'] == other['accessionNumber']), other)
+                if original['form'] in ('40-F', '20-F') and original['form'] != annual_row['form']:
+                    if original['form'] == '20-F':
+                        self.annual(company, 'earlier_annual_report', original, ('mdna_overview',), self.bounds['earlier'],
+                                    extra={'years_before_latest': years})
+                        return
+                    self.gap('earlier_annual_report', company['ticker'],
+                             f"the annual report for the period {original['reportDate']} was filed on Form 40-F "
+                             f"({original['filingDate']}), before the company became a {annual_row['form']} filer; a 40-F "
+                             'is not split by this collector (its content is filed as exhibits)', section=f'{years}y')
+                    return
         if row is None:
             annual = [r for r in company['rows'] if r['form'] in ({annual_row['form'], '10-K405'}) and r['reportDate']]
             earliest = min((r['reportDate'] for r in annual), default=None)
@@ -3618,20 +3905,50 @@ def collect_dossier(ticker, cache_dir, peers=(), *, fetch=None, offline=False, e
     dossier.update(ticker=company['ticker'], issuer=company['issuer'], cik=company['cik'], filer=company['profile'])
     records = _filing_records(company['submissions'])
     annual_row = next((row for row in records if row['form'] != '10-Q'), None)
+    annual_company, predecessor = company, None
+    if annual_row is None:
+        # A successor registrant (a new holding company) holds no annual report yet: follow the SEC filing
+        # data to its predecessor, or say why not.
+        succession = collector.predecessor(company)
+        if succession and succession[1] is not None:
+            row, predecessor, _ = succession
+            dossier['predecessor'] = {'cik': predecessor['cik'], 'issuer': predecessor['issuer'],
+                                      'succession_form': row['form'], 'succession_filed': row['filingDate'],
+                                      'succession_url': collector.folder(company, row) + row['primaryDocument']}
+            collector.warnings.append(
+                f"{company['issuer']} (CIK {company['cik']}) became the successor registrant of {predecessor['issuer']} "
+                f"(CIK {predecessor['cik']}) on {row['filingDate']} (Form {row['form']}); the annual report, proxy "
+                f"statement and earlier years are the predecessor's filings, and its 10-Qs since then are read with the "
+                f"successor's")
+            annual_company = predecessor
+            records = _filing_records(predecessor['submissions'])
+            annual_row = next((record for record in records if record['form'] != '10-Q'), None)
+        elif succession:
+            row, _, why = succession
+            collector.gap('annual_report', company['ticker'], f"{company['issuer']} (CIK {company['cik']}) is the successor "
+                                                              f"issuer of another registrant since {row['filingDate']} (Form "
+                                                              f"{row['form']}) and holds no annual report of its own; the "
+                                                              f"predecessor's filings were not read: {why}")
     foreign = annual_row['form'] if annual_row and annual_row['form'] in ('20-F', '40-F') else None
     if annual_row is None:
-        collector.gap('annual_report', company['ticker'], f"the SEC filing history of {company['issuer']} (CIK "
-                                                          f"{company['cik']}) holds no annual report (10-K, 20-F or 40-F)")
+        if not any(gap['role'] == 'annual_report' for gap in collector.gaps):
+            collector.gap('annual_report', company['ticker'], f"the SEC filing history of {company['issuer']} (CIK "
+                                                              f"{company['cik']}) holds no annual report (10-K, 20-F or 40-F)")
+        collector.quarterlies(company, None)
     else:
-        annual_row = next((row for row in company['rows'] if row['accessionNumber'] == annual_row['accessionNumber']),
+        annual_row = next((row for row in annual_company['rows'] if row['accessionNumber'] == annual_row['accessionNumber']),
                           dict(annual_row, items='', primaryDocDescription=''))
-        collector.annual(company, 'annual_report', annual_row, ANNUAL_KEYS)
-        collector.quarterlies(company, annual_row)
+        collector.annual(annual_company, 'annual_report', annual_row, ANNUAL_KEYS)
+        collector.quarterlies(company, annual_row, (annual_company,) if predecessor else ())
     collector.earnings(company, foreign=bool(foreign))
-    collector.proxy(company, foreign)
-    if annual_row is not None:
-        for years in earlier_years:
-            collector.earlier(company, annual_row, years)
+    collector.proxy(company, foreign, predecessor)
+    for years in earlier_years:
+        if annual_row is not None:
+            collector.earlier(annual_company, annual_row, years)
+        else:
+            collector.gap('earlier_annual_report', company['ticker'], f'no annual report was located, so the {years}-year-'
+                                                                      'earlier annual report was not looked for',
+                          section=f'{years}y')
     for peer in dossier['peers']:
         try:
             peer_company = collector.company(peer)
@@ -3752,6 +4069,7 @@ def reading_copy(dossier, word_budget, priority=DEFAULT_PRIORITY, include_gaps=T
         raise ValueError(f'word_budget must be at least {minimum} words (the preamble and one short block)')
     parts, used = [preamble], _words(preamble)
     included, cut, taken, covered = [], [], set(), {}
+    gaps_omitted = 0
     dropped_texts = {}
     if include_gaps:
         lines = [f"- {_neutral(gap.get('ticker'), 20)} {gap['role']}" + (f" {gap['section']}" if gap.get('section') else '') +
@@ -3762,11 +4080,17 @@ def reading_copy(dossier, word_budget, priority=DEFAULT_PRIORITY, include_gaps=T
             header, footer = f'{_FENCE} collector gaps and warnings (not filing text) {_FENCE}', f'{_FENCE} end gaps {_FENCE}'
             room = allowance - _words(header) - _words(footer)
             kept, count = [], 0
-            for line in lines:
-                if count + _words(line) > room:
+            for number, line in enumerate(lines):
+                # Room is kept for the closing count of what did not fit.
+                if count + _words(line) > room - (0 if number + 1 == len(lines) else 12):
                     break
                 kept.append(line)
                 count += _words(line)
+            gaps_omitted = len(lines) - len(kept)
+            if gaps_omitted:
+                note_line = f'- {gaps_omitted} more gaps and warnings are not shown here; see the run record'
+                kept.append(note_line)
+                count += _words(note_line)
             if kept:
                 parts.extend([header, '\n'.join(kept), footer])
                 used += _words(header) + count + _words(footer)
@@ -3875,7 +4199,7 @@ def reading_copy(dossier, word_budget, priority=DEFAULT_PRIORITY, include_gaps=T
     for entry in included:
         totals.update(entry.get('dropped') or {})
     return {'budget_words': word_budget, 'words': _words(text), 'text': text, 'included': included, 'cut': cut,
-            'dropped_lines': dict(totals),
+            'gaps_omitted': gaps_omitted, 'dropped_lines': dict(totals),
             'dropped_line_texts': {doc_id: sorted(values) for doc_id, values in dropped_texts.items()},
             'priority': [list(entry) for entry in priority]}
 
