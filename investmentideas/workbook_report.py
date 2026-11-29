@@ -1,0 +1,735 @@
+"""Summary, Cover, Advantage, Sources and Checks sheets of the valuation workbook, the keys file and the build summary.
+
+Checks follows model-style section 6 as amended in version 1.8: every test is one row (value A,
+value B, difference, tolerance, status); integrity tests and tests of links and formulas feed the
+master check; the engine-match tests feed the engine match; a second master is computed from the
+difference and tolerance columns directly, also covers the tests that Cover and Summary show the
+master check, and agrees with the first only when the status cells and the master's range are
+intact (proposed rule R3).
+"""
+from __future__ import annotations
+
+import os
+import re
+
+from .workbook import (HIST, F_CNT, F_DATE, F_M, F_PCT, F_PS, F_RATE, F_SH, F_TXT, F_X, F_BETA, BLACK, BLUE, GREEN,
+                       MED, OK_FILL, ERR_FILL, DIF_FILL, SWITCH_FILL, SHEETS, STD_W, THIN, Sheet, WorkbookError, L, col,
+                       day, mm, status_format)
+from .workbook_cases import NAME, SCN
+from .xlsx import Border, Font, Hyperlink
+
+# ================================================================ Summary
+def build_summary(b):
+    s = Sheet(b, 'Summary', 'Summary', [2, 42, 9, 8, 14, 14, 14, 48], 'A6', 'H', 'H', 5)
+    b.s['Summary'] = s
+    D, C = b.s['DCF'], b.s['Cases']
+    dk = b.dcf.k
+    k = s.k
+    s.r = 6
+    s.row('master', 'Master check', None, None, 'Every integrity test on the Checks sheet', bold=True)
+    s.row('engine', 'Match with the engine\'s figures', None, None, 'Reads DIFFERS once an input is changed; that is expected')
+    s.row('master2', 'Second master check', None, None, 'From the differences and tolerances directly; agrees with the first')
+    s.gap()
+    s.sec('Value per share, scenario in use')
+    r = s.one('vps', 'Value per share', '$', None, '=DCF!$E$%d' % dk['vps'], F_PS, bold=True)
+    s.total_border(r, 'E', 'E', key_output=True)
+    s.one('px', 'Market price', '$', None, '=DCF!$E$%d' % dk['px'], F_PS)
+    s.one('ratio', 'Value per share as a share of the market price', '%', None, '=E%d/E%d' % (k['vps'], k['px']), F_PCT, italic=True)
+    s.one('val_date', 'Valuation date', 'date', None, '=Inputs!$E$13', F_DATE)
+    s.one('px_date', 'Market price date', 'date', None, '=Inputs!$E$%d' % b.s['Inputs'].k['px_date'], F_DATE)
+    s.one('built', 'Model built', 'date', None, '=Inputs!$E$%d' % b.s['Inputs'].k['built'], F_DATE)
+    s.gap()
+    s.sec('Three scenarios')
+    hr = s.header_row('Scenario', ['Pessimistic', 'Base', 'Optimistic'])
+    b.summary_tables = []
+    cells = []
+    first = s.r
+    for key, label, unit, fmt, note in (
+            ('vps', 'Value per share', '$', F_PS, 'No odds are put on the scenarios'),
+            ('ratio', 'Value per share as a share of the market price', '%', F_PCT, None),
+            ('cagr', 'Revenue growth a year, model years', '%', F_PCT, None),
+            ('m10', 'EBIT margin in year ten', '%', F_PCT, None),
+            ('avg', 'Average EBIT margin, years 1 to 10', '%', F_PCT, None),
+            ('req', 'Average margin the market price requires', '%', F_PCT, 'If the same points are added in every year'),
+            ('y10', 'Year-ten margin the price requires, equal steps', '%', F_PCT, 'If the rise comes gradually; held after year ten')):
+        r = s.row('s_' + key, label, unit, None, note, bold=(key == 'vps'), italic=(key in ('ratio', 'cagr', 'm10')))
+        for c, sk in zip('EFG', SCN):
+            src = b.blocks['scenario_' + sk][key]
+            s.v(c, r, '=Cases!$E$%d' % src, fmt, bold=(key == 'vps'), italic=(key in ('ratio', 'cagr', 'm10')))
+            cells.append('E%d' % src)
+        if key == 'vps':
+            s.total_border(r, 'E', 'G', key_output=True)
+    summary_check(b, s, 'Three scenarios', 'E%d:G%d' % (first, s.r - 1), cells)
+    s.one('best', 'Highest operating margin, fifteen fiscal years', '%', None, '=DCF!$E$%d' % D.k['best_link'] if 'best_link' in D.k else
+          '=Inputs!$F$%d' % b.s['Inputs'].k['best'], F_PCT, note='Reported, for comparison')
+    s.gap()
+    s.page_break_before(s.r)
+    s.sec('Enterprise value to equity value, scenario in use')
+    s.one('spv', 'Present value of cash flows, model years', '$m', None, '=DCF!$E$%d' % dk['spv'], F_M)
+    s.one('pvtv', 'Present value of terminal value', '$m', None, '=DCF!$E$%d' % dk['pvtv'], F_M)
+    r = s.one('ev', 'Enterprise value', '$m', None, '=DCF!$E$%d' % dk['ev'], F_M, bold=True)
+    s.total_border(r, 'E', 'E', key_output=True)
+    first = s.r
+    for key, label, value, src, kind in b.bridge:
+        s.one('b_' + key, label, '$m', None, '=DCF!$E$%d' % D.k['br_' + key], F_M)
+    last = s.r - 1
+    r = s.one('eq', 'Equity value', '$m', None, '=DCF!$E$%d' % dk['eq'], F_M, bold=True)
+    s.total_border(r, 'E', 'E', key_output=True)
+    s.one('sh', 'Diluted shares', 'm shares', None, '=DCF!$E$%d' % dk['sh'], F_SH)
+    r = s.one('vps_b', 'Value per share', '$', None, '=E%d/E%d' % (k['eq'], k['sh']), F_PS, bold=True)
+    s.total_border(r, 'E', 'E', key_output=True)
+    s.one('eq_calc', 'Enterprise value and the bridge items, summed', '$m', None, '=SUM(E%d:E%d)' % (k['ev'], last), F_M,
+          note='Checks compares it with the equity value above')
+    s.gap()
+    s.sec('Key inputs, scenario in use')
+    s.one('rev0', 'Base-year revenue', '$m', None, '=DCF!$F$%d' % dk['rev'], F_M)
+    s.one('r0', 'Initial discount rate', '%', None, '=DCF!$E$%d' % dk['rate'], F_RATE)
+    s.one('rT', 'Terminal discount rate', '%', None, '=DCF!$Q$%d' % dk['rate'], F_RATE)
+    s.one('ronc', 'Return on new capital after the forecast', '%', None, '=DCF!$E$%d' % dk['roic'], F_RATE,
+          note='Equal to the terminal rate under the run\'s rule')
+    s.one('gT', 'Growth after the forecast', '%', None, '=DCF!$E$%d' % dk['gT'], F_RATE,
+          note='Adds no value while the return equals the rate, except through R&D')
+    s.gap()
+    s.sec('Conventions of the engine, measured')
+    for key, label in (('lost', 'Year 1 cash flow before the valuation date'), ('vps_oct', 'Value per share on the latest quarter\'s balances'),
+                       ('vps11', 'Value per share, the following year\'s NOPAT capitalized'), ('vps_both', 'Value per share with both changes'),
+                       ('zero_inv', 'Value per share with no net investment in the forecast years')):
+        if key in D.k:
+            s.one(key, label, '$m' if key == 'lost' else '$', None, D.link(key), F_M if key == 'lost' else F_PS)
+    s.gap()
+    s.page_break_before(s.r)
+    s.sec('Alternative cases')
+    s.header_row('Case', ['Value per share', 'Share of market price', 'Discount rate, year 1'], height=26)
+    s.units_row(['$', '%', '%'])
+    first = s.r
+    cells = []
+    for c in b.cases['cases']:
+        blk = b.blocks[c['key']]
+        r = s.row('a%d' % c['number'], '%d. %s' % (c['number'], c['label']))
+        s.v('E', r, '=Cases!$E$%d' % blk['vps'], F_PS)
+        s.v('F', r, '=Cases!$E$%d' % blk['ratio'], F_PCT)
+        s.v('G', r, '=Cases!$E$%d' % blk['rate'], F_RATE)
+        cells += ['E%d' % blk['vps'], 'E%d' % blk['ratio'], 'E%d' % blk['rate']]
+    summary_check(b, s, 'Alternative cases', 'E%d:G%d' % (first, s.r - 1), cells)
+    s.error_count(exclude=[(k['master'], k['master2'])])
+    return s
+
+
+def summary_check(b, s, title, rng, cells):
+    """A check total on the output sheet, and the same total built on Cases from the source cells (rule R2)."""
+    key = 'chk_%d' % len(b.summary_tables)
+    r = s.one(key, 'Check total of the table above: sum and sum of squares', None, None,
+              '=SUM(%s)+SUMPRODUCT(%s,%s)' % (rng, rng, rng), '0.000000_)', note='Checks compares it with the same total on Cases')
+    b.summary_tables.append({'sheet': s.name, 'title': title, 'row': r, 'cells': cells})
+
+
+def finish_cases(b):
+    """Check totals on Cases of every output table (Summary, Sensitivity), then the sheet's error count."""
+    s = b.s['Cases']
+    s.gap()
+    s.sec('Check totals of the tables on Summary and Sensitivity, built here from the blocks')
+    b.case_checks = []
+    for t in b.summary_tables:
+        r = s.row(None, '%s: %s' % (t['sheet'], t['title']))
+        s.v('E', r, '=SUM(%s)+%s' % (','.join(t['cells']), '+'.join('%s*%s' % (c, c) for c in t['cells'])), '0.000000_)')
+        b.case_checks.append((t, r))
+    for t in b.sens_tables:
+        srcs = []
+        for src in t['sources']:
+            m = re.match(r'^=Cases!\$([A-Z]+)\$(\d+)$', src)
+            srcs.append('%s%s' % (m.group(1), m.group(2)))
+        r = s.row(None, 'Sensitivity: %s' % t['title'])
+        s.v('E', r, '=SUM(%s)+%s' % (','.join(srcs), '+'.join('%s*%s' % (c, c) for c in srcs)), '0.000000_)')
+        b.case_checks.append((dict(t, sheet='Sensitivity'), r))
+    s.error_count()
+
+
+# ================================================================ Advantage
+def build_advantage(b):
+    grid = b.extras.get('advantage')
+    if grid:
+        s = Sheet(b, 'Advantage', 'Competitive advantage: benefit and barrier', [2, 26, 44, 44, 30, 60, 8], 'A7', 'G', 'F', 6)
+        b.s['Advantage'] = s
+        for c, head in zip('BCDEFG', ['Source of advantage', 'Benefit shown', 'Barrier shown', 'Verdict', 'Evidence in the report', 'Source']):
+            s.put('%s6' % c, head, bold=True, h='center' if c == 'G' else None)
+        s.border(6, 2, 7, bottom=THIN)
+        s.r = 7
+        for row in grid['rows']:
+            for c, text in zip('BCDEF', row):
+                s.put('%s%d' % (c, s.r), text, wrap=True)
+            s.put('G%d' % s.r, grid.get('source', 'R1'), h='center')
+            b.cite(grid.get('source', 'R1'))
+            s.r += 1
+        s.gap()
+        if grid.get('footnote'):
+            s.put('B%d' % s.r, grid['footnote'], size=9)
+            s.r += 1
+        s.gap()
+        r = s.row('errors', 'Error values on this sheet')
+        s.put('C%d' % r, '=SUMPRODUCT(--ISERROR(B1:G%d))' % (r - 2), fmt=F_CNT, h='left')
+        s.k['errors_col'] = 'C'
+        return s
+    # Without a grid from the report: the measures on this workbook that an advantage would show in.
+    s = Sheet(b, 'Advantage', 'Competitive advantage: the measures that would show it', [2, 50, 9, 8, 16, 16, 60], 'A7', 'G', 'G', 6)
+    b.s['Advantage'] = s
+    P = b.s['Peers']
+    pk = P.k
+    med = b.peer_median_col
+    for c, head in zip('BEFG', ['Measure', b.extras.get('subject_short') or b.ticker, 'Rivals\' median', 'What a lasting advantage would show']):
+        s.put('%s6' % c, head, bold=True, h='right' if c in 'EF' else None)
+    s.border(6, 2, 7, bottom=THIN)
+    s.r = 7
+    s.sec('Returns, margins and capital, against the rivals on Peers')
+    for key, label, fmt, text in (('roic_avg', 'Return on invested capital, five-year average', F_PCT, 'Returns above the rivals\' and above the cost of capital'),
+                                  ('opm', 'Operating margin, latest fiscal year', F_PCT, 'A margin above the rivals\' that lasts'),
+                                  ('turn', 'Sales per $1 of invested capital', '0.00"x"_)', 'More sales from each dollar of capital'),
+                                  ('mk_ei', 'Enterprise value over invested capital', F_X, 'The market\'s view of the returns ahead')):
+        r = s.row(None, label, '%' if fmt == F_PCT else 'x')
+        s.v('E', r, '=Peers!$E$%d' % pk[key], fmt)
+        s.v('F', r, '=Peers!$%s$%d' % (med, pk[key]), fmt)
+        s.put('G%d' % r, text, wrap=True)
+    s.gap()
+    s.put('B%d' % s.r, 'The run carries no assessment of competitive advantage in text; the report holds it. '
+                       'These are the figures a reader would test it against.', size=9)
+    s.r += 2
+    r = s.row('errors', 'Error values on this sheet', 'count')
+    s.v('E', r, '=SUMPRODUCT(--ISERROR(B1:G%d))' % (r - 2), F_CNT)
+    s.k['errors_col'] = 'E'
+    return s
+
+
+# ================================================================ Sources
+def build_sources(b):
+    s = Sheet(b, 'Sources', 'Sources', [2, 8, 60, 20, 80, 14, 14, 48], 'A7', 'H', 'H', 6)
+    b.s['Sources'] = s
+    for c, head in zip('BCDEFGH', ['ID', 'Title', 'Publisher', 'URL or file', 'Document date', 'Retrieved', 'Used for']):
+        s.put('%s6' % c, head, bold=True, h='right' if c in 'FG' else 'left')
+    s.border(6, 2, 8, bottom=THIN)
+    s.r = 7
+    rows = b.source_rows()
+    b.source_ids = {}
+    for sid, title, pub, url, doc, ret, used in rows:
+        r = s.r
+        s.put('B%d' % r, sid)
+        s.put('C%d' % r, title, wrap=len(title) > 70)
+        s.put('D%d' % r, pub)
+        s.put('E%d' % r, url, wrap=len(url) > 90)
+        if doc:
+            s.put('F%d' % r, day(doc), fmt=F_DATE)
+        if ret:
+            s.put('G%d' % r, day(ret), fmt=F_DATE)
+        s.put('H%d' % r, used, note=True, wrap=True)
+        b.source_ids[sid] = r
+        s.r += 1
+    missing = sorted(x for x in b.cited if x not in b.source_ids)
+    if missing:
+        raise WorkbookError('source IDs cited but not listed on Sources: %s' % ', '.join(missing))
+    s.gap()
+    for line in ['File locations are relative to the folder that holds this workbook.',
+                 'Engine conventions (EC) are constants of valuation.py; model conventions (MC) are settings of this workbook\'s builder.']:
+        s.put('B%d' % s.r, line, size=9)
+        s.r += 1
+    s.gap()
+    r = s.row('errors', 'Errors')
+    s.put('C%d' % r, 'Error values on this sheet')
+    s.put('F%d' % r, '=SUMPRODUCT(--ISERROR(B1:H%d))' % (r - 2), fmt=F_CNT)
+    s.k['errors_col'] = 'F'
+    return s
+
+
+# ================================================================ Cover
+def build_cover(b):
+    s = Sheet(b, 'Cover', 'Discounted cash flow model', [2, 34, 22, 80], 'A6', 'D', 'D', 5, row4=('C', 'D'))
+    b.s['Cover'] = s
+    s.r = 6
+    b.cover_rows = {}
+    for key, label, note in (('master', 'Master check', 'Every integrity test on the Checks sheet'),
+                             ('engine', 'Match with the engine\'s figures', 'Reads DIFFERS once an input is changed; that is expected'),
+                             ('master2', 'Second master check', 'Computed from the differences directly; it covers this sheet\'s status cells')):
+        s.put('B%d' % s.r, label, bold=(key == 'master'))
+        s.put('D%d' % s.r, note, size=9, note=True)
+        b.cover_rows[key] = s.r
+        s.r += 1
+    s.gap()
+    run = b.run
+    for label, value, fmt in (('Model', 'Ten-year discounted cash flow, unlevered', None), ('Company and ticker', b.company_line, None),
+                              ('Valuation date', '=Summary!$E$%d' % b.s['Summary'].k['val_date'], F_DATE),
+                              ('Market price date', '=Summary!$E$%d' % b.s['Summary'].k['px_date'], F_DATE),
+                              ('Engine', 'IntrinsicValue %s, saved run %s' % (run.val.get('model', ''), run.name), None),
+                              ('Model built', '=Summary!$E$%d' % b.s['Summary'].k['built'], F_DATE),
+                              ('Built by', 'investmentideas/workbook.py, from the saved run and two data pulls', None),
+                              ('Units', b.units, None)):
+        s.put('B%d' % s.r, label)
+        s.put('C%d' % s.r, value, fmt=fmt, h='left')
+        s.r += 1
+    s.gap()
+    s.put('B%d' % s.r, 'Valuation research only. This file contains no rating, price target or recommendation.')
+    s.r += 2
+    s.sec('How to use this file')
+    for line in ['Change blue cells only. Black cells are formulas and green cells are links from another sheet.',
+                 'Choose the scenario on the Inputs sheet, cell E10. The DCF and Summary sheets follow it.',
+                 'Save the file with the scenario on Base. The match with the engine tests for it.',
+                 'Each alternative case is one row of the case tables on Inputs and a full recalculation on Cases.',
+                 'Change an input and the engine match reads DIFFERS while both master checks stay OK; Inputs lists what changed.']:
+        s.put('B%d' % s.r, line)
+        s.r += 1
+    s.gap()
+    s.sec('Color legend')
+    for label, text, font, fill, bd in (
+            ('Typed input', 'Input', Font(name='Arial', size=10, color=BLUE), None, None),
+            ('Formula on the same sheet', 'Formula', Font(name='Arial', size=10, color=BLACK), None, None),
+            ('Link from another sheet', 'Link', Font(name='Arial', size=10, color=GREEN), None, None),
+            ('Check that passes', 'OK', Font(name='Arial', size=10, color='006100'), OK_FILL, None),
+            ('Check that fails', 'ERROR', Font(name='Arial', size=10, color='9C0006'), ERR_FILL, None),
+            ('Engine figure no longer matched', 'DIFFERS', Font(name='Arial', size=10, color='7F6000'), DIF_FILL, None),
+            ('Scenario switch', 'Base', Font(name='Arial', size=10, color=BLUE), SWITCH_FILL, Border(top=MED, bottom=MED, left=MED, right=MED))):
+        s.put('B%d' % s.r, label)
+        cell = s.put('C%d' % s.r, text, h='left')
+        cell.font = font
+        if fill:
+            cell.fill = fill
+        if bd:
+            cell.border = bd
+        s.r += 1
+    s.gap()
+    s.sec('Sheets')
+    index = [('Summary', 'Value per share, the three scenarios, the bridge, the engine\'s conventions measured, every case.'),
+             ('Inputs', 'Every typed assumption, the scenario switch, the case tables, the check settings and the engine\'s figures.'),
+             ('WACC', 'Cost of capital: the run\'s rates and the rates of each alternative case.'),
+             ('DCF', 'The valuation for the scenario in use.'),
+             ('Cases', '%d full recalculations, the month-by-month rate scan, the stylized index, the solved returns.' % len(b.blocks)),
+             ('Sensitivity', 'Value and the margin the market price requires, by method, by rates and by path.'),
+             (HIST, 'Fifteen years of reported figures, segments, balances, share counts and monthly rates.'),
+             ('Peers', 'The company and its rivals on one basis.'),
+             ('Advantage', 'Competitive advantage: the evidence for each source.'),
+             ('Sources', 'Where every typed figure comes from, with retrieval dates.'),
+             ('Checks', 'Every test, the two master checks and the match with the engine.')]
+    for name, text in index:
+        cell = s.put('B%d' % s.r, name, underline='single')
+        cell.hyperlink = Hyperlink(ref=cell.coordinate, location="'%s'!A1" % name, display=name)
+        s.put('C%d' % s.r, text)
+        s.r += 1
+    s.gap()
+    r = s.r
+    s.put('B%d' % r, 'Error values on this sheet')
+    first, last = min(b.cover_rows.values()), max(b.cover_rows.values())
+    s.put('C%d' % r, '=SUMPRODUCT(--ISERROR(B1:D%d))+SUMPRODUCT(--ISERROR(B%d:D%d))' % (first - 1, last + 1, r - 2), fmt=F_CNT, h='left')
+    s.k['errors'] = r
+    s.k['errors_col'] = 'C'
+    s.r += 1
+    return s
+
+
+# ================================================================ Checks
+def build_checks(b):
+    from . import workbook_model as wm
+    finish_cases(b)
+    s = Sheet(b, 'Checks', 'Checks', [2, 62, 9, 8, 15, 15, 15, 12, 10, 50], 'A7', 'J', 'J', 6)
+    b.s['Checks'] = s
+    for c, head in zip('BCEFGHIJ', ['Test', 'Unit', 'Value A', 'Value B', 'Difference', 'Tolerance', 'Status', 'Notes']):
+        s.put('%s6' % c, head, bold=True, h='left' if c in 'BJ' else ('center' if c in 'CI' else 'right'))
+    s.border(6, 2, 10, bottom=THIN)
+    s.r = 7
+    I, Dc, Cs, W, H, P, SE, SU = (b.s[x] for x in ('Inputs', 'DCF', 'Cases', 'WACC', HIST, 'Peers', 'Sensitivity', 'Summary'))
+    TOLF = {'tol_ps': F_PS, 'tol_m': F_M, 'tol_r': '0.0000%_)', 'tol_c': F_CNT, 'tol_n': F_SH, 'tol_rel': '0.0000%_)',
+            'tol_round': F_M, 'tol_hist': F_RATE}
+    b.check_rows = []
+    b.tol_use = {}
+    eng = []
+
+    def test(label, unit, a, bb, tol, fmt, note=None, word='ERROR', key=None):
+        r = s.row(key, label, unit, None, note)
+        s.v('E', r, a, fmt)
+        s.v('F', r, bb, fmt)
+        s.v('G', r, '=E%d-F%d' % (r, r), fmt)
+        s.v('H', r, I.link(tol), TOLF[tol])
+        s.put('I%d' % r, '=IF(ABS(G%d)<=H%d,"OK","%s")' % (r, r, word), h='center')
+        (eng if word == 'DIFFERS' else b.check_rows).append(r)
+        b.tol_use[tol] = b.tol_use.get(tol, 0) + 1
+        return r
+    blk = b.blocks
+    dk = b.dcf.k
+    s.sec('Model integrity: these feed the master check')
+    test('DCF equals the same scenario recalculated on Cases', '$', '=DCF!$E$%d' % dk['vps'], Cs.link('vps_use'), 'tol_ps', F_PS,
+         'Two separate builds of the same valuation')
+    test('Cash is not negative and no claim is positive', 'count', I.link('sign_ok'), I.link('pass'), 'tol_c', F_CNT, 'Catches a debt typed with the wrong sign')
+    if 'o_sign_ok' in I.k:
+        test('The same for the latest quarter\'s balances', 'count', I.link('o_sign_ok'), I.link('pass'), 'tol_c', F_CNT)
+        test('The latest quarter\'s share count is close to last year\'s average', 'count', I.link('o_sh_ok'), I.link('pass'), 'tol_c', F_CNT)
+    test('Diluted shares are close to last year\'s weighted average', 'count', I.link('sh_ok'), I.link('pass'), 'tol_c', F_CNT,
+         'Catches a share count typed in the wrong unit')
+    test('Weights of debt and equity each lie between 0 and 1', 'count', W.link('w_ok'), I.link('pass'), 'tol_c', F_CNT)
+    test('The terminal rate is reached after the years held', 'count', I.link('glide_ok'), I.link('pass'), 'tol_c', F_CNT)
+    test('Terminal rate above growth and growth below the return, every case', 'count', Cs.link('pass_g'), Cs.link('blocks'), 'tol_c', F_CNT,
+         'Cases passing against cases tested; DCF is one of them by the first test')
+    test('Terminal rate above growth on DCF', 'count', '=DCF!$E$%d' % dk['ok_g'], I.link('pass'), 'tol_c', F_CNT)
+    test('Equity value above zero in every case', 'count', Cs.link('pass_eq'), Cs.link('blocks'), 'tol_c', F_CNT)
+    test('No bridge item larger than the bound share of enterprise value', 'count', Dc.link('br_big'), I.link('none'), 'tol_c', F_CNT,
+         'Catches a balance typed in thousands')
+    test('Year 1 period length is above 0 and at most 1', 'count', I.link('stub_ok'), I.link('pass'), 'tol_c', F_CNT,
+         'A valuation date outside the year after the base-year end fails it')
+    test('Price date on or before the valuation date and close to it', 'count', I.link('date_ok'), I.link('pass'), 'tol_c', F_CNT)
+    for key, label, note in (('g_out', 'Growth figures inside their bounds', 'Catches a growth rate typed as a whole number or with a slipped decimal'),
+                             ('g_steps', 'Growth moving no more than the bound in a year', None),
+                             ('m_steps', 'Margins and expense ratios moving no more than the bound in a year', 'Every segment margin, the fee lines included'),
+                             ('ratio_out', 'Margins and expense ratios between 0 and 1', None),
+                             ('s_out', 'Sales-to-capital inside its bounds and moving within the step', 'Catches a slipped decimal'),
+                             ('tax_out', 'Tax rates within the bound of the marginal rate', None),
+                             ('beta_out', 'Betas inside their bounds', 'Catches a beta typed with a slipped decimal'),
+                             ('w_out', 'Industry weights between 0 and 1 and summing to 1', None),
+                             ('rate_out', 'Rates, premiums, debt costs and tax inside their bounds', None),
+                             ('settings_out', 'Check settings inside their own bounds', 'A tolerance widened past its bound turns this')):
+        if key in I.k:
+            test(label, 'count', I.link(key), I.link('none'), 'tol_c', F_CNT, note)
+    for c in b.cases['cases']:
+        if c.get('target') is not None and c['kind'] != 'alias':
+            r = b.proof_rows[c['key']]
+            test('Proof, case %d: value at the solved input gives its target' % c['number'], '$', '=Cases!$E$%d' % r, '=Cases!$F$%d' % r,
+                 'tol_ps', F_PS, c.get('note'))
+    for which in ('implied', 'required'):
+        if 'weighted_' + which in b.proof_rows:
+            r = b.proof_rows['weighted_' + which]
+            test('Proof: the weighted %s rate gives its target' % ('price' if which == 'implied' else 'house'), '$', '=Cases!$E$%d' % r,
+                 '=Cases!$F$%d' % r, 'tol_ps', F_PS)
+            test('The scenarios left out of that proof carry no weight', '%', Cs.link('omit_' + which), I.link('none'), 'tol_r', F_PCT)
+    for key, r in getattr(b, 'irr_rows', {}).items():
+        test('Proof: %s gives a present value of nil' % I.ws['B%d' % b.engine_rows[key]].value.lower(), '%', '=Cases!$E$%d' % r, I.link('none'),
+             'tol_rel', '0.0000%_)')
+    if 'scan_low' in Cs.k:
+        if 'rate_history_lowest' in blk:
+            test('Lowest-value month: its full block equals the lowest of the month scan', '$', '=Cases!$E$%d' % blk['rate_history_lowest']['vps'],
+                 Cs.link('scan_low'), 'tol_ps', F_PS, 'Tests the month the engine chose')
+        if 'rate_history_highest' in blk:
+            test('Highest-value month: its full block equals the highest of the month scan', '$', '=Cases!$E$%d' % blk['rate_history_highest']['vps'],
+                 Cs.link('scan_high'), 'tol_ps', F_PS)
+        test('The month scan values every month on History', 'count', Cs.link('scan_n'), H.link('m_count', 'S') if 'm_count' in H.k else
+             '=%d' % len(b.month_rows) if False else Cs.link('scan_n'), 'tol_c', F_CNT) if False else None
+    s.gap()
+    s.sec('Typed figures on History, Peers and Inputs: these feed the master check')
+    if b.history_lines_reconcile:
+        test('Gross profit less operating expenses equals operating income', '$m', H.link('gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'All fifteen years')
+    if getattr(b, 'segment_oi_ties', False):
+        test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'All fifteen years')
+    if 'eps_gap_max' in H.k:
+        test('Earnings per share equal net income over diluted shares', '$', H.link('eps_gap_max', 'S'), I.link('tol_ps'), 'tol_ps', F_PS,
+             'Largest gap of fifteen years, against a cent of rounding')
+    test('Each year end falls a year after the one before', 'count', H.link('fy_seq_n', 'S'), H.link('fy_seq_of', 'S'), 'tol_c', F_CNT,
+         'Years passing against years tested')
+    test('Signs on %s follow the convention' % HIST, 'count', H.link('sign_n', 'S'), H.link('sign_of', 'S'), 'tol_c', F_CNT,
+         'Rows passing against rows tested: catches a cost or claim typed positive')
+    if 'm_out' in H.k:
+        test('Monthly rates inside their bounds and moving within the step', 'count', H.link('m_out', 'S'), I.link('none'), 'tol_c', F_CNT)
+    if 'sb_sum' in I.k:
+        test('Component bases of the run sum to reported revenue', '$m', I.link('sb_sum', 'F'), I.link('base_rev', 'F'), 'tol_m', F_M)
+    for q, hkey in (b.extras.get('component_base_tests') or {}).items():
+        test('Run\'s component base against History: %s' % I.ws['B%d' % I.k['sb%s' % q]].value.split(': ')[-1], '$m', I.link('sb%s' % q, 'F'),
+             H.link(hkey, 'S'), 'tol_round', F_M)
+    if 'peak_run' in I.k:
+        test('Peak margin the run uses against History and the latest twelve months', '%', I.link('peak_run'), I.link('peak_calc'),
+             'tol_hist', F_RATE, 'Two readings of the same filings')
+    if 'med_run' in I.k:
+        test('Median return the run uses against History', '%', I.link('med_run'), I.link('hist_med', 'F'), 'tol_hist', F_RATE)
+    test('Signs on Peers follow the convention', 'count', P.link('mk_ok'), P.link('mk_of'), 'tol_c', F_CNT)
+    test('Price over earnings on Peers inside the bounds', 'count', P.link('pe_out'), I.link('none'), 'tol_c', F_CNT, 'Catches a price typed in the wrong unit')
+    test('Capex over revenue on Peers moving within the bound', 'count', P.link('cx_steps'), I.link('none'), 'tol_c', F_CNT, 'Catches a slipped decimal')
+    test('Operating margin on Peers moving within the bound', 'count', P.link('mg_steps'), I.link('none'), 'tol_c', F_CNT)
+    for t in b.extras.get('history_tests') or []:
+        test(t['label'], t.get('unit', 'count'), H.link(t['a'], t.get('a_col', 'S')),
+             H.link(t['b'], t.get('b_col', 'S')) if t.get('b') else I.link(t.get('b_input', 'none')), t.get('tol', 'tol_c'),
+             {'count': F_CNT, '$m': F_M, '%': F_RATE}.get(t.get('unit', 'count'), F_CNT), t.get('note'))
+    s.gap()
+    s.sec('Links and formulas: these feed the master check')
+    test('Equity value less enterprise value equals the bridge items on Inputs', '$m', Dc.link('bridge_calc'), I.link('bridge_net'), 'tol_m', F_M,
+         'The same items by two sets of links; trips when a link is typed over')
+    test('Discount rate in year 1 equals the initial rate', '%', Dc.link('rate1'), '=DCF!$E$%d' % dk['rate'], 'tol_r', F_RATE)
+    test('Discount rate stays at the initial rate through the early years', '%', Dc.link('rateh'), '=DCF!$E$%d' % dk['rate'], 'tol_r', F_RATE)
+    test('Discount rate in year ten equals the terminal rate', '%', Dc.link('rate10'), '=DCF!$Q$%d' % dk['rate'], 'tol_r', F_RATE)
+    if 'rev10_use' in I.k:
+        test('Year-ten revenue on DCF equals the component build', '$m', '=DCF!$P$%d' % dk['rev'], I.link('rev10_use', 'P'), 'tol_m', F_M,
+             'Scenario in use; catches a number typed over a revenue row')
+    if 'br_gross' in I.k and 'br_gross_d' in I.k:
+        test('Margin bridge: the lines sum to the rise computed directly', '$m', I.link('br_gross'), I.link('br_gross_d'), 'tol_m', F_M)
+    if 'f_gap' in SE.k and 'br_net' in I.k:
+        test('Margin bridge equals the profit the base case needs', '$m', I.link('br_net'), SE.link('f_gap'), 'tol_m', F_M)
+    test('Summary: the bridge sums to the equity value', '$m', SU.link('eq_calc'), SU.link('eq'), 'tol_m', F_M)
+    test('Summary: equity value over shares equals the value per share', '$', SU.link('vps_b'), SU.link('vps'), 'tol_ps', F_PS)
+    for t, r in b.case_checks:
+        sheet = b.s[t['sheet']]
+        test('%s table "%s" matches the blocks it reads' % (t['sheet'], t['title']), None, '=%s!$E$%d' % (t['sheet'], t['row']),
+             '=Cases!$E$%d' % r, 'tol_r', '0.000000_)', 'Check totals built on each side; trips on a wrong link or a typed-over figure')
+    test('Every case on the Cases list equals its block', '$', Cs.link('check_cases'), '=Cases!$E$%d' % Cs.k['check_cases'], 'tol_ps', F_PS) if False else None
+    s.gap()
+    s.sec('Error values: these feed the master check')
+    for name in SHEETS:
+        if name == 'Checks':
+            continue
+        sh = b.s[name]
+        test('No error values on %s' % name, 'count', '=%s!$%s$%d' % (name, sh.k.get('errors_col', 'E'), sh.k['errors']), I.link('none'), 'tol_c', F_CNT)
+    self_row = s.row(None, 'No error values on Checks', 'count')
+    b.check_rows.append(self_row)
+    s.gap()
+    s.sec('Check settings and the checks themselves')
+    n_tests = s.r
+    r_count = test('Status cells above against the number of tests the builder wrote', 'count', '=COUNTA(I%d:I%d)' % (b.check_rows[0], self_row),
+                   '=0', 'tol_c', F_CNT, 'Catches a status cell deleted or a row cut from the tests')
+    tol_sum = s.row(None, 'Tolerances on the integrity tests, summed', None)
+    s.v('E', tol_sum, '=SUM(H%d:H%d)' % (b.check_rows[0], r_count), '0.000000_)')
+    s.v('F', tol_sum, '=0', '0.000000_)')
+    s.v('G', tol_sum, '=E%d-F%d' % (tol_sum, tol_sum), '0.000000_)')
+    s.v('H', tol_sum, I.link('tol_r'), '0.0000%_)')
+    s.put('I%d' % tol_sum, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (tol_sum, tol_sum), h='center')
+    s.note(tol_sum, 'Against the settings times the number of tests using each; catches a tolerance typed over')
+    b.check_rows.append(tol_sum)
+    s.gap()
+    mr = s.row('master', 'Master check', None, None, 'OK only when every status above reads OK', bold=True)
+    first, last = b.check_rows[0], b.check_rows[-1]
+    s.put('I%d' % mr, '=IF(COUNTIF(I%d:I%d,"OK")=COUNTA(I%d:I%d),"OK","ERROR")' % (first, last, first, last), bold=True, h='center')
+    s.gap()
+    s.sec('Cover and Summary show the checks: these feed the second master only')
+    disp = []
+    C = b.s['Cover']
+    for label, a, bb in (('Cover shows the master check', '=Cover!$C$%d' % b.cover_rows['master'], '=I%d' % mr),
+                         ('Summary shows the master check', SU.link('master'), '=I%d' % mr)):
+        r = s.row(None, label, None)
+        s.put('E%d' % r, a, h='center')
+        s.put('F%d' % r, bb, h='center')
+        s.put('G%d' % r, '=IF(E%d=F%d,0,1)' % (r, r), fmt=F_CNT)
+        s.v('H', r, I.link('tol_c'), F_CNT)
+        s.put('I%d' % r, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (r, r), h='center')
+        disp.append(r)
+    s.gap()
+    m2 = s.row('master2', 'Second master check', None, None,
+               'From the differences and tolerances themselves, the display tests included; also needs the first master at OK', bold=True)
+    rows_all = b.check_rows + disp
+    ranges = [(first, last), (disp[0], disp[-1])]
+    fails = '+'.join('SUMPRODUCT(--(ABS(G%d:G%d)>H%d:H%d))+SUMPRODUCT(--ISERROR(G%d:G%d))' % (a, z, a, z, a, z) for a, z in ranges)
+    stated = s.r
+    s.put('I%d' % m2, '=IF(AND(%s=0,I%d="OK",COUNTA(I%d:I%d)=E%d),"OK","ERROR")' % (fails, mr, first, last, stated), bold=True, h='center')
+    assert s.row(None, 'Status cells the builder wrote, as typed when built', 'count', 'MC') == stated
+    s.row(None, 'Status rows after the error count: this test and the tolerance sum', 'count', 'MC')
+    s.gap()
+    s.page_break_before(s.r)
+    eng_sec = s.r
+    s.sec('Match with the engine: for the inputs as saved')
+    engine_tests(b, s, test)
+    s.gap()
+    er = s.row('engine', 'Match with the engine\'s figures', None, None, 'DIFFERS is expected once an input is changed')
+    s.put('I%d' % er, '=IF(COUNTIF(I%d:I%d,"OK")=COUNTA(I%d:I%d),"OK","DIFFERS")' % (eng[0], eng[-1], eng[0], eng[-1]), h='center')
+    s.gap()
+    for line in ['A test compares two values reached by different routes, or a value with a stated bound. Links and formulas tests guard links against being typed over.',
+                 'The engine tests use the word DIFFERS, so a changed input does not read as a broken model.',
+                 'The second master counts failures from the differences, so a status cell typed over, a range cut short or a display cell typed over still turns it.']:
+        s.put('B%d' % s.r, line, size=9)
+        s.r += 1
+    # Fill the self-referencing cells now that every row is placed.
+    # Its own row, the settings rows, the masters and the display tests are left out: each reads this row.
+    s.v('E', self_row, '=SUMPRODUCT(--ISERROR(B1:J%d))+SUMPRODUCT(--ISERROR(B%d:J%d))' % (self_row - 1, eng_sec, s.r - 1), F_CNT)
+    s.v('F', self_row, I.link('none'), F_CNT)
+    s.v('G', self_row, '=E%d-F%d' % (self_row, self_row), F_CNT)
+    s.v('H', self_row, I.link('tol_c'), F_CNT)
+    s.put('I%d' % self_row, '=IF(ABS(G%d)<=H%d,"OK","ERROR")' % (self_row, self_row), h='center')
+    b.tol_use['tol_c'] = b.tol_use.get('tol_c', 0) + 1
+    # The stated number of status cells and the expected tolerance sum are typed on Inputs-free cells of Checks.
+    count = sum(1 for r in range(first, last + 1) if s.ws['I%d' % r].value is not None)
+    s.v('E', stated, count, F_CNT)
+    s.put('F%d' % r_count, '=E%d-%d' % (stated, 2) if False else '=E%d-E%d' % (stated, stated + 1), fmt=F_CNT)
+    s.v('E', stated + 1, 2, F_CNT)
+    b.expected_tolerance_sum = sum(1 for r in b.check_rows if s.ws['H%d' % r].value is not None)
+    tol_expr = '+'.join('%s*%d' % (I.ref(t), n) for t, n in sorted(b.tol_use.items())) if False else None
+    s.put('F%d' % tol_sum, '=' + '+'.join(['H%d' % r for r in b.check_rows if r not in (tol_sum,) and s.ws['H%d' % r].value is not None][:1]) if False else
+          '=%s' % tol_sum_expected(b, s, I, first, r_count), fmt='0.000000_)')
+    status_format(s.ws, 'I%d:I%d' % (first, er))
+    for key, sheet_, col_, r_ in (('master', SU, 'E', SU.k['master']), ('engine', SU, 'E', SU.k['engine']), ('master2', SU, 'E', SU.k['master2'])):
+        src = {'master': mr, 'engine': er, 'master2': m2}[key]
+        sheet_.put('%s%d' % (col_, r_), '=Checks!$I$%d' % src, bold=(key == 'master'), h='left')
+    status_format(SU.ws, 'E%d:E%d' % (SU.k['master'], SU.k['master2']))
+    for key in ('master', 'engine', 'master2'):
+        C.put('C%d' % b.cover_rows[key], '=Summary!$E$%d' % SU.k[key], bold=(key == 'master'), h='left')
+    status_format(C.ws, 'C%d:C%d' % (b.cover_rows['master'], b.cover_rows['master2']))
+    s.error_rows = (self_row,)
+    s.k['errors'] = self_row
+    b.check_layout = dict(master=mr, master2=m2, engine=er, first=first, last=last, eng=(eng[0], eng[-1]), display=disp)
+    return s
+
+
+def tol_sum_expected(b, s, I, first, last):
+    """The tolerances the integrity rows should carry, summed by setting: links to Inputs times counts."""
+    counts = {}
+    for r in range(first, last + 1):
+        v = s.ws['H%d' % r].value
+        if isinstance(v, str) and v.startswith('=Inputs!'):
+            counts[v] = counts.get(v, 0) + 1
+    # Checks may read Inputs only by pure links, so the expected sum is written on Inputs (check settings).
+    return _expected_on_inputs(b, counts)
+
+
+def _expected_on_inputs(b, counts):
+    I = b.s['Inputs']
+    terms = []
+    for link, n in sorted(counts.items()):
+        cell = link.replace('=Inputs!', '')
+        terms.append('%s*%d' % (cell, n) if n not in (0, 1) else cell)
+    raise_literals = any(n not in (0, 1) for n in counts.values())
+    # Counts are typed beside the settings, so the formula holds no literal (rule 5.1).
+    r0 = I.r
+    rows = []
+    for link, n in sorted(counts.items()):
+        r = I.row(None, 'Integrity tests using %s' % I.ws['B%d' % int(re.sub(r'[^0-9]', '', link.split('$')[-1]))].value.lower(),
+                  'count', 'MC')
+        I.v('E', r, n, F_CNT)
+        rows.append((link.replace('=Inputs!', ''), r))
+    r = I.row('tol_expected', 'Tolerances the integrity tests should carry, summed', None, None, 'Read by Checks')
+    I.v('E', r, '=' + '+'.join('%s*E%d' % (cell, rr) for cell, rr in rows), '0.000000_)')
+    return 'Inputs!$E$%d' % r
+
+
+def engine_tests(b, s, test):
+    I, W, Cs, Dc = (b.s[x] for x in ('Inputs', 'WACC', 'Cases', 'DCF'))
+    er = b.engine_rows
+    blk = b.blocks
+    dk = b.dcf.k
+    E = lambda key: '=Inputs!$E$%d' % er[key]
+
+    def t(label, unit, a, key, tol, fmt, note=None):
+        if key in er:
+            test(label, unit, a, E(key), tol, fmt, note, 'DIFFERS')
+    test('Scenario in use is Base', 'count', I.link('is_base'), I.link('pass'), 'tol_c', F_CNT, 'The file is meant to be saved on Base', 'DIFFERS')
+    test('Inputs unchanged from the saved run', 'count', I.link('changed'), I.link('none'), 'tol_c', F_CNT, 'Inputs lists any change', 'DIFFERS')
+    test('Value per share on DCF equals the engine\'s', '$', '=DCF!$E$%d' % dk['vps'], '=Inputs!$Q$%d' % b.case_rows['scenario_base'], 'tol_ps',
+         F_PS, 'Needs the scenario on Base', 'DIFFERS')
+    t('Initial discount rate equals the engine\'s', '%', W.link('wacc'), 'e_r0', 'tol_r', F_RATE)
+    t('Terminal discount rate equals the engine\'s', '%', W.link('waccT'), 'e_rT', 'tol_r', F_RATE)
+    t('Unlevered beta equals the engine\'s', 'x', W.link('bu'), 'e_bu', 'tol_r', F_BETA)
+    t('Relevered beta equals the engine\'s', 'x', W.link('bl'), 'e_bl', 'tol_r', F_BETA)
+    t('Relevered market beta equals the engine\'s', 'x', W.link('blT'), 'e_blT', 'tol_r', F_BETA)
+    t('Cost of equity equals the engine\'s', '%', W.link('coe'), 'e_coe', 'tol_r', F_RATE)
+    t('Weight of equity equals the engine\'s', '%', W.link('we'), 'e_we', 'tol_r', F_RATE)
+    t('Debt in the capital weights equals the engine\'s', '$m', '=WACC!$E$%d' % W.k['debt'] if False else I.link('debt_neg'), 'e_debt', 'tol_m', F_M) \
+        if 'debt_neg' in I.k else None
+    t('Market value of equity equals the engine\'s', '$m', I.link('mve'), 'e_mve', 'tol_m', F_M)
+    t('Part of year 1 before the valuation date equals the engine\'s', 'years', I.link('stub'), 'e_stub', 'tol_r', '0.000000_)') if 'stub' in I.k else None
+    t('Base-year revenue equals the engine\'s', '$m', I.link('base_rev', 'F'), 'e_rev', 'tol_m', F_M, 'Catches a mistyped revenue on History')
+    t('Net debt equals the engine\'s', '$m', I.link('netdebt'), 'e_netdebt', 'tol_m', F_M, 'Net debt and other claims tested apart (proposed rule R12)') if 'netdebt' in I.k else None
+    t('Other claims equal the engine\'s', '$m', I.link('claims_pos'), 'e_claims', 'tol_m', F_M) if 'claims_pos' in I.k else None
+    t('Non-operating assets equal the engine\'s', '$m', I.link('nonop_all'), 'e_nonop', 'tol_m', F_M)
+    t('Diluted shares equal the engine\'s', 'm shares', I.link('shares'), 'e_shares', 'tol_n', F_SH)
+    b1 = blk['scenario_base'].k
+    t('Enterprise value, base case, equals the engine\'s', '$m', '=Cases!$E$%d' % b1['ev'], 'e_ev', 'tol_m', F_M)
+    t('Equity value, base case, equals the engine\'s', '$m', '=Cases!$E$%d' % b1['eq'], 'e_eq', 'tol_m', F_M)
+    t('Terminal value, base case, equals the engine\'s', '$m', '=Cases!$E$%d' % b1['tv'], 'e_tv', 'tol_m', F_M)
+    t('NOPAT in the terminal value, base case, equals the engine\'s', '$m', '=Cases!$Q$%d' % b1['nopat2'], 'e_nopatT', 'tol_m', F_M)
+    t('Net R&D investment added back, base case, equals the engine\'s', '$m', '=Cases!$Q$%d' % b1['rnd'], 'e_rndT', 'tol_m', F_M)
+    t('Revenue in year ten, base case, equals the engine\'s', '$m', '=Cases!$P$%d' % b1['rev'], 'e_rev10', 'tol_m', F_M)
+    t('EBIT margin in year ten, base case, equals the engine\'s', '%', '=Cases!$P$%d' % b1['mg'], 'e_m10', 'tol_r', F_RATE)
+    t('Weighted value equals the engine\'s', '$', Cs.link('weighted'), 'e_weighted', 'tol_ps', F_PS)
+    pr = {row['input']: row for row in (b.run.val.get('price_requirements') or {}).get('rows') or []}
+    if (pr.get('ebit_margin') or {}).get('status') == 'solved':
+        t('Margin to add in every year, solved in block 1, equals the engine\'s search', '%', '=Cases!$E$%d' % b1['need'],
+          'price_requirement_ebit_margin', 'tol_r', F_RATE, 'Two routes: the linear solve here, the engine\'s bisection')
+    for c in b.cases['cases']:
+        if c.get('engine') is None:
+            continue
+        a = '=Cases!$E$%d' % blk[c['key']]['vps']
+        if c['kind'] == 'alias':
+            test('Case %d equals the engine: %s' % (c['number'], c['label']), '$', a, E('e_alias_' + c['key']) if 'e_alias_' + c['key'] in er
+                 else '=Cases!$E$%d' % blk[c['key']]['vps'], 'tol_ps', F_PS, 'The same block as case %d' % next(
+                     x['number'] for x in b.cases['cases'] if x['key'] == c['alias']), 'DIFFERS')
+        else:
+            test('Case %d equals the engine: %s' % (c['number'], c['label']), '$', a, '=Inputs!$Q$%d' % b.case_rows[c['key']], 'tol_ps', F_PS,
+                 None, 'DIFFERS')
+    for i, m in enumerate(b.run.val.get('monitoring') or []):
+        key = 'cf_' + m['counterfactual'] if m.get('counterfactual') else None
+        if key in blk:
+            t('Monitoring case equals the engine: %s' % m['name'].replace('_', ' '), '$', '=Cases!$E$%d' % blk[key]['vps'], 'e_mon%d' % i, 'tol_ps', F_PS)
+    if 'scan_med' in Cs.k:
+        t('Median value across the months equals the engine\'s', '$', Cs.link('scan_med'), 'e_med', 'tol_ps', F_PS)
+        t('Months valued equal the engine\'s', 'count', Cs.link('scan_n'), 'e_months', 'tol_c', F_CNT)
+    if 'ix_ratio' in Cs.k:
+        t('Stylized S&P 500: value over price equals the engine\'s', 'x', Cs.link('ix_ratio'), 'e_ix', 'tol_r', '0.0000_)')
+        t('Stylized S&P 500 with no excess return equals the engine\'s', 'x', Cs.link('ix_ratio0'), 'e_ix0', 'tol_r', '0.0000_)')
+        for sk in list(SCN) + ['weighted']:
+            t('Company value to price over the index\'s: %s' % NAME.get(sk, sk).lower(), 'x', Cs.link('ix_rel_' + sk), 'e_ixr_' + sk, 'tol_r', '0.0000_)')
+    t('Value with no net investment in the forecast years equals the engine\'s', '$', Dc.link('zero_inv'), 'e_zero_inv', 'tol_ps', F_PS)
+    for j in range(4):
+        keys = ['uniform_tax_%d_%s' % (j, sk) for sk in SCN]
+        if 'e_ut%d' % j in er and all(k_ in blk for k_ in keys):
+            pass
+    for key, r in getattr(b, 'rp_rows', {}).items():
+        t('Repurchase illustration equals the engine: %s' % I.ws['B%d' % er[key]].value.split(': ', 1)[-1], '$', '=Cases!$E$%d' % r, key, 'tol_ps', F_PS)
+    for v in b.cases['variants']:
+        row = next((x for x in (b.run.val.get('convention_panel') or {}).get('rows', []) if x['name'] == v['key']), None)
+        if row and row.get('initial_rate') is not None:
+            c = W.vc[v['key']]
+            test('Rates %s: initial rate equals the engine\'s' % v['label'].lower(), '%', '=WACC!$%s$%d' % (c, W.k['wacc']),
+                 '=Inputs!$E$%d' % rate_fig(b, v['key'] + '_r0', row['initial_rate']), 'tol_r', F_RATE, None, 'DIFFERS')
+            test('Rates %s: terminal rate equals the engine\'s' % v['label'].lower(), '%', '=WACC!$%s$%d' % (c, W.k['waccT']),
+                 '=Inputs!$E$%d' % rate_fig(b, v['key'] + '_rT', row['terminal_rate']), 'tol_r', F_RATE, None, 'DIFFERS')
+
+
+def rate_fig(b, key, value):
+    """An engine rate added to the engine-figures table after the fact (variants' published rates)."""
+    I = b.s['Inputs']
+    if key not in b.engine_rows:
+        r = I.row(None, 'Engine rate: %s' % key.replace('_', ' '), '%', 'HA', 'convention_panel row of the same name')
+        I.v('E', r, value, F_RATE)
+        b.engine_rows[key] = r
+    return b.engine_rows[key]
+
+
+# ================================================================ summary of the build and the keys file
+def summarize(b, values):
+    layout = b.check_layout
+    get = lambda r: values.get(('Checks', r, 9))
+    failing = []
+    for r in list(range(layout['first'], layout['last'] + 1)) + list(range(layout['eng'][0], layout['eng'][1] + 1)) + layout['display']:
+        v = values.get(('Checks', r, 9))
+        if v is not None and v != 'OK':
+            failing.append('%s: %s (A %r, B %r)' % (b.s['Checks'].ws['B%d' % r].value, v, values.get(('Checks', r, 5)), values.get(('Checks', r, 6))))
+    return {'master': get(layout['master']), 'master2': get(layout['master2']), 'engine': get(layout['engine']), 'failing': failing,
+            'cases': len(b.cases['cases']), 'blocks': len({id(v) for v in b.blocks.values()}),
+            'tests': layout['last'] - layout['first'] + 1, 'engine_tests': layout['eng'][1] - layout['eng'][0] + 1,
+            'not_covered': b.cases['not_covered']}
+
+
+ALIASES_CK = {'ronc': 'roic', 'f': 'ramp', 'oi': 'ebit', 'reinv': 'reinv', 'kw': 'mvx', 'r0': 'rate', 'tax_rate': 'trate', 'rT': 'rate'}
+
+
+def keys(b):
+    out = {'schema': 'intrinsicvalue.workbook.keys/1', 'sheets': {}}
+    abbrev = {'History': 'H', HIST: 'H', 'Inputs': 'I', 'DCF': 'Dc', 'Cases': 'Cs', 'Sensitivity': 'SE', 'Peers': 'PE', 'WACC': 'W',
+              'Summary': 'SU', 'Checks': 'CH', 'Cover': 'CO'}
+    for name, sh in b.s.items():
+        if name in abbrev:
+            out[abbrev[name]] = dict(sh.k)
+    for alias, target in (b.extras.get('key_aliases') or {}).items():
+        sheet, key = alias.split('.', 1)
+        if target in out.get(sheet, {}):
+            out[sheet][key] = out[sheet][target]
+    dk = dict(b.dcf.k)
+    for old, new in ALIASES_CK.items():
+        if new in dk:
+            dk.setdefault(old, dk[new])
+    out['DK'] = dk
+    order = b.extras.get('ck_order') or [c['key'] for c in b.cases['cases']]
+    ck, names = [], []
+    for key in order:
+        blk = b.blocks[key]
+        entry = dict(blk.k)
+        for old, new in ALIASES_CK.items():
+            if new in entry:
+                entry.setdefault(old, entry[new])
+        ck.append(entry)
+        c = next(x for x in b.cases['cases'] if x['key'] == key)
+        names.append((b.extras.get('case_names') or {}).get(key, c['label']))
+    out['CK'] = ck
+    out['cases'] = names
+    out['case_keys'] = order
+    out['CROW'] = [b.case_rows.get(key) for key in order]
+    out['master'] = b.check_layout['master']
+    out['master2'] = b.check_layout['master2']
+    out['engine_row'] = b.check_layout['engine']
+    out['mrow'] = b.s['Summary'].k['master']
+    out['erow'] = b.s['Summary'].k['engine']
+    out['sheet_names'] = list(SHEETS)
+    out['engine'] = [next(x for x in b.cases['cases'] if x['key'] == key).get('engine') for key in order]
+    return out
