@@ -688,10 +688,62 @@ class FlowLayoutTests(unittest.TestCase):
         plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'compact': [tbl], 'flow': [tbl], 'flow_breaks': [tbl],
                 'page_of': {i: 3 + k for k, i in enumerate(h2)}}
         out = rh.print_copy(page, plan)
-        self.assertIn('[data-pb="%d"]{break-inside:auto}' % tbl, out)
+        self.assertIn('[data-pb="%d"]{break-inside:auto!important}' % tbl, out)
         self.assertIn('[data-pb="%d"]{break-before:page}' % tbl, out)
         nav = re.search(r'<nav[^>]*class="toc".*?</nav>', out).group(0)
+        self.assertNotIn('class="pg"', nav)                    # never the plan's prediction: print_pdf reads the pages from the PDF
+        ids = [re.match(r'^<h2 id="([^"]+)"', lines[i]).group(1) for i in h2]
+        self.assertEqual(rh.planned_pages(page, plan), {sid: 3 + k for k, sid in enumerate(ids)})
+        out = rh.print_copy(page, plan, rh.planned_pages(page, plan))
+        nav = re.search(r'<nav[^>]*class="toc".*?</nav>', out).group(0)
         self.assertEqual(re.findall(r'<span class="pg">(\d+)</span>', nav)[:2], ['3', '4'])
+
+
+class ReviewTwoMinorTests(unittest.TestCase):
+    """The second review's minor findings in the page renderer: raw HTML exhibits, newlines, appendix asterisks, images,
+    and the measuring copy's content security policy."""
+    BODY = '# T\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n'
+
+    def test_raw_html_exhibits_pass_an_allowlist_and_are_rebuilt(self):
+        for evil in ('<svg/onload=alert(1)>', '<img/src=x/onerror=alert(1)>', '<a href="java&#115;cript:alert(1)">x</a>',
+                     '<div style="background:url(https://x.example/a.png)">x</div>', '<scr<script>ipt>alert(1)</script>',
+                     '<svg><use href="https://x.example/s.svg#a"/></svg>', '<!DOCTYPE html><p>x</p>', '<iframe src="https://x.example"></iframe>'):
+            with self.assertRaises(rh.ReportError, msg=evil):
+                rh.render_report(self.BODY, {'a': evil})
+        ok = '<table><tr><td class="r" title="a &quot;q&quot;">1 &amp; 2<!-- note --></td></tr></table>'
+        page = str(rh.render_report(self.BODY, {'a': ok}))
+        self.assertIn('<table><tr><td class="r" title="a &quot;q&quot;">1 &amp; 2</td></tr></table>', page)
+        svg = '<svg viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2" fill="url(#g)"/></svg>'
+        self.assertIn('<rect x="1" y="1" width="2" height="2" fill="url(#g)"/>', str(rh.render_report(self.BODY, {'a': svg})))
+
+    def test_newlines_in_cells_tiles_and_footer_keep_one_block_per_line(self):
+        body = '# T\n\n[[tiles]]\n\n## 1. A\n\nText.\n\n**Exhibit {t}. A table**\n\n[[table:t]]\n\nSource: x.\n'
+        page = str(rh.render_report(body, {'t': {'head': ['a\nb', 'c'], 'rows': [['line one\nline two', '1\r\n2']]}},
+                                    tiles=[('$1\n2', 'a\nb', 'c')], footer='one\ntwo', kicker='k\nk'))
+        _, lines, _ = rh._split_main(page)
+        self.assertTrue(all(re.match(r'^<(header|h1|div|h2|p|figure|footer|nav|ul|ol|blockquote)\b', ln) for ln in lines), lines)
+        self.assertIn('line one line two', page)
+        self.assertIn('<footer>one two</footer>', page)
+
+    def test_appendix_first_cells_keep_their_asterisks(self):
+        ap = rh.appendix_html({'tables': [{'title': 'T', 'head': ['a', 'b'], 'rows': [['**Revenue**', '1'], ['Adjusted EBITDA*', '2'], ['**Bold row', '3']]}]})
+        self.assertEqual(re.findall(r'<tr><td>(.*?)</td>', ap), ['<strong>Revenue</strong>', 'Adjusted EBITDA*', '<strong>Bold row</strong>'])
+
+    def test_image_syntax_prints_its_alt_text(self):
+        page = str(rh.render_report('# T\n\n## 1. A\n\nSee ![the chart](https://x.example/a.png) here.\n'))
+        self.assertIn('<p>See the chart here.</p>', page)
+        self.assertNotIn('x.example', page)
+
+    def test_the_measuring_copy_keeps_the_policy_and_runs_only_its_own_script(self):
+        page = str(render())
+        probe, _ = rh._measure_page(page)
+        meta = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)"', probe).group(1)
+        policy = rh._html.unescape(meta)
+        self.assertIn("default-src 'none'", policy)
+        nonce = re.search(r"script-src 'nonce-([0-9a-f]{24})'", policy).group(1)
+        self.assertNotIn('unsafe-inline', policy.split('script-src')[1])
+        self.assertEqual(re.findall(r'<script\b[^>]*>', probe), ['<script nonce="%s">' % nonce])
+        self.assertNotEqual(nonce, re.search(r"nonce-([0-9a-f]{24})", rh._html.unescape(rh._measure_page(page)[0])).group(1))
 
 
 class PdfLinkTests(unittest.TestCase):
