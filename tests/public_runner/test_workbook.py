@@ -524,6 +524,16 @@ class FiveRunsTest(unittest.TestCase):
                 if typed:
                     edits += [[('Inputs', '%s%d' % (typed[0], r), lambda v: v * 10)], [('Inputs', '%s%d' % (typed[0], r), lambda v: v * 0.1)]]
                     break
+            # A reported figure Inputs links from Historicals in a unit of its own (Walmart's change in its gross
+            # profit rate, in percent), ten times over and a tenth.
+            from investmentideas.workbook_integrity import MONEY_FORMATS
+            for sh, r, c in sorted(b.register_cells):
+                cell = ws._cells[(r, c)]
+                m = re.fullmatch(r"=Historicals!\$?([A-Z]+)\$?(\d+)", cell.value) if cell.data_type == 'f' else None
+                if m and cell.number_format not in MONEY_FORMATS and values.get((sh, r, c)):
+                    ref = m.group(1) + m.group(2)
+                    edits += [[('Historicals', ref, lambda v: v * 10)], [('Historicals', ref, lambda v: v * 0.1)]]
+                    break
             for e in edits:
                 with self.subTest(t, edit=e[0][1]):
                     self.assertIn('ERROR', cover_after(b, values, e)[:4])
