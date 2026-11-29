@@ -254,8 +254,9 @@ def _num(v):
     if isinstance(v, (_dt.date, _dt.datetime)):
         return _serial(v)
     if isinstance(v, str):
-        if v == '':
-            return 0.0
+        # Excel: text that reads as a number converts; an empty string (a formula's "") is #VALUE!.
+        if v.strip() == '':
+            return VALUE
         try:
             return float(v)
         except ValueError:

@@ -386,6 +386,14 @@ class Builder(object):
         self.cited.add(sid)
         return sid
 
+    def segment_report_id(self, fy, line='revenue'):
+        """The source ID of the annual report history read fiscal ``fy``'s segment figures from (its basis)."""
+        seg = (self.history or {}).get('segments') or {}
+        basis = (((seg.get('lines') or {}).get(line) or {}).get('basis') or {}).get(str(fy)) or {}
+        acc = basis.get('filing')
+        match = [f for f in seg.get('filings') or [] if acc and f.get('accession') == acc]
+        return self.annual_report_id(match[0]['fiscal_year']) if match else self.annual_report_id(fy)
+
     def peer_source_id(self, rec):
         rivals = [c for c in (self.peers or {}).get('companies') or [] if c.get('role') == 'peer' and c.get('status') == 'included']
         i = [c['ticker'] for c in rivals].index(rec['ticker']) + 1

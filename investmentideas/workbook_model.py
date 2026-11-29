@@ -104,9 +104,12 @@ def build_inputs(b):
             s.one('ttm', 'Operating margin, latest twelve months', '%', 'HA', ttm, F_PCT,
                   note=(cpr.get('latest_run_rate') or {}).get('label', 'The run\'s latest twelve months'))
         s.one('peak_run', 'Reported peak operating margin the run uses', '%', 'HA', cpr['max_operating_margin'], F_PCT,
-              note='Five fiscal years and the latest twelve months; Checks compares it with History')
-        s.one('peak_calc', 'The same from History and the latest twelve months', '%', None,
-              ('=MAX(F%d,E%d)' % (k['hist_peak5'], k['ttm'])) if 'ttm' in k else '=F%d' % k['hist_peak5'], F_PCT)
+              note='The last five fiscal years; Checks compares it with History')
+        s.one('peak_calc', 'The same from History', '%', None, '=F%d' % k['hist_peak5'], F_PCT)
+        if 'ttm' in k:
+            s.one('peak_ceil', 'Peak behind the base and bull margin ceilings', '%', None,
+                  '=MAX(E%d,E%d)' % (k['peak_calc'], k['ttm']), F_PCT,
+                  note='The higher of the five-year peak and the latest twelve months')
     if trr.get('median_return_on_capital') is not None:
         s.one('med_run', 'Median return on invested capital the run uses', '%', 'HA', trr['median_return_on_capital'], F_PCT,
               note='Used only by the earlier house rule; Checks compares it with History')
@@ -327,7 +330,7 @@ def build_operating(b, s):
                          lambda c, i, j=j, e=e: '=-%s%d/%s%d' % (c, k['sx%d_%d' % (j, e)], c, k['st%d' % j]), F_PCT, italic=True)
             for c in YC:
                 s.put('%s%d' % (c, k['m%d' % j]), '=%s%d/%s%d' % (c, k['eb%d' % j], c, k['st%d' % j]), fmt=F_PCT)
-            if 'research_and_development' in expenses and run.definitions[sk].get('rnd_basis') == 'plan_rnd_line':
+            if 'research_and_development' in expenses and run.definitions[sk].get('rnd_follows_plan'):
                 e = expenses.index('research_and_development')
                 for c in YC:
                     s.put('%s%d' % (c, k['d%d' % j]), '=-%s%d/%s%d' % (c, k['sx%d_%d' % (j, e)], c, k['st%d' % j]), fmt=F_PCT)
@@ -485,7 +488,7 @@ def alternative_paths(b, s):
                 s.series('%s_mg' % pre, label + ': EBIT margin', '%', None, YC, lambda c, i: '=(%s%d+%s%d)/%s%d' % (
                     c, k['%s_gp' % pre], c, k['%s_x' % pre], c, k['%s_rev' % pre]), F_PCT)
                 b.path_rows['margin'][key] = k['%s_mg' % pre]
-                if 'research_and_development' in b.expense_names and run.definitions['base'].get('rnd_basis') == 'plan_rnd_line':
+                if 'research_and_development' in b.expense_names and run.definitions['base'].get('rnd_follows_plan'):
                     e = b.expense_names.index('research_and_development')
                     s.series('%s_d' % pre, label + ': R&D share of revenue', '%', None, YC, lambda c, i, e=e: '=-%s%d/%s%d' % (
                         c, k['%s_x%d' % (pre, e)], c, k['%s_rev' % pre]), F_PCT)
@@ -1054,8 +1057,13 @@ def settings_block(b, s):
     s.one('b_pe_lo', 'Bound: lowest price over earnings on Peers', 'x', 'MC', math.floor(min(pe) / 3) if pe else 3, F_X,
           note='A third of the lowest today: a price in cents or a share count in thousands trips it')
     s.one('b_pe_hi', 'Bound: highest price over earnings on Peers', 'x', 'MC', math.ceil(max(pe) * 3) if pe else 200, F_X)
-    s.one('b_cx', 'Bound: largest move in capex over revenue', '%', 'MC', 0.10, F_PTS, note='Wide of every move on Peers today')
-    s.one('b_mg', 'Bound: largest move in operating margin on Peers', '%', 'MC', 0.25, F_PTS)
+    cx_move, mg_move = _peer_moves(b)
+    # Sized to the run (proposed rule R5): the larger of a floor and a quarter more than the largest move on Peers
+    # today, rounded up to a whole point, so today's figures pass and a slipped decimal still trips it.
+    s.one('b_cx', 'Bound: largest move in capex over revenue', '%', 'MC', max(0.10, math.ceil(cx_move * 125) / 100), F_PTS,
+          note='Wide of every move on Peers today (the largest is %.1f points)' % (cx_move * 100))
+    s.one('b_mg', 'Bound: largest move in operating margin on Peers', '%', 'MC', max(0.25, math.ceil(mg_move * 125) / 100), F_PTS,
+          note='Wide of every move on Peers today (the largest is %.1f points)' % (mg_move * 100))
     s.one('earlier_cap', 'Ceiling of the earlier house rule for the return on new capital', '%', 'EC', 0.15, F_PCT,
           note='The rule from 15 to 26 November 2026: the median return, at most this')
     s.one('ix_ret', 'Market return on new capital, for the stylized S&P 500', '%', 'EC', valuation.MARKET_RETURN_ON_NEW_CAPITAL, F_PCT)
@@ -1064,7 +1072,10 @@ def settings_block(b, s):
     levels = gv.get('levels')
     if levels is None:
         m10 = run.definitions['base']['ebit_margins'][-1]
-        levels = sorted({round(m10 + d, 2) for d in (-0.03, -0.02, -0.01, 0.0, 0.01, 0.02)})
+        # Whole points around the base year-ten margin; built from whole numbers so no two levels round alike.
+        centre = int(round(m10 * 100))
+        levels = [(centre + d) / 100.0 for d in (-3, -2, -1, 0, 1, 2)]
+    b.grid_levels = list(levels)
     for q, lv in enumerate(levels):
         s.one('gl%d' % q, 'EBIT margin in year ten, level %d of the value grid' % (q + 1), '%', gv.get('source', 'MC'), lv, F_PCT,
               note='Levels the value grid on Sensitivity tests; illustrative' if q == 0 else None)
@@ -1075,6 +1086,33 @@ def bases_tolerance(b):
     """The largest gap between a component base and its reported segment, rounded up to the next $50m."""
     gaps = b.extras.get('component_base_tolerance')
     return gaps if gaps is not None else 150
+
+
+def _peer_moves(b):
+    """The largest year-to-year move in capex over revenue and in operating margin across the Peers sheet's
+    fifteen-year series: the subject from History's lines, each rival from its peer record."""
+    from .workbook_data import _values
+    series = []
+    h = b.history or {}
+    fys = [int(y['fiscal_year']) for y in (h.get('fiscal_years') or [])][-15:]
+    rev, _ = _values(h, 'revenue')
+    capex, _ = _values(h, 'capital_expenditure')
+    oi, _ = _values(h, 'operating_income')
+    series.append(([capex.get(fy) for fy in fys], [rev.get(fy) for fy in fys], [oi.get(fy) for fy in fys]))
+    for rec in getattr(b, 'peer_rivals_data', None) or [c for c in (b.peers or {}).get('companies') or []
+                                                          if c.get('role') == 'peer' and c.get('status') == 'included']:
+        rows = (rec.get('history') or {}).get('rows') or []
+        series.append(([r.get('capital_expenditure') for r in rows], [r.get('revenue') for r in rows],
+                       [r.get('operating_income') for r in rows]))
+    cx = mg = 0.0
+    for cap, rv, op in series:
+        for i in range(1, min(len(rv), 15)):
+            if rv[i] and rv[i - 1]:
+                if cap[i] is not None and cap[i - 1] is not None:
+                    cx = max(cx, abs(cap[i] / rv[i] - cap[i - 1] / rv[i - 1]))
+                if op[i] is not None and op[i - 1] is not None:
+                    mg = max(mg, abs(op[i] / rv[i] - op[i - 1] / rv[i - 1]))
+    return cx, mg
 
 
 def _moves(b, what):
@@ -1321,7 +1359,7 @@ class Block(object):
 FULL_ORDER = ['xflag', 'mflag', '#Free cash flow to the firm', 'g', 's2c', 'rev', 'ramp', 'mfin', 'mg', 'trate', 'ebit', 'tax',
               'nopat', 'rnds', 'rnd', 'nopat2', 'rx', 'rf2', 'rl', 'fcff', 'reinv', '-', '#Discounting', 'hold', 'rate', 'df', 'pv',
               '-', '#Value per share', 'gT', 'roic', 'tv', 'spv', 'pvtv', 'ev', 'bridge', 'eq', 'sh', 'vps', 'px', 'ratio', 'cagr',
-              'm10', '-', '#Margin the market price requires', 'mvx', 'mvs', 'need', 'avg', 'req', 'need_r', 'y10', 'avg_r', 'slope',
+              'm10', '-', '#Margin the market price requires', 'mvx', 'mvs', 'need', 'avg', 'req', 'need_r', 'y10', 'avg_r', 'slope', 'lin_s', 'lin_r',
               '-', '#Tests read by the Checks sheet', 'ok_g', 'ok_eq']
 BAND2 = ['xflag2', 'mflag2', 'g2', 'rev2', 'ebit2', 'tax2', 'nopat2b', 'rx2', 'rf2b', 'fcff2', 'rate2', 'df2', 'pv2', 'mvx2', 'mvs2']
 
@@ -1470,6 +1508,13 @@ def write_full(s, spec, b, ext=False):
         'slope': ('Value per share per unit of year-ten margin', '$', F_PS, dict(
             e='=(SUMPRODUCT(G%d:P%d,G%d:P%d)+%s*SUM(G%d:Q%d))/E%d' % (k['mvx'], k['mvx'], k['ramp'], k['ramp'], share_final, k['mvs'], k['mvs'], k['sh']),
             note='Added in equal steps; a point of margin adds a hundredth of it')),
+        # The solves above are exact while value is a straight line in margin: until the R&D added back after
+        # the forecast meets its cap of one less the final margin.
+        'lin_s': ('Same points: R&D add-back below its cap, so the solve is exact (1 = yes)', 'count', F_CNT, dict(
+            e='=IF(OR(%s=0,%s+E%d<=1-%s),1,0)' % (spec['rnd_factor'], E('mfin'), k['need'], spec['rnd_final']),
+            note='0 where the price needs a margin that leaves less than the R&D share')),
+        'lin_r': ('Equal steps: R&D add-back below its cap, so the solve is exact (1 = yes)', 'count', F_CNT, dict(
+            e='=IF(OR(%s=0,%s+E%d*%s<=1-%s),1,0)' % (spec['rnd_factor'], E('mfin'), k['need_r'], share_final, spec['rnd_final']))),
         'ok_g': ('Terminal rate above growth and growth below the return (1 = yes)', 'count', F_CNT, dict(
             e='=IF(OR(%s=1,AND(Q%d-%s>0,%s<%s)),1,0)' % (spec['roic_rule_no'], k['rate'], gT, gT, roic),
             note='Passes also when the return follows the rate, where the value is NOPAT over the rate')),
@@ -1895,7 +1940,7 @@ def proofs(b, s):
         return
     s.gap()
     s.sec('Proofs: each solved input recalculated in full gives the figure it was solved for')
-    s.header_row('Case', ['Value per share', 'Solved for', 'Difference'])
+    s.header_row('Case', ['Value per share', 'Solved for', 'Difference', 'Exact solve (1 = yes)', 'Difference tested'], height=26)
     for c in out:
         r = s.row(None, '%d. %s' % (c['number'], c['label']), '$')
         s.v('E', r, '=E%d' % b.blocks[c['key']]['vps'], F_PS)
@@ -1905,6 +1950,12 @@ def proofs(b, s):
         else:
             s.v('F', r, '=E%d' % b.blocks['scenario_' + t[1]]['vps'], F_PS)
         s.v('G', r, '=E%d-F%d' % (r, r), F_PS)
+        if c.get('proof_of'):
+            # A margin solve is linear; it is exact only below the R&D cap (the source block's own flag).
+            s.v('H', r, '=E%d' % b.blocks[c['proof_of']].k['lin_s' if c.get('proof_path') != 'ramp' else 'lin_r'], F_CNT)
+        else:
+            s.v('H', r, 1, F_CNT)
+        s.v('I', r, '=G%d*H%d' % (r, r), F_PS)
         b.proof_rows[c['key']] = r
     # Proofs that only together reach their target: the weighted solves.
     for which in ('implied', 'required'):
@@ -2272,10 +2323,7 @@ def build_sensitivity(b):
             table('Value per share at each Treasury rate', ['Value per share'], [(c['label'], '$', F_PS, [link(c['key'], 'vps')]) for c in tr])
     # Value per share at a given operating margin in year ten (the engine's value is linear in the margin path).
     gv = b.extras.get('value_grid') or {}
-    levels = gv.get('levels')
-    if levels is None:
-        m10 = b.run.definitions['base']['ebit_margins'][-1]
-        levels = [round(m10 + d, 2) for d in (-0.02, -0.01, 0, 0.01, 0.02, 0.04)]
+    levels = b.grid_levels          # set with the inputs on Inputs, one list for both sheets
     methods = [m for m in (gv.get('cases') or ['scenario_base', 'terminal_return_15_percent', 'rate_history_highest']) if m in keys][:3]
     I = b.s['Inputs']
     s.sec('Value per share at a given EBIT margin in year ten: the forecast path moved in equal steps')

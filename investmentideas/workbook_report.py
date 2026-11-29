@@ -384,8 +384,13 @@ def build_checks(b):
     for c in b.cases['cases']:
         if c.get('target') is not None and c['kind'] != 'alias':
             r = b.proof_rows[c['key']]
-            test('Proof, case %d: value at the solved input gives the figure it was solved for' % c['number'], '$', '=Cases!$E$%d' % r, '=Cases!$F$%d' % r,
-                 'tol_ps', F_PS, c.get('note'))
+            if c.get('proof_of'):
+                test('Proof, case %d: the solved margin gives the figure it was solved for, where the solve is exact' % c['number'],
+                     '$', '=Cases!$I$%d' % r, I.link('none'), 'tol_ps', F_PS,
+                     'A margin that leaves less than the R&D share is outside the linear solve (Cases, column H)')
+            else:
+                test('Proof, case %d: value at the solved input gives the figure it was solved for' % c['number'], '$',
+                     '=Cases!$E$%d' % r, '=Cases!$F$%d' % r, 'tol_ps', F_PS, c.get('note'))
     for which in ('implied', 'required'):
         if 'weighted_' + which in b.proof_rows:
             r = b.proof_rows['weighted_' + which]
@@ -407,9 +412,9 @@ def build_checks(b):
     s.gap()
     s.sec('Typed figures on History, Peers and Inputs: these feed the master check')
     if b.history_lines_reconcile:
-        test('Gross profit less operating expenses equals operating income', '$m', H.link('gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'All fifteen years')
+        test('Gross profit less operating expenses equals operating income', '$m', H.link('gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
     if getattr(b, 'segment_oi_ties', False):
-        test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'All fifteen years')
+        test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
     if 'eps_gap_max' in H.k:
         test('Earnings per share equal net income over diluted shares', '$', H.link('eps_gap_max', 'S'), I.link('tol_ps'), 'tol_ps', F_PS,
              'Largest gap of fifteen years, against a cent of rounding')
@@ -425,7 +430,7 @@ def build_checks(b):
         test('Run\'s component base against History: %s' % I.ws['B%d' % I.k['sb%s' % q]].value.split(': ')[-1], '$m', I.link('sb%s' % q, 'F'),
              H.link(hkey, 'S'), 'tol_round', F_M)
     if 'peak_run' in I.k:
-        test('Peak margin the run uses against History and the latest twelve months', '%', I.link('peak_run'), I.link('peak_calc'),
+        test('Peak margin the run uses against History', '%', I.link('peak_run'), I.link('peak_calc'),
              'tol_hist', F_RATE, 'Two readings of the same filings')
     if 'med_run' in I.k:
         test('Median return the run uses against History', '%', I.link('med_run'), I.link('hist_med', 'F'), 'tol_hist', F_RATE)

@@ -35,6 +35,20 @@ def _adjusted(history, line):
     return {int(k): v for k, v in (data.get('values_split_adjusted') or {}).items()}
 
 
+def _year_list(fys):
+    """2015 to 2021 and 2011: runs of consecutive years as ranges."""
+    out, run = [], []
+    for fy in sorted(fys):
+        if run and fy != run[-1] + 1:
+            out.append(run)
+            run = []
+        run.append(fy)
+    if run:
+        out.append(run)
+    parts = ['%d to %d' % (r[0], r[-1]) if len(r) > 2 else ' and '.join(str(x) for x in r) for r in out]
+    return parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' and ' + parts[-1]
+
+
 class Years(object):
     """The fifteen display years and the opening year before them."""
 
@@ -145,21 +159,46 @@ def build_history(b):
     if 'pretax' in k and 'tax' in k:
         s.series('etr', 'Effective tax rate', '%', None, HC,
                  lambda c, i: '=-%s%d/%s%d' % (c, k['tax'], c, k['pretax']), F_PCT, italic=True)
-    hist_row('sh_rep', 'Diluted shares, as reported', 'm shares', 'diluted_shares', fmt=F_SH, required=True)
-    shares_v, _ = _values(h, 'diluted_shares')
+    shares_v, sh_data = _values(h, 'diluted_shares')
+    eps_v, eps_data = _values(h, 'diluted_eps')
+    missing = [fy for fy in years.fy if shares_v.get(fy) is None]
+    hist_row('sh_rep', 'Diluted shares, as reported', 'm shares', 'diluted_shares', fmt=F_SH, required=True,
+             note=('Blank in fiscal %s: no annual report tags the total, only counts by share class' % _year_list(missing))
+             if missing else None)
+    splits = (h.get('annual') or {}).get('splits') or []
+
+    def factor(fy):
+        # The splits filed after the filing each year's figure comes from (history's own split list).
+        src = ((sh_data.get('sources') or {}).get(str(fy)) or (eps_data.get('sources') or {}).get(str(fy)) or {})
+        filed = src.get('filed')
+        if not filed:
+            return 1.0
+        f = 1.0
+        for sp in splits:
+            if (sp.get('first_filed_on_new_basis') or '') > filed:
+                f *= sp['factor']
+        return f
+    factors = {fy: factor(fy) for fy in years.fy}
     adj = _adjusted(h, 'diluted_shares')
-    factors = {fy: (adj[fy] / shares_v[fy] if fy in adj and shares_v.get(fy) else 1.0) for fy in years.fy}
+    for fy in years.fy:
+        if fy in adj and shares_v.get(fy) and abs(adj[fy] / shares_v[fy] - factors[fy]) > 1e-6 * factors[fy]:
+            raise WorkbookError('fiscal %d: the split factor from the filing dates (%.4f) differs from history\'s '
+                                'split-adjusted shares (%.4f)' % (fy, factors[fy], adj[fy] / shares_v[fy]))
     r = s.row('split', 'Shares each reported share has become since', 'x', 'HS',
               'Stock splits since the filing; 1 means none' if all(abs(f - 1) < 1e-9 for f in factors.values())
               else 'Stock splits since each filing, from the share counts reported before and after')
     for fy, c in years.col.items():
         s.v(c, r, round(factors[fy], 6), '0.000_)')
     s.series('sh', 'Diluted shares, on today\'s basis', 'm shares', None, HC,
-             lambda c, i: '=%s%d*%s%d' % (c, k['sh_rep'], c, k['split']), F_SH)
+             lambda c, i: ('=%s%d*%s%d' % (c, k['sh_rep'], c, k['split'])) if years.fy[i] not in missing else
+             '=IF(COUNTA(%s%d)>0,%s%d*%s%d,"")' % (c, k['sh_rep'], c, k['sh_rep'], c, k['split']), F_SH)
+    eps_missing = [fy for fy in years.fy if eps_v.get(fy) is None]
     hist_row('eps_rep', 'Diluted earnings per share, as reported', '$', 'diluted_eps', fmt=F_PS, scale=None)
     if 'eps_rep' in k:
         s.series('eps', 'Diluted earnings per share, on today\'s basis', '$', None, HC,
-                 lambda c, i: '=%s%d/%s%d' % (c, k['eps_rep'], c, k['split']), F_PS)
+                 lambda c, i: ('=%s%d/%s%d' % (c, k['eps_rep'], c, k['split'])) if years.fy[i] not in eps_missing else
+                 '=IF(COUNTA(%s%d)>0,%s%d/%s%d,"")' % (c, k['eps_rep'], c, k['eps_rep'], c, k['split']), F_PS)
+        b.eps_years = [fy for fy in years.fy if fy not in missing and fy not in eps_missing]
     s.series('growth', 'Revenue growth', '%', None, HC[1:], lambda c, i: '=%s%d/%s%d-1' % (c, k['rev'], HC[i], k['rev']),
              F_PCT, italic=True)
     s.series('gm', 'Gross margin', '%', None, HC, lambda c, i: '=%s%d/%s%d' % (c, k['gp'], c, k['rev']), F_PCT, italic=True)
@@ -555,8 +594,9 @@ def segments_block(b, s, years, signs):
         data = (seg.get('lines') or {}).get(line)
         if not data:
             continue
+        # Each year on the basis history chose for it (its latest annual report). Superseded readings are
+        # earlier versions of the same years and are never added to them.
         members = dict(data.get('members') or {})
-        members.update({m: v for m, v in (data.get('superseded') or {}).items() if m not in members})
         names = order.get(line) or sorted(members, key=lambda m: -(_last_value(members[m], years) or 0))
         if line == 'operating_income' and 'revenue' in out and not order.get(line):
             first = [m for _, m, _ in out['revenue'] if m in members]
@@ -568,7 +608,7 @@ def segments_block(b, s, years, signs):
             s.sec('Segments, fiscal %d to %d, from each annual report' % (years.fy[0], years.fy[-1]))
             r = s.row(None, 'Annual report each year is read from')
             for fy, c in years.col.items():
-                sid = b.annual_report_id(fy)
+                sid = b.segment_report_id(fy, line)
                 if sid:
                     s.put('%s%d' % (c, r), sid, h='right')
         rows = []
@@ -616,13 +656,23 @@ def segments_block(b, s, years, signs):
                      lambda c, j, rr=rr, r=r: '=IF(%s%d>0,%s%d/%s%d,0)' % (c, rr, c, r, c, rr), F_PCT, italic=True)
     b.segments = out
     if 'revenue' in out:
-        tie = (seg.get('tie_out') or {})
-        s.one('seg_gap_sum', 'Operating income from the segments less reported, all years', '$m', None,
-              '=SUMPRODUCT(ABS(E%d:S%d-E%d:S%d))' % (k['seg_total'], k['seg_total'], k['opinc'], k['opinc'])
+        tie = (seg.get('tie_out') or {}).get('operating_income') or {}
+        # A year counts when the filing's segment note adds to its own consolidated figure and that figure is
+        # the one on this sheet (a later filing can restate the year, as Alphabet's fiscal 2012 for Motorola).
+        ties = {fy: (tie.get(str(fy)) or {}).get('ties') in ('exact', 'within_rounding') and
+                abs((tie.get(str(fy)) or {}).get('annual_record_difference') or 0) < 0.5e6 for fy in years.fy}
+        if 'seg_total' in k:
+            # Typed from history's tie-out: 1 where the filing's segment note, with its reconciling items,
+            # adds to reported operating income. Only those years are held to a nil difference.
+            s.series('seg_ties', 'Segment note reconciles to operating income (1 = yes)', 'count', 'HG', HC,
+                     lambda c, i: 1 if ties[years.fy[i]] else 0, F_CNT,
+                     note='0 where the reconciling items are not all tagged, or the note restates the reported year')
+        s.one('seg_gap_sum', 'Operating income from the segments less reported, years that reconcile', '$m', None,
+              '=SUMPRODUCT(E%d:S%d,ABS(E%d:S%d-E%d:S%d))' % (k['seg_ties'], k['seg_ties'], k['seg_total'], k['seg_total'],
+                                                            k['opinc'], k['opinc'])
               if 'seg_total' in k else '=0', F_M, column='S',
-              note='Must be nil where the segment note reconciles to operating income')
-        b.segment_oi_ties = all((tie.get('operating_income') or {}).get(str(fy), {}).get('ties') in ('exact', 'within_rounding', 'explained')
-                                for fy in years.fy) if 'seg_total' in k else False
+              note='Must be nil: each reconciling year rebuilt from its segments')
+        b.segment_oi_ties = 'seg_total' in k and any(ties.values())
     s.gap()
 
 
@@ -733,11 +783,14 @@ def history_tests(b, s, years, signs):
     k = s.k
     s.sec('Tests of the typed figures, read by the Checks sheet')
     if 'eps' in k:
-        s.series('eps_calc', 'Net income over diluted shares', '$', None, HC,
-                 lambda c, i: '=%s%d/%s%d' % (c, k['ni'], c, k['sh']), F_PS)
-        s.series('eps_gap', 'Reported less calculated earnings per share', '$', None, HC,
+        both = set(getattr(b, 'eps_years', years.fy))
+        cols = [c for fy, c in zip(years.fy, HC) if fy in both]
+        s.series('eps_calc', 'Net income over diluted shares', '$', None, cols,
+                 lambda c, i: '=%s%d/%s%d' % (c, k['ni'], c, k['sh']), F_PS,
+                 note=None if len(cols) == len(HC) else 'Years with both a share count and earnings per share')
+        s.series('eps_gap', 'Reported less calculated earnings per share', '$', None, cols,
                  lambda c, i: '=%s%d-%s%d' % (c, k['eps'], c, k['eps_calc']), F_PS)
-        s.one('eps_gap_max', 'Largest difference, fifteen years', '$', None,
+        s.one('eps_gap_max', 'Largest difference, years with both' if len(cols) < len(HC) else 'Largest difference, fifteen years', '$', None,
               '=MAX(MAX(E%d:S%d),-MIN(E%d:S%d))' % (k['eps_gap'], k['eps_gap'], k['eps_gap'], k['eps_gap']), F_PS, column='S')
     s.one('fy_lo', 'Shortest fiscal year accepted', 'days', 'C1', roic.CONSECUTIVE_DAYS[0], F_CNT,
           note='The range roic.py accepts for consecutive fiscal years')
@@ -909,6 +962,20 @@ def build_peers(b):
                 n, d = '%s%d' % (c, k['%s_%d' % (num, j)]), '%s%d' % (c, k['%s_%d' % (den, j)])
                 s.v(c, r, '=IF(AND(COUNTA(%s)>0,COUNTA(%s)>0),%s%s/%s,"")' % (n, d, '-' if scale else '', n, d), fmt, italic=True)
             s.v(med, r, '=MEDIAN(%s%d:%s%d)' % (pc[1], r, pc[-1], r), fmt, italic=True)
+        if key in ('m15', 'c15'):
+            # Each year's move from the year before, only where both years have both figures, so a rival's
+            # missing early year is never read as a move from nil.
+            s.gap()
+            s.sec('Move in %s from the year before, points' % ('operating margin' if key == 'm15' else 'capex over revenue'))
+            for j in range(1, 15):
+                back = 14 - j
+                lab = 'Latest fiscal year' if back == 0 else ('1 year earlier' if back == 1 else '%d years earlier' % back)
+                r = s.row('%s_mv%d' % (key, j), lab, '%', None, italic=True)
+                for c in pc:
+                    cells = ['%s%d' % (c, k['%s_%d' % (x, jj)]) for x in (num, den) for jj in (j, j - 1)]
+                    s.v(c, r, '=IF(AND(%s),ABS(%s%d-%s%d),"")' % (
+                        ','.join('COUNTA(%s)>0' % x for x in cells), c, k['%s_%d' % (key, j)], c, k['%s_%d' % (key, j - 1)]),
+                        F_PTS, italic=True)
     for c in pc:
         s.v(c, avg_row, '=AVERAGE(%s%d:%s%d)' % (c, k['r15_10'], c, k['r15_14']), F_PCT)
     s.v(med, avg_row, '=MEDIAN(%s%d:%s%d)' % (pc[1], avg_row, pc[-1], avg_row), F_PCT)
@@ -997,8 +1064,8 @@ def peers_tests(b, s, pc, med, signs):
           '=SUMPRODUCT(--(%s<E%d))+SUMPRODUCT(--(%s>E%d))' % (pe, k['pe_lo'], pe, k['pe_hi']), F_CNT,
           note='Catches a price or a share count typed in the wrong unit; a loss-making rival is excluded by the bound')
     s.one('cx_steps', 'Moves in capex over revenue beyond the bound', 'count', None,
-          '=SUMPRODUCT(--(ABS(E%d:%s%d-E%d:%s%d)>E%d))' % (k['c15_1'], last, k['c15_14'], k['c15_0'], last, k['c15_13'], k['cx_b']),
+          '=COUNTIF(E%d:%s%d,">"&E%d)' % (k['c15_mv1'], last, k['c15_mv14'], k['cx_b']),
           F_CNT, note='Fifteen years for every company; catches a slipped decimal')
     s.one('mg_steps', 'Moves in operating margin beyond the bound', 'count', None,
-          '=SUMPRODUCT(--(ABS(E%d:%s%d-E%d:%s%d)>E%d))' % (k['m15_1'], last, k['m15_14'], k['m15_0'], last, k['m15_13'], k['mg_b']),
+          '=COUNTIF(E%d:%s%d,">"&E%d)' % (k['m15_mv1'], last, k['m15_mv14'], k['mg_b']),
           F_CNT)
