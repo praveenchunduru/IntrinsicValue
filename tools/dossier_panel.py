@@ -75,7 +75,32 @@ PANEL = (
     ('GOOGL', 'operating'),
     ('IBM', 'exhibit 13 filer'), ('MS', 'bank, cross-reference index'), ('MET', 'insurer'), ('PSA', 'REIT'),
     ('CRWV', 'recent filer'), ('SONY', '20-F'), ('CNI', '40-F refusal'), ('MSB', 'trust, plain-text history'),
+    # Review 4's 26 companies (fix 4), boundaries from that review: its hand-checked rows and the true boundaries of the
+    # rows it found wrong.
+    ('HBAN', 'bank, loans-and-leases note'), ('KEY', 'bank, 10-Q MD&A before Item 1'), ('TRV', 'insurer'),
+    ('L', 'insurance conglomerate'), ('WELL', 'REIT'), ('SO', 'combined utility 10-K, 7A pointer before the MD&A'),
+    ('AEP', 'combined utility 10-K, MD&A under a banner'), ('ED', 'utility, lettered notes'), ('NEE', 'utility'),
+    ('NVS', '20-F, table header "items4"'), ('SAP', '20-F, (A.1) notes'), ('SHEL', 'annual-report 20-F, cross-reference'),
+    ('ASML', '20-F over the size limit'), ('SU', '40-F refusal'), ('TD', '40-F refusal'), ('LWAY', 'small cap'),
+    ('CHYM', 'recent IPO, financial'), ('CRCL', 'recent IPO, financial'), ('HON', 'topical 10-K, MD&A in two page ranges'),
+    ('PFE', 'exhibit 13 history'), ('EPD', 'MLP, special-meeting proxy, Part III'), ('SBR', 'royalty trust'),
+    ('COP', 'Items 1 and 2 combined'), ('NTRS', 'trust bank, 10-Q MD&A first'), ('BAC', 'bank'), ('PG', 'misspelt SCT column'),
+    # Fix 4's hold-out set, recorded blind before the code changed (fixes-dossier-4-work/holdout.json).
+    ('ADBE', 'hold-out: fiscal November'), ('DAL', 'hold-out: airline'), ('ESP', 'hold-out: small cap, no 1A or 7A'),
+    ('GEHC', 'hold-out: GE spin-off'), ('GEV', 'hold-out: run-in item and note headings'), ('HNGE', 'hold-out: 2025 IPO'),
+    ('LLY', 'hold-out: 7A points into Item 7'), ('MMM', 'hold-out: conglomerate, stacked tenure figures'),
+    ('RSKIA', 'hold-out: small cap, split item labels, Part III in the 10-K'), ('TGT', 'hold-out: wrapped CD&A heading'),
+    ('AMT', 'hold-out: REIT'), ('BMO', 'hold-out: 40-F'), ('CB', 'hold-out: insurer'), ('EXC', 'hold-out: combined utility'),
+    ('FITB', 'hold-out: bank'), ('MPLX', 'hold-out: MLP, Part III'), ('PBT', 'hold-out: royalty trust'),
+    ('STT', 'hold-out: trust bank'), ('TM', 'hold-out: 20-F'), ('UL', 'hold-out: annual-report 20-F'),
 )
+# Out of version 1's scope (owner decision, 29 November 2026: US domestic 10-K filers only; no banks, insurers, other
+# financials, REITs, utilities, partnerships, trusts or foreign filers). Recorded and judged, reported apart.
+OUT_OF_SCOPE = frozenset({
+    'ALL', 'AXP', 'BRK-B', 'C', 'CNI', 'CNQ', 'DUK', 'EQIX', 'GS', 'JPM', 'MET', 'MS', 'MSB', 'NRT', 'O', 'PGR', 'PLD',
+    'PSA', 'RY', 'SCHW', 'SONY', 'SPG', 'TSM', 'UNH', 'USB', 'WFC',
+    'AEP', 'ASML', 'BAC', 'CHYM', 'CRCL', 'ED', 'EPD', 'HBAN', 'KEY', 'L', 'NEE', 'NTRS', 'NVS', 'SAP', 'SBR', 'SHEL', 'SO',
+    'SU', 'TD', 'TRV', 'WELL', 'AMT', 'BMO', 'CB', 'EXC', 'FITB', 'MPLX', 'PBT', 'STT', 'TM', 'UL'})
 ANNUAL_TRUTH = ('business', 'risk_factors', 'mdna')
 PROXY_TRUTH = ('compensation_discussion', 'summary_compensation_table', 'beneficial_ownership', 'board_tenure')
 TEXT_ROLES = ('annual_report', 'proxy')
@@ -94,6 +119,31 @@ def root_dirs(args):
 def doc_key(doc):
     """A stable name for a document of a role: annual_report, annual_report-EX-13, proxy, ..."""
     return doc['role'] + (f"-{doc['exhibit']}" if doc.get('exhibit') else '')
+
+
+def doc_name(doc):
+    """The name of one document among several of a role: quarterly_report@2026-10-29, earlier_annual_report@2021-02-26,
+    annual_report@2026-02-13-EX-13."""
+    return f"{doc['role']}@{doc.get('filing_date')}" + (f"-{doc['exhibit']}" if doc.get('exhibit') else '')
+
+
+def target_doc(entry, docs):
+    """The document an expected entry names: by ``doc_key`` or ``doc_name``; a proxy entry recorded in the annual
+    report ("doc": "annual_report") is the 10-K's Part III, read as the proxy."""
+    wanted = entry.get('doc', entry['role'])
+    found = next((doc for doc in docs if doc_key(doc) == wanted or doc_name(doc) == wanted), None)
+    if found is None and entry['role'] == 'proxy' and wanted == 'annual_report':
+        found = next((doc for doc in docs if str(doc.get('form', '')).startswith('10-K')), None)
+    if found is None and '@' not in wanted:
+        # The latest document of a role when the entry names the role only (several 10-Qs, the newest first).
+        found = next((doc for doc in docs if doc_key(doc) == wanted.split('@')[0]), None) if wanted == entry['role'] else None
+    return found
+
+
+# The five verdicts of the fix-4 measure: what each panel verdict means for the writer.
+FIVE = {'at boundary': 'at boundary', 'expected gap': 'correct gap', 'wrong': 'wrong, no gap',
+        'given where none': 'wrong, no gap', 'truncated': 'truncated, no gap', 'stated gap': 'wrongly gapped',
+        'gapped correct': 'wrongly gapped', 'missing': 'wrongly gapped', 'no text': 'no text', 'bad anchor': 'bad anchor'}
 
 
 # ---------------------------------------------------------------------------
@@ -161,9 +211,12 @@ def between_is_furniture(text, low, high):
     """True when ``text[low:high]`` holds only page furniture: page numbers, short running headers, blank lines."""
     if high < low:
         return False
-    for line in text[low:high].split('\n'):
-        line = ' '.join(line.split())
-        if not line or D._is_furniture(line, text):
+    offset = low
+    for raw in text[low:high].split('\n'):
+        line, line_start, offset = ' '.join(raw.split()), offset, offset + len(raw) + 1
+        # Page furniture: running headers and footers, page numbers, and the numbered footer lines the page layout
+        # reads as page breaks ("45 Honeywell International Inc.").
+        if not line or D._is_furniture(line, text) or D._is_page_break(text, line_start):
             continue
         if len(line.split()) > 14 or re.search(r'[.;:!?]$', line) and len(line.split()) > 3:
             return False
@@ -180,11 +233,19 @@ def judge(entry, dossier, texts):
                 for doc, section in sections]
     gaps = [gap for gap in dossier['gaps'] if gap['role'] == role and gap.get('section') == key]
     if entry.get('gap'):
-        if sections:
-            doc, section = sections[0]
+        named = target_doc(entry, docs) if entry.get('doc') else None
+        own = [(doc, section) for doc, section in sections if named is None or doc is named]
+        if own:
+            doc, section = own[0]
             return 'given where none', f"{section['words']} words from {section['title'][:60]!r}"
         return 'expected gap', gaps[0]['reason'][:120] if gaps else 'no section (no gap recorded)'
-    target = next((doc for doc in docs if doc_key(doc) == entry.get('doc', role)), None)
+    target = target_doc(entry, docs)
+    if target is not None and sum(1 for doc in docs if not doc.get('exhibit')) > 1:
+        # A role with several documents (10-Qs, earlier annual reports): only the named document and its exhibits count.
+        family = {target['doc_id'], target.get('parent_doc_id')} | {doc['doc_id'] for doc in docs
+                                                                    if doc.get('parent_doc_id') == target['doc_id']}
+        sections = [(doc, section) for doc, section in sections if doc['doc_id'] in family]
+        gaps = [gap for gap in gaps if gap.get('doc_id') in family or gap.get('doc_id') is None]
     if target is None:
         if sections:
             return 'wrong', f"expected in {entry.get('doc', role)}, given in {doc_key(sections[0][0])}"
@@ -228,15 +289,23 @@ def judge(entry, dossier, texts):
         if sections:
             return 'wrong', f"given in {doc_key(sections[0][0])}, expected in {doc_key(target)}"
         return ('stated gap' if gaps else 'missing'), (gaps[0]['reason'][:200] if gaps else 'no section and no gap')
-    details = []
+    details, short = [], []
     for start, end, part in expected:
         section = next((section for section in mine if section['start_char'] <= start + 5 and
                         section['full_end_char'] > start), None) or \
-            next((section for section in mine if abs(section['start_char'] - start) < 2000), mine[0])
+            next((section for section in mine if abs(section['start_char'] - start) < 2000), None)
+        if section is None and part.get('contains') and not part.get('end') and key == 'board_tenure':
+            section = mine[0]  # a statement may be given wherever the filing states it
+        if section is None:
+            # An expected part with no section near it: the text given is short of the section.
+            short.append(f"part at {start} {norm(text[start:start + 60])!r} not given")
+            continue
         problems = []
         # A statement (board tenure) may be given wherever the filing states it: it must hold the figure, be short
         # and say average or median; where it starts is not compared.
-        loose = part.get('contains') and not part.get('end')
+        loose = part.get('contains') and not part.get('end') and key == 'board_tenure'
+        if part.get('contains') and not part.get('end') and key != 'board_tenure':
+            end = None  # an opening (an MD&A overview): its start, what it holds and its size are compared
         if not loose and section['start_char'] != start and \
                 not between_is_furniture(text, min(start, section['start_char']), max(start, section['start_char'])):
             problems.append(f"starts at {section['start_char']} {norm(text[section['start_char']:section['start_char'] + 60])!r},"
@@ -246,16 +315,21 @@ def judge(entry, dossier, texts):
             problems.append('names no average or median')
         if part.get('contains') and norm(part['contains']).lower() not in held.lower():
             problems.append(f"does not hold {part['contains']!r}")
+        early = False
         if end is not None:
             full_end = section['full_end_char']
             if full_end > end or not between_is_furniture(text, full_end, end):
-                problems.append(f"ends at {full_end} before {norm(text[full_end:full_end + 60])!r}, expected {end} before "
-                                f"{norm(text[end:end + 60])!r}")
+                early = not problems and full_end < end
+                (short if early else problems).append(
+                    f"ends at {full_end} before {norm(text[full_end:full_end + 60])!r}, expected {end} before "
+                    f"{norm(text[end:end + 60])!r}")
         if part.get('max_words') and section['full_words'] > part['max_words']:
             problems.append(f"{section['full_words']} words, over {part['max_words']}")
         details.extend(problems)
     if details:
-        return 'wrong', '; '.join(details)[:600]
+        return 'wrong', '; '.join(details + short)[:600]
+    if short:
+        return 'truncated', '; '.join(short)[:600]
     return 'at boundary', f"{len(mine)} part(s)"
 
 
@@ -269,6 +343,10 @@ def compare(expected, out_dir, texts_dir):
         texts = {}
         for doc in dossier['documents']:
             file = texts_dir / ticker / f'{doc_key(doc)}.txt'
+            if not file.exists() or doc['role'] in ('quarterly_report', 'earlier_annual_report'):
+                file = texts_dir / ticker / f'{doc_name(doc)}.txt'
+            if doc.get('part_iii'):
+                file = texts_dir / ticker / 'annual_report.txt'  # the 10-K's Part III, read as the proxy
             if file.exists():
                 text = file.read_text(encoding='utf-8')
                 # A run made before a cleaning change that maps one character to one (the hyphens of 2026-11-29)
@@ -307,11 +385,19 @@ def command_run(args):
     summary = {}
     for row in rows:
         summary[row['verdict']] = summary.get(row['verdict'], 0) + 1
-    report = {'run': out_dir.name, 'companies': results, 'boundaries': rows, 'summary': summary}
+    five = {}
+    for row in rows:
+        scope = 'out of v1 scope' if row['ticker'] in OUT_OF_SCOPE else 'in v1 scope'
+        five.setdefault(scope, {})
+        five[scope][FIVE.get(row['verdict'], row['verdict'])] = five[scope].get(FIVE.get(row['verdict'], row['verdict']), 0) + 1
+    report = {'run': out_dir.name, 'companies': results, 'boundaries': rows, 'summary': summary, 'five': five}
     name = 'panel.json' if not args.tickers else 'panel-partial.json'
     (out_dir / name).write_text(json.dumps(report, indent=1), encoding='utf-8')
     lines = [f'# Dossier panel, run {out_dir.name}', '', 'Verdicts: ' + ', '.join(f'{key} {value}' for key, value in
                                                                                  sorted(summary.items())), '']
+    for scope, table in sorted(five.items()):
+        lines.append(f'{scope}: ' + ', '.join(f'{key} {value}' for key, value in sorted(table.items())))
+    lines.append('')
     for row in rows:
         if row['verdict'] not in ('at boundary', 'expected gap'):
             lines.append(f"- {row['ticker']} {row['role']} {row['key']}: **{row['verdict']}** {row['detail']}")

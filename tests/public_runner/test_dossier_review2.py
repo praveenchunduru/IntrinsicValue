@@ -551,7 +551,8 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(any('not the next heading' in failure for failure in failures), failures)
 
     def test_running_header_of_its_own_part_is_no_end_but_a_part_over_the_next_item_is(self):
-        body = '\n'.join(['Item 7', 'Overview', prose(300), 'PART II', 'Item 7', prose(300), 'PART II', 'Item 7A',
+        # A bare label is an item heading only over its title (fix 4): the section opens at its titled heading.
+        body = '\n'.join(['Item 7. Management’s Discussion and Analysis', 'Overview', prose(300), 'PART II', 'Item 7', prose(300), 'PART II', 'Item 7A',
                           'Market risk is low.'])
         own = body.index('PART II')
         failures, _ = self.guard(body, 'mdna', 0, own - 1, self.ITEM)
