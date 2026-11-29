@@ -1837,6 +1837,16 @@ def _readings(gaap, concepts, rule, unit_kind, currency, period, as_of, report_e
 SPLIT_SNAP = .005
 
 
+def simple_ratio(factor):
+    """The simple split ratio (n-for-1, 1-for-n, n-for-m with m up to 4) within 0.5% of ``factor``, or None."""
+    if not factor or factor <= 0:
+        return None
+    snapped = snap_split(factor)
+    return snapped if snapped != factor or any(
+        abs(factor - numerator / denominator) < 1e-12 or abs(factor - denominator / numerator) < 1e-12
+        for denominator in (1, 2, 3, 4) for numerator in range(1, 201)) else None
+
+
 def snap_split(factor):
     """The nearest simple split ratio when within 0.5%, else the factor (Nvidia's 9.9996 is 10)."""
     if not factor or factor <= 0:

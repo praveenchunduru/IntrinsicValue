@@ -652,8 +652,8 @@ def splits(chart, after, through):
         if stamp is None or not top or not bottom or top <= 0 or bottom <= 0:
             continue
         ratio = top / bottom
-        if _history.snap_split(ratio) == ratio and not (float(top).is_integer() and float(bottom).is_integer()):
-            # Not a split: a price adjustment for a spin-off listed among split events (Honeywell's 0.9535 on
+        if _history.simple_ratio(ratio) is None:
+            # Not a split: a price adjustment for a spin-off listed among split events (Honeywell's 1907:2000 on
             # 2026-06-29). Share counts are not multiplied by it.
             continue
         day = datetime.fromtimestamp(stamp, zone).date()
@@ -2027,9 +2027,9 @@ def _market_value(record, figures, shares, sheet_date, ticker, valuation_date, g
             ratio = count / (reference['count'] * reference_factor)
             known = [ratio_ for _, ratio_ in splits(chart, '1900-01-01', today.isoformat())]
             near = [r for r in known if abs(ratio / r - 1) <= SPLIT_BASIS_TOLERANCE or abs(ratio * r - 1) <= SPLIT_BASIS_TOLERANCE]
-            if not near and abs(ratio - 1) > SHARE_CHANGE_NOTE and _history.snap_split(ratio) != ratio:
+            if not near and abs(ratio - 1) > SHARE_CHANGE_NOTE and _history.simple_ratio(ratio):
                 # A whole split ratio the chart does not list (a consolidation at a separation): the same refusal.
-                near = [_history.snap_split(ratio)]
+                near = [_history.simple_ratio(ratio)]
             if near and abs(ratio - 1) > SHARE_CHANGE_NOTE:
                 refused = (f'The share count ({_number(count)}) is {ratio:.3g} times the latest diluted share count '
                            f'({_number(reference["count"])}, filed {reference["filed"]}, on the valuation date\'s basis), a '

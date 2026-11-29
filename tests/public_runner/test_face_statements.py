@@ -289,7 +289,8 @@ class GeneralizationTests(unittest.TestCase):
 
     def test_a_spin_off_price_factor_is_not_a_split(self):
         chart = {'chart': {'result': [{'meta': {'exchangeTimezoneName': 'America/New_York'}, 'events': {'splits': {
-            '1': {'date': 1782740400, 'numerator': 0.9535, 'denominator': 1},
+            '1': {'date': 1782740400, 'numerator': 1907.0, 'denominator': 2000.0},
+            '3': {'date': 1782740500, 'numerator': 0.9535, 'denominator': 1},
             '2': {'date': 1717479000, 'numerator': 10, 'denominator': 1}}}}]}}
         self.assertEqual([ratio for _, ratio in peers.splits(chart, '2024-01-01', '2026-11-27')], [10.0])
 
