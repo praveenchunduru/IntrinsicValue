@@ -761,5 +761,274 @@ class PdfLinkTests(unittest.TestCase):
             self.assertNotIn(b'file:', out)
             self.assertIn(b'/URI (https://www.sec.gov/x)', out)
 
+
+class ReviewThreeTests(unittest.TestCase):
+    """The third review's page-renderer findings, and the rules its surviving mutations showed untested."""
+    EX = '# T\n\n## 1. A\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n'
+
+    def inner(self, chart):
+        ctx = {'ids': {}, 'warnings': [], 'problems': [], 'label': 'Exhibit 1', 'used': set()}
+        return rh._exhibit_inner(chart, rh._Inline(), ctx)[0], ctx
+
+    def test_a_chart_refused_at_phone_width_shows_its_table_on_a_phone(self):          # R3-1, the last step
+        chart = rc.hbar_chart([{'label': 'Row', 'value': 5, 'text': 'a value label far too long for a phone, sixty characters!'}])
+        with self.assertRaises(rc.ChartError):
+            chart.redraw(width=rc.PHONE_WIDTH)
+        html, _ = self.inner(chart)
+        self.assertIn('<svg class="dk"', html)
+        self.assertNotIn('<svg class="ph"', html)
+        self.assertIn('<div class="ph-tbl table" aria-hidden="true"><table class="">', html)
+        self.assertIn('a value label far too long', html.split('ph-tbl')[1])
+        css = rh.page_css()
+        self.assertIn('.chart .ph-tbl{display:none}', css[:css.index('@media')])
+        self.assertIn('.chart>.ph-tbl{display:block', css[css.index('@media (max-width:520px)'):])
+        self.assertIn('.chart .ph-tbl{display:none!important}', css[css.index('@media print'):])
+
+    def test_the_phone_copy_is_hidden_on_a_desktop_and_in_print(self):               # M21
+        css = rh.page_css()
+        screen, phone, prt = css[:css.index('@media')], css[css.index('@media (max-width:520px)'):], css[css.index('@media print'):]
+        self.assertIn('.chart svg.ph{display:none}', screen)
+        self.assertNotRegex(screen, r'svg\.ph\{display:block')
+        self.assertIn('.chart>svg.dk{display:none}.chart>svg.ph{display:block}', phone)
+        self.assertIn('.chart svg.ph,.chart .ph-tbl{display:none!important}.chart svg.dk{display:block!important}', prt)
+
+    def test_type_under_seven_points_is_reported(self):                                # M18
+        _, ctx = self.inner(rc.line_chart(['a', 'b'], [{'name': 'S', 'values': [1, 2]}], {'width': 1600}))
+        self.assertTrue(any('under 7 pt' in p for p in ctx['problems']), ctx['problems'])
+        _, ctx = self.inner(rc.line_chart(['a', 'b'], [{'name': 'S', 'values': [1, 2]}]))
+        self.assertEqual(ctx['problems'], [])
+
+    def test_a_chart_taller_than_a_page_is_reported(self):                             # R3-10
+        tall = rc.hbar_chart([{'label': 'Row %d' % i, 'value': i + 1} for i in range(70)])
+        _, ctx = self.inner(tall)
+        self.assertTrue(any('more than a page' in p for p in ctx['problems']), ctx['problems'])
+        _, ctx = self.inner(rc.hbar_chart([{'label': 'Row %d' % i, 'value': i + 1} for i in range(12)]))
+        self.assertEqual(ctx['problems'], [])
+
+    def test_a_heading_at_the_foot_of_a_page_is_numbered_overleaf(self):              # M15
+        bottom = rh.PAGE['bottom_mm'] / 25.4 * 72
+
+        class Fake:
+            def __init__(self, path):
+                pass
+
+            def pages(self):
+                return [1, 2, 3]
+
+            def dests(self):
+                return {'foot': (1, bottom + 1.0), 'body': (1, bottom + 200.0), 'last': (3, bottom + 1.0)}
+
+            def lines(self, page):
+                return []
+        real = rh._PrintedPDF
+        rh._PrintedPDF = Fake
+        try:
+            read = rh.read_print('x.pdf')
+        finally:
+            rh._PrintedPDF = real
+        self.assertEqual(read['sections'], {'foot': 2, 'body': 1, 'last': 3})
+
+    def test_placeholders_inside_text_are_reported(self):                              # R3-7
+        r = rh.render_body('# T\n\nSee the [[excel]] model and [[chart:zz]] inline.\n', strict=False)[1]
+        self.assertTrue(any('[[chart:zz]]' in p and 'prints as typed' in p for p in r['problems']), r['problems'])
+        self.assertTrue(any('no Excel model' in p for p in r['problems']), r['problems'])
+        r = rh.render_body('# T\n\nSee the [[excel]] model.\n', excel='M.xlsx', strict=False)[1]
+        self.assertEqual(r['problems'], [])
+        with self.assertRaises(rh.ReportError):
+            rh.render_body('# T\n\nSee [[tiles]] here.\n')
+
+    def test_sources_cannot_add_structure(self):                                       # R3-8
+        body = BODY.split('## Sources')[0]
+        page = render(body, sources=[{'group': 'Filings\n## 9. Injected heading', 'items': [
+            {'text': 'A title\n\n**Exhibit {zz}. Fake**', 'url': 'https://example.com/a b', 'note': 'note\n\n- item'},
+            {'text': 'Unbalanced', 'url': 'https://en.wikipedia.org/wiki/A_(b'}, {'text': 'Not a web address', 'url': 'mailto:a@b.c'}]}])
+        self.assertNotIn('Injected heading', ' '.join(t for _, _, t in page.sections))
+        self.assertEqual(len(page.exhibits), len(render().exhibits))
+        self.assertIn('<a href="https://example.com/a%20b">A title <strong>Exhibit {zz}. Fake</strong></a>, note - item', page)
+        self.assertIn('<a href="https://en.wikipedia.org/wiki/A_(b">Unbalanced</a>', page)
+        self.assertIn('Not a web address (mailto:a@b.c)', page)
+        self.assertIn('<p><strong>Filings ## 9. Injected heading</strong></p>', page)
+
+    def test_printed_contents_wrap_long_headings(self):                               # R3-9
+        prt = rh.page_css()[rh.page_css().index('@media print'):]
+        toc = re.search(r'\.toc li\{[^}]*\}', prt).group(0)
+        self.assertNotIn('ellipsis', toc)
+        self.assertNotIn('nowrap', toc)
+
+    def test_no_two_elements_share_an_id(self):                                        # R3-14
+        page = str(render('# T\n\n## Financial appendix\n\nText.\n\n## Exhibit 1\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n\n[[financial-appendix]]\n',
+                          strict=False) if False else rh.render_report(
+            '# T\n\n## Financial appendix\n\nText.\n\n## Exhibit 1\n\n**Exhibit {a}. A**\n\n[[chart:a]]\n\nSource: x.\n\n[[financial-appendix]]\n',
+            {'a': rc.column_chart(['A', 'B'], [{'name': 'S', 'values': [1, 2]}])}, appendix=APPENDIX))
+        ids = re.findall(r'\sid="([^"]+)"', page)
+        self.assertEqual(len(ids), len(set(ids)), sorted(i for i in ids if ids.count(i) > 1))
+        self.assertIn('<h2 id="financial-appendix-2" class="plain">Financial appendix</h2>', page)
+        self.assertIn('href="#financial-appendix-2"', page)
+        self.assertIn('id="exhibit-1-section"', page)
+
+    def test_html_exhibits_may_not_cover_the_page_or_take_an_id(self):               # R3-15
+        for style in ('position:fixed;top:0', 'position: sticky', 'POSITION:absolute'):
+            with self.assertRaises(rh.ReportError):
+                rh.render_report(self.EX, {'a': '<div style="%s">x</div>' % style})
+        r = rh.render_report(self.EX, {'a': '<table id="1-a"><tr><td>x</td></tr></table>'}, strict=False)
+        self.assertTrue(any('"1-a"' in p for p in r.problems), r.problems)
+        r = rh.render_report(self.EX, {'a': '<table id="exhibit-3"><tr><td>x</td></tr></table>'}, strict=False)
+        self.assertTrue(any('"exhibit-3"' in p for p in r.problems), r.problems)
+        self.assertEqual(rh.render_report(self.EX, {'a': '<table id="own"><tr><td>x</td></tr></table>'}, strict=False).problems, [])
+
+    def test_workbook_names_are_encoded_in_their_link(self):                         # R3-16
+        name, href = rh._excel_link('Model v3#2 ?final 100%.xlsx')
+        self.assertEqual(name, 'Model v3#2 ?final 100%.xlsx')
+        self.assertEqual(href, 'Model v3%232 %3Ffinal 100%25.xlsx')
+
+    def test_a_new_delimiter_starts_a_new_list(self):                                 # R3-17
+        b = rh.parse('1. a\n2. b\n3. c\n\n5) d\n6) e\n')
+        self.assertEqual([(x[0], x[2], len(x[3])) for x in b], [('list', 1, 3), ('list', 5, 2)])
+        self.assertIn('<ol start="5">', str(rh.render_report('# T\n\n1. a\n2. b\n\n5) d\n6) e\n')))
+
+
+
+class HeadingKeepTests(unittest.TestCase):
+    """No heading (a section, appendix or sub-heading) ends a page without at least the first piece of what follows it.
+    Pages exist only in print: the desktop and phone copies scroll. The rule is checked in the planner at three page
+    heights, in the print copy it writes, in the PDF read-back, and (test_report_print) on real prints."""
+
+    def layouts(self, seed, n=40):
+        rnd = __import__('random').Random(seed)
+        blocks = []
+        for _ in range(n):
+            r = rnd.random()
+            if r < 0.2:
+                blocks.append(block('h2', rnd.choice([30, 56]), mt=20, mb=10, id='s%d' % len(blocks)))
+                if rnd.random() < 0.3:
+                    blocks.append(block('h3', 22, mt=12, mb=6))
+            elif r < 0.55:
+                blocks.append(para(rnd.randint(1, 14)))
+            elif r < 0.7:
+                blocks.append(block('ul', 0, items=[[k * 24.0, 24.0] for k in range(rnd.randint(1, 6))]))
+                blocks[-1]['h'] = blocks[-1]['items'][-1][0] + 24.0
+            elif r < 0.85:
+                blocks.append(fig(rnd.randint(120, 420), svg=200.0))
+            else:
+                blocks.append(table_block(rnd.randint(2, 40)))
+        return blocks
+
+    def check(self, blocks, sim, order=None, floats=()):
+        order = list(range(len(blocks))) if order is None else order
+        for pos, i in enumerate(order[:-1]):
+            if rh._kind(blocks[i]) != 'h':
+                continue
+            nxt = next((j for j in order[pos + 1:] if j not in floats), None)
+            if nxt is not None:
+                self.assertEqual(sim['page_of'][nxt], sim['page_of'][i], (i, nxt, sim['page_of'][i]))
+
+    def test_the_planner_never_leaves_a_heading_at_a_page_foot(self):
+        checked = 0
+        for page_h in (850.0, 1000.0, 1150.0):
+            for seed in range(60):
+                blocks = self.layouts(seed)
+                flow = {i for i, b in enumerate(blocks) if rh._is_table(b) and len(b['rows']) > 15}
+                self.check(blocks, rh.simulate(blocks, page_h, flow=flow))
+                plan = rh.plan_layout(blocks, page_h)
+                sim = rh.simulate(blocks, page_h, plan['shrink'], plan['floats'], plan['clears'], plan['order'], plan['compact'], plan['flow'])
+                self.check(blocks, sim, plan['order'], set(plan['floats']))
+                self.assertEqual(sorted(sim['head_breaks']), plan['head_breaks'])
+                checked += 1
+        self.assertEqual(checked, 180)
+
+    def test_a_heading_whose_content_moves_goes_with_it(self):
+        blocks = [para(45), block('h2', 30, mt=20, mb=10), block('h3', 20, mt=10, mb=6), para(10)]
+        sim = rh.simulate(blocks, 1000.0)
+        self.assertEqual([sim['page_of'][i] for i in range(4)], [1, 2, 2, 2])
+        self.assertEqual(sim['head_breaks'], [1])
+        # an appendix heading above a short table that does not fit
+        blocks = [para(44), block('h2', 30, 'plain', mt=20, mb=10), table_block(3, appx=True)]
+        sim = rh.simulate(blocks, 1000.0, flow={2})
+        self.assertEqual([sim['page_of'][i] for i in range(3)], [1, 2, 2])
+        self.assertEqual((sim['head_breaks'], sim['flow_breaks']), ([1], []))   # the page break goes before the heading, not the table
+
+    def test_the_print_copy_opens_a_page_with_each_moved_heading(self):
+        page = str(render())
+        _, lines, _ = rh._split_main(page)
+        h = next(i for i, ln in enumerate(lines) if ln.startswith('<h2 id="financial-appendix"'))
+        plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'head_breaks': [h]}
+        self.assertIn('[data-pb="%d"]{break-before:page}' % h, rh.print_copy(page, plan))
+
+    def test_the_read_back_finds_a_heading_alone_at_a_page_foot(self):
+        bottom = rh.PAGE['bottom_mm'] / 25.4 * 72
+        text = lambda y, size=10.4, t='Text': {'y': y, 'size': size, 'text': t, 'x': 50.0}
+        alone = [text(700), text(686), text(bottom + 40, 13, 'Financial appendix'), text(bottom - 20, 8, '7')]
+        below = [text(700), text(bottom + 60, 13, 'Financial appendix'), text(bottom + 40), text(bottom - 20, 8, '7')]
+        wrapped = [text(bottom + 60, 13, 'A long section'), text(bottom + 44, 13, 'heading'), text(bottom - 20, 8, '7')]
+        self.assertTrue(rh._stranded(alone, bottom + 54, bottom))
+        self.assertFalse(rh._stranded(below, bottom + 74, bottom))
+        self.assertTrue(rh._stranded(wrapped, bottom + 74, bottom))
+
+        class Fake:
+            def __init__(self, path):
+                pass
+
+            def pages(self):
+                return [1, 2]
+
+            def dests(self):
+                return {'financial-appendix': (1, bottom + 54)}
+
+            def lines(self, page):
+                return alone if page == 1 else [text(700)]
+        real = rh._PrintedPDF
+        rh._PrintedPDF = Fake
+        try:
+            read = rh.read_print('x.pdf')
+        finally:
+            rh._PrintedPDF = real
+        self.assertEqual(read['stranded'], ['financial-appendix'])
+        self.assertEqual(rh._print_score(read)[0], 1)                      # a print with a stranded heading scores worse
+        self.assertEqual(rh._heading_blocks(str(render()), {'financial-appendix'}),
+                         {i for i, ln in enumerate(rh._split_main(str(render()))[1]) if ln.startswith('<h2 id="financial-appendix"')})
+
+
+class ChromeLaunchTests(unittest.TestCase):
+    """Headless Chrome is launched one at a time on a machine (a lock file), and once more when it crashes on its way out."""
+
+    def fake(self, folder, body):
+        exe = Path(folder) / 'chrome'
+        exe.write_text('#!/bin/sh\n' + body)
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        return str(exe)
+
+    def test_one_retry_after_a_teardown_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mark = Path(tmp) / 'ran-once'
+            exe = self.fake(tmp, 'if [ -f "%s" ]; then echo "<pre>ok</pre>"; exit 0; fi\ntouch "%s"\necho "Teardown watchdog expired" >&2\nexit 1\n' % (mark, mark))
+            real = rh.CHROME_LOCK
+            rh.CHROME_LOCK = str(Path(tmp) / 'chrome.lock')               # not the machine's lock, which a real print may hold
+            try:
+                proc = rh._run_chrome([exe, '--user-data-dir=%s/p' % tmp, '--dump-dom', 'x'], 30)
+                self.assertEqual(proc.returncode, 0)
+                self.assertIn('ok', proc.stdout)
+                other = self.fake(tmp, 'echo "some other failure" >&2\nexit 3\n')
+                self.assertEqual(rh._run_chrome([other, '--dump-dom', 'x'], 30).returncode, 3)      # not that crash: no retry
+            finally:
+                rh.CHROME_LOCK = real
+
+    def test_launches_are_serialised(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'log'
+            exe = self.fake(tmp, 'echo start >> "%s"\nsleep 0.4\necho end >> "%s"\necho "<pre>x</pre>"\n' % (log, log))
+            real = rh.CHROME_LOCK
+            rh.CHROME_LOCK = str(Path(tmp) / 'chrome.lock')
+            try:
+                ts = [threading.Thread(target=rh._run_chrome, args=([exe, '--dump-dom', 'x'], 30)) for _ in range(3)]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+            finally:
+                rh.CHROME_LOCK = real
+            self.assertEqual(log.read_text().split(), ['start', 'end'] * 3)
+
+
 if __name__ == '__main__':
     unittest.main()

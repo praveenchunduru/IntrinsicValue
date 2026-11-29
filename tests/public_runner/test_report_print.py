@@ -186,6 +186,18 @@ class Printed:
         self.assertEqual(len(printed['exhibits']), len(self.report.exhibits))
         self.assertLessEqual(printed['prints'], rh.MAX_PRINTS)
 
+    def test_no_heading_ends_a_page(self):
+        """Read independently from the PDF: the last line of type on a page is never a heading (a section or appendix
+        heading, a sub-heading, or an exhibit's label alone), and print_pdf's own read-back finds none either."""
+        for k in range(len(self.pages) - 1):
+            body = self.body_lines(k)
+            if not body:
+                continue
+            last = min(body, key=lambda ln: ln['y'])
+            self.assertLess(last['size'], 10.6, (k + 1, last['text']))
+            self.assertNotRegex(last['text'].strip(), r'(?i)^exhibit \d+$', k + 1)
+        self.assertEqual(self.result.printed.get('stranded'), [])
+
     allow_gaps = False
 
     def test_no_page_but_a_sections_last_is_a_fifth_empty(self):
@@ -371,7 +383,7 @@ class PageNumberSourceTests(unittest.TestCase):
 
     def test_print_copy_writes_only_the_pages_it_is_given(self):
         ex, appendix = short_exhibits()
-        page = str(rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', '')], appendix=appendix))
+        page = str(rh.render_report(SHORT, ex, tiles=[('$88', 'Share price', '')], appendix=appendix, excel='Northwind-model.xlsx'))
         _, lines, _ = rh._split_main(page)
         plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'page_of': {i: 1 for i in range(len(lines))}}
         self.assertNotIn('class="pg"', rh.print_copy(page, plan))
@@ -385,7 +397,8 @@ class PageNumberSourceTests(unittest.TestCase):
     def test_no_chrome_no_pdf(self):
         with tempfile.TemporaryDirectory() as tmp:
             html = Path(tmp) / 'r.html'
-            html.write_text(str(rh.render_report(SHORT, short_exhibits()[0], tiles=[('$88', 'Share price', '')], appendix=short_exhibits()[1])), encoding='utf-8')
+            html.write_text(str(rh.render_report(SHORT, short_exhibits()[0], tiles=[('$88', 'Share price', '')], appendix=short_exhibits()[1],
+                                                 excel='Northwind-model.xlsx')), encoding='utf-8')
             real = rh.find_chrome
             rh.find_chrome = lambda *a, **kw: None
             try:

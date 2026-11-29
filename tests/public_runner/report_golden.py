@@ -134,8 +134,10 @@ def svg_text_boxes(svg):
 
 
 def collisions(chart, pad=0.0):
-    """Pairs of overlapping labels, labels off the canvas, and labels crossing a reference line."""
-    problems = []
+    """Pairs of overlapping labels, labels off the canvas, labels crossing a reference line, and (chart_geometry, read from
+    the markup alone) labels on a bar, a dot, a data line, a connector or a divider."""
+    import chart_geometry
+    problems = [p for p in chart_geometry.chart_collisions(chart) if p[0] in ('on a mark', 'on a line')]
     charts = [chart] if chart.kind == 'svg' else list(chart.__dict__.get('panels', []))
     for c in charts:
         w, h, boxes = svg_text_boxes(c)
