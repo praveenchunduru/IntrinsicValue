@@ -90,9 +90,15 @@ class WorkbookError(ValueError):
     """A run the builder cannot turn into a workbook that reproduces the engine."""
 
 
-def lint(formula):
-    """Refuse a formula that calculates across sheets or carries a number other than 0 or 1 (rules 5.1, 5.3)."""
-    if '!' in formula and not LINK_RE.match(formula):
+CROSS_ISFORMULA = re.compile(r"ISFORMULA\((?:'[^']+'|[A-Za-z]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?\)")
+
+
+def lint(formula, sheet=None):
+    """Refuse a formula that calculates across sheets or carries a number other than 0 or 1 (rules 5.1, 5.3). On
+    Checks, ISFORMULA may take a cell on another sheet: it reads whether the cell holds a formula, never its value
+    (rule 5.3 as amended in version 1.10)."""
+    plain = CROSS_ISFORMULA.sub('ISFORMULA(A1)', formula) if sheet == 'Checks' else formula
+    if '!' in plain and not LINK_RE.match(plain):
         raise WorkbookError('not a pure link: ' + formula)
     body = re.sub(r'"[^"]*"', '', formula)
     body = re.sub(r"(?:'[^']+'|[A-Za-z]+)!", '', body)
@@ -103,8 +109,9 @@ def lint(formula):
     for name in re.findall(r'([A-Z][A-Z0-9.]*)\(', body):
         if name not in ALLOWED_FUNCTIONS:
             raise WorkbookError('function %s is not on the allowed list: %s' % (name, formula))
-    # Excel's own limits: 8,192 characters, 255 arguments to a function, 64 levels of nesting.
-    if len(formula) > 8192:
+    # Excel's own limits: 8,192 characters as stored (ISFORMULA is stored as _xlfn.ISFORMULA), 255 arguments to a
+    # function, 64 levels of nesting.
+    if len(formula) + 6 * formula.count('ISFORMULA(') > 8192:
         raise WorkbookError('formula longer than Excel allows (%d characters): %s...' % (len(formula), formula[:80]))
     stack, deepest = [], 0
     for ch in re.sub(r'"[^"]*"', '""', formula):
@@ -356,7 +363,7 @@ class Builder(object):
         else:
             cell.value = value
         if is_formula:
-            lint(value)
+            lint(value, ws.title)
             self.formulas += 1
             if fmt == F_TXT:
                 fmt, h = None, (h or 'left')
@@ -838,8 +845,15 @@ def build_workbook(run_dir, history, peers, out, peers_latest=None, extras=None,
                             'link_pairs': len(getattr(b, 'link_pairs', {})), 'register_rows': len(getattr(b, 'register', [])),
                             'settings_frozen': len(getattr(b, 'settings_rows', []))}
     # A gap stops at the analysis sheets: no cell of Inputs, WACC, DCF, Cases or Checks may say n.a.
+    # The margins the price requires show n.a. by design where their solve is not exact (rule 6.3); every other n.a.
+    # is a data gap and stops at the analysis sheets.
+    designed = set(getattr(b, 'na_cells', set()))
+    for name in SHEETS:          # text joins of the link totals carry those n.a. cells as text
+        sh = b.s[name]
+        designed |= {(name, sh.k[key], col(sh.k.get('errors_col', 'E'))) for key in sh.k if key.startswith(('lk_t_', 'lks_t_'))}
+    designed |= {('Checks', r, c) for r in getattr(b, 'text_tests', []) for c in (5, 6)}
     reached = sorted('%s!%s%d' % (sh, L(c), r) for (sh, r, c), v in values.items()
-                     if v == workbook_gaps.GAP and sh not in workbook_gaps.SHEETS)
+                     if v == workbook_gaps.GAP and sh not in workbook_gaps.SHEETS and (sh, r, c) not in designed)
     summary['gaps'] = {'typed': len(b.gap_cells), 'formulas_guarded': getattr(b, 'gap_wrapped', 0),
                        'valuation_cells_showing_na': reached}
     if strict and reached:

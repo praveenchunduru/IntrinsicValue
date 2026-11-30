@@ -21,10 +21,14 @@ from . import valuation
 from .workbook import (HIST, F_CNT, F_DATE, F_DF, F_FYA, F_FYE, F_M, F_MON, F_PCT, F_PER, F_PS, F_PTS, F_RATE,
                        F_S2C, F_SH, F_TXT, F_X, F_BETA, MED, SCENARIOS, SWITCH_FILL, THIN, TIME_W, STD_W, YC,
                        Sheet, WorkbookError, L, col, day, mm)
-from .workbook_cases import GROWTH_RULES, NAME, RATE_METHODS, RETURN_RULES, RND_RULES, SCN
+from .workbook_cases import GROWTH_RULES, NAME, RATE_METHODS, RETURN_RULES, RND_RULES, SCN, moved, pct
 from .xlsx import Border, DataValidation
 
 SCN_ROW = {'bear': 0, 'base': 1, 'bull': 2}
+ILLUSTRATION = 'Workbook illustration: the engine publishes no figure for this case, so no engine test'
+# The range the engine searches for a margin added in every year (valuation._price_requirements), when the run
+# does not report it.
+MARGIN_SHIFT_RANGE = (-0.30, 0.45)
 EXT = [L(7 + i) for i in range(10)]          # band 2 (years 11 to 20) uses the same columns G..P
 
 
@@ -748,8 +752,22 @@ def bridge_inputs(b, s):
         s.row('o_sh_ok', 'Share count near the base year\'s shares outstanding (1 = yes)', 'count', None,
               'Within the tolerance for share counts in the check settings')
         s.row('o_big', 'Items above larger than the bound share of market value', 'count', None, 'Catches a balance typed in thousands')
+        # The latest quarter's lines summed by kind, beside the base-year kinds above (review 2, M1).
+        for kind, label in (('cash', 'Cash'), ('debt', 'Debt, including finance leases'), ('claim', 'Other claims'),
+                            ('nonop', 'Non-operating investments')):
+            rows = [k[key] for key, _, _, _ in b.latest['lines'] if latest_kind(key) == kind]
+            if rows:
+                s.one('o_k_' + kind, 'Latest quarter by kind: %s' % label[0].lower() + label[1:], '$m', None,
+                      '=' + '+'.join('E%d' % r for r in rows), F_M)
         s.row('q_out', 'Base-year balances outside their bounds against the latest quarter, by kind', 'count', None,
-              'Cash, debt, other claims and investments; catches a balance typed ten times over')
+              'Cash, debt, other claims and investments, each against its own ratio today')
+        if getattr(b, 'same_day_ties', None):
+            s.note(s.r - 1, 'The latest quarter is the base-year end: two collectors read the same balance sheet')
+            for key in b.same_day_ties:
+                lab = H.ws['B%d' % H.k[key]].value
+                s.one('tie_' + key, 'Peer pull\'s reading: %s' % (lab[0].lower() + lab[1:]), '$m', None, H.link(key, 'T'), F_M)
+            s.row('q_tie', 'Base-year balances that differ from the peer pull\'s reading of the same fact', 'count', None,
+                  'Within the tolerance for dollar amounts')
         s.gap()
     s.sec('Shares and market price')
     s.one('dil_w', 'Diluted weighted-average shares, base year', 'm shares', None, H.link('sh_dil_w', 'S'), F_SH)
@@ -856,12 +874,17 @@ def engine_figures(b, s):
         'computed_diagnostics.base_capital_efficiency.zero_explicit_forecast_net_investment_per_share_value', F_PS)
     ut = (cd.get('uniform_tax') or {}).get('changes') or []
     for j, row in enumerate(ut):
-        fig('e_ut%d' % j, 'Weighted value at one tax rate, level %d' % (j + 1), '$', row.get('weighted_per_share_value'),
+        fig('e_ut%d' % j, 'Weighted value at one tax rate of %s' % pct(row.get('tax_rate') or 0), '$', row.get('weighted_per_share_value'),
             'computed_diagnostics.uniform_tax.changes[%d].weighted_per_share_value' % j, F_PS)
         fig('e_utr%d' % j, 'That tax rate', '%', row.get('tax_rate'), 'computed_diagnostics.uniform_tax.changes[%d].tax_rate' % j, F_PCT)
     for i, m in enumerate(val.get('monitoring') or []):
         fig('e_mon%d' % i, 'Monitoring case: %s' % _plain(m['name']), '$', m['conditional_per_share_value'],
             'monitoring[%d].conditional_per_share_value' % i, F_PS)
+    # A case that shares another's block still has a figure of its own from the engine (review 2, M2).
+    for c in b.cases['cases']:
+        if c['kind'] == 'alias' and c.get('engine') is not None:
+            fig('e_alias_' + c['key'], 'Engine value of case %d, %s' % (c['number'], c['label'][0].lower() + c['label'][1:]), '$',
+                c['engine'], c['engine_path'], F_PS)
     # Returns at the market price: solutions of a search, each proved on Cases.
     vm = (cd.get('valuation_multiples') or {}).get('scenarios') or {}
     for sk in SCN:
@@ -956,7 +979,7 @@ def case_tables(b, s):
     s.units_row([None, '%', None, '%', '%', None, None, '%', '%', 'years', 'years', None, '$'])
     for c in cases:
         r = s.row('ca_' + c['key'], '%d. %s' % (c['number'], c['label']), None, c.get('source', 'HA'),
-                  c.get('engine_path') or c.get('note'))
+                  c.get('engine_path') or c.get('note') or (ILLUSTRATION if c.get('engine') is None and c.get('target') is None else None))
         b.case_rows[c['key']] = r
         tset = k['set%d' % SCN_ROW[c['scenario']]]
         s.v('E', r, names['growth'][c['growth']], F_TXT, kind='in')
@@ -1056,8 +1079,6 @@ def settings_block(b, s):
             'Two tenths of a point: two readings of the same filings'),
            ('tol_round', 'Tolerance for component bases against the segments', '$m', bases_tolerance(b), 2 * bases_tolerance(b), F_M,
             'The run rounds its component bases'),
-           ('tol_f', 'Tolerance for a formula against its recomputation, relative', '%', 1e-6, 1e-4, '0.0000%_)',
-            'The row tests beside every sheet; a share of the figure, at least of 1'),
            ('tol_reg', 'Tolerance for a saved sum against the sum now, relative', '%', 1e-9, 1e-6, '0.0000000%_)',
             'Registers of inputs changed and of frozen figures'),
            # The engine match has its own tolerances (round 12, M3): widening an integrity tolerance cannot
@@ -1082,8 +1103,17 @@ def settings_block(b, s):
     s.v('G', r, 1, F_CNT)
     s.v('I', r, '=IF(E%d=G%d,0,1)' % (r, r), F_CNT)
     b.settings_rows.append(r)
+    pass_row = r
+    # Figures the Checks sheet states for itself, typed here when Checks is built (review 2, m4).
+    for key, label, fmt in (('st_status', 'Status cells on Checks, as built', F_CNT),
+                            ('st_after', 'Status rows on Checks after the error count', F_CNT),
+                            ('st_tol', 'Tolerances on the integrity tests on Checks, summed', '0.000000_)')):
+        r = s.one(key, label, 'count' if fmt == F_CNT else None, 'MC', 0, fmt)
+        s.v('G', r, 0, fmt)
+        s.v('I', r, '=IF(E%d=G%d,0,1)' % (r, r), F_CNT)
+        b.settings_rows.append(r)
     s.one('settings_out', 'Settings above their bounds, or a pass that is not 1', 'count', None,
-          '=SUMPRODUCT(--(E%d:E%d>F%d:F%d))+SUMPRODUCT(--(E%d:E%d<0))+IF(E%d=1,0,1)' % (first, last, first, last, first, last, s.r - 1),
+          '=SUMPRODUCT(--(E%d:E%d>F%d:F%d))+SUMPRODUCT(--(E%d:E%d<0))+IF(E%d=1,0,1)' % (first, last, first, last, first, last, pass_row),
           F_CNT, note='Each tolerance at most its bound (proposed rule R3); counts allow no failure')
     s.gap()
     s.sec('Bounds on the typed inputs, sized to the run, each beside its value when built')
@@ -1129,12 +1159,15 @@ def settings_block(b, s):
     dil = (act.get('dilutive_shares') or 0) / act['shares_outstanding'] if act.get('shares_outstanding') else 0
     s.one('b_dil', 'Bound: dilutive shares as a share of shares outstanding', '%', 'MC', max(0.02, math.ceil(dil * 400) / 100), F_PCT,
           note='Four times the run\'s (%.2f%%), at least two points: a share count in the wrong unit trips it' % (dil * 100))
-    lo_q, hi_q = _quarter_ratios(b)
-    if lo_q is not None:
-        s.one('b_q_lo', 'Bound: lowest base-year balance over the latest quarter\'s, by kind', 'x', 'MC',
-              min(0.25, math.floor(lo_q * 50) / 100), F_S2C, note='A quarter, or half the lowest today (%.2fx)' % lo_q)
-        s.one('b_q_hi', 'Bound: highest base-year balance over the latest quarter\'s, by kind', 'x', 'MC',
-              max(4.0, math.ceil(hi_q * 200) / 100), F_S2C, note='Four times, or twice the highest today (%.2fx)' % hi_q)
+    # Each kind against its own ratio today, half and twice, with no floor (review 2, M1): one debt line at a tenth
+    # takes the kind well below half of today's ratio.
+    names = {'cash': 'cash', 'debt': 'debt', 'claim': 'other claims', 'nonop': 'investments'}
+    for kind, r_ in sorted(_quarter_ratios(b).items(), key=lambda x: [q for q, _ in QUARTER_KINDS].index(x[0])):
+        s.one('b_q_lo_' + kind, 'Bound: lowest base-year %s over the latest quarter\'s' % names[kind], 'x', 'MC',
+              math.floor(r_ * 50) / 100, F_S2C, note='Half the ratio today (%.2fx)' % r_)
+        s.one('b_q_hi_' + kind, 'Bound: highest base-year %s over the latest quarter\'s' % names[kind], 'x', 'MC',
+              math.ceil(r_ * 200) / 100, F_S2C, note='Twice the ratio today')
+    param_bounds(b, s)
     s.one('b_life_lo', 'Bound: shortest R&D asset life', 'years', 'MC', 3, F_CNT,
           note='roic.py and the engine use six; the range other methods use')
     s.one('b_life_hi', 'Bound: longest R&D asset life', 'years', 'MC', 10, F_CNT)
@@ -1186,6 +1219,81 @@ def settings_block(b, s):
     s.gap()
 
 
+def _typed_numbers(ws, r, cols):
+    out = []
+    for c in cols:
+        cell = ws._cells.get((r, col(c)))
+        if cell is not None and cell.data_type != 'f' and isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool):
+            out.append(c)
+    return out
+
+
+def param_bounds(b, s):
+    """Bounds on the typed figures of the case tables, the scenario settings, the rate columns and the R&D and
+    margin paths, each sized to the run so that a slipped decimal or a rate typed as a whole number lands outside
+    and a what-if of a few points does not (review 2, M1)."""
+    run, plan, val = b.run, b.run.plan, b.run.val
+    cases = [c for c in b.cases['cases'] if c['kind'] != 'alias']
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    up = lambda x: math.ceil(x * 100 - 1e-9) / 100
+    down = lambda x: math.floor(x * 100 + 1e-9) / 100
+    s.one('b_add', 'Bound: growth or margin a case adds, either way', '%', 'MC', 0.10, F_PCT,
+          note='Ten points: a case that adds a few points passes, a figure typed as a whole number does not')
+    shifts = [abs(c['shift']) for c in cases if num(c['shift'])] + [abs(v.get('rf_shift') or 0) for v in b.cases['variants']]
+    s.one('b_shift', 'Bound: change to every rate or to the Treasury rate, either way', '%', 'MC', max(0.05, up(2 * max(shifts + [0]))),
+          F_RATE, note='Five points, or twice the run\'s widest move: a slipped decimal trips it')
+    terms = [x.get('terminal_rate') for x in (val.get('convention_panel') or {}).get('rows', []) if num(x.get('terminal_rate'))]
+    cal = val.get('discount_rate_calculation') or {}
+    terms += [x for x in (cal.get('terminal_wacc'), cal.get('applied_wacc')) if num(x)]
+    s.one('b_ret_lo', 'Bound: lowest fixed return on new capital', '%', 'MC', down(min(terms)) if terms else 0.05, F_RATE,
+          note='The lowest terminal discount rate in the run, rounded down: a fixed return a tenth of itself trips it')
+    fixed = [c['roic'] for c in cases if num(c['roic']) and c['roic_rule'] in (RETURN_RULES[1], RETURN_RULES[3])]
+    fixed += [run.definitions[sk]['terminal_roic'] for sk in SCN if not run.definitions[sk].get('terminal_roic_follows_rate')
+              and num(run.definitions[sk].get('terminal_roic'))]
+    s.one('b_ret_hi', 'Bound: highest fixed return on new capital', '%', 'MC', max(0.5, up(2 * max(fixed + [0]))), F_RATE,
+          note='Half, or twice the highest in the run: a return typed as a whole number trips it')
+    margins = [c['roic'] for c in cases if num(c['roic']) and c['roic_rule'] == RETURN_RULES[2]]
+    s.one('b_ret_m', 'Bound: highest margin of the return over the terminal rate', '%', 'MC', max(0.10, up(2 * max(margins + [0]))),
+          F_RATE, note='Ten points, or twice the run\'s')
+    prem = [v.get('premium') or 0 for v in b.cases['variants']]
+    s.one('b_cp', 'Bound: highest country premium on the cost of equity', '%', 'MC', max(0.05, up(2 * max(prem + [0]))), F_RATE,
+          note='Five points, or twice the run\'s premium')
+    shares = [v for sk in SCN for v in (run.definitions[sk].get('rnd_share_path') or [])]
+    s.one('b_rnd_hi', 'Bound: highest R&D share of revenue', '%', 'MC', min(1.0, up(2 * max(shares + [0]) + 0.05)), F_PCT,
+          note='Twice the highest in the run plus five points')
+    om = plan.get('operating_model')
+    ebit = []
+    if om is None or om.get('earnings_mode') != 'gross_profit_less_expenses':
+        ebit = [v for sk in SCN for v in run.definitions[sk]['ebit_margins']]
+    for over in (plan.get('counterfactuals') or {}).values():
+        ebit += over.get('ebit_margins') or []
+    gross = []
+    if om and om.get('earnings_mode') == 'gross_profit_less_expenses':
+        gross = [v for sk in SCN for comp in om['scenarios'][sk]['components'].values() for v in comp.get('gross_margins') or []]
+        for over in (plan.get('counterfactuals') or {}).values():
+            for comp in ((over.get('operating_overrides') or {}).get('components') or {}).values():
+                gross += comp.get('gross_margins') or []
+    # Lowest: an EBIT margin a third of the run's lowest, a gross margin half of it, or ten points below nil where the
+    # run's own margins are near nil; a whole path typed a tenth of itself lands below (review 2, M1).
+    for key, label, vals, part in (('mg', 'EBIT margin', ebit, 3.0), ('gm', 'gross margin', gross, 2.0)):
+        if vals:
+            s.one('b_%s_lo' % key, 'Bound: lowest %s a year' % label, '%', 'MC', down(min(min(vals) / part, 2 * min(vals) - 0.10)), F_PCT,
+                  note='%s the lowest in the run, or ten points below twice it where that is lower' % (
+                      'A third of' if part == 3 else 'Half'))
+            s.one('b_%s_hi' % key, 'Bound: highest %s a year' % label, '%', 'MC', min(1.0, up(2 * max(vals) + 0.10)), F_PCT,
+                  note='Twice the highest in the run plus ten points, at most 100%: a slipped decimal trips it')
+    row = next((x for x in (val.get('price_requirements') or {}).get('rows') or [] if x.get('input') == 'ebit_margin'), {})
+    lo, hi = (row.get('searched') or MARGIN_SHIFT_RANGE)
+    s.one('b_need_lo', 'Bound: lowest margin added in every year the engine accepts', '%', 'EC', lo, F_PCT,
+          note='The range of the engine\'s search for the margin the price requires')
+    s.one('b_need_hi', 'Bound: highest margin added in every year the engine accepts', '%', 'EC', hi, F_PCT,
+          note='A same-points margin solved past it is shown as n.a.: the engine searches no further')
+    s.one('b_fac_case', 'Bound: largest move of a figure that defines one of the engine\'s cases, as a factor', 'x', 'MC', 4, F_S2C,
+          note='A what-if moves such a figure less than fourfold; a slipped decimal moves it tenfold')
+    s.one('b_fac', 'Bound: largest move of a dollar amount or share count from the saved run, as a factor', 'x', 'MC', 3, F_S2C,
+          note='A what-if moves a balance or a dollar path by less than threefold; a slipped decimal moves it tenfold')
+
+
 # Paths whose moves from one year to the next are bounded row by row (round 12), in two halves: the moves into years
 # 2 to 5 (and from the base year into year 1, where the row holds it) and the moves into years 6 to 10. Each bound is
 # the path's own largest move in that half plus a slack, so a path shifted or scaled as a whole passes, and a figure
@@ -1208,7 +1316,9 @@ def path_rows(b, s):
             out.append((x, 'margin'))
         elif x.startswith('sxr'):
             out.append((x, 'ratio'))
-        elif x in ('s0', 's1', 's2') or x.startswith('s2cp_'):
+        elif (x in ('s0', 's1', 's2') or x.startswith('s2cp_')) and typed(x):
+            # A ratio held or ramped by formula from typed end points moves only as they do: a move test of it would
+            # compare a figure with itself (review 2, M2); the end points carry the level bounds.
             out.append((x, 's2c'))
     return out
 
@@ -1240,23 +1350,39 @@ def size_path_bounds(b, values):
         moves = [abs(z - a) for a, z in zip(xs, xs[1:]) if a is not None and z is not None]
         own = max(moves) if moves else 0.0
         q = 100.0 if kind == 's2c' else 10000.0
-        bound = math.ceil((own + PATH_SLACK[kind]) * q - 1e-9) / q
+        # Rounded up past the grid, so a move of exactly the slack passes in every program's comparison.
+        bound = math.ceil((own + PATH_SLACK[kind]) * q + 1e-6) / q
         s.v('E', r, bound, s.ws['E%d' % r].number_format)
         s.v('G', r, bound, s.ws['E%d' % r].number_format)
 
 
+def latest_kind(key):
+    """The kind of a latest-quarter line by its key: cash, other claims, non-operating investments, or debt."""
+    if key == 'o_cash':
+        return 'cash'
+    if 'nonop' in key:
+        return 'nonop'
+    if 'nci' in key or 'pref' in key:
+        return 'claim'
+    return 'debt'
+
+
+QUARTER_KINDS = (('cash', 'cash_all'), ('debt', 'debt_all'), ('claim', 'claims_other'), ('nonop', 'nonop_all'))
+
+
 def _quarter_ratios(b):
-    """The lowest and highest base-year balance over the latest quarter's, by kind (cash, debt, claims, investments)."""
+    """{kind: base-year balance over the latest quarter's}, for each kind both dates hold (cash, debt, claims, investments)."""
     lt = getattr(b, 'latest', None)
     if not lt:
-        return None, None
+        return {}
     kinds = {}
     for key, label, value, src, kind in b.bridge:
         kinds.setdefault('debt' if (kind == 'debt' or key == 'leases') else kind, []).append(value)
-    latest = {key: value for key, label, value, cls in lt['lines']}
-    pairs = (('cash', 'o_cash'), ('debt', 'o_debt'), ('claim', 'o_nci'), ('nonop', 'o_nonop'))
-    ratios = [sum(kinds[a]) / latest[z] for a, z in pairs if a in kinds and latest.get(z) and sum(kinds[a])]
-    return (min(ratios), max(ratios)) if ratios else (None, None)
+    latest = {}
+    for key, label, value, cls in lt['lines']:
+        latest[latest_kind(key)] = latest.get(latest_kind(key), 0.0) + value
+    return {kind: sum(kinds[kind]) / latest[kind] for kind, _ in QUARTER_KINDS
+            if kind in kinds and latest.get(kind) and sum(kinds[kind])}
 
 
 def bases_tolerance(b):
@@ -1326,6 +1452,146 @@ def _moves(b, what):
     return out
 
 
+def _count_rows(s, key, label, terms, note=None):
+    """A count of failing terms on one row, in parts under it when one formula would pass Excel's length."""
+    terms = terms or ['0']
+    groups, cur = [], []
+    for t in terms:
+        if cur and sum(len(u) + 1 for u in cur) + len(t) > 7000:
+            groups.append(cur)
+            cur = []
+        cur.append(t)
+    groups.append(cur)
+    if len(groups) == 1:
+        return s.one(key, label, 'count', None, '=' + '+'.join(groups[0]), F_CNT, note=note)
+    r = s.row(key, label, 'count', None, note)
+    rows = []
+    for j, g in enumerate(groups):
+        rows.append(s.one(None, '%s, part %d' % (label, j + 1), 'count', None, '=' + '+'.join(g), F_CNT, italic=True))
+    s.put('E%d' % r, '=SUM(E%d:E%d)' % (rows[0], rows[-1]), fmt=F_CNT)
+    return r
+
+
+def params_out(b, s):
+    """Counts of the typed figures of the case tables and the other parameters outside their bounds (review 2, M1)."""
+    k, ws = s.k, s.ws
+    ref = s.ref
+    fixed = '$B$%d' % k['return_rules_1']
+    higher = '$B$%d' % k['return_rules_3']
+    margin = '$B$%d' % k['return_rules_2']
+    yrs = 'COUNT($G$6:$P$6)'
+
+    def ret(rule, cell):
+        return ('IF(OR(%s=%s,%s=%s),IF(OR(%s<%s,%s>%s),1,0),IF(%s=%s,IF(OR(%s<=0,%s>%s),1,0),0))' % (
+            rule, fixed, rule, higher, cell, ref('b_ret_lo'), cell, ref('b_ret_hi'), rule, margin, cell, cell, ref('b_ret_m')))
+    terms = []
+    cases = [c for c in b.cases['cases'] if c['kind'] != 'alias']
+    for c in cases:
+        r = b.case_rows[c['key']]
+        typed = _typed_numbers(ws, r, 'FHILMNO')
+        for c_ in [x for x in typed if x in 'FHI']:
+            terms.append('IF(ABS(%s%d)>%s,1,0)' % (c_, r, ref('b_add')))
+        for c_ in [x for x in typed if x in 'LM']:
+            terms.append('IF(ABS(%s%d-%s)>%s,1,0)' % (c_, r, ref('mt'), ref('b_tax')))
+        if 'N' in typed and 'O' in typed:
+            terms.append('IF(OR(N{r}<1,N{r}>O{r},O{r}>{y}+{y},ROUND(N{r},0)<>N{r},ROUND(O{r},0)<>O{r}),1,0)'.format(r=r, y=yrs))
+        rb = b.case_rows['b:' + c['key']]
+        typed = _typed_numbers(ws, rb, 'GHJLM')
+        if 'G' in typed:
+            terms.append('IF(ABS(G%d)>%s,1,0)' % (rb, ref('b_shift')))
+        if 'H' in typed:
+            terms.append('IF(OR(H%d<%s,H%d>%s),1,0)' % (rb, ref('rf'), rb, ref('b_rate_hi')))
+        if 'J' in typed:
+            terms.append('IF(OR(J%d<-%s,J%d>%s),1,0)' % (rb, ref('b_add'), rb, ref('b_rate_hi')))
+        if 'M' in typed:
+            terms.append('IF(ABS(M%d)>%s,1,0)' % (rb, ref('b_add')))
+        if 'L' in typed:
+            terms.append(ret('K%d' % rb, 'L%d' % rb))
+    _count_rows(s, 'case_out', 'Typed figures of the case tables outside their bounds', terms,
+                note='Growth and margin added, tax, years, rate changes, one rate, stated growth and the return or margin')
+    terms = []
+    for j in range(3):
+        r = k['set%d' % j]
+        typed = _typed_numbers(ws, r, 'HJ')
+        if 'H' in typed:
+            terms.append('IF(OR(H%d<-%s,H%d>%s),1,0)' % (r, ref('b_add'), r, ref('b_rate_hi')))
+        if 'J' in typed:
+            terms.append(ret('I%d' % r, 'J%d' % r))
+    for r in sorted(b.variant_rows.values()):
+        typed = _typed_numbers(ws, r, 'EKL')
+        if 'E' in typed:
+            terms.append('IF(ABS(E%d)>%s,1,0)' % (r, ref('b_shift')))
+        if 'K' in typed:
+            terms.append('IF(ABS(K%d-%s)>%s,1,0)' % (r, ref('mt'), ref('b_tax')))
+        if 'L' in typed:
+            terms.append('IF(OR(L%d<0,L%d>%s),1,0)' % (r, r, ref('b_cp')))
+    for x in sorted(k, key=lambda y: k[y]):
+        r = k[x]
+        typed = _typed_numbers(ws, r, YC)
+        if not typed or len(typed) < len(YC):
+            continue
+        rng = 'G%d:P%d' % (r, r)
+        if re.fullmatch(r'd[012]', x):
+            terms.append('SUMPRODUCT(--(%s<0))+SUMPRODUCT(--(%s>%s))' % (rng, rng, ref('b_rnd_hi')))
+        elif (re.fullmatch(r'm[012]', x) or x.startswith('cfm_')) and 'b_mg_lo' in k:
+            terms.append('SUMPRODUCT(--(%s<%s))+SUMPRODUCT(--(%s>%s))' % (rng, ref('b_mg_lo'), rng, ref('b_mg_hi')))
+        elif (re.fullmatch(r'sm\d+_\d+', x) or re.fullmatch(r'cf\d+_m\d+', x)) and 'b_gm_lo' in k:
+            terms.append('SUMPRODUCT(--(%s<%s))+SUMPRODUCT(--(%s>%s))' % (rng, ref('b_gm_lo'), rng, ref('b_gm_hi')))
+    for x in sorted(k):
+        if x.startswith('ramp_') and _typed_numbers(ws, k[x], 'G'):
+            terms.append('IF(OR(G{r}<1,G{r}>{y},ROUND(G{r},0)<>G{r}),1,0)'.format(r=k[x], y=yrs))
+    for x in ('earlier_cap', 'ix_ret'):
+        terms.append('IF(OR(%s<%s,%s>%s),1,0)' % (ref(x), ref('b_ret_lo'), ref(x), ref('b_ret_hi')))
+    _count_rows(s, 'par_out', 'Other typed figures outside their bounds', terms,
+                note='Scenario growth and returns, rate columns, R&D shares, margin paths, ramp years, return constants')
+    case_figures(b, s)
+
+
+def case_figures(b, s):
+    """The figures that define the engine's own cases (a case's rate move, return, tax or ratio, a rate column's move,
+    premium or beta) and the company's own readings the extras type on Inputs, each against its value when built: a
+    what-if moves one by less than the bound factor, a slipped decimal moves it tenfold, also where the figure lands
+    inside its level bound (review 2, M1)."""
+    k, ws = s.k, s.ws
+    cells = []
+    for c in [c for c in b.cases['cases'] if c['kind'] != 'alias']:
+        r = b.case_rows[c['key']]
+        cells += [(r, x, c['label'], x) for x in _typed_numbers(ws, r, 'FHILM')]
+        # The years of a case that sets its own horizon (a competitive advantage period): 20 typed as 2 is still a
+        # whole number below the model years, which the level bound allows.
+        cells += [(r, x, c['label'], x) for x in _typed_numbers(ws, r, 'NO') if ws['%s%d' % (x, r)].value != b.run.explicit]
+        rb = b.case_rows['b:' + c['key']]
+        cells += [(rb, x, c['label'], x) for x in _typed_numbers(ws, rb, 'GHJLM')]
+    for v in b.cases['variants']:
+        r = b.variant_rows[v['key']]
+        cells += [(r, x, 'Rates ' + v['label'][0].lower() + v['label'][1:], x) for x in _typed_numbers(ws, r, 'EFGIJKL')]
+    for x in sorted(k):
+        if x.startswith('flat_') or (x.startswith('ramp_') and x[5:] not in SCN):
+            cells += [(k[x], c_, ws['B%d' % k[x]].value, c_) for c_ in _typed_numbers(ws, k[x], 'EF')]
+    # The company's own readings and case figures the extras type on Inputs (Walmart's fee grid, shares kept,
+    # ceilings, readings by period): the same bound, so a slipped decimal in one reads ERROR (review 2, M1).
+    for r in sorted(set(getattr(b, 'extras_input_rows', []))):
+        cells += [(r, c_, ws['B%d' % r].value, c_) for c_ in _typed_numbers(ws, r, [L(i) for i in range(5, 18)])
+                  if ws['%s%d' % (c_, r)].number_format not in (F_DATE, F_MON)]
+    cells = [x for x in cells if ws['%s%d' % (x[1], x[0])].value]
+    if not cells:
+        s.one('case_fac', 'Figures of the engine\'s cases moved by the bound factor or more', 'count', None, '=0', F_CNT)
+        return
+    s.gap()
+    s.sec('Figures of the engine\'s own cases against their values when built')
+    hr = s.header_row('Figure', ['Value as built', 'Value now', 'Moved by the bound factor'], height=26)
+    rows = []
+    for r, c_, label, _ in cells:
+        rr = s.row(None, '%s, column %s' % (label, c_), None, 'MC')
+        cell = ws['%s%d' % (c_, r)]
+        s.v('E', rr, cell.value, cell.number_format)
+        s.v('F', rr, '=%s%d' % (c_, r), cell.number_format)
+        s.v('G', rr, '=IF(OR(ABS(F%d)>ABS(E%d)*%s,ABS(F%d)*%s<ABS(E%d)),1,0)' % (rr, rr, s.ref('b_fac_case'), rr, s.ref('b_fac_case'), rr), F_CNT)
+        rows.append(rr)
+    s.one('case_fac', 'Figures of the engine\'s cases moved by the bound factor or more', 'count', None,
+          '=SUM(G%d:G%d)' % (rows[0], rows[-1]), F_CNT)
+
+
 def bounds_block(b, s):
     """Counts of typed inputs outside their bounds, read by Checks (rules 6.2 and 6.3; proposed rule R5)."""
     k = s.k
@@ -1362,6 +1628,8 @@ def bounds_block(b, s):
     if ratio_rows:
         s.one('ratio_out', 'Margins and expense ratios outside 0 to 1', 'count', None, '=' + '+'.join(
             'SUMPRODUCT(--(G%d:P%d<0))+SUMPRODUCT(--(G%d:P%d>1))' % (k[x], k[x], k[x], k[x]) for x in ratio_rows), F_CNT)
+    # The engine's diagnostic ratios (one ratio in every year) take the bound on the engine's case figures instead:
+    # sized over them, this bound would let a scenario's ratio typed ten times over pass.
     srows = ['s0', 's1', 's2'] + [x for x in k if x.startswith('s2cp_')]
     s.one('s_out', 'Sales-to-capital outside the bounds or moving beyond each path\'s bound', 'count', None, '=' + '+'.join(
         'SUMPRODUCT(--(G%d:P%d<%s))+SUMPRODUCT(--(G%d:P%d>%s))' % (k[x], k[x], s.ref('b_s_lo'), k[x], k[x], s.ref('b_s_hi'))
@@ -1412,6 +1680,7 @@ def bounds_block(b, s):
           '=SUMPRODUCT((G%d:G%d<>%s)*(H%d:H%d=""))+SUMPRODUCT((I%d:I%d<>%s)*(I%d:I%d<>%s)*(J%d:J%d=""))' % (
               a, z, first_g, a, z, a, z, r0, a, z, r_last, a, z), F_CNT,
           note='A stated growth with no figure, or a fixed return or margin with none, would read as nil')
+    params_out(b, s)
     # Shares (round 12, B1): the dilutive increment between nil and its bound share of shares outstanding, and the
     # basic average near shares outstanding; each a typed figure against another typed figure, never itself.
     s.put('E%d' % k['dil_ok'], '=IF(AND(E%d>=0,E%d<=%s*E%d),1,0)' % (k['sh_dil'], k['sh_dil'], s.ref('b_dil'), k['sh_out']), fmt=F_CNT)
@@ -1423,15 +1692,14 @@ def bounds_block(b, s):
                                                  for key, _, _, _ in b.latest['lines']), fmt=F_CNT)
     if 'o_sh_ok' in k:
         s.put('E%d' % k['o_sh_ok'], '=IF(ABS(E%d/E%d-1)<=%s,1,0)' % (k['o_sh'], k['sh_out'], s.ref('tol_sh')), fmt=F_CNT)
-    if 'q_out' in k and 'b_q_lo' not in k:
-        s.put('E%d' % k['q_out'], '=0', fmt=F_CNT)
-    elif 'q_out' in k:
-        pairs = [(a_, z_) for a_, z_ in (('cash_all', 'o_cash'), ('debt_all', 'o_debt'), ('claims_other', 'o_nci'),
-                                         ('nonop_all', 'o_nonop')) if a_ in k and z_ in k]
-        s.put('E%d' % k['q_out'], '=' + '+'.join(
-            'IF(AND(E%d<>0,E%d<>0),IF(OR(E%d/E%d<%s,E%d/E%d>%s),1,0),0)' % (
-                k[a_], k[z_], k[a_], k[z_], s.ref('b_q_lo'), k[a_], k[z_], s.ref('b_q_hi')) for a_, z_ in pairs) if pairs else '=0',
-            fmt=F_CNT)
+    if 'q_out' in k:
+        terms = ['IF(AND(E%d<>0,E%d<>0),IF(OR(E%d/E%d<%s,E%d/E%d>%s),1,0),0)' % (
+            k[a_], k['o_k_' + kind], k[a_], k['o_k_' + kind], s.ref('b_q_lo_' + kind), k[a_], k['o_k_' + kind], s.ref('b_q_hi_' + kind))
+            for kind, a_ in QUARTER_KINDS if a_ in k and 'o_k_' + kind in k and 'b_q_lo_' + kind in k]
+        s.put('E%d' % k['q_out'], ('=' + '+'.join(terms)) if terms else '=0', fmt=F_CNT)
+    if 'q_tie' in k:
+        s.put('E%d' % k['q_tie'], '=' + '+'.join('IF(ABS(E%d-E%d)>%s,1,0)' % (k[key], k['tie_' + key], s.ref('tol_m'))
+                                                 for key in b.same_day_ties), fmt=F_CNT)
     s.gap()
 
 
@@ -1545,7 +1813,7 @@ class Block(object):
 FULL_ORDER = ['xflag', 'mflag', '#Free cash flow to the firm', 'g', 's2c', 'rev', 'ramp', 'mfin', 'mg', 'trate', 'ebit', 'tax',
               'nopat', 'rnds', 'rnd', 'nopat2', 'rx', 'rf2', 'rl', 'fcff', 'reinv', '-', '#Discounting', 'hold', 'rate', 'rT', 'df', 'pv',
               '-', '#Value per share', 'gT', 'roic', 'tv', 'spv', 'pvtv', 'ev', 'bridge', 'eq', 'sh', 'vps', 'px', 'ratio', 'cagr',
-              'm10', '-', '#Margin the market price requires', 'mvx', 'mvs', 'need', 'avg', 'req', 'need_r', 'y10', 'avg_r', 'slope', 'lin_s', 'lin_r',
+              'm10', '-', '#Margin the market price requires', 'mvx', 'mvs', 'need', 'avg', 'req', 'need_r', 'y10', 'avg_r', 'slope', 'lin_s', 'lin_r', 'req_x', 'y10_x',
               '-', '#Tests read by the Checks sheet', 'ok_g', 'ok_eq']
 BAND2 = ['xflag2', 'mflag2', 'g2', 'rev2', 'ebit2', 'tax2', 'nopat2b', 'rx2', 'rf2b', 'fcff2', 'rate2', 'df2', 'pv2', 'mvx2', 'mvs2']
 
@@ -1700,13 +1968,30 @@ def write_full(s, spec, b, ext=False):
         'slope': ('Value per share per unit of year-ten margin', '$', F_PS, dict(
             e='=(SUMPRODUCT(G%d:P%d,G%d:P%d)+%s*SUM(G%d:Q%d))/E%d' % (k['mvx'], k['mvx'], k['ramp'], k['ramp'], share_final, k['mvs'], k['mvs'], k['sh']),
             note='Added in equal steps; a point of margin adds a hundredth of it')),
-        # The solves above are exact while value is a straight line in margin: until the R&D added back after
-        # the forecast meets its cap of one less the final margin.
-        'lin_s': ('Same points: R&D add-back below its cap, so the solve is exact (1 = yes)', 'count', F_CNT, dict(
-            e='=IF(OR(%s=0,%s+E%d<=1-%s),1,0)' % (spec['rnd_factor'], E('mfin'), k['need'], spec['rnd_final']),
-            note='0 where the price needs a margin that leaves less than the R&D share')),
-        'lin_r': ('Equal steps: R&D add-back below its cap, so the solve is exact (1 = yes)', 'count', F_CNT, dict(
-            e='=IF(OR(%s=0,%s+E%d*%s<=1-%s),1,0)' % (spec['rnd_factor'], E('mfin'), k['need_r'], share_final, spec['rnd_final']))),
+        # The solves above are exact while value is a straight line in margin: while the R&D added back after the
+        # forecast stays below its cap of one less the final margin, no year's EBIT turns negative (no tax credit on
+        # a loss), and the return on new capital does not follow the margin (the last return rule).
+        'lin_s': ('Same points: the solve is exact (1 = yes)', 'count', F_CNT, dict(
+            e='=IF(AND(%s,OR(%s=0,%s+E%d<=1-%s),SUMPRODUCT(--(G%d:P%d+E%d<0))=0,%s+E%d>=0),1,0)' % (
+                spec['roic_free'], spec['rnd_factor'], E('mfin'), k['need'], spec['rnd_final'], k['mg'], k['mg'], k['need'],
+                E('mfin'), k['need']),
+            note='0 where the margin needed passes the R&D cap, makes a year a loss, or moves the return on new capital')),
+        'lin_r': ('Equal steps: the solve is exact (1 = yes)', 'count', F_CNT, dict(
+            e='=IF(AND(%s,OR(%s=0,%s+E%d*%s<=1-%s),SUMPRODUCT(--(G%d:P%d+E%d*(G%d:P%d*G%d:P%d+(1-G%d:P%d)*%s)<0))=0,%s+E%d*%s>=0),1,0)' % (
+                spec['roic_free'], spec['rnd_factor'], E('mfin'), k['need_r'], share_final, spec['rnd_final'], k['mg'], k['mg'],
+                k['need_r'], k['ramp'], k['ramp'], k['xflag'], k['xflag'], k['xflag'], k['xflag'], share_final, E('mfin'),
+                k['need_r'], share_final))),
+        # What Summary and Sensitivity show: the margin only where its solve is exact and no year passes 100%.
+        'req_x': ('Average margin the market price requires, where exact', '%', F_PCT, dict(
+            e='=IF(AND(E%d=1,E%d>=%s,E%d<=%s,SUMPRODUCT(--(G%d:P%d+E%d>1))=0,%s+E%d<=1),E%d,"n.a.")' % (
+                k['lin_s'], k['need'], spec['need_lo'], k['need'], spec['need_hi'], k['mg'], k['mg'], k['need'], E('mfin'),
+                k['need'], k['req']),
+            note='n.a. where the solve is not exact, passes the engine\'s range or takes a year past 100%')),
+        'y10_x': ('Year-ten margin the market price requires, where exact', '%', F_PCT, dict(
+            e='=IF(AND(E%d=1,SUMPRODUCT(--(G%d:P%d+E%d*(G%d:P%d*G%d:P%d+(1-G%d:P%d)*%s)>1))=0,E%d<=1),E%d,"n.a.")' % (
+                k['lin_r'], k['mg'], k['mg'], k['need_r'], k['ramp'], k['ramp'], k['xflag'], k['xflag'], k['xflag'], k['xflag'],
+                share_final, k['y10'], k['y10']),
+            note='n.a. where the solve is not exact or takes a year past 100%')),
         'ok_g': ('Terminal rate above growth and growth below the return (1 = yes)', 'count', F_CNT, dict(
             e='=IF(OR(%s=1,AND(Q%d-%s>0,%s<%s)),1,0)' % (spec['roic_rule_no'], k['rate'], gT, gT, roic),
             note='Passes also when the return follows the rate, where the value is NOPAT over the rate')),
@@ -1724,7 +2009,8 @@ def write_full(s, spec, b, ext=False):
                 s.sec(item[1:])
             continue
         label, unit, fmt, d = rows[item]
-        r = s.row(None, label, unit, None, d.get('note') if notes else None, bold=d.get('bold', False), italic=d.get('italic', False))
+        note = d.get('note') if notes else ('Year 1 starts the chain from column E' if item == 'df' else None)
+        r = s.row(None, label, unit, None, note, bold=d.get('bold', False), italic=d.get('italic', False))
         assert r == k[item], (item, r, k[item])
         kw = dict(bold=d.get('bold', False), italic=d.get('italic', False))
         if 'e' in d:
@@ -1784,7 +2070,8 @@ def write_band2(s, blk, spec):
             M(c), X(c), Q('trate'), c, k['rev2'], yr(c), E('mflag'), E('gT'), E('roic'), c, k['df2'])),
     ]
     for key, label, unit, fmt, f in rows:
-        r = s.row(None, label + ', years 11 to 20', unit)
+        r = s.row(None, label + ', years 11 to 20', unit, None,
+                  'Year 11 continues from year 10 above' if key in ('rev2', 'rx2', 'df2') else None)
         assert r == k[key], (key, r, k[key])
         for c in YC:
             s.v(c, r, f(c), fmt)
@@ -1838,7 +2125,9 @@ def build_cases(b):
                                        ('price', 'Market price', I.link('price'), F_PS, '$'),
                                        ('mt', 'Marginal tax rate', I.link('mt'), F_PCT, '%'),
                                        ('ix_ret', 'Market return on new capital, stylized index', I.link('ix_ret'), F_PCT, '%'),
-                                       ('ix_margin', 'Margin of the stylized index', I.link('ix_margin'), F_PCT, '%')):
+                                       ('ix_margin', 'Margin of the stylized index', I.link('ix_margin'), F_PCT, '%'),
+                                       ('need_lo', 'Lowest margin added in every year the engine accepts', I.link('b_need_lo'), F_PCT, '%'),
+                                       ('need_hi', 'Highest margin added in every year the engine accepts', I.link('b_need_hi'), F_PCT, '%')):
         s.one(key, label, unit, None, src, fmt, column='F' if key == 'rev0' else 'E')
     # The bridge line by line, the same in every case: the keys file gives each block these rows (a reader that sums
     # a block's bridge lines gets the net above).
@@ -1956,8 +2245,10 @@ def _case_refs(b, s, c):
     gT = '=CHOOSE(%s,%s,MIN($J$%d,%s),$J$%d)' % (grule, vrf, rb, vrf, rb)
     rrule = 'MATCH($K$%d,%s,0)' % (rb, b.case_rule_ranges['return_rules'])
     rndf = 'IF(MATCH($K$%d,%s,0)=1,1,0)' % (ra, b.case_rule_ranges['rnd_rules'])
+    # The last return rule makes the return on new capital follow the margin, so a margin solve is not linear there.
+    roic_free = '$K$%d<>$E$%s' % (rb, b.case_rule_ranges['return_rules'].split('$')[-1])
     return dict(ra=ra, rb=rb, gp=gp, mp=mp, dp=dp, sp=sp, match=match, initial=initial, terminal=terminal, gT=gT, rrule=rrule,
-                rndf=rndf, vrf=vrf)
+                rndf=rndf, vrf=vrf, roic_free=roic_free)
 
 
 def case_full(b, s, c):
@@ -1978,9 +2269,11 @@ def case_full(b, s, c):
                 growth_add='=$F$%d' % ra, margin_add='$H$%d' % ra, ramp='=$I$%d' % ra, tax='=$L$%d' % ra, ttax='=$M$%d' % ra,
                 explicit='=$N$%d' % ra, model='=$O$%d' % ra, initial=R['initial'], terminal=R['terminal'], gT=R['gT'],
                 roic_rule_no=R['rrule'], rnd_factor=R['rndf'], hold=_abs(k['hold']), end=_abs(k['end']), life=_abs(k['life']),
-                rev0=_abs(k['rev0'], 'F'), bridge=_abs(k['bridge']), shares=_abs(k['shares']), price=_abs(k['price']))
+                rev0=_abs(k['rev0'], 'F'), bridge=_abs(k['bridge']), shares=_abs(k['shares']), price=_abs(k['price']),
+                need_lo=_abs(k['need_lo']), need_hi=_abs(k['need_hi']))
     spec['roic'] = lambda kk: '=CHOOSE(%s,$Q$%d,$L$%d,$Q$%d+$L$%d,MAX($Q$%d,$L$%d),$E$%d*(1-$Q$%d)*$P$%d)' % (
         R['rrule'], kk['rate'], rb, kk['rate'], rb, kk['rate'], rb, kk['mfin'], kk['trate'], kk['s2c'])
+    spec['roic_free'] = R['roic_free']
     if c.get('proof_of'):
         # A proof adds the margin its source case solved for, on this sheet, and must return the market price.
         src = b.blocks[c['proof_of']].k
@@ -2015,7 +2308,7 @@ def case_rate(b, s, c):
             r, r, r, end, hold, c_, hold, end, hold, c_, hold), F_RATE)
     r = row('rT', 'Terminal discount rate', '%', italic=True)
     s.v('E', r, '=Q%d' % k['rate'], F_RATE, italic=True)
-    r = row('df', 'Discount factor', 'x')
+    r = row('df', 'Discount factor', 'x', note='Year 1 starts the chain from column E')
     s.v('E', r, '=(1+$G$%d)^(1-G$7)' % k['rate'], F_DF)
     for i, c_ in enumerate(YC):
         prev = '$E$%d' % r if i == 0 else '%s%d' % (YC[i - 1], r)
@@ -2081,6 +2374,22 @@ def case_rate(b, s, c):
     s.v('E', r, '=E%d+E%d' % (k['avg'], k['need']), F_PCT)
     r = row('slope', 'Value per share per unit of year-ten margin', '$')
     s.v('E', r, '=(SUMPRODUCT(G%d:P%d,G%d:P%d)+Q%d)/E%d' % (k['mvx'], k['mvx'], parent['ramp'], parent['ramp'], k['mvx'], k['sh']), F_PS)
+    # The same exactness flags as a full block, on the parent's margins (rule 6.3; review 2, M3).
+    share = 'INDEX($G$%d:$P$%d,%s,$P$8)' % (R['dp'][0], R['dp'][1], R['match']('$G$%d' % ra, R['mp']))
+    mg, ramp, mfin = parent['mg'], parent['ramp'], '$E$%d' % parent['mfin']
+    r = row('lin_s', 'Same points: the solve is exact (1 = yes)', 'count')
+    s.v('E', r, '=IF(AND(%s,OR(%s=0,%s+E%d<=1-%s),SUMPRODUCT(--(G%d:P%d+E%d<0))=0,%s+E%d>=0),1,0)' % (
+        R['roic_free'], R['rndf'], mfin, k['need'], share, mg, mg, k['need'], mfin, k['need']), F_CNT)
+    r = row('lin_r', 'Equal steps: the solve is exact (1 = yes)', 'count')
+    s.v('E', r, '=IF(AND(%s,OR(%s=0,%s+E%d<=1-%s),SUMPRODUCT(--(G%d:P%d+E%d*G%d:P%d<0))=0,%s+E%d>=0),1,0)' % (
+        R['roic_free'], R['rndf'], mfin, k['need_r'], share, mg, mg, k['need_r'], ramp, ramp, mfin, k['need_r']), F_CNT)
+    lo, hi = _abs(s.k['need_lo']), _abs(s.k['need_hi'])
+    r = row('req_x', 'Average margin the market price requires, where exact', '%')
+    s.v('E', r, '=IF(AND(E%d=1,E%d>=%s,E%d<=%s,SUMPRODUCT(--(G%d:P%d+E%d>1))=0,%s+E%d<=1),E%d,"n.a.")' % (
+        k['lin_s'], k['need'], lo, k['need'], hi, mg, mg, k['need'], mfin, k['need'], k['req']), F_PCT)
+    r = row('y10_x', 'Year-ten margin the market price requires, where exact', '%')
+    s.v('E', r, '=IF(AND(E%d=1,SUMPRODUCT(--(G%d:P%d+E%d*G%d:P%d>1))=0,E%d<=1),E%d,"n.a.")' % (
+        k['lin_r'], mg, mg, k['need_r'], ramp, ramp, k['y10'], k['y10']), F_PCT)
     r = row('ok_g', 'Terminal rate above growth and growth below the return (1 = yes)', 'count')
     s.v('E', r, '=IF(OR(%s=1,AND(Q%d-E%d>0,E%d<E%d)),1,0)' % (R['rrule'], k['rate'], k['gT'], k['gT'], k['roic']), F_CNT)
     r = row('ok_eq', 'Equity value above zero (1 = yes)', 'count')
@@ -2155,7 +2464,10 @@ def proofs(b, s):
         return
     s.gap()
     s.sec('Proofs: each solved input recalculated in full gives the figure it was solved for')
-    s.header_row('Case', ['Value per share', 'Solved for', 'Difference', 'Exact solve (1 = yes)', 'Difference tested'], height=26)
+    s.header_row('Case', ['Value per share', 'Solved for', 'Difference', 'Margin solve exact (1 = yes)', 'Difference tested',
+                          'Value shown'], height=26)
+    s.note(s.r - 1, 'Margin solves: the difference counts only where the source block flags the solve exact; Sensitivity shows the '
+           'value there and n.a. elsewhere')
     for c in out:
         r = s.row(None, '%d. %s' % (c['number'], c['label']), '$')
         s.v('E', r, '=E%d' % b.blocks[c['key']]['vps'], F_PS)
@@ -2166,11 +2478,10 @@ def proofs(b, s):
             s.v('F', r, '=E%d' % b.blocks['scenario_' + t[1]]['vps'], F_PS)
         s.v('G', r, '=E%d-F%d' % (r, r), F_PS)
         if c.get('proof_of'):
-            # A margin solve is linear; it is exact only below the R&D cap (the source block's own flag).
+            # A margin solve is linear; it is exact only where the source block's own flag says so.
             s.v('H', r, '=E%d' % b.blocks[c['proof_of']].k['lin_s' if c.get('proof_path') != 'ramp' else 'lin_r'], F_CNT)
-        else:
-            s.v('H', r, 1, F_CNT)
-        s.v('I', r, '=G%d*H%d' % (r, r), F_PS)
+            s.v('I', r, '=G%d*H%d' % (r, r), F_PS)
+            s.v('J', r, '=IF(H%d=1,E%d,"n.a.")' % (r, r), F_PS)
         b.proof_rows[c['key']] = r
     # Proofs that only together reach their target: the weighted solves.
     for which in ('implied', 'required'):
@@ -2384,7 +2695,9 @@ def build_dcf(b):
                                        ('bridge', 'Equity bridge items, net', I.link('bridge_net'), F_M, '$m'),
                                        ('shares', 'Diluted shares', I.link('shares'), F_SH, 'm shares'),
                                        ('price', 'Market price', I.link('price'), F_PS, '$'),
-                                       ('bound', 'Bound: largest bridge item as a share of enterprise value', I.link('b_bridge'), F_PCT, '%')):
+                                       ('bound', 'Bound: largest bridge item as a share of enterprise value', I.link('b_bridge'), F_PCT, '%'),
+                                       ('need_lo', 'Lowest margin added in every year the engine accepts', I.link('b_need_lo'), F_PCT, '%'),
+                                       ('need_hi', 'Highest margin added in every year the engine accepts', I.link('b_need_hi'), F_PCT, '%')):
         s.one(key, label, unit, None, src, fmt, column='F' if key == 'rev0' else 'E')
     for i, (key, label, value, src, kind) in enumerate(b.bridge):
         s.one('br_' + key, label, '$m', None, I.link(key), F_M)
@@ -2410,9 +2723,10 @@ def build_dcf(b):
                 gT='=CHOOSE(%s,%s,MIN(%s,%s),%s)' % (grule, s.ref('rf'), s.ref('stated'), s.ref('rf'), s.ref('stated')),
                 roic_rule_no=rrule, rnd_factor='IF(MATCH(%s,%s,0)=1,1,0)' % (s.ref('rndrule'), k['rng_rnd_rules']),
                 hold=s.ref('hold'), end=s.ref('end'), life=s.ref('life'), rev0=s.ref('rev0', 'F'), bridge=s.ref('bridge'),
-                shares=s.ref('shares'), price=s.ref('price'))
+                shares=s.ref('shares'), price=s.ref('price'), need_lo=s.ref('need_lo'), need_hi=s.ref('need_hi'))
     spec['roic'] = lambda kk: '=CHOOSE(%s,$Q$%d,%s,$Q$%d+%s,MAX($Q$%d,%s),$E$%d*(1-$Q$%d)*$P$%d)' % (
         rrule, kk['rate'], s.ref('fixed'), kk['rate'], s.ref('fixed'), kk['rate'], s.ref('fixed'), kk['mfin'], kk['trate'], kk['s2c'])
+    spec['roic_free'] = '%s<>$E$%s' % (s.ref('rrule'), k['rng_return_rules'].split('$')[-1])
     blk = write_full(s, spec, b)
     kk = blk.k
     b.dcf = blk
@@ -2457,6 +2771,7 @@ def build_sensitivity(b):
     s.r = 8
     blocks = b.blocks
     b.sens_tables = []
+    b.shown_margins = getattr(b, 'shown_margins', [])
 
     def link(key, field):
         return '=Cases!$E$%d' % blocks[key][field]
@@ -2490,15 +2805,15 @@ def build_sensitivity(b):
             for sh in shifts:
                 c = next((x for x in sens if x['shift'] == sh and isinstance(x['stated_growth'], dict) and abs(x['stated_growth']['offset'] - g) < 1e-12), None)
                 cells.append(link(c['key'], 'vps') if c else None)
-            rows.append(('Growth after the forecast %s' % ('as in the run' if abs(g) < 1e-12 else 'lower, step %d' % (len(grow) - grow.index(g) - 1)),
-                         '$', F_PS, cells))
-        table('Value per share: every rate moved, by growth after the forecast', ['Rates lower', 'Rates as in the run', 'Rates higher'][:len(shifts)],
+            rows.append(('Growth after the forecast %s' % moved(g), '$', F_PS, cells))
+        table('Value per share: every rate moved, by growth after the forecast', ['Rates %s' % moved(sh) for sh in shifts],
               rows, note='The engine\'s grid; the moves are on the case table on Inputs')
     keys = {c['key'] for c in b.cases['cases']}
     rate_cols = [('scenario_base', 'Today\'s rates')] + [(x, lab) for x, lab in (('rate_history_lowest', 'Lowest-value month'),
                                                                                     ('rate_history_highest', 'Highest-value month')) if x in keys]
-    rule_rows = [('The run\'s rule', 'scenario_base'), ('Return fixed, first level', 'terminal_return_15_percent'),
-                 ('Return fixed, second level', 'terminal_return_25_percent')]
+    rule_rows = [('The run\'s rule', 'scenario_base')] + [
+        ('Return fixed at %s' % pct(c['roic']), c['key']) for c in b.cases['cases']
+        if c['key'] in ('terminal_return_15_percent', 'terminal_return_25_percent')]
     combos = b.extras.get('grid_cases') or {}
     rows = []
     for label, base_key in rule_rows:
@@ -2511,8 +2826,8 @@ def build_sensitivity(b):
     if rows:
         table('Value per share: return on new capital after the forecast, by the rates used', [lab for _, lab in rate_cols], rows,
               note='Base forecast in every cell')
-        for field, title in (('req', 'Average EBIT margin the market price requires, same points every year'),
-                             ('y10', 'EBIT margin in year ten the market price requires, rise in equal steps')):
+        for field, title in (('req_x', 'Average EBIT margin the market price requires, same points every year'),
+                             ('y10_x', 'EBIT margin in year ten the market price requires, rise in equal steps')):
             rows2 = []
             for label, base_key in rule_rows:
                 cells = []
@@ -2521,7 +2836,10 @@ def build_sensitivity(b):
                     cells.append(link(key, field) if key in keys else None)
                 if any(cells):
                     rows2.append((label, '%', F_PCT, cells))
-            table(title, [lab for _, lab in rate_cols], rows2)
+                b.shown_margins += [(key, field) for key in [base_key if rk == 'scenario_base' else (
+                    rk if base_key == 'scenario_base' else combos.get('%s|%s' % (base_key, rk))) for rk, _ in rate_cols] if key in keys]
+            table(title, [lab for _, lab in rate_cols], rows2,
+                  note='n.a. where the block flags its solve not exact (Cases), or a year would pass 100%')
     for title, group in (('Treasury rate moved, premium and debt spread held', 'regime'),):
         tr = [c for c in b.cases['cases'] if c['key'].startswith('treasury_rate_')]
         if tr:
@@ -2573,8 +2891,9 @@ def build_sensitivity(b):
     pr = [c for c in b.cases['cases'] if c['group'] == 'proof']
     if pr:
         s.sec('Proof of the margin the market price requires: full recalculations')
+        s.note(s.r - 1, 'Value per share at the solved margin; n.a. where the solve is not exact, so no proof is claimed')
         for c in pr:
-            s.one('proof_' + c['key'], '%d. %s' % (c['number'], c['label']), '$', None, link(c['key'], 'vps'), F_PS)
+            s.one('proof_' + c['key'], '%d. %s' % (c['number'], c['label']), '$', None, '=Cases!$J$%d' % b.proof_rows[c['key']], F_PS)
         s.one('proof_px', 'Market price', '$', None, '=Cases!$E$%d' % C.k['price'], F_PS)
         s.gap()
     illustration(b, s)
@@ -2603,8 +2922,11 @@ def illustration(b, s):
     s.one('f_gap', 'Profit needed above the base-year margin', '$m', None, '=E%d-E%d*E%d' % (k['f_oi'], k['f_rev'], k['f_m0']), F_M,
           note='Year-ten operating profit less year-ten revenue at the base-year margin')
     key = spec.get('price_case', 'scenario_base')
-    s.one('f_mpx', 'Year-ten margin the price requires, in its case', '%', None, '=Cases!$E$%d' % b.blocks[key]['y10'], F_PCT)
-    s.one('f_gap_px', 'Profit the price needs above the base margin', '$m', None, '=(E%d-E%d)*E%d' % (k['f_mpx'], k['f_m0'], k['f_rev']), F_M)
+    s.one('f_mpx', 'Year-ten margin the price requires, in its case', '%', None, '=Cases!$E$%d' % b.blocks[key]['y10_x'], F_PCT,
+          note='n.a. where that solve is not exact')
+    b.shown_margins.append((key, 'y10_x'))
+    s.one('f_gap_px', 'Profit the price needs above the base margin', '$m', None, '=IF(COUNT(E%d)=1,(E%d-E%d)*E%d,"n.a.")' % (
+        k['f_mpx'], k['f_mpx'], k['f_m0'], k['f_rev']), F_M)
     s.one('f_fee', spec['fee_label'], '$m', None, '=Cases!$E$%d' % C.k['f_fee_c'], F_M)
     s.one('f_scaled', 'The same, grown in line with revenue', '$m', None, '=E%d*E%d/E%d' % (k['f_fee'], k['f_rev'], k['f_rev0']), F_M)
     s.one('f_k0', 'Share kept as profit, low', '%', None, '=Cases!$E$%d' % C.k['f_k0_c'], F_PCT)
@@ -2628,5 +2950,5 @@ def illustration(b, s):
         s.v(c, r, '=%s/%s%d' % (s.ref('f_gap'), c, k['f_above']), F_PCT)
     r = s.row('f_kp', 'Share that must be kept for the market price', '%')
     for c in 'EFG':
-        s.v(c, r, '=%s/%s%d' % (s.ref('f_gap_px'), c, k['f_above']), F_PCT)
+        s.v(c, r, '=IF(COUNT(%s)=1,%s/%s%d,"n.a.")' % (s.ref('f_gap_px'), s.ref('f_gap_px'), c, k['f_above']), F_PCT)
     s.gap()
