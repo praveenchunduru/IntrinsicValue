@@ -28,6 +28,7 @@ from investmentideas import history as history_module
 from investmentideas import workbook as W
 from investmentideas import workbook_eval as E
 from investmentideas import workbook_gaps as G
+from investmentideas import workbook_integrity as WI
 from investmentideas import workbook_report as R
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -628,6 +629,11 @@ class WalmartExtrasTest(unittest.TestCase):
                 self.assertAlmostEqual(self.vps(key), value, delta=0.005, msg=key)
         self.assertEqual(self.keys['case_keys'][:3], ['scenario_base', 'scenario_bear', 'scenario_bull'])
 
+    def test_no_cached_text_passes_the_cell_limit_and_the_big_joins_split(self):
+        longest = max(WI._len16(v) for v in self.values.values() if isinstance(v, str))
+        self.assertLess(longest, 32767)
+        self.assertTrue([k for k in self.b.s['Checks'].k if k.startswith('lk_t_Checks_')])
+
     def test_cases_report_v38_cites(self):
         # Base case at other shares kept and the fee paths, section 8 of v3.8; on the base case rebased for report v4.3
         # ($33, $30, $28; $51, $129, $35).
@@ -1134,6 +1140,172 @@ class IntegrityLayerTest(unittest.TestCase):
         self.assertTrue(self.b.s['DCF'].ws['E%d' % D['tv']].value.startswith('=IF('))
         self.assertEqual(self.b.s['DCF'].ws['E%d' % D['rf2']].number_format, W.F_S2C)
         self.assertNotIn('+0+', self.b.s['DCF'].ws['E%d' % D['mfin']].value)
+
+
+class SplitTextJoinTest(unittest.TestCase):
+    """A text join that would pass Excel's 32,767 characters to a cell is split into measured parts, each compared on
+    its own: here the part size is lowered so the saved Coca-Cola run's joins split, as Walmart's 170 cases do."""
+    LIMIT = 3000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        with mock.patch.object(WI, 'TEXT_CHARS', cls.LIMIT):
+            cls.summary, cls.b, cls.values, cls.out = build('KO', cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    cover = IntegrityLayerTest.cover
+
+    def join_cells(self):
+        """(sheet, row, label) of every joined-text cell of the integrity layer, split or not."""
+        out = []
+        for name, sh in self.b.s.items():
+            out += [(name, r, key) for key, r in sh.k.items() if key.startswith(('lk_t_', 'lks_t_'))]
+        return out
+
+    def text(self, sheet, row):
+        sh = self.b.s[sheet]
+        return self.values.get((sheet, row, W.col(sh.k.get('errors_col', 'E'))), '')
+
+    def parts(self, sheet, prefix):
+        """Rows of ``sheet`` whose key starts with ``prefix`` and that hold text, in part order."""
+        sh = self.b.s[sheet]
+        keys = sorted((k for k in sh.k if k.startswith(prefix)), key=lambda k: int(k.rsplit('_', 1)[1]))
+        return [sh.k[k] for k in keys if self.text(sheet, sh.k[k])]
+
+    def first_ref(self, sheet, row):
+        sh = self.b.s[sheet]
+        formula = sh.ws['%s%d' % (sh.k.get('errors_col', 'E'), row)].value
+        return formula[1:].split('&"|"&')[0].split('&IF(')[0]
+
+    def test_the_build_passes_and_no_join_passes_the_limit(self):
+        self.assertEqual((self.summary['master'], self.summary['master2'], self.summary['engine']), ('OK', 'OK', 'OK'))
+        for sheet, row, key in self.join_cells():
+            self.assertLessEqual(WI._len16(self.text(sheet, row)), self.LIMIT, (sheet, key))
+        for row, label in self.checks_part_rows():
+            self.assertLessEqual(WI._len16(self.values[('Checks', row, 5)]), self.LIMIT, label)
+
+    def checks_part_rows(self):
+        C = self.b.s['Checks']
+        return [(r, k) for k, r in C.k.items() if k.startswith('lk_t_Checks_')]
+
+    def test_the_joins_really_split(self):
+        self.assertGreaterEqual(len(self.parts('Cases', 'lk_t_Inputs_')), 2)
+        self.assertGreaterEqual(len(self.parts('Inputs', 'lks_t_Cases_')), 2)
+        self.assertGreaterEqual(len(self.parts('Inputs', 'lks_t_Checks_')), 2)
+        self.assertTrue(self.checks_part_rows())
+        # Both sides in the same parts: the part on one sheet equals its counterpart on the other.
+        for (a, b_) in zip(self.parts('Cases', 'lk_t_Inputs_'), self.parts('Inputs', 'lks_t_Cases_')):
+            self.assertEqual(self.text('Cases', a), self.text('Inputs', b_))
+
+    def test_text_typed_over_in_any_part_reads_error(self):
+        edits = []
+        for sheet, sh in self.b.s.items():
+            for src in {k[len('lk_t_'):].rsplit('_', 1)[0] for k in sh.k if k.startswith('lk_t_') and sheet != 'Checks'}:
+                rows = self.parts(sheet, 'lk_t_%s_' % src)
+                if len(rows) > 1:
+                    edits += [(sheet, self.first_ref(sheet, r)) for r in rows]
+        for row, label in self.checks_part_rows():
+            edits.append(('Checks', self.first_ref('Checks', row)))
+        # The first part of a split Checks join sits on its test row (E there): its first cell, too.
+        C = self.b.s['Checks']
+        for src, (num_row, txt_row) in self.b.checks_link_tests.items():
+            if 'lk_t_Checks_%s_1' % src in C.k:
+                edits.append(('Checks', self.first_ref('Checks', txt_row)))
+        self.assertGreater(len(edits), 3)
+        self.assertEqual(self.cover([]), ('OK', 'OK', 'OK', 'OK', 'OK', 0))
+        for sheet, ref in edits:
+            with self.subTest(sheet=sheet, ref=ref):
+                got = self.cover([(sheet, ref, lambda v: v + 'x')])
+                self.assertEqual(got[0], 'ERROR', got)
+
+    def test_a_text_link_in_a_later_part_pointed_elsewhere_reads_error(self):
+        rows = self.parts('Cases', 'lk_t_Inputs_')
+        ws = self.b.s['Cases'].ws
+        sh = self.b.s['Cases']
+        refs0 = ws['%s%d' % (sh.k.get('errors_col', 'E'), rows[0])].value[1:].split('&"|"&')
+        self.assertEqual(self.cover([]), ('OK', 'OK', 'OK', 'OK', 'OK', 0))
+        for r in rows[1:]:
+            ref = self.first_ref('Cases', r)
+            now = self.values[('Cases', ws[ref].row, ws[ref].column)]
+            # Another text link on the sheet that reads a different text, so the join must change.
+            other = next(x for x in refs0 if self.values[('Cases', ws[x].row, ws[x].column)] != now)
+            with self.subTest(ref=ref):
+                self.assertEqual(self.cover([('Cases', ref, ws[other].value)])[0], 'ERROR')
+
+    def test_a_later_checks_part_pointed_elsewhere_reads_error(self):
+        for row, label in self.checks_part_rows():
+            with self.subTest(label):
+                got = self.cover([('Checks', 'F%d' % row, '=Inputs!$E$%d' % self.b.s['Inputs'].k['erp'])])
+                self.assertEqual(got[0], 'ERROR', got)
+
+
+class SplitRegisterRowTest(unittest.TestCase):
+    """A register row of inputs with several text cells splits the same way: each part has its saved copy and its test."""
+    LIMIT = 60
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        with mock.patch.object(WI, 'TEXT_CHARS', cls.LIMIT):
+            cls.summary, cls.b, cls.values, cls.out = build('KO', cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    cover = IntegrityLayerTest.cover
+
+    def part_rows(self):
+        ws = self.b.s['Inputs'].ws
+        return [r for kind, r in self.b.register if kind == 't' and re.search(r', text, part \d+$', ws['B%d' % r].value)]
+
+    def test_rows_split_in_parts_that_fit_and_the_build_passes(self):
+        ws = self.b.s['Inputs'].ws
+        rows = self.part_rows()
+        self.assertTrue(any(ws['B%d' % r].value.endswith('part 2') for r in rows))
+        self.assertEqual((self.summary['master'], self.summary['master2']), ('OK', 'OK'))
+        for r in rows:
+            cells = ws['F%d' % r].value[1:].split('&"|"&')
+            if len(cells) > 1:
+                self.assertLessEqual(WI._len16(self.values[('Inputs', r, 6)]), self.LIMIT)
+
+    def test_text_changed_in_any_part_counts_as_an_input_changed(self):
+        ws = self.b.s['Inputs'].ws
+        rows = self.part_rows()
+        self.assertEqual(self.cover([])[5], 0)
+        for r in rows:
+            ref = ws['F%d' % r].value[1:].split('&"|"&')[-1]
+            with self.subTest(row=r, ref=ref):
+                self.assertGreaterEqual(self.cover([('Inputs', ref, lambda v: v + 'x')])[5], 1)
+
+
+class TextPartsTest(unittest.TestCase):
+    """The split of one join into parts (workbook_integrity._text_parts)."""
+
+    def test_what_fits_is_one_part(self):
+        self.assertEqual(WI._text_parts([(10, 5)] * 20), [(0, 20)])
+        self.assertEqual(WI._text_parts([]), [])
+
+    def test_parts_stay_inside_the_character_limit_with_their_separators(self):
+        runs = WI._text_parts([(10, 5)] * 7, max_chars=32)
+        self.assertEqual(runs, [(0, 3), (3, 6), (6, 7)])
+        for a, z in runs:
+            self.assertLessEqual(10 * (z - a) + (z - a - 1), 32)
+
+    def test_a_cell_longer_than_the_limit_is_a_part_of_its_own(self):
+        self.assertEqual(WI._text_parts([(5, 5), (50, 5), (5, 5)], max_chars=20), [(0, 1), (1, 2), (2, 3)])
+
+    def test_count_and_formula_limits(self):
+        self.assertEqual(WI._text_parts([(1, 5)] * 5, max_count=2), [(0, 2), (2, 4), (4, 5)])
+        self.assertEqual(WI._text_parts([(1, 5)] * 4, max_formula=17), [(0, 2), (2, 4)])
+
+    def test_length_is_counted_in_utf16_units(self):
+        self.assertEqual(WI._len16('ab'), 2)
+        self.assertEqual(WI._len16('a\U0001F600'), 3)
 
 
 class EvaluatorTest(unittest.TestCase):

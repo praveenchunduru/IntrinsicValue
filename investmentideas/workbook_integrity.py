@@ -43,6 +43,8 @@ CHECKS = 'Checks'
 PART_CHARS = 3500         # a part, and its row test beside it, stay well inside Excel's 8,192 characters as stored
 LINK_PART = 120            # cells summed in one part: within Excel's 255 arguments to a function
 TEXT_PART = 300            # links joined in one part: formula and joined text inside Excel's limits
+TEXT_CHARS = 30000         # cached text of one joined part: inside Excel's 32,767 characters to a cell, measured, never guessed
+JOIN_FORMULA = 8100        # a register join's formula and the row test that repeats it, inside Excel's 8,192 characters
 F_TOT = '0.000000_)'
 
 
@@ -170,6 +172,7 @@ def reserve(b):
     from .workbook import HIST
     b.integrity_rows = {}
     b.link_pairs = scan_links(b)
+    _reserve_text_parts(b)
     I = b.s['Inputs']
     b.hist_sheet_name = HIST
     b.integrity_first = {}
@@ -189,12 +192,12 @@ def reserve(b):
         for (dest, src) in sorted(b.link_pairs):
             if dest == name:
                 _row(s, 'lk_n_' + src, 'Links from %s on this sheet: sum of the numbers' % src, '=0', F_TOT)
-                for j in range(_n_parts(b.link_pairs[(dest, src)])):
+                for j in range(_n_parts(b, (dest, src))):
                     _row(s, 'lk_t_%s_%d' % (src, j), 'Links from %s on this sheet: text, joined, part %d' % (src, j + 1), '=""', None)
         for (dest, src) in sorted(b.link_pairs):
             if src == name:
                 _row(s, 'lks_n_' + dest, 'Cells %s links to: sum of the numbers' % dest, '=0', F_TOT)
-                for j in range(_n_parts(b.link_pairs[(dest, src)])):
+                for j in range(_n_parts(b, (dest, src))):
                     _row(s, 'lks_t_%s_%d' % (dest, j), 'Cells %s links to: text, joined, part %d' % (dest, j + 1), '=""', None)
         # The cells Checks links to on this sheet, summed and joined in the order Checks reads them (review 2, M4).
         _row(s, 'lks_n_Checks', 'Cells Checks links to: sum of the numbers', '=0', F_TOT)
@@ -244,6 +247,8 @@ def finish(b, values, ev):
     trees = ev.trees
     link_totals(b, values)
     graph = Graph(b.wb, trees)
+    # Checks links the joins just written; their cached text is measured to split what Checks joins in turn.
+    values, before = refresh(b, graph, before, values)
     checks_links(b, values, graph)
     graph = Graph(b.wb, trees)
     register(b, values, graph)
@@ -271,8 +276,61 @@ def finish(b, values, ev):
     return values
 
 
-def _n_parts(links):
-    return max(1, -(-len(links) // TEXT_PART))
+def _len16(text):
+    """Characters as Excel counts them: UTF-16 units."""
+    return len(text.encode('utf-16-le', 'surrogatepass')) // 2
+
+
+def _text_parts(items, max_count=None, max_chars=None, max_formula=None):
+    """Consecutive runs (start, end) of ``items`` = [(text length, reference length)] that one join holds: at most
+    ``max_count`` cells, joined text (cells and their one-character separators) at most ``max_chars`` characters
+    (TEXT_CHARS when None) and a formula at most ``max_formula``. A single cell is never cut: it is a part of its own."""
+    limit = TEXT_CHARS if max_chars is None else max_chars
+    runs, start, text, formula = [], 0, 0, 1
+    for i, (n, ref) in enumerate(items):
+        if i > start and ((max_count is not None and i - start >= max_count) or text + 1 + n > limit
+                          or (max_formula is not None and formula + 5 + ref > max_formula)):
+            runs.append((start, i))
+            start, text, formula = i, 0, 1
+        text += n + (1 if i > start else 0)
+        formula += ref + (5 if i > start else 0)
+    if start < len(items):
+        runs.append((start, len(items)))
+    return runs
+
+
+def _link_text_items(txt, value_of):
+    """(text length, reference length) of each text link, the longer of what the link and the cell it reads hold, so
+    one split serves both joins."""
+    items = []
+    for r, c, sr, sc, dest, src in txt:
+        a, z = value_of(dest, r, c), value_of(src, sr, sc)
+        n = max(_len16(a) if isinstance(a, str) else 0, _len16(z) if isinstance(z, str) else 0)
+        items.append((n, max(len('%s%d' % (L(c), r)), len('%s%d' % (L(sc), sr)))))
+    return items
+
+
+def _n_parts(b, pair):
+    return b.link_text_parts[pair]
+
+
+def _reserve_text_parts(b):
+    """Rows to reserve for each pair's joined text: the parts by count as before, more where the cached text of the
+    links, measured on the sheets as built so far, would pass TEXT_CHARS. A split that later turns out to need more
+    than this stops the build (link_totals)."""
+    ev = E.Evaluator(b.wb)
+
+    def value_of(sheet, r, c):
+        try:
+            return ev.value(sheet, r, c)
+        except Exception:
+            return None
+    b.link_text_parts = {}
+    for pair, links in b.link_pairs.items():
+        dest, src = pair
+        txt = [(r, c, sr, sc, dest, src) for r, c, sr, sc in links if isinstance(value_of(dest, r, c), str)]
+        by_count = max(1, -(-len(links) // TEXT_PART))
+        b.link_text_parts[pair] = max(by_count, len(_text_parts(_link_text_items(txt, value_of), TEXT_PART)))
 
 
 def _sum_parts(s, key, label, cells):
@@ -304,8 +362,17 @@ def link_totals(b, values):
             (txt if isinstance(values.get((dest, r, c)), str) else num).append((r, c, sr, sc))
         _sum_parts(D, 'lk_n_' + src, 'Links from %s, numbers' % src, ['%s%d' % (L(c), r) for r, c, _, _ in num])
         _sum_parts(S_, 'lks_n_' + dest, 'Cells %s links to, numbers' % dest, ['%s%d' % (L(sc), sr) for _, _, sr, sc in num])
-        for j in range(_n_parts(links)):
-            part = txt[j * TEXT_PART:(j + 1) * TEXT_PART]
+        def value_of(sheet, r, c):
+            if (sheet, r, c) in values:
+                return values[(sheet, r, c)]
+            cell = b.wb[sheet]._cells.get((r, c))
+            return None if cell is None else cell.value
+        runs = _text_parts(_link_text_items([x + (dest, src) for x in txt], value_of), TEXT_PART)
+        if len(runs) > _n_parts(b, (dest, src)):
+            raise WorkbookError('Links from %s on %s: the joined text needs %d parts, %d were reserved'
+                                % (src, dest, len(runs), _n_parts(b, (dest, src))))
+        for j in range(_n_parts(b, (dest, src))):
+            part = txt[runs[j][0]:runs[j][1]] if j < len(runs) else []
             for sheet, key, refs in ((D, 'lk_t_%s_%d' % (src, j), ['%s%d' % (L(c), r) for r, c, _, _ in part]),
                                      (S_, 'lks_t_%s_%d' % (dest, j), ['%s%d' % (L(sc), sr) for _, _, sr, sc in part])):
                 sheet.put('%s%d' % (value_col(sheet), sheet.k[key]), ('=' + '&"|"&'.join(refs)) if refs else '=""')
@@ -538,12 +605,15 @@ def register(b, values, graph):
             b.units_rows.append(r)
         b.register.append(('n', r))
 
-    def text_row(label, cells):
-        r = I.row(None, label + ', text')
-        b.integrity_rows['Inputs'].add(r)
-        I.put('F%d' % r, '=' + '&"|"&'.join(cells), wrap=True, h='left')
-        I.put('K%d' % r, '=IF(F%d=E%d,0,1)' % (r, r), fmt=F_CNT)
-        b.register.append(('t', r))
+    def text_row(label, cells, lens):
+        # One row where the joined text fits in a cell; else parts, each its own row, saved and compared on its own.
+        runs = _text_parts([(n, len(x)) for n, x in zip(lens, cells)], max_formula=JOIN_FORMULA)
+        for j, (a, z) in enumerate(runs):
+            r = I.row(None, label + ', text' + (', part %d' % (j + 1) if len(runs) > 1 else ''))
+            b.integrity_rows['Inputs'].add(r)
+            I.put('F%d' % r, '=' + '&"|"&'.join(cells[a:z]), wrap=True, h='left')
+            I.put('K%d' % r, '=IF(F%d=E%d,0,1)' % (r, r), fmt=F_CNT)
+            b.register.append(('t', r))
 
     for r in sorted(by_row):
         cols = sorted(by_row[r])
@@ -565,7 +635,9 @@ def register(b, values, graph):
             money = all(ws._cells[(r, c)].number_format in MONEY_FORMATS or is_link(ws._cells[(r, c)]) for c in num)
             numeric_row(label, ranges, weights, money=money)
         if txt:
-            text_row(label, ['%s%d' % (L(c), r) for c in txt])
+            text_row(label, ['%s%d' % (L(c), r) for c in txt],
+                     [_len16(v) if isinstance(v, str) else 0 for v in
+                      (values.get(('Inputs', r, c), ws._cells[(r, c)].value) for c in txt)])
     if pending_month:
         for a, z in _runs(pending_month):
             numeric_row('Monthly Treasury rate and premium, linked from %s' % b.hist_sheet,
@@ -805,8 +877,6 @@ def checks_links(b, values, graph):
         num = [x for x in links if not isinstance(values.get((CHECKS, x[0], x[1])), str)]
         txt = [x for x in links if isinstance(values.get((CHECKS, x[0], x[1])), str)]
         S_ = b.s[src]
-        if len(txt) > TEXT_PART:
-            raise WorkbookError('Checks reads more text links from %s than one join holds' % src)
         # Checks' side: plain sums in parts of at most LINK_PART cells, rows added at the foot of Checks.
         refs = ['%s%d' % (L(c), r) for r, c, _, _ in num]
         if len(refs) <= LINK_PART:
@@ -824,6 +894,31 @@ def checks_links(b, values, graph):
         # These rows read the cells Checks links, which include this sheet's own tests of its row tests: they take
         # no row test of their own (the test on Checks compares them).
         b.no_int_tests.setdefault(src, set()).update(set(range(first, S_.r)) | {S_.k['lks_n_Checks'], S_.k['lks_t_Checks_0']})
-        s.put('E%d' % txt_row, ('=' + '&"|"&'.join('%s%d' % (L(c), r) for r, c, _, _ in txt)) if txt else '=""', h='right')
+        # The joined text in parts that stay inside a cell. The first part is compared on its test row as always; each
+        # later part sits on a row of its own on Checks and on the sheet it reads, and the first part's value on Checks
+        # carries a mark where any of them differ, so a text cell typed over in any part reads ERROR.
+        def value_of(sheet, r, c):
+            if (sheet, r, c) in values:
+                return values[(sheet, r, c)]
+            cell = b.wb[sheet]._cells.get((r, c))
+            return None if cell is None else cell.value
+        runs = _text_parts(_link_text_items([x + (CHECKS, src) for x in txt], value_of), TEXT_PART)
+        later = []
+        for j, (a, z) in enumerate(runs[1:], 1):
+            part = txt[a:z]
+            rc = s.row('lk_t_Checks_%s_%d' % (src, j), 'Links on Checks from %s, text, part %d' % (src, j + 1), None, italic=True)
+            s.put('E%d' % rc, '=' + '&"|"&'.join('%s%d' % (L(c), r) for r, c, _, _ in part), h='right', italic=True)
+            rs = S_.row('lks_t_Checks_%d' % j, 'Cells Checks links to: text, joined, part %d' % (j + 1), None, italic=True)
+            S_.put('%s%d' % (value_col(S_), rs), '=' + '&"|"&'.join('%s%d' % (L(sc), sr) for _, _, sr, sc in part))
+            s.put('F%d' % rc, S_.link('lks_t_Checks_%d' % j, value_col(S_)), h='right', italic=True)
+            b.integrity_rows.setdefault(src, set()).add(rs)
+            b.no_int_tests[src].add(rs)
+            later.append((rc, rs))
+        first_part = txt[runs[0][0]:runs[0][1]] if runs else []
+        f = ('=' + '&"|"&'.join('%s%d' % (L(c), r) for r, c, _, _ in first_part)) if first_part else '=""'
+        if later:
+            lo, hi = later[0][0], later[-1][0]       # the part rows are consecutive on Checks
+            f += '&IF(SUMPRODUCT(--(E%d:E%d<>F%d:F%d))=0,"","#DIFFERS")' % (lo, hi, lo, hi)
+        s.put('E%d' % txt_row, f, h='right')
         S_.put('%s%d' % (value_col(S_), S_.k['lks_t_Checks_0']),
-               ('=' + '&"|"&'.join('%s%d' % (L(sc), sr) for _, _, sr, sc in txt)) if txt else '=""')
+               ('=' + '&"|"&'.join('%s%d' % (L(sc), sr) for _, _, sr, sc in first_part)) if first_part else '=""')
