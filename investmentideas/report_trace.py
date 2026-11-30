@@ -924,6 +924,7 @@ class Context:
         self.years = years_of(sentence, self.fye)
         self.subjects = named_subjects(pool, sentence)
         self.previous_subjects = named_subjects(pool, previous) if previous else set()
+        self.previous_text = previous or ''
         self.previous_metrics = metric_words(previous) if previous else frozenset()
         self.words = content_words(sentence + ' ' + (previous or ''))
         if not self.subjects and _PRONOUN.search(sentence):
@@ -994,6 +995,11 @@ class Context:
         mentions = name_mentions(self.pool, self.sentence[:figure.start], sentence_initial=True)
         if mentions and mentions[-1][3] is None:
             found.append((max(0, mentions[-1][1] - offset), UNRESOLVED + 'outside company'))
+        if not mentions and _PRONOUN.search(self.sentence[:figure.start]) and self.previous_text:
+            # "Home Depot is the largest home retailer. It earned 4.2%.": the pronoun takes the name before it, known or not
+            earlier = name_mentions(self.pool, self.previous_text, sentence_initial=True)
+            if earlier and earlier[-1][3] is None:
+                found.append((len(local), UNRESOLVED + 'outside company'))
         after = re.match(r'^\s*(?:%|percent|points?|pts|x|times)?\s*(?:at|for|of|by|from|in|on)\s+([A-Z][^,.;()]{0,60})', self.sentence[figure.end:])
         if after and unknown_names(self.pool, after.group(1)):
             found.append((len(local) + 1, UNRESOLVED + 'outside company'))

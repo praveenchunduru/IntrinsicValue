@@ -356,6 +356,12 @@ class NamedSubjectTests(unittest.TestCase):
                      "Acme's operating margin was 4.2% in FY2025, against 4.2% at Home Depot."):
             self.assertIn('untraced', status(p, text), text)
 
+    def test_a_pronoun_takes_the_outside_company_before_it(self):
+        p = retailer()
+        self.assertEqual(status(p, "Home Depot is the largest home retailer. It earned an operating margin of 4.2% in FY2025."), ['untraced'])
+        self.assertEqual(status(p, "Acme is the largest retailer. It earned an operating margin of 4.2% in FY2025."), ['traced'])
+        self.assertEqual(status(p, "Bolt Industries is the closest rival. Its operating margin was 11.2% in FY2025."), ['traced'])
+
     def test_the_company_its_segments_and_its_peers_still_trace(self):
         p = retailer()
         self.assertEqual(status(p, "Acme earned an operating margin of 4.2% in FY2025."), ['traced'])
