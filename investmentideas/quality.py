@@ -1611,8 +1611,8 @@ REPORT_SENTENCE_MEAN = (17.4, 19.9)    # words a sentence, on average (rule 12: 
 REPORT_SENTENCE_MEDIAN = (16.0, 18.0)  # the median sentence (rule 12: near 17; the papers' medians run 17 to 18)
 REPORT_PARAGRAPH_WORDS = (53, 76)      # words a paragraph, on average (rule 5: near 64)
 REPORT_PARAGRAPH_SENTENCES = (2.9, 4.2)  # sentences a paragraph (rule 5: about 3.5); the words band's width on 3.5
-REPORT_HEADINGS_PER_1000 = (1.34, 2.56)  # headings per 1,000 body words (rule 5: about 1.7, one in 575 words)
-REPORT_EXHIBIT_REFS_PER_1000 = (1.02, 3.37)  # exhibit citations per 1,000 body words (rule 10: about 2.5)
+# Headings and exhibit citations have no rate: the headings are the outline's numbered sections (about fifteen, one per 320 to 410
+# words) with none of a section's own, and each exhibit placed in the body is cited once (rules 5 and 10, v0.17 as reconciled).
 REPORT_HEDGES_PER_1000 = (2.2, 3.9)    # may, might, could, likely, suggest, tend per 1,000 body words (rule 12: near 3.3)
 REPORT_MEASURE_MIN_WORDS = 800         # a rate of the body is read only over a body this long
 REPORT_HEADING_WORDS = 8               # a numbered heading is plain and short
@@ -3099,8 +3099,8 @@ _EXHIBIT_CITE = re.compile(r'\bExhibits?\s+\{[a-z0-9_]+\}(?:\s*(?:,|and|to|or)\s
 
 
 def _limit_issues(units, body, sentences, words):
-    """The measured limits of house style v0.17 (rules 5, 10 and 12; the Mauboussin corpus in mauboussin-style.md), each
-    advisory: sentence length (mean and median), paragraph size, heading rate, exhibit citations and hedge words. They are read
+    """The measured limits of house style v0.17 (rules 5 and 12; the Mauboussin corpus in mauboussin-style.md), each
+    advisory: sentence length (mean and median), paragraph size and hedge words. They are read
     over the body only, and only over a body of REPORT_MEASURE_MIN_WORDS words or more. The share of sentences over 30 words,
     the longest sentence, the figures a sentence and the bullets are checked beside them (``_voice_issues``)."""
     if words < REPORT_MEASURE_MIN_WORDS:
@@ -3134,17 +3134,10 @@ def _limit_issues(units, body, sentences, words):
         if items:
             out.append(_report_issue('paragraph-size', 'minor', 'Paragraphs are off the measured size (rule 5).',
                                      'A topic claim, the evidence and a brief implication: about 64 words and 3.5 sentences.', items))
-    headings = sum(1 for section, kind, _, _ in units if kind == 'heading' and section != 'Opening' and not section.startswith('Appendix'))
-    cites = sum(len(re.findall(r'\{', m.group(0))) for _, kind, text in body if kind in ('p', 'item')
-                for m in _EXHIBIT_CITE.finditer(text))
     hedges = sum(len(REPORT_HEDGES.findall(_QUOTED.sub('""', text))) for _, kind, text in body if kind in ('p', 'item'))
     for check, count, band, what, rule, fix in (
-            ('heading-rate', headings, REPORT_HEADINGS_PER_1000, 'headings', 'rule 5',
-             'Headings come about once in 575 words of body: merge thin sections, or split a long one.'),
-            ('exhibit-citations', cites, REPORT_EXHIBIT_REFS_PER_1000, 'exhibit citations', 'rule 10',
-             'Cite each exhibit once, as the subject of the sentence, with its anchor values; about 2.5 per 1,000 words.'),
             ('hedge-rate', hedges, REPORT_HEDGES_PER_1000, 'hedge words (may, might, could, likely, suggest, tend)', 'rule 12',
-             'State a hedge once, on a forecast or a causal link, and none on a reported fact; near 3.3 per 1,000 words.')):
+             'State a hedge once, on a forecast or a causal link, and none on a reported fact; near 3.3 per 1,000 words.'),):
         rate = 1000.0 * count / words
         if not band[0] <= rate <= band[1]:
             out.append(_report_issue(check, 'minor', f'The body holds {rate:.1f} {what} per 1,000 words; the band is {band[0]:g} to '
@@ -3194,6 +3187,53 @@ def _required_path_issues(units):
     return [_report_issue('path-unnamed', 'minor', 'A required margin on page 1 does not name the path it is quoted on (rule 4).',
                           'Say it with the path: "the price needs a 7.3% margin by FY2036 on the base case\'s margins raised by an '
                           'amount that grows evenly".', hits)]
+
+
+def _heading_issues(draft, material):
+    """Rule 5 (v0.17): the headings are the outline's numbered sections and a section carries no heading of its own. Flags, minor, a
+    sub-heading or a bold run-in heading inside a numbered section, and a numbered section the outline does not name (no kind tag, or
+    an unknown one). The outline's own headings are never counted."""
+    items, numbered = [], False
+    for line in read_form(draft).split('\n'):
+        stripped = line.strip()
+        if stripped.startswith('#'):
+            level = len(stripped) - len(stripped.lstrip('#'))
+            title = stripped.lstrip('#').strip()
+            if level == 2:
+                numbered = bool(re.match(r'\d+\.\s', title))
+            elif level >= 3 and numbered:
+                items.append(f'sub-heading inside a numbered section: {title[:80]}')
+        elif numbered and re.match(r'^\*\*(?!Exhibit\b)[^*]{1,80}\*\*[.:]?(?:\s|$)', stripped):
+            items.append(f'run-in heading: {stripped[:80]}')
+    items += [f'section {number} is not an outline section (no kind tag, or an unknown one): {heading[:60]}'
+              for number, kind, heading in (material.get('sections') or []) if kind is None]
+    if not items:
+        return []
+    return [_report_issue('extra-headings', 'minor', 'A heading that is not one of the outline\'s numbered sections (rule 5): a section '
+                          'carries no further headings of its own.', 'Fold the sub-heading into the section\'s prose, or move the '
+                          'material to the outline section it belongs to.', items)]
+
+
+def _uncited_exhibit_issues(draft):
+    """Rule 10 (v0.17): each exhibit placed in a body section is cited in the prose once, as the subject of a sentence. Flags, minor,
+    a placed body exhibit that no sentence cites (citing it in more than one paragraph is ``exhibit-read-twice``)."""
+    placed, section = [], 'Opening'
+    for line in read_form(draft).split('\n'):
+        stripped = line.strip()
+        if stripped.startswith('## '):
+            section = stripped[3:]
+        elif section != 'Opening' and not section.startswith('Appendix'):
+            match = _EXHIBIT_LINE.match(stripped)
+            if match and match.group(1) not in [k for k, _ in placed]:
+                placed.append((match.group(1), re.sub(r'\s*\{#[a-z_]+\}$', '', section)))
+    cited = {key for _, kind, text in report_paragraphs(draft) if kind in ('p', 'item', 'quote')
+             for m in _EXHIBIT_CITE.finditer(text) for key in re.findall(r'\{([a-z0-9_]+)\}', m.group(0))}
+    missing = [f'Exhibit {{{key}}} ({section})' for key, section in placed if key not in cited]
+    if not missing:
+        return []
+    return [_report_issue('exhibit-uncited', 'minor', 'An exhibit placed in the body that no sentence cites (rule 10).',
+                          'Cite each exhibit once, with the exhibit as the subject of the sentence, two or three anchor values and '
+                          'the economic reading stated once.', missing)]
 
 
 def _path_wording_issues(units):
@@ -3334,6 +3374,8 @@ def _voice_issues(material, draft, units, evidence_units):
     issues += _limit_issues(units, body, sentences, words)
     issues += _path_wording_issues(units)
     issues += _required_path_issues(units)
+    issues += _heading_issues(draft, material)
+    issues += _uncited_exhibit_issues(draft)
     mentions = {}
     for section, kind, text, _ in units:
         if section != 'Opening' and kind in ('p', 'item'):

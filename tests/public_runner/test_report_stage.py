@@ -2252,8 +2252,8 @@ class StyleSyncTests(unittest.TestCase):
         self.assertEqual(quality.REPORT_HEDGES_PER_1000, (2.2, 3.9))
         self.assertEqual(quality.REPORT_FIGURES_3PLUS_SHARE, 0.05)
         for text in ('17.4 to 19.9', '18.1', 'median near 17', 'none over 40 words', '8% over 30', '53 to 76', 'near 64', '3.5 sentences',
-                     '575 words', '1.7 per 1,000', '0.9 per 1,000', 'first-page key takeaways'.replace('first-page', 'page-1'),
-                     '2.5 times per 1,000', '3.3 per 1,000', '2.2 to 3.9', 'may, might, could, likely, suggest, tend',
+                     'one per 320 to 410 words', 'no heading of its own', 'cited in the prose once', '0.9 per 1,000', 'first-page key takeaways'.replace('first-page', 'page-1'),
+                     '3.3 per 1,000', '2.2 to 3.9', 'may, might, could, likely, suggest, tend',
                      '5% of sentences hold three figures', '0.6 figures a sentence'):
             self.assertIn(text, W.STYLE_LIMITS)
         self.assertIn(W.STYLE_LIMITS, W.writer_prompt(company='A', ticker='A', reading='r', keys={'cases': [], 'engine': []},
@@ -2263,13 +2263,17 @@ class StyleSyncTests(unittest.TestCase):
         self.assertEqual(quality.voice_tells(W.STYLE_LIMITS)[0], [])
         self.assertEqual(len(quality.REPORT_FIRST_PERSON.findall(W.STYLE_LIMITS)), 0)
         self.assertEqual(len(re.findall(r',\s+not\s+|\bnot\s+(?:only|just)\b', W.STYLE_LIMITS)), 0)
+        # Headings and exhibit citations are rules, not rates: no 575 words, no 2.5 per 1,000, no band.
+        for text in ('575', '2.5 times', '1.7 per', 'heading rate'):
+            self.assertNotIn(text, W.STYLE_LIMITS)
+        self.assertFalse(hasattr(quality, 'REPORT_HEADINGS_PER_1000') or hasattr(quality, 'REPORT_EXHIBIT_REFS_PER_1000'))
 
     def sized_conclusion(self):
         return '## 2. Conclusion {#conclusion}\n\n' + '\n\n'.join(paragraph(3, 18) for _ in range(3))
 
     def test_a_short_body_is_not_read_against_the_rates(self):
         found = self.issues(self.body(self.conclusion(3)))
-        for identifier in ('sentence-length', 'paragraph-size', 'heading-rate', 'exhibit-citations', 'hedge-rate'):
+        for identifier in ('sentence-length', 'paragraph-size', 'hedge-rate'):
             self.assertIsNone(issue(found, identifier), identifier)
 
     def test_sentence_length_has_a_mean_a_median_a_share_over_thirty_and_a_maximum(self):
@@ -2303,29 +2307,58 @@ class StyleSyncTests(unittest.TestCase):
         self.assertTrue(any('87 words' in i for i in big), big)
         self.assertEqual(issue(self.issues(body(5, 18)), 'paragraph-size')['severity'], 'minor')
 
-    def test_heading_rate_exhibit_citations_and_hedges(self):
-        def body(sections, citations, hedges, headings=3):
+    def test_hedge_words(self):
+        def body(hedges):
             paragraphs = [paragraph(4, 18) for _ in range(20)]               # about 1,440 words
-            for i in range(citations):
-                paragraphs[i] = paragraphs[i].replace('Acme', f'Exhibit {{summary}} shows that Acme', 1) if i < citations else paragraphs[i]
             for i in range(hedges):
                 paragraphs[-1 - i] = paragraphs[-1 - i].replace('stores', 'stores may', 1)
-            heads = ''.join(f'\n\n### Sub-head {i}\n\nText.' for i in range(headings - 1))
-            return self.body('## 1. The business {#business}\n\n' + '\n\n'.join(paragraphs) + heads + '\n\n' +
-                             self.sized_conclusion())
-        base = body(2, 4, 4)
-        for identifier in ('heading-rate', 'exhibit-citations', 'hedge-rate'):
-            self.assertIsNone(self.items(base, identifier), identifier)             # 4 headings (two sections and a sub-head), 4 exhibits and 4 hedges in ~1,600 words
-        many = self.items(body(2, 4, 4, headings=12), 'heading-rate')
-        self.assertTrue(many and 'headings per 1,000 words' in issue(self.issues(body(2, 4, 4, headings=12)), 'heading-rate')['issue'])
-        few = issue(self.issues(body(2, 0, 4)), 'exhibit-citations')
-        self.assertEqual(few['severity'], 'minor')
-        self.assertIsNotNone(issue(self.issues(body(2, 14, 4)), 'exhibit-citations'))           # about 9 per 1,000
-        none = issue(self.issues(body(2, 4, 0)), 'hedge-rate')
-        self.assertEqual(none['severity'], 'minor')
-        self.assertIsNotNone(issue(self.issues(body(2, 4, 13)), 'hedge-rate'))                  # about 8.7 per 1,000
+            return self.body('## 1. The business {#business}\n\n' + '\n\n'.join(paragraphs) + '\n\n' + self.sized_conclusion())
+        self.assertIsNone(self.items(body(4), 'hedge-rate'))                                    # 2.5 per 1,000
+        self.assertEqual(issue(self.issues(body(0)), 'hedge-rate')['severity'], 'minor')
+        self.assertIsNotNone(issue(self.issues(body(13)), 'hedge-rate'))                        # about 8 per 1,000
         # "may" the month and "unlikely" are no hedge; "suggests" and "tended" are.
         self.assertEqual(len(quality.REPORT_HEDGES.findall('In May 2026 it is unlikely. It suggests, tended, tends, could, might, likely.')), 6)
+
+    def test_a_section_carries_no_heading_of_its_own(self):
+        sections = ''.join(f'## {n}. {name} {{#{kind}}}\n\nText here.\n\n' for n, (name, kind) in
+                           enumerate((('The business', 'business'), ('The record', 'record'), ('The risks', 'change')), 1))
+        clean = self.body(sections.rstrip('\n'))
+        self.assertIsNone(issue(self.issues(clean), 'extra-headings'))         # the outline's own headings are never counted, however many
+        many = self.body(''.join(f'## {n}. Section {n} {{#business}}\n\nText here.\n\n' for n in range(1, 20)).rstrip('\n'))
+        self.assertIsNone(issue(self.issues(many), 'extra-headings'))
+        for label, text, want in (
+                ('a sub-heading', '### The fee lines\n\nText here.', 'sub-heading'),
+                ('a deeper one', '#### Fees\n\nText here.', 'sub-heading'),
+                ('a run-in heading', '**Fees.** Acme earns fees.', 'run-in'),
+                ('an untagged section', None, 'not an outline section'),
+                ('an unknown tag', None, 'not an outline section')):
+            if text:
+                body = self.body(sections.replace('Text here.', text, 1).rstrip('\n'))
+            else:
+                tag = '' if 'untagged' in label else ' {#fees}'
+                body = self.body(sections.rstrip('\n') + f'\n\n## 4. Fees{tag}\n\nText here.')
+            found = issue(self.issues(body), 'extra-headings')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'minor', label)
+            self.assertIn(want, ' '.join(found['items']), label)
+        # Page 1's debate heading and the appendices' own sub-heads are not a section's.
+        appendix = self.body(sections.rstrip('\n')).replace('- 2020: the company opened', '### Early years\n\n- 2020: the company opened')
+        self.assertIsNone(issue(self.issues(appendix), 'extra-headings'))
+        self.assertIn('no sub-heads and no run-in headings', W.WRITER_FORMAT)
+
+    def test_each_exhibit_placed_in_the_body_is_cited(self):
+        def body(prose, line='**Exhibit {summary}. level(fact_one)**'):
+            return self.body(f'## 1. The business {{#business}}\n\n{prose}\n\n{line}\n\nText here.')
+        found = issue(self.issues(body('Acme earns a margin.')), 'exhibit-uncited')
+        self.assertEqual(found['severity'], 'minor')
+        self.assertIn('Exhibit {summary} (1. The business)', found['items'])
+        self.assertIsNone(issue(self.issues(body('Exhibit {summary} shows the margin.')), 'exhibit-uncited'))
+        self.assertIsNone(issue(self.issues(body('Exhibits {summary} and {other} show the margin.')), 'exhibit-uncited'))
+        # Page 1's and the appendices' exhibits are not body exhibits; a second citation is exhibit-read-twice, not this.
+        self.assertIsNone(issue(self.issues(self.body('## 1. The business {#business}\n\nText here.')), 'exhibit-uncited'))
+        twice = self.issues(body('Exhibit {summary} shows it.\n\nExhibit {summary} shows the rest.'))
+        self.assertIsNone(issue(twice, 'exhibit-uncited'))
+        self.assertIsNotNone(issue(twice, 'exhibit-read-twice'))
 
     # -- the disclosure --------------------------------------------------------------------------------------------------------
     def test_the_foot_of_page_one_and_the_notice_carry_what_the_style_asks(self):

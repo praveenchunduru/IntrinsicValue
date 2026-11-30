@@ -194,10 +194,10 @@ STYLE_LIMITS = (
     'Measured limits (the free checks read each one). Sentences average ' + _band(quality.REPORT_SENTENCE_MEAN) + ' words (near '
     '18.1), with a median near 17, none over ' + str(quality.REPORT_SENTENCE_MAX) + ' words and at most ' +
     f'{round(100 * quality.REPORT_OVER30_SHARE)}% over 30 words. Paragraphs run ' + _band(quality.REPORT_PARAGRAPH_WORDS) + ' words '
-    '(near 64) and about 3.5 sentences. Headings come about once every 575 words of body (1.7 per 1,000 words; the band is ' +
-    _band(quality.REPORT_HEADINGS_PER_1000) + '). Bullets run at most ' + str(quality.REPORT_BULLETS_PER_1000) + ' per 1,000 words '
-    'of body, outside the page-1 key takeaways. Exhibits are cited about 2.5 times per 1,000 words (the band is ' +
-    _band(quality.REPORT_EXHIBIT_REFS_PER_1000) + '). Hedge words (may, might, could, likely, suggest, tend) run near 3.3 per '
+    '(near 64) and about 3.5 sentences. The headings are the outline\'s numbered sections, about fifteen in the body (one per 320 to 410 '
+    'words), and a section carries no heading of its own. Each exhibit placed in the body is cited in the prose once, with the exhibit as '
+    'the subject of the sentence. Bullets run at most ' + str(quality.REPORT_BULLETS_PER_1000) + ' per 1,000 words '
+    'of body, outside the page-1 key takeaways. Hedge words (may, might, could, likely, suggest, tend) run near 3.3 per '
     '1,000 words (the band is ' + _band(quality.REPORT_HEDGES_PER_1000) + '), placed on forecasts and causal links and left off '
     'reported facts. No more than ' + f'{round(100 * quality.REPORT_FIGURES_3PLUS_SHARE)}% of sentences hold three figures, and the '
     'body averages at most ' + str(quality.REPORT_FIGURES_MEAN) + ' figures a sentence.')
@@ -257,7 +257,7 @@ Then:
 - Numbered sections in the outline's order, each "## N. <plain descriptive heading> {#kind}" (kinds below): a heading of
   at most 8 words that names the subject, in sentence case. Each section is long-form prose in paragraphs of a few
   sentences, interpreting its exhibits once each, with no bold and no bullets except a short list of genuinely parallel
-  items. "### <plain description>" sub-heads where a section needs them. The last numbered section is the plain
+  items. A section carries no sub-heads and no run-in headings of its own. The last numbered section is the plain
   "## N. Conclusion {#conclusion}" (or "Summary"), three to five paragraphs; the appendices follow it.
 - An exhibit is one line of its own: "**Exhibit {key}. type(fact_id[, fact_id])**", its title as a claim (below).
   Python writes the title and adds the subtitle, chart or table and source line. key is a catalog key below or the key
@@ -356,8 +356,8 @@ REPORT_RUBRIC_RULES = (
     ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold in the body, or a figure repeated'),
     ('RN3', 'minor', 'an omission that does not change the view'),
     ('RN4', 'minor', 'no plain closing section headed "Conclusion" or "Summary", of three to five paragraphs, as the last numbered '
-                     'section, or a measured limit of the style (sentence, paragraph, heading, bullet, exhibit-citation or hedge '
-                     'rate) clearly missed'),
+                     'section, a heading a section carries of its own, an exhibit placed and never cited, or a measured limit of the '
+                     'style (sentence, paragraph, bullet or hedge rate) clearly missed'),
 )
 REPORT_RULE_SEVERITY = {rule: severity for rule, severity, _ in REPORT_RUBRIC_RULES}
 # Findings under these rules may change a figure in an edit.
