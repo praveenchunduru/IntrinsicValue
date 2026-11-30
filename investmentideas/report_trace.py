@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import bisect
 import re
+import unicodedata
 
 MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november',
           'december')
@@ -929,7 +930,7 @@ def unknown_names(pool, text, *, sentence_initial=False):
 # Sign (a minus, parentheses, "loss", "deficit", "credit balance"), line qualifiers (non-GAAP, IFRS, constant currency, ...),
 # the security a per-share figure is of, "rounds up/down to", and formula wording are requirements, not decoration: a figure
 # traces only to a fact that has them.
-_NEG_BEFORE = re.compile(r"\bminus\s+$|\b(?:loss(?:es)?|deficit|shortfall|negative(?:\s+\w+)?|net\s+outflow|credit\s+balance)\s+(?:of\s+|was\s+|were\s+|is\s+|at\s+|"
+_NEG_BEFORE = re.compile(r"\bminus\s+$|\b(?:lost|burned|burnt|bled)\s+(?:about\s+|roughly\s+|approximately\s+)?$|\b(?:loss(?:es)?|deficit|shortfall|negative(?:\s+\w+)?|net\s+outflow|credit\s+balance)\s+(?:of\s+|was\s+|were\s+|is\s+|at\s+|"
                          r"totall?ing\s+|came\s+to\s+|reached\s+)?(?:about\s+|roughly\s+|approximately\s+)?(?:an?\s+)?[\(\-−]?\s*$", re.I)
 _NEG_AFTER = re.compile(r"^\s*(?:(?:operating|net|pretax|pre-tax|segment|cash|trading|annual|total|gross|after-tax)\s+)?(?:credit\s+balance|deficit|loss(?:es)?|shortfall|net\s+outflow)\b", re.I)
 _NEG_LINE = re.compile(r"\bloss(?:es)?\b|\bdeficit\b|\bnegative\b|\boutflow\b|\bshortfall\b|\bcredit\b", re.I)
@@ -937,6 +938,8 @@ _NEG_LINE = re.compile(r"\bloss(?:es)?\b|\bdeficit\b|\bnegative\b|\boutflow\b|\b
 QUALIFIERS = (
     ('non-GAAP', re.compile(r"\bnon[- ]?GAAP\b|(?<![-\w])adjusted(?![-\w])|\bas\s+adjusted\b|\bpro\s+forma\b|\bunderlying\b", re.I),
      re.compile(r"non[- ]?gaap|(?<![-\w])adjusted|pro\s+forma|underlying", re.I)),
+    ('excluding or before items', re.compile(r"\b(?:excluding|excludes|ex-|excl\.|before\s+(?:special|one-?time|unusual|restructuring|impairment|stock|share-based)\b)", re.I),
+     re.compile(r"excluding|ex-|excl|before\s+(?:special|one|unusual|restructuring|impairment|stock|share)|adjusted|underlying", re.I)),
     ('IFRS', re.compile(r"\bIFRS\b"), re.compile(r"ifrs", re.I)),
     ('constant currency', re.compile(r"\bconstant[- ]currency\b|\bcurrency[- ]neutral\b|\bat\s+constant\s+(?:exchange\s+)?rates?\b", re.I),
      re.compile(r"constant[- ]currency|currency[- ]neutral|constant\s+(?:exchange\s+)?rate", re.I)),
@@ -956,7 +959,7 @@ QUALIFIERS = (
 SECURITY = re.compile(r"\bclass\s+[A-C]\b|\bseries\s+[A-Z]\b|\bpreferred\b|\bpreference\s+(?:shares?|stock)\b|\bdepositary\b|\bdepository\b|"
                       r"\bADRs?\b|\bADSs?\b|\bGDRs?\b|\bwarrants?\b|\bconvertible\s+(?:shares?|stock|notes?)\b|\brestricted\s+(?:shares?|stock)\b", re.I)
 _ROUNDS = re.compile(r"\bround(?:s|ed|ing)?\s+(up|down)\s+(?:to\s+)?(?:about\s+|roughly\s+|approximately\s+)?$", re.I)
-_FORMULA = re.compile(r"(?P<a>[^,;.]{3,60}?)\s+(?:divided\s+by|÷)\s+(?P<b>[^,;.]{3,60}?)(?=\s+(?:produced|gave|yielded|equals?|equaled|"
+_FORMULA = re.compile(r"(?P<a>[^,;.]{3,60}?)\s+(?:divided\s+by|÷|over|/)\s+(?P<b>[^,;.]{3,60}?)(?=\s+(?:produced|gave|yielded|equals?|equaled|"
                       r"results?\s+in|resulted\s+in|came\s+to|was|is|were|are|makes?|made|=)\b|\s*=)", re.I)
 _NUMERATOR_WORDS = {'profit', 'income', 'ebit', 'ebitda', 'earnings'}
 
@@ -1725,44 +1728,61 @@ _DIR_OTHER = re.compile(r"\b(?:before|after|excluding|ex|net\s+of|less|segments?
                        r"per\s+\$\d+|forecast|projected?|required|requires?|scenario|case|cases)\b", re.I)
 
 
+_DIR_FLAT = re.compile(r"\b(?P<neg>(?:did\s+not|didn['’]t|never)\s+)?(?:(?:was|were|is|are|stayed|stay|remained|remain|held|hold|stood|stand)\s+"
+                       r"(?:essentially\s+|broadly\s+|roughly\s+|virtually\s+)?(?P<flat>flat|unchanged|stable|steady|constant)|(?P<chg>chang(?:e|ed)))\b", re.I)
+_DIR_CMP = re.compile(r"\b(?:was|were|is|are)\s+(?:\w+\s+){0,2}?(?P<cmp>higher|lower|greater|larger|smaller|bigger|above|below)\b(?P<rest>[^.;]*?\bthan\b[^.;]*)", re.I)
+_YEAR_TOKEN = re.compile(r"\bFY\s?'?(\d{4})\b|(?<![\w$.])((?:19|20)\d\d)(?![\w%]|\.\d)")
+
+
 def direction_problems(pool, sentence):
     """[(phrase, why)] for each claim of a direction over a span, with or without a figure ("Revenue did not rise from FY2012 to
-    FY2026", "margins fell over the decade"), whose line the run's own series for that span contradicts. A line the run holds no
-    series for is not judged here."""
+    FY2026", "margins fell over the decade", "revenue was lower in FY2026 than in FY2012", "revenue was flat"), whose line the
+    run's own series for that span contradicts. A line the run holds no series for is not judged here."""
     out = []
     fye = getattr(pool, 'fye_month', None)
+    claims = []                                  # (phrase, head, rest, claim -1/0/+1, negative, years or None)
     for m in _DIR_VERB.finditer(sentence):
-        head = re.split(r"[;,]|\s(?:while|and|but|whereas|as)\s", sentence[:m.start()])[-1]
+        claims.append((m.group(0), re.split(r"[;,]|\s(?:while|and|but|whereas|as)\s", sentence[:m.start()])[-1], sentence[m.end():],
+                       1 if _DIR_UP.match(m.group('verb')) else -1, bool(m.group('neg')), None))
+    for m in _DIR_FLAT.finditer(sentence):
+        claims.append((m.group(0), re.split(r"[;,]|\s(?:while|and|but|whereas|as)\s", sentence[:m.start()])[-1], sentence[m.end():], 0,
+                       bool(m.group('neg')) != bool(m.group('chg')), None))      # "changed" says it did not stay flat
+    for m in _DIR_CMP.finditer(sentence):
+        found = [int(a or b) for a, b in _YEAR_TOKEN.findall(sentence[m.start():])][:2]
+        before = sentence[m.start():m.start('rest')]
+        if len(found) == 2 and found[0] != found[1]:
+            up = m.group('cmp').lower() in ('higher', 'greater', 'larger', 'bigger', 'above')
+            claims.append((m.group(0)[:50], re.split(r"[;,]|\s(?:while|and|but|whereas|as)\s", sentence[:m.start()])[-1], '', 1 if up else -1,
+                           False, (found[1], found[0])))        # "higher in FY2026 than in FY2012": from FY2012 up to FY2026
+    for phrase, head, rest, claim, negative, explicit in claims:
         lines = metric_words(head)
         if not lines or named_subjects(pool, head) - {pool.company} or _DIR_OTHER.search(sentence):
             continue                    # a segment, a peer, the index, a figure before costs or per share: not the company's own series
-        rest = sentence[m.end():]
-        ys = sorted({y for y, _ in years_of(rest, fye)} | {y for y, _ in years_of(head, fye)})
         kinds = {y: k for y, k in years_of(rest, fye)}
-        if len(ys) >= 2:
-            lo, hi = ys[0], ys[-1]
+        if explicit:
+            lo, hi = explicit
         else:
-            sp = _DIR_SPAN_WORDS.search(sentence)
-            if not sp or pool.base_fy is None:
-                continue
-            hi = pool.base_fy
-            if sp.group('decade'):
-                lo = hi - 10
-            elif sp.group('n'):
-                n = sp.group('n').lower()
-                lo = hi - (_DIR_COUNT.get(n) or int(n))
+            ys = sorted({y for y, _ in years_of(rest, fye)} | {y for y, _ in years_of(head, fye)})
+            if len(ys) >= 2:
+                lo, hi = ys[0], ys[-1]
             else:
-                one = ys[0] if ys else None
-                if one is None:
-                    one = next((y for y, _ in years_of(sentence[sp.start():sp.end()], fye)), None)
-                if one is None:
+                sp = _DIR_SPAN_WORDS.search(sentence)
+                if not sp or pool.base_fy is None:
                     continue
-                lo = one
-            kinds = {}
+                hi = pool.base_fy
+                if sp.group('decade'):
+                    lo = hi - 10
+                elif sp.group('n'):
+                    n = sp.group('n').lower()
+                    lo = hi - (_DIR_COUNT.get(n) or int(n))
+                else:
+                    one = ys[0] if ys else next((y for y, _ in years_of(sentence[sp.start():sp.end()], fye)), None)
+                    if one is None:
+                        continue
+                    lo = one
+                kinds = {}
         if pool.base_fy is not None and hi > pool.base_fy:
             continue                    # a forecast path is the model's own assumption, not a record to check
-        claim_up = bool(_DIR_UP.match(m.group('verb')))
-        negative = bool(m.group('neg'))
         mk = margin_kinds(head)
 
         def at(entry, y):
@@ -1788,23 +1808,27 @@ def direction_problems(pool, sentence):
         strict = {k: v for k, v in groups.items() if content_words(k[0]) <= said and (not mk or mk & margin_kinds(k[0]))}
         if not strict and 'margin' in lines and not mk:
             strict = {k: v for k, v in groups.items() if margin_kinds(k[0]) and content_words(k[0]) <= said | {'margin'}}
-        groups = strict
         verdicts = []
-        for (line, unit), es in groups.items():
+        for (line, unit), es in strict.items():
             a = next((e.value for e in es if at(e, lo)), None)
             b = next((e.value for e in es if at(e, hi)), None)
             if a is None or b is None:
                 continue
             actual = 1 if b > a * (1 + 1e-9) else -1 if b < a * (1 - 1e-9) else 0
-            holds = (actual == (1 if claim_up else -1)) != negative
+            if claim == 0:
+                same = abs(b - a) <= 0.03 * abs(a)              # "flat": within three percent of the start
+                holds = same != negative
+            else:
+                holds = (actual == claim) != negative
             show = (lambda v: f'${v / 1e9:,.1f}B') if unit == 'usd' else (lambda v: f'{v * 100:.1f}%')
             verdicts.append((holds, line, show(a), show(b), actual))
         if verdicts and not any(v[0] for v in verdicts):
             _, line, a, b, actual = verdicts[0]
             word = {1: 'rises', -1: 'falls', 0: 'does not move'}[actual]
-            out.append((m.group(0) + ' ' + rest.strip()[:40],
+            said_as = ('did not ' + {1: 'rise', -1: 'fall', 0: 'stay flat'}[claim]) if negative else {1: 'rises', -1: 'falls', 0: 'stays flat'}[claim]
+            out.append(((phrase + ' ' + rest.strip())[:50],
                         f'the run\'s own series for {str(line)[:50]} {word} from FY{lo} ({a}) to FY{hi} ({b}), '
-                        f'where the sentence says it ' + ('did not ' if negative else '') + ('rise' if claim_up else 'fall')))
+                        f'where the sentence says it ' + said_as))
     return out
 
 
@@ -1818,6 +1842,7 @@ def trace_text(pool, text, *, refs=(), around='', where=''):
     sentence affirms.
     """
     out = []
+    text = unicodedata.normalize('NFKC', text or '')       # full-width digits, ligatures and compatibility forms read as the plain characters
     sentences = split_sentences(text)
     for i, sentence in enumerate(sentences):
         start = len(out)

@@ -1869,14 +1869,20 @@ _CONFUSABLES = str.maketrans({
     '\u0131': 'i', '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2212': '-'})
 
 
+_INVISIBLE = re.compile('[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\uffa0\ufe00-\ufe0f]')
+
+
 def read_form(text):
     """The text as every check reads it: NFKC (full-width, ligature and compatibility forms become their plain letters), the
     control characters the renderer removes dropped, and look-alike letters of Cyrillic and Greek read as the Latin letter."""
-    return _CONTROL_CHARS.sub('', unicodedata.normalize('NFKC', text or '')).translate(_CONFUSABLES)
+    return _INVISIBLE.sub('', _CONTROL_CHARS.sub('', unicodedata.normalize('NFKC', text or ''))).translate(_CONFUSABLES)
 
 
 _WORD_LETTERS = re.compile(r'[^\W\d_]+', re.U)
 _QUOTE_SPANS = re.compile(r'"[^"\n]{1,600}"|\u201c[^\u201d\n]{1,600}\u201d')
+
+
+_MATH_LETTERS = set('\u0394\u03b2\u03c3\u03bc\u03bb\u03b8\u03a3\u03a9\u03c0')      # Delta, beta, sigma, mu, lambda, theta, Sigma, Omega, pi: none looks like a Latin letter
 
 
 def foreign_letters(text):
@@ -1886,7 +1892,7 @@ def foreign_letters(text):
     plain = _QUOTE_SPANS.sub(' ', _CONTROL_CHARS.sub('', unicodedata.normalize('NFKC', text or '')))
     for m in _WORD_LETTERS.finditer(plain):
         word = m.group(0)
-        foreign = [c for c in word if not unicodedata.name(c, 'LATIN').startswith('LATIN')]
+        foreign = [c for c in word if not unicodedata.name(c, 'LATIN').startswith('LATIN') and c not in _MATH_LETTERS]
         if not foreign:
             continue
         if len(foreign) == len(word) and word[0].isupper():
@@ -1902,6 +1908,7 @@ _YEAR_WORDS_EN = re.compile(
     r'two[\s-]+thousand(?:[\s-]+and)?(?:[\s-]+(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(?:one|two|three|four|'
     r'five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|'
     r'seventeen|eighteen|nineteen))?)\b', re.I)
+_YEAR_FY_WORDS = re.compile(r'\b(?:FY|fiscal(?:\s+year)?|year)\s+(?:twenty|nineteen|two\s+thousand)\b', re.I)
 _YEAR_ROMAN = re.compile(r'(?<![A-Za-z])(?=[MDCLXVI]{4,})(?:MM|MCM|MCD)(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?![A-Za-z])')
 _YEAR_FOREIGN = re.compile(
     r"\b(?:deux\s+mille|trois\s+mille|dos\s+mil|zweitausend\w*|duemil\w*|tausend\w*|exercice|ejercicio|Gesch[a\u00e4]ftsjahr|esercizio|"
@@ -1913,7 +1920,7 @@ _YEAR_FOREIGN = re.compile(
 def year_form_problems(text):
     """The words of a year or a date written other than in numerals."""
     plain = _QUOTE_SPANS.sub(' ', text or '')
-    found = [m.group(0) for rx in (_YEAR_WORDS_EN, _YEAR_ROMAN, _YEAR_FOREIGN) for m in rx.finditer(plain)]
+    found = [m.group(0) for rx in (_YEAR_WORDS_EN, _YEAR_FY_WORDS, _YEAR_ROMAN, _YEAR_FOREIGN) for m in rx.finditer(plain)]
     return found
 
 
@@ -2362,6 +2369,7 @@ _VOICE_FAIL_RE = [(re.compile(pattern, re.I), why) for pattern, why in VOICE_FAI
 
 def _text_checks(text):
     """(banned, dashes, voice) found in one piece of text: the bans, dashes used as em dashes and the voice fails."""
+    text = read_form(text)
     banned = [f'{m.group(0)}: {why}' for pattern, why in REPORT_BANNED for m in re.finditer(pattern, text, re.I)]
     dashes = [m.group(0).strip() or 'spaced dash' for m in REPORT_DASHES.finditer(text)]
     voice = [f'{m.group(0).strip()[:60]} ({why})' for rx, why in _VOICE_FAIL_RE for m in rx.finditer(text)]
@@ -2849,7 +2857,10 @@ def _statement_issues(draft, units, pool, headline):
                     # a block quotation: its speaker is named in the paragraph just before it (or in a line after the quote)
                     prior = units[index - 1][2] if index and units[index - 1][1] != 'heading' else ''
                     window = (RT.split_sentences(prior)[-1] if prior else '') + ' ' + bare
-                if not (say_re.search(window) and who_re.search(window)):
+                named = re.search(r"\b[A-Z][a-z]+\s+(?:[A-Z]\w*\s+)?[A-Z][a-z]+\b", window)
+                anonymous = re.search(r"\b(?:one|an?|some|many|several|certain|unnamed)\s+(?:\w+\s+)?(?:analysts?|investors?|observers?|critics?|bears?|bulls?|"
+                                      r"commentators?|sources?|persons?|people|insiders?|voices?|skeptics?|veterans?)\b", window, re.I)
+                if not (say_re.search(window) and who_re.search(window)) or (anonymous and not named):
                     quotes.append(f'"{inner[:60]}": {sentence[:110]}')
     if keys:
         issues.append(_report_issue('source-key', 'major', 'A source key written in the prose: no source keys in the reading copy (rule 11).',
