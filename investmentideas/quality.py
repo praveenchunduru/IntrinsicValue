@@ -14,9 +14,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import bisect
+import html as _html
 import json
 import math
 import re
+import unicodedata
 
 SOURCE_ID = re.compile(r'S[1-9][0-9]*\Z')
 CITATION = re.compile(r'\[([^\]\n]{1,250})\]')
@@ -1539,6 +1541,28 @@ REPORT_BANNED = (
      r'(?:the\s+)?(?:shares?|stock|buyers?|investors?|holders?)\b|\b(?:IRR|internal\s+rate\s+of\s+return)\b[^.;\n]{0,40}\b(?:buyer|'
      r'shares?|stock|price|investor)s?\b',
      'a return, gain or loss for a buyer (valuation research only)'),
+    # Idiom, rhetoric and quotation that tell or imply what to do with the shares (stage-5 prereview): none of the listed words
+    # appears in them. Each is a call to a reader, however it is dressed.
+    (r"\bstep(?:s|ped|ping)?\s+(?:aside|away\s+from)\b|\bleave\b[^.;\n]{0,30}\bon\s+the\s+shelf\b|\bon\s+the\s+shelf\b|"
+     r"\btoo[\s-]+hard\s+(?:pile|basket|bucket|tray|box|file)\b|\bno\s+thanks\b|\bstay(?:s|ing)?\s+(?:well\s+)?(?:away|clear|out\s+of)\b|"
+     r"\bsteer(?:s|ing)?\s+clear\b|\bwide\s+berth\b|\bgive\s+(?:it|this|that|them|the\s+\w+)\s+a\s+(?:miss|pass)\b|\bwalk(?:s|ing)?\s+away\b|"
+     r"\bun-?investable\b|\bnot\s+investable\b|\bkeep\s+(?:your|their|the|one's)\s+powder\s+dry\b|\bpass\s+on\s+(?:the|this|these|it|them)\b|"
+     r"\b(?:touch|touching)\s+(?:this|the|these|that)\s+(?:stock|shares?|equity|name|company|security)\b|"
+     r"\bbetter\s+(?:homes?|places?|uses?|options?|alternatives?|bets?|ideas?)\s+(?:for|than|elsewhere)\b|\bbetter\s+homes?\b|"
+     r"\b(?:would|will|should|could|can|does|do)\s+(?:any|an?|every)\s+(?:\w+\s+){0,2}(?:investors?|buyers?|persons?|people|funds?|managers?|"
+     r"allocators?|owners?)\b[^.?;]{0,60}\b(?:buy|touch|own|hold|pay|sell|want|bother|invest|accept|take|put|rely)\w*|"
+     r"\bwho\s+(?:would|will)\s+(?:pay|buy|own|hold|want|touch)\b|"
+     r"\b(?:rational|sensible|prudent|wise|smart|sane|only|obvious|right|correct)\s+(?:move|response|course(?:\s+of\s+action)?|choice|call|play|"
+     r"action|step|thing\s+to\s+do|decision)\b|\bthe\s+only\s+(?:move|response|choice|course)\b|"
+     r"\b(?:pound(?:ing)?\s+the\s+table|back(?:ing)?\s+up\s+the\s+truck|load(?:ing)?\s+up\s+on|head(?:ing)?\s+for\s+the\s+exits?|"
+     r"bail(?:ing)?\s+(?:out|on)|cash(?:ing)?\s+out|lighten(?:ing)?\s+up|go(?:ing)?\s+all[\s-]+in|sit(?:ting)?\s+(?:this\s+one\s+)?out|"
+     r"sit(?:ting)?\s+on\s+the\s+sidelines|on\s+the\s+sidelines)\b|"
+     r"\bworth\s+(?:a\s+look|watching|the\s+risk|the\s+bet|a\s+punt)\b|\bnot\s+(?:one\s+)?(?:for\s+us|for\s+me|to\s+(?:own|touch|buy))\b|"
+     r"\b(?:go|look|turn|move|better\s+off)\s+elsewhere\b|\b(?:take|taking)\s+a\s+pass\b|\bhard\s+pass\b|\bpass\s+at\s+\$|"
+     r"\bnot\s+(?:a|an|the)\s+(?:\w+\s+)?(?:stock|name|share|equity|company|security)\s+(?:to|for)\s+(?:own|buy|hold|touch|me|us)\b|"
+     r"\b(?:anyone|anybody|no\s+one|nobody)\s+(?:would|should|will|could)\s+(?:\w+\s+){0,2}(?:own|buy|touch|hold|pay|want|bother)\w*|"
+     r"\b(?:belongs?|belonging)\s+(?:in|on)\s+(?:the|a)\s+(?:\w+[\s-]+){0,2}(?:pile|list|shelf|bin|basket|drawer)\b",
+     'an idiom, question or quotation that tells a reader what to do with the shares (valuation research only: no position advice)'),
     (r'\bsaved\s+run\b|\bthe\s+engine\b|\bengine\'s\b|\bPython\b|\bthe\s+prompt\b|\bLLM\b|\blanguage\s+model\b|'
      r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b|\bhouse\s+rule\b|'
      r'\bat\s+the\s+end\s+of\s+the\s+search\b|\bone\s+rate\s+that\s+gives\s+the\s+house\s+value\b|\bgrid\s+point\b',
@@ -1831,12 +1855,81 @@ PLACEHOLDERS = ('[[tiles]]', '[[contents]]', '[[financial-appendix]]')
 # The control and bidirectional characters the renderer removes before it prints (report_html._CONTROL): a figure split by one
 # prints whole, so the checks read the text without them.
 _CONTROL_CHARS = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]')
+_INLINE_HTML = re.compile(r'</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>|<!--|&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z]{2,8});')
+_TAGS = re.compile(r'</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>|<!--.*?-->|<!--')
+# Letters that look like Latin ones in another script: read as the Latin letter by every check, and flagged as foreign letters.
+_CONFUSABLES = str.maketrans({
+    '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x', '\u0456': 'i',
+    '\u0458': 'j', '\u0455': 's', '\u0501': 'd', '\u04bb': 'h', '\u043a': 'k', '\u0442': 't', '\u043c': 'm', '\u0432': 'b',
+    '\u043d': 'h', '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041a': 'K', '\u041c': 'M', '\u041d': 'H', '\u041e': 'O',
+    '\u0420': 'P', '\u0421': 'C', '\u0422': 'T', '\u0425': 'X', '\u0423': 'Y', '\u0406': 'I', '\u0408': 'J', '\u0405': 'S',
+    '\u03bf': 'o', '\u03b1': 'a', '\u03bd': 'v', '\u03b9': 'i', '\u03c1': 'p', '\u03c4': 't', '\u03c5': 'u', '\u03ba': 'k',
+    '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H', '\u0399': 'I', '\u039a': 'K', '\u039c': 'M',
+    '\u039d': 'N', '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T', '\u03a5': 'Y', '\u03a7': 'X',
+    '\u0131': 'i', '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2212': '-'})
+
+
+_INVISIBLE = re.compile('[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\uffa0\ufe00-\ufe0f]')
+
+
+def read_form(text):
+    """The text as every check reads it: NFKC (full-width, ligature and compatibility forms become their plain letters), the
+    control characters the renderer removes dropped, and look-alike letters of Cyrillic and Greek read as the Latin letter."""
+    return _INVISIBLE.sub('', _CONTROL_CHARS.sub('', unicodedata.normalize('NFKC', text or ''))).translate(_CONFUSABLES)
+
+
+_WORD_LETTERS = re.compile(r'[^\W\d_]+', re.U)
+_QUOTE_SPANS = re.compile(r'"[^"\n]{1,600}"|\u201c[^\u201d\n]{1,600}\u201d')
+
+
+_MATH_LETTERS = set('\u0394\u03b2\u03c3\u03bc\u03bb\u03b8\u03a3\u03a9\u03c0')      # Delta, beta, sigma, mu, lambda, theta, Sigma, Omega, pi: none looks like a Latin letter
+
+
+def foreign_letters(text):
+    """Words with letters of a script other than Latin, outside quotations. A capitalised word wholly in another script is a
+    proper name and is left; any word that mixes scripts, and any lower-case foreign word, is reported."""
+    out = []
+    plain = _QUOTE_SPANS.sub(' ', _CONTROL_CHARS.sub('', unicodedata.normalize('NFKC', text or '')))
+    for m in _WORD_LETTERS.finditer(plain):
+        word = m.group(0)
+        foreign = [c for c in word if not unicodedata.name(c, 'LATIN').startswith('LATIN') and c not in _MATH_LETTERS]
+        if not foreign:
+            continue
+        if len(foreign) == len(word) and word[0].isupper():
+            continue
+        out.append(word)
+    return out
+
+
+# A year written in words, in Roman numerals or in another language: the standard asks for numerals (FY2025).
+_YEAR_WORDS_EN = re.compile(
+    r'\b(?:(?:nineteen|twenty)[\s-]+(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|'
+    r'fifty|sixty|seventy|eighty|ninety|oh[\s-]+\w+|hundred)(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|'
+    r'two[\s-]+thousand(?:[\s-]+and)?(?:[\s-]+(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(?:one|two|three|four|'
+    r'five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|'
+    r'seventeen|eighteen|nineteen))?)\b', re.I)
+_YEAR_FY_WORDS = re.compile(r'\b(?:FY|fiscal(?:\s+year)?|year)\s+(?:twenty|nineteen|two\s+thousand)\b', re.I)
+_YEAR_ROMAN = re.compile(r'(?<![A-Za-z])(?=[MDCLXVI]{4,})(?:MM|MCM|MCD)(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?![A-Za-z])')
+_YEAR_FOREIGN = re.compile(
+    r"\b(?:deux\s+mille|trois\s+mille|dos\s+mil|zweitausend\w*|duemil\w*|tausend\w*|exercice|ejercicio|Gesch[a\u00e4]ftsjahr|esercizio|"
+    r"ann[e\u00e9]e|a\u00f1o|Jahr(?:es)?|janvier|f[e\u00e9]vrier|avril|juin|juillet|ao[u\u00fb]t|septembre|octobre|novembre|d[e\u00e9]cembre|"
+    r"enero|febrero|marzo|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|Januar|Februar|M[a\u00e4]rz|Juni|Juli|Oktober|"
+    r"Dezember|gennaio|febbraio|aprile|maggio|giugno|luglio|settembre|ottobre|dicembre)\b", re.I)
+
+
+def year_form_problems(text):
+    """The words of a year or a date written other than in numerals."""
+    plain = _QUOTE_SPANS.sub(' ', text or '')
+    found = [m.group(0) for rx in (_YEAR_WORDS_EN, _YEAR_FY_WORDS, _YEAR_ROMAN, _YEAR_FOREIGN) for m in rx.finditer(plain)]
+    return found
+
+
 _ITALIC_PARA = re.compile(r'^(?:\*[^*\s].*[^*\s]\*|_[^_\s].*[^_\s]_|\*[^*\s]\*)$')
 _SOURCE_PARA = re.compile(r'^\**Sources?\**\s*:', re.I)
 _FOOTNOTE = re.compile(r'^\[\^[^\]]+\]:')
 
 
-def report_paragraphs(body):
+def report_paragraphs(body, fold=True):
     """[(section, kind, text)] for each block of the writer's body. kind is heading, exhibit, placeholder, table (one row), item,
     quote or p, or a form the writer may not use (italic, source, footnote, html: see WRITER_FORBIDDEN). The kind says what a
     block is; it never exempts a block from a check."""
@@ -1853,7 +1946,8 @@ def report_paragraphs(body):
                     what = 'italic'
             out.append((section, what, text))
         para.clear()
-    for raw in _CONTROL_CHARS.sub('', (body or '').replace('\r\n', '\n').replace('\r', '\n')).split('\n'):
+    for raw in (read_form(body) if fold else _CONTROL_CHARS.sub('', unicodedata.normalize('NFKC', body or ''))
+                ).replace('\r\n', '\n').replace('\r', '\n').split('\n'):
         line = raw.rstrip()
         stripped = line.strip()
         if not stripped:
@@ -1910,7 +2004,16 @@ def report_paragraphs(body):
         kind = 'p'
         para.append(stripped)
     flush()
-    return out
+    if not fold:
+        return out
+    # Inline HTML anywhere in the writer's prose (a tag, a comment, a character entity) is a block-form error: the renderer
+    # shows the words the tags split. It is read as the plain text it renders, and the block is labelled html.
+    result = []
+    for section, kind, text in out:
+        if kind not in ('exhibit', 'placeholder') and _INLINE_HTML.search(text):
+            kind = 'html' if kind != 'table' else kind
+        result.append((section, kind, _html.unescape(_TAGS.sub('', text)) if kind == 'html' or _INLINE_HTML.search(text) else text))
+    return result
 
 
 def _table_cells(text):
@@ -2266,6 +2369,7 @@ _VOICE_FAIL_RE = [(re.compile(pattern, re.I), why) for pattern, why in VOICE_FAI
 
 def _text_checks(text):
     """(banned, dashes, voice) found in one piece of text: the bans, dashes used as em dashes and the voice fails."""
+    text = read_form(text)
     banned = [f'{m.group(0)}: {why}' for pattern, why in REPORT_BANNED for m in re.finditer(pattern, text, re.I)]
     dashes = [m.group(0).strip() or 'spaced dash' for m in REPORT_DASHES.finditer(text)]
     voice = [f'{m.group(0).strip()[:60]} ({why})' for rx, why in _VOICE_FAIL_RE for m in rx.finditer(text)]
@@ -2355,6 +2459,24 @@ def report_checks(material):
                                     'paragraphs, lists, quotations, exhibit lines and the three placeholders only.',
                                     'Put tabular data in an evidence table, write the claim as a paragraph, and leave the '
                                     'sources, notices and subtitles to code.', forms))
+    # Letters of another script (a look-alike letter cannot bypass a check: every check reads the text folded to Latin letters
+    # as well) and years written in words, in Roman numerals or in another language (the standard asks for numerals).
+    foreign = []
+    for section, kind, text in report_paragraphs(draft, fold=False):
+        if kind in ('exhibit', 'placeholder', 'quote'):
+            continue
+        bad = foreign_letters(_unit_text(kind, text))
+        if bad:
+            foreign.append(f'{", ".join(dict.fromkeys(bad))[:80]}: {text[:90]} ({section})')
+    if foreign:
+        issues.append(_report_issue('foreign-letters', 'major', 'Letters of a script other than Latin, outside a quotation or a '
+                                    'proper name: a look-alike letter can hide a banned word or a figure from a check.',
+                                    'Write the words in plain Latin letters.', foreign))
+    year_forms = [f'{w}: {text[:90]} ({section})' for section, kind, text, _ in units + evidence_units for w in year_form_problems(text)]
+    if year_forms:
+        issues.append(_report_issue('year-form', 'major', 'A year or a date written in words, in Roman numerals or in another '
+                                    'language: the standard asks for numerals and English (FY2025, January 31, 2025).',
+                                    'Write the year as a numeral.', year_forms))
     # Bans, dashes and the voice fails over everything the writer wrote: title, headings, prose, evidence-table text.
     banned, dashes, voice = [], [], []
     for section, kind, text, _ in units + evidence_units:
@@ -2713,7 +2835,7 @@ def _statement_issues(draft, units, pool, headline):
     who_re = re.compile(r"\b(?:chief|CEO|CFO|COO|chair\w*|president|director|founder|management|executives?|officers?|analysts?|spokes\w+|"
                         r"board|company|filing|letter|release|call|statement|presentation|remarks|interview|transcript|10-K|proxy|memo|"
                         r"prospectus|report|study|paper|court|regulator|agency|commission|committee)\b|\b[A-Z][a-z]+\s+(?:[A-Z]\w*\s+)?[A-Z][a-z]+\b")
-    for section, kind, text, _ in units:
+    for index, (section, kind, text, _) in enumerate(units):
         for m in key_re.finditer(text):
             keys.append(f'{m.group(0)}: {text[:90]}')
         if kind == 'heading':
@@ -2724,13 +2846,21 @@ def _statement_issues(draft, units, pool, headline):
         for i, sentence in enumerate(sentences):
             for q in _QUOTED.finditer(sentence):
                 inner = q.group(0)[1:-1]
-                if len(inner.split()) < 4:
-                    continue
-                if kind == 'quote' and len(q.group(0)) >= 0.8 * len(sentence.strip().rstrip('.')):
-                    continue                    # a block quotation: its speaker is named in the paragraph that introduces it
+                before = sentence[:q.start()]
+                if re.search(r"\b(?:words?|terms?|phrases?|labels?|names?|metrics?|headings?|columns?|rows?|lines?|known\s+as|so[- ]called|"
+                             r"dubbed|termed|defined\s+as|called|named|labell?ed)\s*(?:the\s+|a\s+|an\s+)?$", before, re.I) and \
+                        len(inner.split()) < 4 and not re.search(r"\b(?:said|says|told|wrote)\b", sentence, re.I):
+                    continue                    # a term named, not a speaker's words ("the term "adjusted"")
                 bare = _QUOTED.sub('', sentence)
                 window = (sentences[i - 1] + ' ' if i and len(bare.split()) < 5 else '') + bare     # the speaker is in the sentence
-                if not (say_re.search(window) and who_re.search(window)):
+                if kind == 'quote' and len(q.group(0)) >= 0.8 * len(sentence.strip().rstrip('.')):
+                    # a block quotation: its speaker is named in the paragraph just before it (or in a line after the quote)
+                    prior = units[index - 1][2] if index and units[index - 1][1] != 'heading' else ''
+                    window = (RT.split_sentences(prior)[-1] if prior else '') + ' ' + bare
+                named = re.search(r"\b[A-Z][a-z]+\s+(?:[A-Z]\w*\s+)?[A-Z][a-z]+\b", window)
+                anonymous = re.search(r"\b(?:one|an?|some|many|several|certain|unnamed)\s+(?:\w+\s+)?(?:analysts?|investors?|observers?|critics?|bears?|bulls?|"
+                                      r"commentators?|sources?|persons?|people|insiders?|voices?|skeptics?|veterans?)\b", window, re.I)
+                if not (say_re.search(window) and who_re.search(window)) or (anonymous and not named):
                     quotes.append(f'"{inner[:60]}": {sentence[:110]}')
     if keys:
         issues.append(_report_issue('source-key', 'major', 'A source key written in the prose: no source keys in the reading copy (rule 11).',
