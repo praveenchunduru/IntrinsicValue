@@ -35,8 +35,13 @@ class ReportTraceCaseTests(unittest.TestCase):
         self.assertEqual(status(p, 'The pessimistic and optimistic cases are worth $21 and $44 a share.'),
                          ['traced', 'traced'])
 
-    def test_unnamed_non_headline_value_per_share_is_untraced(self):
-        self.assertEqual(status(pool(), 'Acme is worth $36 a share.'), ['untraced'])
+    def test_unqualified_value_per_share_is_the_base_case_on_the_standard_method(self):
+        p = pool()
+        self.assertEqual(status(p, 'Acme is worth $36 a share.'), ['traced'])
+        self.assertEqual(status(p, 'The value is $36 a share.'), ['traced'])
+        self.assertEqual(status(p, 'Acme is worth $21 a share.'), ['untraced'])      # another case's value needs its case named
+        self.assertEqual(status(p, 'Acme is worth $44 a share.'), ['untraced'])
+        self.assertEqual(status(p, 'The value is $38 a share.'), ['untraced'])
 
     def test_wrong_margin_equal_to_another_margin_is_untraced(self):
         p = pool()

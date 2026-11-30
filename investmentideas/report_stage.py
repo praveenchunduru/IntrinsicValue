@@ -1253,6 +1253,15 @@ def segment_names(catalog, company):
                    if f.get('subject') and f.get('subject') != company})
 
 
+def _year_end_month(history):
+    """The month the company's fiscal year ends in (1 to 12), from its latest annual period in the history, or None."""
+    for row in sorted((history or {}).get('fiscal_years') or [], key=lambda r: str(r.get('end') or ''), reverse=True):
+        m = re.match(r'^\d{4}-(\d{2})-\d{2}', str(row.get('end') or ''))
+        if m and 1 <= int(m.group(1)) <= 12:
+            return int(m.group(1))
+    return None
+
+
 def base_pool(material):
     """The run's typed facts, built once: the catalog, the workbook, the valuation, the peers and the cited texts."""
     if material._pool is not None:
@@ -1261,13 +1270,13 @@ def base_pool(material):
     peers = [inputs.peer_name(c.get('ticker')) for c in inputs.peers_included() if c.get('ticker') != inputs.ticker]
     history = inputs.records.get('history') or {}
     pool = report_trace.Pool(inputs.name, inputs.base_fy, aliases=[history.get('entity') or '', inputs.ticker or ''],
-                             peers=peers, segments=segment_names(material.catalog, inputs.name))
+                             peers=peers, segments=segment_names(material.catalog, inputs.name), fye_month=_year_end_month(history))
     for record in material.catalog.available():
         report_trace.add_record(pool, record, inputs.base_fy)
     report_trace.add_workbook(pool, material.values or {}, material.keys, inputs.base_fy)
     valuation = _read(folder / 'valuation.json') if (folder / 'valuation.json').is_file() else inputs.records.get('valuation')
     report_trace.add_valuation(pool, valuation, inputs.base_fy)
-    report_trace.add_peers(pool, inputs.records.get('peers'), inputs.base_fy)
+    report_trace.add_peers(pool, inputs.records.get('peers'), inputs.base_fy, name_of=inputs.peer_name)
     _gap_split(pool, material, valuation)
     for identifier, text in source_texts(inputs.records.get('sources'), material.dossier).items():
         pool.add_text(identifier, text)
