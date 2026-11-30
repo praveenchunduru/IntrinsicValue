@@ -7784,10 +7784,14 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         checkpoint()
     # Version 1's scope gate, before the router exists and so before any paid call, on every run and every resume: a REIT,
     # a foreign filer, a utility or another filer the history's scope reading marks out of scope stops here, and so does a
-    # scope that could not be read. A memo-only run collects no history; it stops on a saved scope reading, if any.
+    # scope that could not be read. A memo-only run collects no history, so it reads the scope alone first (free: the SEC
+    # company facts and submissions, through the package's own fetchers).
     from . import report_stage
     try:
-        report_stage.scope_gate(folder,state,required=outputs['report'])
+        if not outputs['report']:
+            report_stage.collect_scope(folder,state,ticker,collector=report_collector,
+                                       as_of=_evidence_day(state['sources']),progress=progress)
+        report_stage.scope_gate(folder,state)
     except report_stage.ReportStageError as exc:
         exc.folder=folder
         checkpoint()

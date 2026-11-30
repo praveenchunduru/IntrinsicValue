@@ -20,6 +20,7 @@ from investmentideas import core, pipeline
 # These tests describe the memo path; runs here write the memo only. The report stage, the default
 # since 2026-11-29, has its own tests (test_report_stage.py).
 _MEMO_ONLY = None
+_SCOPE = []
 
 
 def setUpModule():
@@ -28,9 +29,16 @@ def setUpModule():
     from investmentideas import pipeline as _pipeline
     _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
     _MEMO_ONLY.start()
+    import offline_scope
+    _SCOPE.extend(offline_scope.patches())
+    for _patch in _SCOPE:
+        _patch.start()
 
 
 def tearDownModule():
+    for _patch in _SCOPE:
+        _patch.stop()
+    _SCOPE.clear()
     if _MEMO_ONLY is not None:
         _MEMO_ONLY.stop()
 

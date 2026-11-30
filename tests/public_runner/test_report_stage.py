@@ -1414,9 +1414,11 @@ class ScopeGateTests(unittest.TestCase):
                     with self.assertRaises(R.ReportStageError) as raised:
                         R.scope_gate(folder, state, required=required)
                     self.assertTrue(all(word in str(raised.exception) for word in words))
-        with tempfile.TemporaryDirectory() as tmp:        # a run that collects no history has no reading to act on
-            state = {'ticker': 'KO'}
-            self.assertIs(R.scope_gate(Path(tmp), state, required=False), state)
+        with tempfile.TemporaryDirectory() as tmp:        # no reading of any kind stops every kind of run
+            for required in (True, False):
+                with self.assertRaises(R.ReportStageError) as raised:
+                    R.scope_gate(Path(tmp), {'ticker': 'KO'}, required=required)
+                self.assertIn('was not read', str(raised.exception))
 
     def test_pipeline_stops_before_the_router_for_each_category(self):
         from tests.public_runner import test_full_pipeline as T
@@ -1447,6 +1449,161 @@ class ScopeGateTests(unittest.TestCase):
                     self.assertFalse(state['ledger'])
             finally:
                 test.tearDown()
+
+
+class MemoScopeTests(unittest.TestCase):
+    """A memo-only run collects no history, yet version 1 refuses a filer outside it before any paid call. It reads the scope
+    from the SEC company facts and submissions, through the real collector's own scope read, here from a fake SEC cache: the
+    network fetcher is replaced by one that raises, so no test can reach sec.gov, and the router raises on any paid call."""
+
+    DIRECTORY = {'0': {'cik_str': 1234, 'ticker': 'MSFT', 'title': 'Synthetic Co'}}
+    ACCN = '0000001234-21-000001'
+
+    def row(self, value, instant=True):
+        row = {'end': '2020-12-31', 'val': value, 'accn': self.ACCN, 'fy': 2020, 'fp': 'FY', 'form': '10-K', 'filed': '2021-02-15'}
+        if not instant:
+            row['start'] = '2020-01-01'
+        return {'units': {'USD': [row]}}
+
+    def facts(self, **extra):
+        gaap = {'Assets': self.row(1000), 'Liabilities': self.row(600), 'AssetsCurrent': self.row(400),
+                'LiabilitiesCurrent': self.row(200), 'StockholdersEquity': self.row(400), 'Revenues': self.row(800, instant=False)}
+        gaap.update({name: self.row(value) for name, value in extra.items()})
+        return {'cik': 1234, 'entityName': 'Synthetic Co', 'facts': {'us-gaap': gaap}}
+
+    def submissions(self, sic='2080', form='10-K'):
+        return {'cik': '1234', 'name': 'Synthetic Co', 'sic': sic, 'stateOfIncorporation': 'DE',
+                'addresses': {'business': {'country': 'US'}},
+                'filings': {'recent': {'filingDate': ['2021-02-15'], 'form': [form]}, 'files': []}}
+
+    def cache(self, root, facts, submissions):
+        base = Path(root) / 'history-cache' / 'data.sec.gov'
+        for relative, value in ((('api', 'xbrl', 'companyfacts', 'CIK0000001234.json'), facts),
+                                (('submissions', 'CIK0000001234.json'), submissions)):
+            path = base.joinpath(*relative)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value))
+
+    def collector(self, root):
+        directory = self.DIRECTORY
+
+        class FakeCacheCollector(R.Collector):
+            def __init__(self, root):
+                self.folder = Path(root)
+
+            def directory(self):
+                return directory
+        return FakeCacheCollector(root)
+
+    def run_memo(self, tmp, collector, router_calls, built):
+        from tests.public_runner import test_full_pipeline as T
+
+        class Router(T.FakeRouter):
+            def __init__(self, *a, **k):
+                built.append(1)
+                super().__init__(*a, **k)
+
+            def complete(self, stage, model, prompt, max_tokens=6000, web=False, prefix=None, **kw):
+                router_calls.append(stage)
+                if self.refuse:
+                    raise AssertionError('a paid call was attempted: ' + stage)
+                return super().complete(stage, model, prompt, max_tokens=max_tokens, web=web, prefix=prefix, **kw)
+        Router.refuse = self.refuse
+        test = T.FullPipelineTests(next(name for name in dir(T.FullPipelineTests) if name.startswith('test')))
+        test.setUp()
+        # The shared offline patches give every memo run an operating reading; these tests read the scope for real.
+        for patcher in test.patches[-2:]:
+            patcher.stop()
+        del test.patches[-2:]
+        try:
+            with mock.patch.object(pipeline.core, 'Router', Router), \
+                    mock.patch.dict(pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False}), \
+                    mock.patch('investmentideas.history.fetch_sec', side_effect=self.no_network):
+                return pipeline.run('MSFT', 'sk-or-v1-dummy', directory=tmp, report_collector=collector, pdf=False, max_revisions=1)
+        finally:
+            test.tearDown()
+
+    def no_network(self, url, *a, **k):
+        self.network.append(url)
+        from investmentideas.history import HistoryUnavailable
+        raise HistoryUnavailable('SEC document unavailable (no network in tests)')
+
+    def setUp(self):
+        self.network = []
+        self.refuse = True
+
+    def refused(self, facts, submissions, words):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:
+            self.cache(root, facts, submissions)
+            calls, built = [], []
+            with self.assertRaises(R.ReportStageError) as raised:
+                self.run_memo(tmp, self.collector(root), calls, built)
+            text = str(raised.exception)
+            for word in words:
+                self.assertIn(word, text)
+            self.assertIn('Nothing paid has run', text)
+            self.assertEqual(calls, [])
+            self.assertEqual(built, [], 'the router was built before the scope gate')
+            self.assertEqual(self.network, [])
+            state = json.loads(next(Path(tmp).rglob('state.json')).read_text())
+            self.assertEqual(state['report']['status'], 'out_of_scope')
+            self.assertFalse(state['ledger'])
+            return text
+
+    def test_an_in_scope_memo_run_proceeds(self):
+        self.refuse = False
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:
+            self.cache(root, self.facts(), self.submissions())
+            calls, built = [], []
+            folder = self.run_memo(tmp, self.collector(root), calls, built)
+            self.assertTrue(built, 'the router was never built: the gate stopped an operating company')
+            self.assertTrue(calls)
+            self.assertEqual(self.network, [])
+            scope = json.loads((Path(folder) / R.INPUTS / 'scope.json').read_text())
+            self.assertIs(scope['supported'], True)
+            self.assertEqual(scope['category'], 'operating')
+
+    def test_a_reit_memo_run_is_refused(self):
+        text = self.refused(self.facts(RealEstateInvestmentPropertyNet=850), self.submissions(sic='6798'), ('reit', 'Real estate'))
+        self.assertIn('REITs', text)
+
+    def test_a_foreign_filer_memo_run_is_refused(self):
+        self.refused(self.facts(), self.submissions(form='20-F'), ('foreign', '20-F'))
+
+    def test_a_memo_run_whose_scope_cannot_be_read_stops(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:       # an empty cache, no network
+            calls, built = [], []
+            with self.assertRaises(R.ReportStageError) as raised:
+                self.run_memo(tmp, self.collector(root), calls, built)
+            text = str(raised.exception)
+            self.assertIn('scope', text)
+            self.assertIn('Nothing paid has run', text)
+            self.assertEqual((calls, built), ([], []))
+            self.assertTrue(self.network, 'the fake fetcher was never reached, so the collector did not try to read the scope')
+
+    def test_a_ticker_the_sec_does_not_list_stops(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:
+            calls, built = [], []
+            collector = self.collector(root)
+            collector.directory = lambda: {}
+            with self.assertRaises(R.ReportStageError) as raised:
+                self.run_memo(tmp, collector, calls, built)
+            self.assertIn('has no SEC CIK', str(raised.exception))
+            self.assertEqual((calls, built), ([], []))
+
+    def test_a_saved_history_is_the_reading_and_nothing_is_fetched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            R._save(folder / R.INPUTS / 'history.json', load_history(True))
+            state = {'ticker': 'KO', 'report': {'inputs': {'history': {'status': 'ok'}}, 'iteration': 0, 'reviews': [],
+                                                'status': 'collecting'}}
+
+            class Collector(R.SavedCollector):
+                def directory(self):
+                    raise AssertionError('the directory was read although a history is saved')
+            R.collect_scope(folder, state, 'KO', collector=Collector({}))
+            self.assertNotIn('scope', state['report']['inputs'])
+            R.scope_gate(folder, state)
 
 
 class StageStopsTests(unittest.TestCase):

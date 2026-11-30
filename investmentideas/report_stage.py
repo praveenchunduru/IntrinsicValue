@@ -93,6 +93,20 @@ class Collector:
                                                                   as_of=as_of, predecessor_ciks=predecessors)
         return history_with_predecessors(cik, collect, dossier, lambda: self.succession(cik))
 
+    def scope(self, cik, as_of=None):
+        """Version 1's scope reading for one filer, from the two SEC documents ``history.filer_scope`` needs (company facts
+        and the submissions index), through the package's own fetcher: it requires the SEC contact and paces requests.
+        Cached in the history cache, so a report run's history collection reuses both."""
+        from . import history
+        retriever = history._Retriever(self.folder / 'history-cache')
+        cik = history._cik(cik)
+        payload = retriever.json(f'{history.COMPANYFACTS}/CIK{cik:010d}.json', mutable=True)
+        if not isinstance(payload, dict) or history._cik(payload.get('cik', cik)) != cik:
+            raise history.HistoryUnavailable('SEC company facts do not match the requested CIK')
+        gaap = (payload.get('facts') or {}).get('us-gaap') or {}
+        submissions = retriever.json(f'{history.SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
+        return history.scope_from_submissions(gaap, submissions, as_of=history.validate_as_of(as_of))
+
     def succession(self, cik):
         """The registrants the SEC record shows this one succeeded: a Form 8-K12B or 8-K12G3 anywhere in its filing
         history, and the registrant that filing names or that co-filed with it (the dossier's own reading)."""
@@ -122,6 +136,10 @@ class Collector:
         from .sec_directory import load_directory
         return load_directory(core.request_json)[0]
 
+    def cik(self, ticker):
+        return next((int(row['cik_str']) for row in self.directory().values()
+                     if str(row.get('ticker', '')).upper() == str(ticker).upper()), None)
+
 
 class SavedCollector:
     """Collection from saved documents: {'dossier', 'history', 'peers', 'peers_latest', 'chart' or 'prices',
@@ -146,6 +164,15 @@ class SavedCollector:
 
     def history(self, cik, as_of=None, dossier=None):
         return self._get('history')
+
+    def scope(self, cik, as_of=None):
+        """The scope reading a saved history holds (a saved 'scope' document takes precedence)."""
+        if self.documents.get('scope') is not None:
+            return self._get('scope')
+        reading = self._get('history').get('filer_scope')
+        if reading is None:
+            raise LookupError('the saved history holds no scope reading')
+        return reading
 
     def peers(self, ticker, tickers, valuation_date, basis):
         return self._get('peers_latest' if basis == 'latest' else 'peers')
@@ -312,17 +339,58 @@ def scope_problem(history):
     return ('the filer\'s scope could not be read, so it is not known whether version 1 covers it' + (f' ({why})' if why else ''))
 
 
-def scope_gate(folder, state, *, required=False):
+def _cik_of(collector, ticker):
+    """The ticker's CIK from the collector's SEC issuer directory (None when the directory does not list it)."""
+    find = getattr(collector, 'cik', None)
+    if find is not None:
+        return find(ticker)
+    return next((int(row['cik_str']) for row in collector.directory().values()
+                 if str(row.get('ticker', '')).upper() == str(ticker).upper()), None)
+
+
+def collect_scope(folder, state, ticker, *, collector=None, as_of=None, progress=lambda m: None):
+    """The filer's scope reading for a run that collects no history (a memo-only run): free, before any paid call.
+
+    Reads only what ``history.filer_scope`` needs (the SEC company facts and submissions index), through the package's own
+    fetchers, and saves the reading under report-inputs/scope.json. A history already saved for the run holds the reading,
+    so nothing is fetched then. A reading that cannot be had is recorded as a failed input, and ``scope_gate`` stops on it.
+    """
+    if _load_input(folder, state, 'history') is not None:
+        return state
+    collector = collector or Collector(folder)
+
+    def scope():
+        try:
+            cik = _cik_of(collector, ticker)
+        except Exception as error:  # noqa: BLE001 - recorded as the reason the scope was not read
+            from .sec_http import SECContactRequired
+            if isinstance(error, SECContactRequired):
+                raise
+            raise LookupError(f'the SEC issuer directory could not be read ({type(error).__name__})') from None
+        if cik is None:
+            raise LookupError(f'{ticker} has no SEC CIK')
+        return collector.scope(cik, as_of)
+    _collect_one(folder, state, 'scope', scope, progress)
+    return state
+
+
+def scope_gate(folder, state, *, required=True):
     """Stop before any paid call when the filer is outside version 1 or its scope could not be read.
 
-    Reads the saved history (``report-inputs/history.json``), so a resumed run is checked again each time. With
-    ``required`` a missing history stops too (a report run); without it (a memo run, which collects no history) a
-    missing history is no reading to refuse on, and only a saved scope is acted on.
+    Every kind of run needs a reading, so ``required`` no longer relaxes the gate (it is kept for callers that pass it).
+    The reading is the saved history's (``report-inputs/history.json``), or, for a memo-only run, the one
+    ``collect_scope`` saved (``report-inputs/scope.json``). A resumed run is checked again each time. No reading at all
+    stops the run, and says why when the collection recorded a reason.
     """
     history = _load_input(folder, state, 'history')
-    if history is None and not required:
-        return state
+    if history is None:
+        reading = _load_input(folder, state, 'scope')
+        history = {'filer_scope': reading} if isinstance(reading, dict) else None
     problem = scope_problem(history)
+    if problem and history is None:
+        entry = _record(state)['inputs'].get('scope') or {}
+        if entry.get('status') == 'failed' and entry.get('reason'):
+            problem += f' The collection failed: {entry["reason"]}.'
     if problem:
         _record(state)['status'] = 'out_of_scope'
         raise ReportStageError(f'The run stops before any paid call: {problem} Nothing paid has run.')

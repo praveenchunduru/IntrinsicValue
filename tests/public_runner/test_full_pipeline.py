@@ -26,6 +26,11 @@ def tearDownModule():
         _MEMO_ONLY.stop()
 
 
+def offline_scope_patches(scope=None):
+    import offline_scope
+    return offline_scope.patches(scope)
+
+
 def plan():
     scenario={'probability':.25,'growth_rates':[.04]*5,'ebit_margins':[.2]*5,'tax_rate':.25,
               'sales_to_capital':2,'wacc':.1,'terminal_growth':.02,'terminal_roic':.15}
@@ -122,7 +127,7 @@ class FullPipelineTests(unittest.TestCase):
                       patch.object(pipeline,'canonical_reported_inputs',side_effect=canonical),
                       patch.object(pipeline,'pin_reported_inputs',side_effect=pinned),
                       # These tests describe one forecast plan per run; test_stab_consensus covers several.
-                      patch.object(pipeline,'PLAN_SAMPLES',{})]
+                      patch.object(pipeline,'PLAN_SAMPLES',{})]+offline_scope_patches()
         for p in self.patches:p.start()
     def tearDown(self):
         for p in reversed(self.patches):p.stop()
