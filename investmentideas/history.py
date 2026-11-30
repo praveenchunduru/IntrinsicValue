@@ -3911,6 +3911,7 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     face_checks = _face_balance(lines, calendar, faces, records[0][1], as_of, currency,
                                 ((payload or {}).get('facts') or {}).get('dei') or {}, splits, cik, issuer)
     _check_totals(lines, calendar)
+    _check_basis_mix(lines, calendar, faces, restatements)
     annual_breaks = _annual_breaks(lines, calendar, all_readings, splits)
     for name, kind, unit_kind, concepts, rule in ANNUAL_LINES + DERIVED_LINES:
         for entry in calendar:
@@ -5526,6 +5527,57 @@ def _check_totals(lines, calendar):
                        'for the same date: the two come from different statements or bases.')
             _warn(cash, year, 'cash_vs_cash_and_investments', message)
             _warn(combined, year, 'cash_vs_cash_and_investments', message)
+
+
+BASIS_INCOME_LINES = ('revenue', 'operating_income', 'pretax_income', 'net_income')
+# An income line restated by less than this share of the restated figure is a correction, not a recast of the business.
+BASIS_MATERIAL = .01
+
+
+def income_restated_after(restatements, year, filed):
+    """[(line, as_filed_then, value_used, restating filing)] for the income lines of fiscal ``year`` whose figure in use is a
+    restatement (not a rounding or split) of the figure the latest filing of ``filed`` or earlier gave: a discontinued
+    operation or a recast after a balance sheet dated ``filed`` was filed."""
+    found = []
+    for item in restatements or ():
+        if item.get('line') not in BASIS_INCOME_LINES or str(item.get('fiscal_year')) != str(year) or item.get('kind') != 'restatement' \
+                or item.get('value_used') is None:
+            continue
+        then = [version for version in item.get('versions') or () if version.get('filed') and version['filed'] <= filed]
+        if not then:
+            continue
+        old, used = then[-1], item['latest'] if item['latest'].get('value') == item['value_used'] else item['versions'][-1]
+        if (used.get('filed') or '') > filed and history_change(old['value'], item['value_used']) == 'restatement' and \
+                abs(Decimal(str(old['value'])) - Decimal(str(item['value_used']))) >= Decimal(str(BASIS_MATERIAL)) * abs(Decimal(str(item['value_used']))):
+            found.append((item['line'], old['value'], item['value_used'], used.get('accession')))
+    return found
+
+
+def history_change(old, new):
+    return change_kind({'value': Decimal(str(old)), 'filed': ''}, {'value': Decimal(str(new)), 'filed': ' '}, 'money', [])
+
+
+def _check_basis_mix(lines, calendar, faces, restatements):
+    """A balance line read from a filing earlier than the filing whose restated figures the same year's income lines use
+    is on the pre-restatement basis (Conagra's FY2014 goodwill, 7,828.5m as its own 10-K presented it, beside income lines
+    recast for a discontinued operation): the line carries a warning naming both filings."""
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        for name, line in lines.items():
+            if line.get('kind') != 'instant' or year not in line['values']:
+                continue
+            source = line['sources'].get(year) or {}
+            accession = source.get('filing') or source.get('accession')
+            filed = source.get('filed') or ((faces or {}).get(accession) or {}).get('filed')
+            if not accession or not filed:
+                continue
+            restated = income_restated_after(restatements, year, filed)
+            if restated:
+                what = restated[0]
+                _warn(line, year, 'basis_mix', (
+                    f'{name} for fiscal {year} is read from {accession} (filed {filed}), earlier than {what[3]}, whose restated figures '
+                    f'the same year\'s income lines use ({what[0]} {_plain(Decimal(str(what[1]))):,} as filed then, {_plain(Decimal(str(what[2]))):,} restated): '
+                    'the balance figure is on the pre-restatement basis.'), balance_filing=accession, income_filing=what[3])
 
 
 def _warn(line, year, invariant, message, **detail):

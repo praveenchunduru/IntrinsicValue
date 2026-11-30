@@ -427,5 +427,66 @@ class BalanceIdentity(unittest.TestCase):
         self.assertNotIn('warnings', lines['equity_including_noncontrolling'])
 
 
+CAG_RESTATEMENTS = [{'line': 'revenue', 'fiscal_year': 2025, 'kind': 'restatement', 'value_used': 11838.2e6,
+                     'latest': {'value': 11838.2e6, 'accession': 'B', 'filed': '2026-02-01'},
+                     'versions': [{'value': 15843.6e6, 'accession': 'A', 'filed': '2025-02-01'},
+                                  {'value': 11838.2e6, 'accession': 'B', 'filed': '2026-02-01'}]}]
+
+
+class BasisMix(unittest.TestCase):
+    """A balance line read from a filing earlier than the one whose restated income lines the year uses (Conagra FY2014:
+    goodwill 7,828.5m as its own 10-K presented it, revenue 15,843.6m then and 11,838.2m after the Private Brands recast)."""
+
+    def lines(self, filed='2025-02-01', accession='A'):
+        return {'goodwill': {'kind': 'instant', 'values': {'2025': 7828.5e6}, 'sources': {'2025': {'accession': accession, 'filed': filed}}},
+                'revenue': {'kind': 'duration', 'values': {'2025': 11838.2e6}, 'sources': {'2025': {'accession': 'B', 'filed': '2026-02-01'}}}}
+
+    def test_the_balance_line_from_the_earlier_filing_warns_and_names_both_filings(self):
+        lines = self.lines()
+        history._check_basis_mix(lines, [{'fiscal_year': 2025}], {}, CAG_RESTATEMENTS)
+        warning = lines['goodwill']['warnings']['2025'][0]
+        self.assertEqual(warning['invariant'], 'basis_mix')
+        for text in ('from A', 'filed 2025-02-01', 'earlier than B', '15,843,600,000', '11,838,200,000', 'pre-restatement basis'):
+            self.assertIn(text, warning['message'])
+        self.assertNotIn('warnings', lines['revenue'])      # an income line is not a balance line
+
+    def test_a_balance_line_from_the_restating_filing_does_not_warn(self):
+        lines = self.lines(filed='2026-02-01', accession='B')
+        history._check_basis_mix(lines, [{'fiscal_year': 2025}], {}, CAG_RESTATEMENTS)
+        self.assertNotIn('warnings', lines['goodwill'])
+
+    def test_a_correction_below_one_percent_or_a_rounding_is_no_recast(self):
+        small = [dict(CAG_RESTATEMENTS[0], value_used=15843.6e6 * 1.005, latest={'value': 15843.6e6 * 1.005, 'accession': 'B', 'filed': '2026-02-01'},
+                      versions=[CAG_RESTATEMENTS[0]['versions'][0], {'value': 15843.6e6 * 1.005, 'accession': 'B', 'filed': '2026-02-01'}])]
+        lines = self.lines()
+        history._check_basis_mix(lines, [{'fiscal_year': 2025}], {}, small)
+        self.assertNotIn('warnings', lines['goodwill'])
+        rounding = [dict(CAG_RESTATEMENTS[0], kind='rounding')]
+        history._check_basis_mix(lines, [{'fiscal_year': 2025}], {}, rounding)
+        self.assertNotIn('warnings', lines['goodwill'])
+
+    def test_the_filing_date_of_a_face_derived_line_comes_from_its_face(self):
+        lines = {'total_debt': {'kind': 'instant', 'values': {'2025': 1}, 'sources': {'2025': {'filing': 'A'}}}}
+        history._check_basis_mix(lines, [{'fiscal_year': 2025}], {'A': {'filed': '2025-02-01'}}, CAG_RESTATEMENTS)
+        self.assertEqual(lines['total_debt']['warnings']['2025'][0]['invariant'], 'basis_mix')
+
+    def test_the_panel_flags_the_line_unless_it_warns(self):
+        lines = self.lines()
+        entry = {'fiscal_year': 2025, 'end': D, 'start': '2025-01-01'}
+        checks = data_panel.Checks('X', 'history')
+        data_panel.check_self_consistency(checks, [entry], lines, {}, {}, CAG_RESTATEMENTS)
+        self.assertEqual([item['invariant'] for item in checks.result()['violations']], ['basis_mix'])
+        history._check_basis_mix(lines, [{'fiscal_year': 2025}], {}, CAG_RESTATEMENTS)
+        checks = data_panel.Checks('X', 'history')
+        data_panel.check_self_consistency(checks, [entry], lines, {}, {}, CAG_RESTATEMENTS)
+        self.assertEqual(checks.result()['violations'], [])
+
+    def test_the_record_warns_the_balance_lines_of_a_restated_year(self):
+        gaap = {**_rows('Revenues', [(K25[0], K25[1], *Y24, 30e9), (K26[0], K26[1], *Y24, 17e9)]),
+                **_rows('Assets', [(K25[0], K25[1], None, P, 50e9)])}
+        annual = record(gaap)
+        self.assertIn(('assets', 2024, 'basis_mix'), [(w['line'], w['fiscal_year'], w['invariant']) for w in annual['invariant_warnings']])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -545,7 +545,7 @@ def check_history(ticker, result, faces):
                 checks.ok()
             else:
                 checks.fail('captive_finance', 'total_debt', year, 'consolidated debt of a captive-finance manufacturer is not flagged')
-    check_self_consistency(checks, calendar, lines, read, payload_gaap)
+    check_self_consistency(checks, calendar, lines, read, payload_gaap, annual.get('restatements'))
     # One cash tax rate for ROIC: history's deferred tax is the one the run's reported history (evidence_tables) reads, so
     # a workbook's Historicals and the run's median return tie (Apple: 1.531 against 1.484 before the parts were summed).
     from investmentideas import evidence_tables
@@ -627,7 +627,7 @@ def _half_unit_of(value):
     return Decimal(10) ** zeros / 2
 
 
-def check_self_consistency(checks, calendar, lines, read, gaap):
+def check_self_consistency(checks, calendar, lines, read, gaap, restatements=()):
     """The collector's output must agree with itself and with independent anchors, or say where it does not (a warning on
     that line and year):
 
@@ -636,6 +636,7 @@ def check_self_consistency(checks, calendar, lines, read, gaap):
       share_anchor     the count agrees with the year's weighted basic shares to what buybacks and issuance explain
       face_value       any instant line read from company facts comes from a filing whose balance sheet presents the date
       honest_basis     a captive finance arm's debt is not said to be missing from the face when a face line names it
+      basis_mix        a balance line read from a filing earlier than the one whose restated income lines the year uses carries a warning
     """
     values = lambda name: (lines.get(name) or {}).get('values') or {}
     for entry in calendar:
@@ -712,6 +713,28 @@ def check_self_consistency(checks, calendar, lines, read, gaap):
                    for other in read.values()) and not _warned(lines, name, year, 'unpresented_balance'):
                 checks.fail('face_value', name, year, f'read from {source["accession"]}, whose balance sheet does not present {day}, while '
                                                       'another filing\'s balance sheet does')
+            else:
+                checks.ok()
+        # A balance line on the pre-restatement basis of income lines restated later says so.
+        restated = [item for item in restatements or () if item.get('line') in ('revenue', 'operating_income', 'pretax_income', 'net_income')
+                    and str(item.get('fiscal_year')) == year and item.get('kind') == 'restatement' and item.get('value_used') is not None]
+        for name, line in lines.items():
+            if not restated or line.get('kind') != 'instant' or year not in (line.get('values') or {}):
+                continue
+            source = line['sources'].get(year) or {}
+            accession = source.get('filing') or source.get('accession')
+            filed = source.get('filed') or (read.get(accession) or {}).get('filed')
+            if not filed:
+                continue
+            moved = []
+            for item in restated:
+                before = [version for version in item.get('versions') or () if (version.get('filed') or '9') <= filed]
+                after = [version for version in item.get('versions') or () if (version.get('filed') or '') > filed]
+                if before and after and abs(_dec(before[-1]['value']) - _dec(item['value_used'])) >= abs(_dec(item['value_used'])) * Decimal('0.01'):
+                    moved.append(item['line'])
+            if moved and not _warned(lines, name, year, 'basis_mix'):
+                checks.fail('basis_mix', name, year, f'read from {accession} (filed {filed}), before the filing whose restated {", ".join(moved)} '
+                                                    'the year uses, and the line carries no warning')
             else:
                 checks.ok()
         # The basis is true about the face.
