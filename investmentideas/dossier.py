@@ -4729,6 +4729,76 @@ def _structural(lines, index, text, form):
     return None
 
 
+# The three pay topics whose boundaries cannot yet be read reliably: each carries a plain warning unless both of its
+# ends are confirmed by a strong signal (``topic_boundary_doubts``).
+BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'annual_incentive', 'long_term_incentive')
+_TOPIC_NAMES = {
+    'annual_incentive': r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|aip|stip",
+    'long_term_incentive': r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|ltip?|"
+                           r"(?:long[- ]term\s+)?equity\s+(?:incentive\s+)?(?:awards?|compensation)",
+}
+_TOPIC_PLAIN_TAIL = r"(?:\s+(?:plans?|programs?|awards?|compensation|design|grants?))*"
+_TOPIC_OWN = {topic: re.compile(r"(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?" + _TOPIC_YEAR + r"(?:the\s+|our\s+)?(?:" + names + r")" +
+                                _TOPIC_PLAIN_TAIL + r"(?:\s*\([^()]{1,40}\))?\s*[:.]?$")
+              for topic, names in _TOPIC_NAMES.items()}
+BOUNDARY_START_WARNING = ('the start of this section could not be confirmed as the section\'s own heading, so it may begin '
+                          'too early or too late')
+BOUNDARY_END_WARNING = ('the end of this section could not be confirmed against a following heading, so it may run short '
+                        'or long')
+BOUNDARY_CUT_WARNING = ('this section was cut short at a word limit before its following heading, so it ends before the '
+                        'topic does')
+
+
+def topic_boundary_doubts(text, lines, key, first, after, bounded, last=None):
+    """Warnings for a CD&A or incentive section whose ends are not both confirmed by a strong signal.
+
+    Start: the section opens on its own canonical heading (the CD&A title, or the topic's plan name with at most a year
+    and generic words), not on a sub-part (a payout, a single award vehicle) or a figure label. End (``after`` is the
+    first line past the section's full end, page furniture skipped): a following heading that closes it for sure (the pay
+    table's title, a committee report, another canonical proxy section, another canonical part of a CD&A or another
+    pay topic's own heading), not a running header, a table row, a page break or a sub-part of the same topic.
+    ``bounded`` means the text was cut at a word limit before that heading. A heading of the next part among the
+    section's last lines (the pay section's own title, wrapped over two lines, with its introduction) means the end is
+    too late.
+    """
+    doubts = []
+    head = lines[first][2] if first < len(lines) else ''
+    joined = _wrapped_heading(lines, first) if first < len(lines) else ''
+    if key == 'compensation_discussion':
+        own = any(_CDNA_HEAD.match(candidate) for candidate in (head, joined))
+    else:
+        own = any(_TOPIC_OWN[key].match(' '.join(candidate.split())) for candidate in (head, joined))
+    if not own:
+        doubts.append(BOUNDARY_START_WARNING)
+    if bounded:
+        doubts.append(BOUNDARY_CUT_WARNING)
+        return doubts
+    if after >= len(lines):
+        doubts.append(BOUNDARY_END_WARNING)
+        return doubts
+    following = lines[after][2]
+    strong = bool(_PROXY_BOUNDARY.match(following) or _CDNA_END.match(following) or _OWNERSHIP_HEAD.match(following))
+    if not strong and key != 'compensation_discussion':
+        others = [topic for topic in _TOPIC_OWN if topic != key]
+        strong = bool(_CDNA_OTHER.match(following) or any(_TOPIC_OWN[topic].match(following) for topic in others) or
+                      _topic_heading(following, CDNA_TOPICS[0][1]))
+    if strong and key == 'compensation_discussion' and _CDNA_HEAD.match(following):
+        strong = False  # the title again, as a running header
+    if strong and (_is_furniture(following, text) or _TOPIC_OWN.get(key, _CDNA_HEAD).match(following)):
+        strong = False
+    if strong and after + 1 < len(lines) and re.match(r'^\$?\s*\(?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$', lines[after + 1][2]):
+        strong = False  # a row label over its figures, not a heading
+    if strong and last is not None:
+        tail = [line for _, _, line in lines[max(first + 1, last - 8):last]]
+        pairs = tail + [f'{one} {two}' for one, two in zip(tail, tail[1:])]
+        if any((_PROXY_BOUNDARY.match(line) or _CDNA_END.match(line) or
+                (key != 'compensation_discussion' and _CDNA_OTHER.match(line))) and len(line) <= 80 for line in pairs):
+            strong = False
+    if not strong:
+        doubts.append(BOUNDARY_END_WARNING)
+    return doubts
+
+
 def boundary_guard(text, key, start, end, full_end, context):
     """(failures, evidence) for a located section: does it start at a heading that names it and end at the
     next structural heading of the same document?
@@ -5027,6 +5097,10 @@ def boundary_guard(text, key, start, end, full_end, context):
         else:
             evidence['end'] = (f'{"cut at a paragraph end; the full section ends before" if bounded else "the next heading"} '
                                f'{_quote(following)}' + (f' ({kind})' if kind else ''))
+    if family == 'proxy' and key in BOUNDARY_WARNED_KEYS and not failures and begins_line:
+        for doubt in topic_boundary_doubts(text, lines, key, first, after, bounded, last):
+            if doubt not in context.setdefault('doubts', []):
+                context['doubts'].append(doubt)
     return failures, evidence
 
 
