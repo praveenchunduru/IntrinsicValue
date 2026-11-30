@@ -45,8 +45,8 @@ KEY = 'report'
 OUTPUT_FILES = ('report.md', 'report.html', 'report.pdf', 'model.xlsx', 'model.xlsx.keys.json', 'report-sources.json',
                 'report-ledger.json', 'report-checks.json', 'exhibits.json', 'report-draft.json')
 # The line at the foot of page 1 (v0.10: "a small line at the foot of page 1"): what wrote the report and which run.
-DISCLOSURE = ('*{company}, run {run}, {date}. Valuation research written with AI ({writer}) from public documents and the '
-              'model, checked by code and reviewed by {reviewer}. Not investment advice.*')
+DISCLOSURE = ('*{company}, run {run}, {date}. Valuation research written with AI from public documents and the model. Written '
+              'by {writer}, checked by code and reviewed by {reviewer}. Not investment advice.*')
 # The closing notice (house style v0.14, owner decision of 29 November 2026): it says plainly that an AI system wrote the
 # report from public filings, market data and the attached model, as valuation research and not investment advice, and keeps
 # the published brand's disclaimer wording. It claims no author's views and states no holdings. A pipeline-written report
@@ -62,7 +62,7 @@ PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_
           'openai/gpt-6.2-sol': {'input': 2.0, 'cache_read': 0.1, 'cache_write': 2.5, 'output': 10.0}}
 BYTES_PER_TOKEN = 3.6
 # Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
-CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'render-problems'})
+CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'render-problems', 'ai-foot'})
 # The report's own length (WHAT_THE_REPORT_IS: 4,800 to 6,200 words of prose) sets the writer's output: tokens a word
 # of English prose (1.35 on the saved runs' prompts), with the evidence tables and the DATA block on top (0.35 of the
 # body on the offline Walmart conversion), and the writer's reasoning allowance.
@@ -873,7 +873,12 @@ def tiles(inputs, catalog):
         text, claim = _pct_tile(floor['value'], f'fact required_margin_steps.{floor.get("id")} (its value)',
                                 ('fact', 'required_margin_steps', floor.get('id')))
         # The note prints the year the fact is reached by: a fact that names another year is not the tile's source.
-        add(text, 'Price needs', f'margin by {year}, at least', claim if floor.get('at') in (None, year) else None)
+        # Every required margin names the path it is quoted on (rule 4, v0.17): the base case's margins raised by an amount that
+        # grows evenly to the last forecast year, in the words every other text uses (exhibit_catalog.ramp_words).
+        from .exhibit_catalog import ramp_words
+        raised = ramp_words(floor.get('path') if floor.get('path') in ('up', 'down', 'flat') else 'mixed')
+        add(text, 'Price needs', f"margin by {year}, at least, on the base case's margins {raised} by an amount that grows evenly",
+            claim if floor.get('at') in (None, year) else None)
     out.claims = claims
     return _trim(out, 6)
 
@@ -960,7 +965,7 @@ def disclosure_line(inputs, state, folder, status=None, open_ids=(), model_statu
 
 
 # The financial appendix: statements, the forecast by segment, cash flows, the cost of capital, the bridge and the cases,
-# each table numbered F1, F2 ... so that the body can refer to it ("table F3"). Line names are the body's (operating
+# each table numbered F1, F2 ... (the body names the appendix in words and never a table's number). Line names are the body's (operating
 # profit, operating margin; rule 10). Negative amounts print in parentheses, as in the exhibits.
 STATEMENT_LINES = (
     ('Income statement, $B unless stated', (('Revenue', 'rev', 'b'), ('Gross profit', 'gp', 'b'), ('Operating expenses', 'opex', 'b'),

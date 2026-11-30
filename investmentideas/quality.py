@@ -1435,12 +1435,10 @@ def inspect_memo(memo, sources, valuation=None):
 # 'items'}; severities follow REPORT_RUBRIC_RULES (report_writer.py). Rule numbers in the comments are
 # the house style's twelve rules.
 
-REPORT_BOLD_RANGE = (0.05, 0.22)       # per section, sections of 120 words or more (report_html.bold_problems); v0.14: the
-                                       # question, its answer and a bold lead-in on each evidence bullet
-REPORT_BOLD_TARGET = (0.07, 0.18)      # the whole body (rule 12), widened with the range above
+# Bold stands only on page 1, on the complete sentences of the TL;DR and the key takeaways (rule 12, v0.17); the body is plain, so there
+# is no share of bold to hit.
 REPORT_BOLD_MIN_WORDS = 4              # a shorter bold span is a label or a lone number, never a complete claim
 REPORT_BOLD_LABELS = ('The answer', 'Contents', 'TL;DR:', 'Key takeaways:', 'Notes:')   # the dialect's own labels
-REPORT_BULLET_LABEL_WORDS = (2, 5)     # a bold lead-in on an evidence bullet: "Fees are running ahead."
 REPORT_LENGTH = (4800, 6200)           # "What the report is": the body's words of prose; below or above is a major finding
 REPORT_PAGES = (20, 40)                # "about twenty-eight printed pages of body" (What the report is)
 REPORT_WORDS_PER_PAGE = (120, 260)     # "170 to 220 words of prose a page", with room for exhibit-heavy pages
@@ -1597,18 +1595,29 @@ REPORT_FIRST_PERSON = re.compile(
     r"(?<![\w.])(?:(?<!Item\s)(?<!Part\s)(?<!Class\s)(?<!Tier\s)(?<!Type\s)(?<!Appendix\s)(?<!War\s)(?-i:I)(?:'m|'d|'ve|'ll)?|"
     r"my|mine|myself|we(?:[\u2019'](?:re|ve|ll|d))?|our|ours|ourselves|(?-i:[Uu]s)(?!-)|let[\u2019']s|let\s+us)(?![\w.])", re.I)
 
-# ---- the report's voice, house style v0.14 (owner decisions of 29 November 2026): a neutral voice, long-form prose in the
+# ---- the report's voice, house style v0.17 (owner decisions of 29 November 2026): a neutral voice, long-form prose in the
 # manner of a research paper under plain descriptive headings, a short TL;DR and an abstract on page 1. Thresholds follow
 # the published Control Points posts where the report keeps their discipline (figures, sentences) and are advisory where
 # the posts themselves would fail them.
 REPORT_FIGURES_PER_SENTENCE = 3        # a sentence with more figures than this is a major finding
 REPORT_FIGURES_MEAN = 0.6              # the body's mean figures a sentence, advisory (published posts: 0.38)
 REPORT_FIGURES_3PLUS_SHARE = 0.05      # share of body sentences holding three or more figures, advisory (posts: 3%)
-REPORT_SENTENCE_MAX = 40               # words in a sentence, advisory
-REPORT_OVER30_SHARE = 0.10             # share of body sentences over 30 words, advisory
+REPORT_SENTENCE_MAX = 40               # words in a sentence, advisory (a house limit; the corpus has 1.4% over 40)
+REPORT_OVER30_SHARE = 0.08             # share of body sentences over 30 words, advisory (rule 12; the corpus has 8.0%)
+# The measured Mauboussin corpus (56 papers, 322,804 body words; mauboussin-style.md) behind rules 5, 10 and 12. Each limit is
+# advisory (severity minor) and read over the body only: the numbered sections, outside page 1 and the appendices. A band is
+# the style's own range where it gives one, and otherwise the corpus's interquartile range over the 56 papers.
+REPORT_SENTENCE_MEAN = (17.4, 19.9)    # words a sentence, on average (rule 12: near 18.1)
+REPORT_SENTENCE_MEDIAN = (16.0, 18.0)  # the median sentence (rule 12: near 17; the papers' medians run 17 to 18)
+REPORT_PARAGRAPH_WORDS = (53, 76)      # words a paragraph, on average (rule 5: near 64)
+REPORT_PARAGRAPH_SENTENCES = (2.9, 4.2)  # sentences a paragraph (rule 5: about 3.5); the words band's width on 3.5
+REPORT_HEADINGS_PER_1000 = (1.34, 2.56)  # headings per 1,000 body words (rule 5: about 1.7, one in 575 words)
+REPORT_EXHIBIT_REFS_PER_1000 = (1.02, 3.37)  # exhibit citations per 1,000 body words (rule 10: about 2.5)
+REPORT_HEDGES_PER_1000 = (2.2, 3.9)    # may, might, could, likely, suggest, tend per 1,000 body words (rule 12: near 3.3)
+REPORT_MEASURE_MIN_WORDS = 800         # a rate of the body is read only over a body this long
 REPORT_HEADING_WORDS = 8               # a numbered heading is plain and short
 REPORT_HEADING_FIGURE_SHARE = 0.20     # headings that carry a figure, advisory
-REPORT_BULLETS_PER_1000 = 8            # "lists only for genuinely parallel items": more than this is advisory
+REPORT_BULLETS_PER_1000 = 0.9          # rule 5: at most 0.9 list items per 1,000 body words (the median paper uses none)
 REPORT_TLDR_SENTENCES = 3
 REPORT_TLDR_WORDS = 25                 # each TL;DR sentence, and each key takeaway
 REPORT_TLDR_FIGURES = 2
@@ -1663,7 +1672,9 @@ REPORT_NOTICE_REMOVED = re.compile(
 # British spellings (rule 12: American spelling). A short, high-precision list.
 REPORT_BRITISH = re.compile(
     r'\b(?:organis|recognis|realis|capitalis|normalis|prioritis|optimis|monetis|minimis|maximis|emphasis|summaris|'
-    r'characteris|analys)(?:e|ed|es|ing|ation|ations)\b|'
+    r'characteris|amortis|annualis|authoris|categoris|criticis|finalis|globalis|harmonis|internationalis|localis|materialis|'
+    r'neutralis|privatis|rationalis|securitis|specialis|stabilis|standardis|subsidis|utilis|visualis)(?:e|ed|es|ing|ation|ations)\b|'
+    r'\banalys(?:e|ed|ing)\b|\bper\s+cent\b|\b(?:judgement|sceptic\w*|instalments?|learnt|aluminium|enquir\w+)\b|'
     r'\b(?:favour\w*|colour\w*|behaviour\w*|labour\w*|centre[sd]?|programme[sd]?|defence|licence[sd]?|'
     r'catalogue[sd]?|cheque[sd]?|travell(?:ed|ing)|modell(?:ed|ing)|cancell(?:ed|ing)|fulfil(?:s|ment)?|enrol(?:s|ment)?|'
     r'artefacts?|ageing|whilst|amongst)\b', re.I)
@@ -2411,19 +2422,25 @@ def report_checks(material):
     own = draft or reading
     evidence_units = [(f'evidence table {key}', field, text, []) for key, field, text in material.get('evidence_text') or []]
     issues = []
-    # Bold (rule 12, v0.14): the TL;DR and the key takeaways on page 1, as complete claims; the body is plain prose.
+    # Bold (rule 12, v0.17): the TL;DR and the key takeaways on page 1, as complete claims; the body is plain prose.
     front = draft.split('\n## ', 1)[0]
     labels = bold_fragments(front)
     if labels:
         issues.append(_report_issue('bold-label', 'major', 'Bold marks a label, a hedge, a lone number or part of a sentence '
                                     '(rule 12): bold is for the TL;DR and the key takeaways, as complete claims.',
                                     'Bold a whole sentence that makes the claim, or remove the bold.', labels))
+    # Bold stands only on the complete sentences of the TL;DR and the key takeaways (rule 12): not in the summary paragraph, the
+    # answer box's second paragraph or the debate's sentence.
+    stray = [f'{m.group(1)[:60]}: {text[:80]}' for section, kind, text in report_paragraphs(front)
+             if kind in PROSE_KINDS and kind != 'item' and not text.startswith('**TL;DR')
+             for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text) if m.group(1).strip() not in REPORT_BOLD_LABELS]
     in_body = [f'{section}: {m.group(1)[:60]}' for section, kind, text in report_paragraphs(draft)
                if section != 'Opening' and not section.startswith('Appendix') and kind in PROSE_KINDS
                for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text)]
-    if in_body:
-        issues.append(_report_issue('bold-use', 'major', 'Bold in the body sections: the body is plain prose (rule 12).',
-                                    'Remove the bold; the exhibits and the headings carry the emphasis.', in_body))
+    if in_body or stray:
+        issues.append(_report_issue('bold-use', 'major', 'Bold outside the TL;DR and the key takeaways: the body, the summary '
+                                    'paragraph and the rest of page 1 are plain prose (rule 12).',
+                                    'Remove the bold; the exhibits and the headings carry the emphasis.', in_body + stray))
     # Length (What the report is): 4,800 to 6,200 words of prose. A report outside it is not final; the fix call hears of it.
     # A tool that runs a placeholder writer (tools/offline_e2e.py) or a unit test on a short body exempts itself by name,
     # with ``material['length_range']`` or by setting REPORT_LENGTH; a real run does neither.
@@ -2531,8 +2548,11 @@ def report_checks(material):
     if names:
         issues.append(_report_issue('two-names', 'minor', 'Two names for one line (rule 10).',
                                     'Use one name for each line throughout.', names))
+    # A tilde is allowed in the TL;DR and in bullets (rule 12) and nowhere else: not in a sentence, a heading or the title, and
+    # not in the answer box's second paragraph. A quotation of another speaker, further down, is left alone.
     sentences_only = '\n'.join(strip_citations(text) for section, kind, text in report_paragraphs(own)
-                               if kind in ('p', 'italic', 'source') and not re.match(r'^\*\*TL;DR', text))
+                               if (kind in ('p', 'italic', 'source', 'heading') or (kind == 'quote' and section == 'Opening'))
+                               and not re.match(r'^\*\*TL;DR', text))
     carried = [f'{m.group(0)}: {why}' for pattern, why in REPORT_NOT_CARRIED
                for m in re.finditer(pattern, sentences_only if 'tilde' in why else reading_prose, re.I)]
     british = sorted(set(m.group(0) for m in REPORT_BRITISH.finditer(reading_prose)))
@@ -2990,7 +3010,7 @@ def code_style_problems(where, text):
 
 
 def _tldr_issues(draft):
-    """Page 1 (v0.14): the answer box opens with a bold TL;DR of three short sentences; an abstract-style paragraph of about
+    """Page 1 (v0.17): the answer box opens with a bold TL;DR of three short sentences; an abstract-style paragraph of about
     120 words follows; key takeaways are optional, at most four short bullets."""
     first = draft.split('\n## ', 1)[0]
     at = first.find('[[contents]]')
@@ -3074,15 +3094,167 @@ def closing_notice_text(reading):
     return match.group(0) if match else ''
 
 
+REPORT_HEDGES = re.compile(r'\b(?:may|might|could|likely|suggest(?:s|ed|ing)?|tend(?:s|ed|ing)?)\b')   # the corpus's hedge words
+_EXHIBIT_CITE = re.compile(r'\bExhibits?\s+\{[a-z0-9_]+\}(?:\s*(?:,|and|to|or)\s*\{[a-z0-9_]+\})*')
+
+
+def _limit_issues(units, body, sentences, words):
+    """The measured limits of house style v0.17 (rules 5, 10 and 12; the Mauboussin corpus in mauboussin-style.md), each
+    advisory: sentence length (mean and median), paragraph size, heading rate, exhibit citations and hedge words. They are read
+    over the body only, and only over a body of REPORT_MEASURE_MIN_WORDS words or more. The share of sentences over 30 words,
+    the longest sentence, the figures a sentence and the bullets are checked beside them (``_voice_issues``)."""
+    if words < REPORT_MEASURE_MIN_WORDS:
+        return []
+    out = []
+    lengths = sorted(len(s.split()) for _, s in sentences)
+    if lengths:
+        mean = sum(lengths) / len(lengths)
+        median = (lengths[len(lengths) // 2] + lengths[(len(lengths) - 1) // 2]) / 2.0
+        items = []
+        if not REPORT_SENTENCE_MEAN[0] <= mean <= REPORT_SENTENCE_MEAN[1]:
+            items.append(f'sentences average {mean:.1f} words; the band is {REPORT_SENTENCE_MEAN[0]} to {REPORT_SENTENCE_MEAN[1]} '
+                         '(near 18.1)')
+        if not REPORT_SENTENCE_MEDIAN[0] <= median <= REPORT_SENTENCE_MEDIAN[1]:
+            items.append(f'the median sentence is {median:.1f} words; the band is {REPORT_SENTENCE_MEDIAN[0]:g} to '
+                         f'{REPORT_SENTENCE_MEDIAN[1]:g} (near 17)')
+        if items:
+            out.append(_report_issue('sentence-length', 'minor', 'Sentence length is off the measured band (rule 12).',
+                                     'One claim a sentence, in plain connectors: split the long ones and join the fragments.', items))
+    paragraphs = [text for _, kind, text in body if kind == 'p']
+    if paragraphs:
+        size = sum(len(t.split()) for t in paragraphs) / len(paragraphs)
+        count = sum(len(report_sentences(t)) for t in paragraphs) / len(paragraphs)
+        items = []
+        if not REPORT_PARAGRAPH_WORDS[0] <= size <= REPORT_PARAGRAPH_WORDS[1]:
+            items.append(f'paragraphs average {size:.0f} words; the band is {REPORT_PARAGRAPH_WORDS[0]} to '
+                         f'{REPORT_PARAGRAPH_WORDS[1]} (near 64)')
+        if not REPORT_PARAGRAPH_SENTENCES[0] <= count <= REPORT_PARAGRAPH_SENTENCES[1]:
+            items.append(f'paragraphs average {count:.1f} sentences; the band is {REPORT_PARAGRAPH_SENTENCES[0]} to '
+                         f'{REPORT_PARAGRAPH_SENTENCES[1]} (about 3.5)')
+        if items:
+            out.append(_report_issue('paragraph-size', 'minor', 'Paragraphs are off the measured size (rule 5).',
+                                     'A topic claim, the evidence and a brief implication: about 64 words and 3.5 sentences.', items))
+    headings = sum(1 for section, kind, _, _ in units if kind == 'heading' and section != 'Opening' and not section.startswith('Appendix'))
+    cites = sum(len(re.findall(r'\{', m.group(0))) for _, kind, text in body if kind in ('p', 'item')
+                for m in _EXHIBIT_CITE.finditer(text))
+    hedges = sum(len(REPORT_HEDGES.findall(_QUOTED.sub('""', text))) for _, kind, text in body if kind in ('p', 'item'))
+    for check, count, band, what, rule, fix in (
+            ('heading-rate', headings, REPORT_HEADINGS_PER_1000, 'headings', 'rule 5',
+             'Headings come about once in 575 words of body: merge thin sections, or split a long one.'),
+            ('exhibit-citations', cites, REPORT_EXHIBIT_REFS_PER_1000, 'exhibit citations', 'rule 10',
+             'Cite each exhibit once, as the subject of the sentence, with its anchor values; about 2.5 per 1,000 words.'),
+            ('hedge-rate', hedges, REPORT_HEDGES_PER_1000, 'hedge words (may, might, could, likely, suggest, tend)', 'rule 12',
+             'State a hedge once, on a forecast or a causal link, and none on a reported fact; near 3.3 per 1,000 words.')):
+        rate = 1000.0 * count / words
+        if not band[0] <= rate <= band[1]:
+            out.append(_report_issue(check, 'minor', f'The body holds {rate:.1f} {what} per 1,000 words; the band is {band[0]:g} to '
+                                     f'{band[1]:g} ({rule}).', fix, [f'{count} {what.split(" (")[0]} in {words:,} words of body']))
+    return out
+
+
+# The price's required path is the base case's margins plus an amount that grows evenly to the last forecast year, so it keeps
+# the base case's year-to-year shape (exhibits review 7; rule 4). Prose that has it rise or fall by the same or an equal amount
+# each year describes another path and is false. Only a sentence that is about the price's requirement and a margin or a path is read.
+_EVEN = r'(?:the\s+same|an?\s+equal|equal|an?\s+identical|identical|an?\s+(?:constant|fixed|uniform)|constant|fixed|uniform)'
+_EVEN_UNIT = (r'(?:amounts?|number\s+of\s+(?:percentage\s+)?points|(?:percentage\s+)?points?|steps?|increments?|increases?|rises?|'
+              r'decreases?|declines?|reductions?|cuts?|changes?|gains?|drops?|moves?)')
+_EVERY_YEAR = r'(?:(?:each|every|per|a)\s+(?:single\s+)?(?:fiscal\s+)?year|annual(?:ly)?|yearly|year\s+by\s+year|year\s+after\s+year)'
+_EVEN_PATH = re.compile(
+    rf'\b{_EVEN}\s+(?:annual\s+|yearly\s+)?{_EVEN_UNIT}\s+{_EVERY_YEAR}|'
+    rf'\b(?:each|every)\s+year\s*,?\s+by\s+{_EVEN}\b|'
+    r'\bequal\s+(?:annual|yearly)\s+(?:amounts?|increases?|steps?|rises?|increments?)\b', re.I)
+# "in equal steps" says the path rises; "the same points every year" alone may describe a level path (every year of the forecast
+# moved by the same amount), so it counts only beside a word for rising or falling.
+_EVEN_STEPS = re.compile(r'\bin\s+equal\s+(?:annual\s+|yearly\s+)?(?:steps?|increments?|amounts?|stages?|instalments?|installments?)\b', re.I)
+_DIRECTION = re.compile(r'\b(?:ris(?:e|es|ing)|rose|risen|increas\w*|climb\w*|grow\w*|gain\w*|fall\w*|fell|declin\w*|decreas\w*|drop\w*|'
+                        r'ramp\w*|step\w*\s+(?:up|down)|lift\w*|rais\w*|lower\w*)\b', re.I)
+_PATH_SUBJECT = re.compile(r'\bprice\b|\brequir\w*|\bneeds?\b', re.I)
+_PATH_OBJECT = re.compile(r'\bmargins?\b|\bpaths?\b|\bramp\w*|\bbase\s+case', re.I)
+
+
+_REQUIRES_MARGIN = re.compile(r'\b(?:needs?|requires?|required|requirement|implies)\b[^.;]{0,90}?\d[\d.]*\s?%|'
+                              r'\d[\d.]*\s?%[^.;]{0,60}?\b(?:margin)\b[^.;]{0,40}?\b(?:needed|required)\b', re.I)
+_NAMES_PATH = re.compile(r"\bpaths?\b|\bbase\s+case(?:'s|\u2019s)?\s+margins\b|\bgrows?\s+evenly\b|\b(?:raised|lowered|adjusted)\s+by\b|"
+                         r"\bevery\s+year\s+of\s+the\s+forecast\b", re.I)
+
+
+def _required_path_issues(units):
+    """Rule 4 (v0.17): every required margin, in the title and the key figures as in the body, names the path it is quoted on.
+    Read on page 1 only (the title, the answer box, the summary paragraph, the debate sentence and the takeaways), where each
+    sentence stands alone; a body sentence may lean on the one before it."""
+    hits = []
+    for section, kind, text, _ in units:
+        if section != 'Opening' or kind not in ('heading', 'p', 'quote', 'item'):
+            continue
+        for sentence in report_sentences(text):
+            if re.search(r'\bmargins?\b', sentence, re.I) and _REQUIRES_MARGIN.search(sentence) and not _NAMES_PATH.search(sentence):
+                hits.append(sentence[:160])
+    if not hits:
+        return []
+    return [_report_issue('path-unnamed', 'minor', 'A required margin on page 1 does not name the path it is quoted on (rule 4).',
+                          'Say it with the path: "the price needs a 7.3% margin by FY2036 on the base case\'s margins raised by an '
+                          'amount that grows evenly".', hits)]
+
+
+def _path_wording_issues(units):
+    """A sentence about what the price requires that has the path rise or fall by the same or an equal amount each year."""
+    hits = []
+    for section, kind, text, _ in units:
+        if kind not in TEXT_KINDS:
+            continue
+        for sentence in report_sentences(text):
+            found = _EVEN_STEPS.search(sentence) or (_EVEN_PATH.search(sentence) if _DIRECTION.search(sentence) else None)
+            if found and _PATH_SUBJECT.search(sentence) and _PATH_OBJECT.search(sentence):
+                hits.append(f'{found.group(0)} ({section}): {sentence[:150]}')
+    if not hits:
+        return []
+    return [_report_issue('path-wording', 'major', 'The path the price requires is described as rising or falling by the same or an '
+                          'equal amount each year (rule 4; exhibits review 7 found that false: the path keeps the base case\'s '
+                          'year-to-year shape).',
+                          'Write it as the base case\'s margins raised (or lowered) by an amount that grows evenly to FY20xx.', hits)]
+
+
+def _foot_problems(reading, approved=False):
+    """What the foot of page 1 lacks (v0.17, Disclosure): the AI line, the run, the writing and reviewing models and the closing
+    sentence. When the owner's lines are approved, the "written with AI" words are no longer required."""
+    paragraph = next((p for p in re.split(r'\n\s*\n', reading or '')
+                      if re.search(r'valuation research|not investment advice|written with ai', p, re.I)
+                      and not re.match(r'\W*Notice\.', p.strip())), None)
+    if paragraph is None:
+        return ['no foot paragraph on page 1']
+    low = re.sub(r'\s+', ' ', paragraph).lower().strip('*_ \n')
+    out = []
+    phrase = 'valuation research written with ai from public documents and the model'
+    if not approved and phrase not in low:
+        out.append(f'the foot does not read "{phrase}"')
+    elif approved and not ('valuation research' in low and 'from public documents and the model' in low):
+        out.append('the foot does not name the public documents and the model')
+    if not re.search(r'\brun\b', low):
+        out.append('the foot does not name the run')
+    for word in ('written by', 'reviewed by'):
+        if word not in low:
+            out.append(f'the foot does not name the {"writing" if word.startswith("w") else "reviewing"} model ("{word} ...")')
+    if not low.endswith('not investment advice.'):
+        out.append('the foot does not end "Not investment advice."')
+    return out
+
+
 def _voice_issues(material, draft, units, evidence_units):
-    """The published voice's free checks (house style v0.14): number density, sentence length, navigation, coined terms,
+    """The published voice's free checks (house style v0.17): number density, sentence length, navigation, coined terms,
     conclusion labels, the first person, the headings, lists, page 1 and the disclosure."""
     reading = material.get('reading') or ''
     issues = []
     # The text the writer's words are checked in: every unit, and the writer's evidence-table words.
     seen = []
+    # A numbered section headed "Conclusion" or "Summary" is the plain closing section the style asks for (v0.17); a run-in
+    # label ("Conclusion:"), an unnumbered line and every other conclusion label stay banned.
+    closing = sum(1 for _, kind, text in report_paragraphs(draft) if kind == 'heading' and
+                  re.fullmatch(r'\d+\.\s+(?:Conclusion|Summary)\s*(?:\{#conclusion\})?', text.strip(), re.I))
     for section, kind, text, _ in list(units) + list(evidence_units):
         for check, fragment in style_problems(text):
+            if check == 'banned-labels' and kind == 'heading' and closing and text.strip().lower() in ('conclusion', 'summary'):
+                closing -= 1
+                continue
             seen.append((check, f'{fragment} ({section}, {kind}): {text[:100]}'))
         if kind in ('p', 'item', 'quote'):
             # A letter is a number in disguise: "Appendix B lists the debt" points the reader somewhere (rule 11).
@@ -3092,8 +3264,8 @@ def _voice_issues(material, draft, units, evidence_units):
                           'State the conclusion plainly in the prose, with its figures; no "the read", "my read", "bottom '
                           'line", "assessment", "verdict", "key insight" or "takeaway" as a label.'),
         'banned-terms': ('major', 'A coined method term in the prose (V5): the posts use none.',
-                         'Say it in plain words: the margin the price needs, rises in equal amounts, the same increase each '
-                         'year, a range of error, and so on.'),
+                         'Say it in plain words: the margin the price needs, the base case\'s margins raised by an amount that grows '
+                         'evenly to FY20xx, a range of error, and so on.'),
         'first-person': ('major', 'The first person in the prose: the report is neutral (owner, 29 November 2026).',
                          'Plain declarative statements with no "I", "my", "we" or "our"; name the subject.'),
         'prose-navigation': ('major', 'Navigation or drafting history inside a sentence: a section, case, proof, version or '
@@ -3139,7 +3311,7 @@ def _voice_issues(material, draft, units, evidence_units):
         if long or share > REPORT_OVER30_SHARE:
             issues.append(_report_issue(
                 'long-sentences', 'minor', 'Sentences too long (V3).', 'One claim a sentence; none over 40 words and at most '
-                '10% over 30.', long + ([f'{100 * share:.0f}% of sentences run over 30 words (limit '
+                f'{int(100 * REPORT_OVER30_SHARE)}% over 30.', long + ([f'{100 * share:.0f}% of sentences run over 30 words (limit '
                                         f'{int(100 * REPORT_OVER30_SHARE)}%)'] if share > REPORT_OVER30_SHARE else [])))
     # Headings are plain and short; lists are for parallel items only; prose interprets each exhibit once.
     numbered = [text for section, kind, text in report_paragraphs(draft) if kind == 'heading' and re.match(r'^\d+\.\s', text)]
@@ -3154,10 +3326,14 @@ def _voice_issues(material, draft, units, evidence_units):
                                     'Name the subject of the section.', bad))
     words = sum(len(text.split()) for _, _, text in body)
     bullets = sum(1 for _, kind, _ in body if kind == 'item')
-    if words >= 800 and 1000.0 * bullets / words > REPORT_BULLETS_PER_1000:
-        issues.append(_report_issue('bullet-use', 'minor', 'Many bullets: lists are for genuinely parallel items only.',
+    if words >= REPORT_MEASURE_MIN_WORDS and 1000.0 * bullets / words > REPORT_BULLETS_PER_1000:
+        issues.append(_report_issue('bullet-use', 'minor', 'Many bullets: lists are for genuinely parallel items only (rule 5: at '
+                                    f'most {REPORT_BULLETS_PER_1000} per 1,000 words of body, outside the page-1 key takeaways).',
                                     'Write the reasoning as prose paragraphs.',
                                     [f'{1000.0 * bullets / words:.1f} bullets per 1,000 words (limit {REPORT_BULLETS_PER_1000})']))
+    issues += _limit_issues(units, body, sentences, words)
+    issues += _path_wording_issues(units)
+    issues += _required_path_issues(units)
     mentions = {}
     for section, kind, text, _ in units:
         if section != 'Opening' and kind in ('p', 'item'):
@@ -3178,6 +3354,12 @@ def _voice_issues(material, draft, units, evidence_units):
                if phrase not in low and not (phrase in ai_phrases and material.get('owner_lines_approved'))]
     if not notice:
         missing = ['the closing notice paragraph ("Notice. ...")'] + missing
+    else:
+        # The notice also states the data date and the price date (v0.17, Disclosure).
+        if not re.search(r'\bdata\s+as\s+of\s+\S', low):
+            missing.append('the data date ("Data as of ...")')
+        if not re.search(r'\bprice\b[^.]{0,40}\b(?:close|as\s+of)\b', low):
+            missing.append('the price date ("price at the ... close")')
     hand = [m.group(0) for m in REPORT_PROTOTYPE_LINE.finditer(reading)]
     hand += [m.group(0).strip() for m in REPORT_NOTICE_REMOVED.finditer(reading)]
     hand += [m.group(0).strip() for m in REPORT_NOTICE_REMOVED.finditer(draft) if m.group(0).strip() not in hand]
@@ -3191,6 +3373,12 @@ def _voice_issues(material, draft, units, evidence_units):
                                     '"views are the author\'s own", byline or holdings line.',
                                     [f'missing from the notice paragraph: {phrase}' for phrase in missing] +
                                     [f'"{x}" in a pipeline report' for x in hand]))
+    foot = _foot_problems(reading, material.get('owner_lines_approved'))
+    if foot:
+        issues.append(_report_issue('ai-foot', 'major', 'The foot of page 1 lacks what the disclosure asks of it: "Valuation research '
+                                    'written with AI from public documents and the model", the run and the writing and reviewing '
+                                    'models, and a last sentence, "Not investment advice."',
+                                    'Python writes the foot of page 1; restore it.', foot))
     return issues
 
 
@@ -3306,6 +3494,38 @@ def empty_sections(draft):
     return out
 
 
+REPORT_CONCLUSION_PARAGRAPHS = (3, 5)    # "a plain Conclusion or Summary section (three to five paragraphs ...)", v0.17
+
+
+def _conclusion_issues(material, draft):
+    """The body ends with a plain "Conclusion" or "Summary" section of three to five paragraphs (v0.17, "What the report is").
+    Graded minor: the saved drafts the offline harness replays were written before the section existed, and the writer's own
+    instructions (report_writer.SECTION_KINDS) require it."""
+    sections = material.get('sections') or []
+    plain = lambda heading: re.sub(r'\s*\{#[a-z_]+\}\s*$', '', heading or '').strip()
+    closing = [(n, k, h) for n, k, h in sections if k == 'conclusion' or plain(h).lower() in ('conclusion', 'summary')]
+    items = []
+    if not closing:
+        items.append('no closing section headed "Conclusion" or "Summary"')
+    else:
+        number, kind, heading = closing[-1]
+        if plain(heading).lower() not in ('conclusion', 'summary'):
+            items.append(f'the closing section is headed "{plain(heading)}"; the heading is "Conclusion" or "Summary"')
+        if (number, kind, heading) != sections[-1]:
+            items.append('the Conclusion is not the last numbered section of the body')
+        wanted = f'{number}. {plain(heading)}'
+        paragraphs = sum(1 for section, kind_, _ in report_paragraphs(draft) if section == wanted and kind_ == 'p')
+        low, high = REPORT_CONCLUSION_PARAGRAPHS
+        if not low <= paragraphs <= high:
+            items.append(f'the closing section holds {paragraphs} paragraphs; it takes {low} to {high}')
+    if not items:
+        return []
+    return [_report_issue('conclusion-section', 'minor', 'The body lacks the plain closing section of three to five paragraphs '
+                          'that restates what the price implies and the key value drivers (v0.17).',
+                          'Close the numbered sections with "## N. Conclusion {#conclusion}" (or "Summary"): three to five '
+                          'paragraphs, no action prescribed, no label inside the text.', items)]
+
+
 def _outline_issues(material, draft):
     """The outline of report-style v0.10: the required sections in order, the first page, the closing parts."""
     out = []
@@ -3323,6 +3543,7 @@ def _outline_issues(material, draft):
     if numbers and numbers != list(range(1, len(numbers) + 1)):
         out.append(_report_issue('outline-numbering', 'minor', 'Section numbers are not consecutive from 1.',
                                  'Number the sections 1, 2, 3 in order.', [str(n) for n in numbers]))
+    out += _conclusion_issues(material, draft)
     first = draft.split('\n## ', 1)[0]
     contents_at = first.find('[[contents]]')
     page1 = first[:contents_at] if contents_at >= 0 else first
@@ -3434,7 +3655,7 @@ def _signpost_issues(material, draft):
     if '{signposts}' not in draft:
         out.append(_report_issue('signposts-missing', 'major', 'The signposts exhibit is not placed: what would change '
                                  'the view needs years that tell the paths apart (rule 9).',
-                                 'Place Exhibit {signposts} in the section on what would change our view.'))
+                                 'Place Exhibit {signposts} in the section on what would change the view.'))
     if band is None:
         return out
     by_year = {}
