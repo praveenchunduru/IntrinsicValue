@@ -1099,6 +1099,31 @@ class KOCatalogTests(unittest.TestCase):
         roic = next(f for f in peer.facts if f.get('noun') == 'ROIC' and f['kind'] == 'level' and f.get('subject') != margin.get('subject'))
         self.assertFalse(W.exhibit_title(peer, f'compare({margin["id"]}, {roic["id"]})')['ok'])
 
+    def test_every_fact_line_gives_an_accepted_title_call_or_marks_the_fact_prose_only(self):
+        calls = set()
+        for record in self.catalog.available():
+            lines = W.fact_lines(record)
+            self.assertEqual(len(lines), min(60, len(record.facts)), record.key)
+            for line in lines:
+                match = re.search(r'title call ([a-z_]+\([^)]*\))', line)
+                if match:
+                    bound = W.exhibit_title(record, match.group(1))
+                    self.assertTrue(bound['ok'], (record.key, line, bound['problems']))
+                    calls.add(match.group(1).split('(', 1)[0])
+                else:
+                    self.assertIn('prose only; unavailable for titles', line, (record.key, line))
+        self.assertTrue({'rank', 'share', 'effect', 'requirement'} <= calls)
+        peer_lines = '\n'.join(W.fact_lines(self.catalog['peer_economics']))
+        self.assertRegex(peer_lines, r'title call rank\(highest_[^)]+_companies\); extreme')
+
+        record = self.catalog['cost_per_100'].to_dict(traces=True)
+        context = copy.deepcopy(next(f for f in record['facts'] if f['kind'] == 'level'))
+        context.update(id='context_only_fact', value=987654321.123)
+        record['facts'] = [context]
+        line = W.fact_lines(record)[0]
+        self.assertIn('prose only; unavailable for titles', line)
+        self.assertNotIn('title call', line)
+
     def test_forecast_titles_are_present_tense_and_titles_round_like_tables(self):
         summary = self.catalog['summary']
         change = next(f for f in summary.facts if f['kind'] == 'change' and f.get('tense') == 'present')
@@ -1254,9 +1279,13 @@ class CostTests(unittest.TestCase):
         self.assertAlmostEqual(estimate['total_usd'], round(draft['usd'] + edits['usd'] + review['usd'], 2), 2)
 
     def test_preflight_prices_report_stages(self):
-        priced = lambda stage, model, prompt, tokens, **kw: {'stage': stage, 'model': model, 'reservation_floor_usd': len(prompt) * 1e-6 + tokens * 1e-5}
+        priced = lambda stage, model, prompt, tokens, **kw: {'stage': stage, 'model': model, 'max_completion_tokens': tokens,
+                                                             'reservation_floor_usd': len(prompt) * 1e-6 + tokens * 1e-5}
         first, rounds = R.preflight_stages(priced, strong='w', reviewer='r', reading_bytes=200000, max_revisions=2)
         self.assertEqual([row['stage'] for row in first], ['report_draft', 'report_fix_0', 'report_review_0', 'report_finding_check_0'])
+        self.assertEqual(first[0]['max_completion_tokens'], W.REPORT_TOKENS)
+        self.assertEqual(W.REPORT_TOKENS, 60000)
+        self.assertEqual(pipeline.FORECAST_TOKENS, 18000)
         self.assertEqual(len(rounds), 2)
         self.assertGreater(rounds[0]['usual_floor_usd'], 0)
 
@@ -2191,6 +2220,27 @@ class StyleSyncTests(unittest.TestCase):
         self.assertIn('our value', quality.WRITING_STANDARD)
         self.assertEqual(quality.style_problems(W.REPORT_WRITING_STANDARD), [])
         self.assertEqual(quality.voice_tells(W.REPORT_WRITING_STANDARD)[0], [])
+
+    def test_the_writer_prompt_carries_the_paid_draft_regressions(self):
+        instructions = '\n'.join((W.RULES, W.WRITER_FORMAT, W.DATA_DOC, W.TITLE_RULES))
+        for text in ('source cell copies the cited document exactly',
+                     'row label uses the source\'s label',
+                     'A missing value uses only',
+                     'Correct: label ``Operating income``',
+                     'Wrong: label ``Adjusted operating income``',
+                     'derived ratio has sourced numerator',
+                     'three figures or fewer',
+                     'Revenue rose from $10B to $12B. Operating income rose from $1B to $1.4B.',
+                     'first paragraph that uses it gives a brief definition',
+                     'Keep the full\n  readings, windows and basis for the key-variable section',
+                     'Leave out the key takeaways whenever the other page-1 blocks are long',
+                     'contents and summary financials belong on page 2',
+                     'Count events from the dated rows of the cited table',
+                     'original guidance is excluded from a count of later raises',
+                     'Write every count as a numeral',
+                     'Copy the exact "title call" printed beside a fact',
+                     'marked "prose only" supplies context'):
+            self.assertIn(text, instructions)
 
     # -- 3. the path's wording --------------------------------------------------------------------------------------------
     def test_the_required_path_is_never_the_same_amount_each_year(self):

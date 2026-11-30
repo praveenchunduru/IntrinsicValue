@@ -848,6 +848,7 @@ def _refuted_findings(raw, material):
 # (about $0.03 more reservation per call at Haiku prices).
 WEB_RESEARCH_TOKENS = 12000
 EVIDENCE_SYNTHESIS_TOKENS = 12000
+FORECAST_TOKENS = 18000       # a normal ten-year plan plus reasoning must fit on its first paid request
 # Plans are validated strictly and each failure names one defect. A single
 # repair could not clear two independent format defects in one live plan
 # (2026-11-14), which ended the run before a draft existed.
@@ -2264,11 +2265,11 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
         add('evidence_synthesis',easy,'Build a dated evidence table.\nEvidence:\n'+context,EVIDENCE_SYNTHESIS_TOKENS)
     if not supplied_model:
         add('valuation_plan',strong,'Build an investment valuation plan.\n'+
-            FORECAST_SCHEMA+UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE+'\nEvidence:\n'+context,12000)
+            FORECAST_SCHEMA+UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE+'\nEvidence:\n'+context,FORECAST_TOKENS)
         # Later samples resend the evidence prefix the first one writes: reserved at the cache-read price.
         for sample in range(2,plan_samples+1):
             add(_plan_stage_name(sample),strong,'Build an investment valuation plan.\n'+FORECAST_SCHEMA+
-                UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE,12000,cached_prefix=_evidence_prefix(context))
+                UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE,FORECAST_TOKENS,cached_prefix=_evidence_prefix(context))
     valuation = ''
     if state.get('valuation') is not None and state.get('plan'):
         valuation = _model_valuation_context(state['plan'],state['valuation'])
@@ -2302,7 +2303,7 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
                         '\nDraft:\n'+memo,FINDING_CHECK_TOKENS)]
         conditional = [priced(f'prose_edits_{number}_retry',strong,EDIT_INSTRUCTIONS+'\nEvidence:\n'+context+'\nMemo:\n'+memo,EDIT_TOKENS),
                        priced(f'model_response_{number}',strong,'Address these review findings.\n'+FORECAST_SCHEMA+
-                              UNDERWRITING_GUIDANCE+'\nEvidence:\n'+context+'\nMemo:\n'+memo,12000),
+                              UNDERWRITING_GUIDANCE+'\nEvidence:\n'+context+'\nMemo:\n'+memo,FORECAST_TOKENS),
                        priced(f'revise_{number}',strong,'Revise the complete memo.\nEvidence:\n'+context+'\nValuation:\n'+
                               valuation+'\nMemo:\n'+memo,MEMO_TOKENS)]
         rounds.append({'round':number,'usual_stages':usual,'conditional_stages':conditional,
@@ -7071,7 +7072,7 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
     before; with several they are not, so a resumed run resends identical prompts.
     """
     later = sample > 1
-    text = call(_plan_stage_name(sample), strong, prompt, tokens=12000, prefix=prefix, reserve_cached=later)
+    text = call(_plan_stage_name(sample), strong, prompt, tokens=FORECAST_TOKENS, prefix=prefix, reserve_cached=later)
     failures = []
     for repair in range(PLAN_REPAIRS+1):
         try:
@@ -7107,7 +7108,7 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
                         ('\nEarlier attempts were rejected for these reasons; do not reintroduce them: '+
                          ' | '.join(failures[:-1]) if failures[:-1] else '')+
                         '\nReturn only the complete corrected JSON object, with no analysis before or after it.'+PLAN_FIELD_RULES,
-                        tokens=12000, prefix=prefix, reserve_cached=later)
+                        tokens=FORECAST_TOKENS, prefix=prefix, reserve_cached=later)
             if text.strip() == rejected.strip():
                 # A repair that returns the rejected plan unchanged will not
                 # pass on a further paid attempt (Microsoft replay, 2026-11-15).
@@ -8086,7 +8087,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 '\nComputed diagnostics for verification:\n'+_prompt_json((result or {}).get('computed_diagnostics',{}))+
                 '\nComputed counterfactuals:\n'+_prompt_json((result or {}).get('counterfactuals',{}))+
                 '\nComputed reverse-DCF projections:\n'+_prompt_json((result or {}).get('reverse_dcf',{}).get('solution_projections',[]))+
-                '\nFindings:\n'+json.dumps(combined),tokens=12000,prefix=_evidence_prefix(context))
+                '\nFindings:\n'+json.dumps(combined),tokens=FORECAST_TOKENS,prefix=_evidence_prefix(context))
             def parsed(text, stage):
                 try:
                     value,normalized=_response_json(text)
@@ -8102,7 +8103,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 model_response=call(f'model_response_format_{iteration+1}',easy,
                     'Reformat this existing model response as exactly ONE compact JSON value. Remove analysis and '
                     'Markdown outside the proposal. Preserve every field, number, forecast and finding disposition; '
-                    'do not add facts or change the proposal. Return JSON only.\nResponse:\n'+model_response,tokens=12000)
+                    'do not add facts or change the proposal. Return JSON only.\nResponse:\n'+model_response,tokens=FORECAST_TOKENS)
                 candidate,parse_error=parsed(model_response,f'model_response_format_{iteration+1}')
             # Every malformed or invalid correction goes through the same bounded
             # repair as the first plan. If none validates, the prior valuation
@@ -8144,7 +8145,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                         '\nRejected response:\n'+(correction if isinstance(correction,str) else json.dumps(correction))+
                         '\nRepair this precise validation failure without inventing actuals: '+str(exc)+
                         ('\nEarlier attempts were rejected for these reasons; do not reintroduce them: '+
-                         ' | '.join(failures[:-1]) if failures[:-1] else ''),tokens=12000)
+                         ' | '.join(failures[:-1]) if failures[:-1] else ''),tokens=FORECAST_TOKENS)
                     candidate,parse_error=parsed(correction,stage)
             dispositions=(candidate.get('finding_dispositions') if isinstance(candidate,dict) else None) or \
                          (original.get('finding_dispositions') if isinstance(original,dict) else None)
