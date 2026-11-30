@@ -215,5 +215,68 @@ class ResidualsAreNotSetAgainstThePrice(unittest.TestCase):
             self.assertTrue(texts and 'share price of' in texts[0], (ticker, texts))
 
 
+# ---------------------------------------------------------------- B5, M5 (c)
+class SharesAreOfAReconciledTotal(unittest.TestCase):
+    """B5: a share of segment sales is of every segment that reports revenue. M5 (c): a share of profit is of the segments in profit."""
+
+    def planted(self, ticker):
+        data = r3.records(ticker)
+        seg = data['history']['segments']
+        revenue = seg['lines']['revenue']['members']
+        income = seg['lines']['operating_income']['members']
+        base = max(y for m in revenue.values() for y in m['values'])
+        roles = seg.get('members') or {}
+        segments = {k: m for k, m in revenue.items() if base in m['values'] and roles.get(k, {}).get('role', 'segment') == 'segment'}
+        largest = max(segments, key=lambda k: float(segments[k]['values'][base]))
+        income[largest]['values'].pop(base)
+        total = sum(float(m['values'][base]) for m in segments.values())
+        return data, base, segments, total, largest
+
+    def test_a_segment_without_base_year_income_does_not_inflate_the_others_shares(self):
+        checked = 0
+        for ticker in ('WMT', 'MSFT'):
+            data, base, segments, total, largest = self.planted(ticker)
+            cat = exhibits.catalog(exhibits.Inputs(**data), cases=False)
+            for key in ('segment_shares', 'cost_per_100'):
+                record = cat.by_key[key]
+                if not record.available:
+                    self.assertIn('reconcile', record.reason)
+                    continue
+                shares = [f for f in record.facts if f.get('of') == 'segment sales']
+                self.assertTrue(shares, (ticker, key))
+                true_shares = sorted(float(m['values'][base]) / total for m in segments.values())
+                for f in shares:
+                    checked += 1
+                    self.assertTrue(any(tie_close(float(f['value']), v) for v in true_shares), (ticker, key, f['part'], f['value'], true_shares))
+                self.assertIn('reports no segment operating income', record.source)
+        self.assertGreaterEqual(checked, 4)
+
+    def test_a_segment_missing_from_the_note_skips_the_shares_with_the_reason(self):
+        data = r3.records('MSFT')
+        seg = data['history']['segments']
+        revenue = seg['lines']['revenue']['members']
+        base = max(y for m in revenue.values() for y in m['values'])
+        largest = max((k for k, m in revenue.items() if base in m['values']), key=lambda k: float(revenue[k]['values'][base]))
+        revenue[largest]['values'].pop(base)
+        cat = exhibits.catalog(exhibits.Inputs(**data), cases=False)
+        record = cat.by_key['segment_shares']
+        self.assertFalse(record.available)
+        self.assertIn('reconcile', record.reason)
+
+    def test_a_loss_making_segment_has_no_share_of_profit_and_the_positive_shares_sum_to_100(self):
+        record = catalog('GOOGL').by_key['segment_shares']
+        profit = [f for f in record.facts if f.get('of', '').startswith('segment operating profit') and f['kind'] == 'level']
+        self.assertTrue(profit)
+        self.assertTrue(all(float(f['value']) >= 0 for f in profit))
+        self.assertAlmostEqual(sum(float(f['value']) for f in profit), 1.0, places=9)
+        for f in record.facts:
+            if f['kind'] == 'extreme' and 'operating profit' in f['noun']:
+                self.assertGreaterEqual(float(f['value']), 0)
+
+
+def tie_close(a, b):
+    return abs(a - b) < 1e-9
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -28,6 +28,27 @@ SMALL_SEGMENT = 0.02     # a segment under 2% of segment sales, or with a margin
 NOISE_BAND = 0.005       # signposts: paths closer than half a point of operating margin cannot be told apart in a year's results
 
 
+SEGMENT_REVENUE_TOLERANCE = 0.05   # the segments' revenue may differ from consolidated revenue by eliminations and the like, not by a segment
+
+
+def segment_sales(inp, ctx):
+    """(the total of every segment that reports revenue in the base year, the names of those without operating income).
+
+    A share of segment sales is of that whole, never of the segments that happen to report income; the total is checked
+    against consolidated revenue, so a segment missing from the note is a skip, not a larger share for the others."""
+    segments = ctx.segments or []
+    total = sum(seg_value(inp, 'revenue', s['key'], inp.base_fy) for s in segments)
+    revenue = inp.h('revenue', inp.base_fy)
+    if revenue is None or float(revenue) <= 0 or abs(float(total) / float(revenue) - 1) > SEGMENT_REVENUE_TOLERANCE:
+        raise Skip("the segments' revenue does not reconcile to consolidated revenue, so no segment's share of sales can be stated")
+    return total, [s['label'] for s in segments if not s['income']]
+
+
+def no_income_note(names):
+    return (f'{", ".join(names)} reports no segment operating income, so {"it is" if len(names) == 1 else "they are"} left out of the shares of '
+            f'operating profit and the margins; shares of sales are of every segment that reports revenue')
+
+
 def segments_left_out_note(names):
     return f'{", ".join(names)} left out of the chart: under 2% of segment sales, or a margin beyond plus or minus 100%'
 METHODS = (('standard', None), ('return15', 0.15), ('return25', 0.25))
@@ -309,11 +330,19 @@ def cost_per_100(inp, ctx):
                       level(n.lower() + ' as a share of revenue', v / rev, 'pct', f'{n.lower()} over revenue, {fy}', inp.name, fy,
                             measure='share', part=LINE_NOUNS[n], of=revenue_of)]
     note = None
-    if ctx.segments:
+    segment_note = None
+    try:
+        total_rev, without = segment_sales(inp, ctx) if ctx.segments else (None, [])
+    except Skip as reason:
+        # The exhibit stands without its segment rows; it says why they are not there.
+        total_rev, without, segment_note = None, [], f'No segment is shown: {str(reason)[0].lower() + str(reason)[1:]}'
+    if total_rev is not None:
         segs = [seg for seg in ctx.segments if seg['income']]
         revs = [seg_value(inp, 'revenue', seg['key'], y) for seg in segs]
         incs = [seg_value(inp, 'operating_income', seg['key'], y) for seg in segs]
-        total_rev, total_inc = sum(revs), sum(incs)
+        total_inc = sum(incs)
+        in_profit = sum(i for i in incs if float(i) >= 0)    # a share of profit is of the segments in profit, as in segment_shares
+        profit_of = 'segment operating profit' if not without else 'segment operating profit of the segments that report it'
         margins, left_out = [], []
         for seg, r, i in zip(segs, revs, incs):
             m = i / r
@@ -322,7 +351,7 @@ def cost_per_100(inp, ctx):
                 continue
             margins.append((seg['label'], m))
             # A segment's share of segment profit is a share only for a segment in profit, of a positive total.
-            share_r, share_i = r / total_rev, (i / total_inc if float(total_inc) > 0 and float(i) >= 0 else None)
+            share_r, share_i = r / total_rev, (i / in_profit if float(in_profit) > 0 and float(i) >= 0 else None)
             row_parts = ([{'name': 'Costs', 'value': per_seg(r - i, r), 'role': 'light'}, {'name': 'Operating profit', 'value': per_seg(i, r), 'role': 'subject'}]
                          if float(i) >= 0 else [{'name': 'Costs', 'value': lift(100.0), 'role': 'light'}])
             rows.append({'label': seg['label'], 'parts': row_parts,
@@ -336,7 +365,7 @@ def cost_per_100(inp, ctx):
                             measure='share', part=seg['label'], of='segment sales')]
             if share_i is not None:
                 facts.append(level('share of segment operating profit', share_i, 'pct', f"of the segments' total operating income, {fy}", seg['label'], fy,
-                                   measure='share', part=seg['label'], of='segment operating profit'))
+                                   measure='share', part=seg['label'], of=profit_of))
         for which in ('highest', 'lowest'):
             facts.append(extreme('segment operating margin', margins, which, 'pct', fy, 'segments', at=fy, when=f'in {fy}',
                                  conditions=['before corporate costs']))
@@ -345,6 +374,10 @@ def cost_per_100(inp, ctx):
                     "and other items the segment note reconciles")
         if left_out:
             note = ((note + '. ') if note else '') + segments_left_out_note(left_out)
+        if without:
+            note = ((note + '. ') if note else '') + no_income_note(without)
+    elif segment_note:
+        note = segment_note
     if len(rows) == 1:
         columns, data_rows = columns[:-3], [r[:-3] for r in data_rows]
     return Exhibit('cost_per_100', 'Where $100 of revenue goes', primitive='stacked_bars',
@@ -368,29 +401,38 @@ def segment_shares(inp, ctx):
     y = inp.base_fy
     revs = [seg_value(inp, 'revenue', s['key'], y) for s in segs]
     incs = [seg_value(inp, 'operating_income', s['key'], y) for s in segs]
-    tr, ti = sum(revs), sum(incs)
+    tr, without = segment_sales(inp, ctx)
+    ti = sum(i for i in incs if float(i) >= 0)
     if float(ti) <= 0:
         raise Skip("the segments' operating income sums to a loss")
-    sr, si = [r / tr for r in revs], [i / ti for i in incs]
+    # A share of profit is stated only for a segment in profit, of the total of the segments in profit; a loss-making
+    # segment has no share of profit and is named in the note.
+    losses = [s['label'] for s, i in zip(segs, incs) if float(i) < 0]
+    profit_of = 'segment operating profit' if not without else 'segment operating profit of the segments that report it'
+    sr, si = [r / tr for r in revs], [i / ti if float(i) >= 0 else None for i in incs]
     names = [s['label'] for s in segs]
     facts = []
     fy = inp.fy(y)
     for n, a, c in zip(names, sr, si):
-        facts += [level('share of sales', a, 'pct', f"of the segments' revenue, {fy}", n, fy, measure='share', part=n, of='segment sales'),
-                  level('share of operating profit', c, 'pct', f"of the segments' operating income, {fy}", n, fy, measure='share', part=n,
-                        of='segment operating profit')]
+        facts.append(level('share of sales', a, 'pct', f"of the segments' revenue, {fy}", n, fy, measure='share', part=n, of='segment sales'))
+        if c is not None:
+            facts.append(level('share of operating profit', c, 'pct', f"of the segments' operating income, {fy}", n, fy, measure='share', part=n, of=profit_of))
+    profits = [(n, c) for n, c in zip(names, si) if c is not None]
     for which in ('highest', 'lowest'):
-        facts += [extreme('share of operating profit', list(zip(names, si)), which, 'pct', fy, 'segments', noun='share of segment operating profit', at=fy, when=f'in {fy}'),
+        facts += [extreme('share of operating profit', profits, which, 'pct', fy, 'segments', noun='share of segment operating profit', at=fy, when=f'in {fy}'),
                   extreme('share of sales', list(zip(names, sr)), which, 'pct', fy, 'segments', noun='share of segment sales', at=fy, when=f'in {fy}')]
+    notes = [n for n in (no_income_note(without) if without else '',
+                         (f'{", ".join(losses)} made a loss, so {"it has" if len(losses) == 1 else "they have"} no share of operating profit; the shares are of the '
+                          'segments in profit') if losses else '') if n]
     return Exhibit('segment_shares', "Each segment's share of sales and of operating profit", primitive='column_chart',
                    args={'categories': names, 'series': [{'name': 'Share of sales', 'values': [pc(x) for x in sr], 'role': 'context'},
                                                           {'name': 'Share of segment operating profit', 'values': [pc(x) for x in si], 'role': 'subject'}],
                          'spec': {'fmt': 'pct0', 'labels': 'all', 'legend': True,
                                   'label': f"Each segment's share of {inp.possessive()} sales and of segment operating profit, {inp.fy(y)}"}},
                    data={'columns': ['Segment', 'Share of sales', 'Share of segment operating profit'],
-                         'rows': [[n, F(a, 'pct1'), F(c, 'pct1')] for n, a, c in zip(names, sr, si)]},
+                         'rows': [[n, F(a, 'pct1'), F(c, 'pct1') if c is not None else NM] for n, a, c in zip(names, sr, si)]},
                    subtitle=f"Share of the segments' total revenue and operating profit, {inp.fy(y)}",
-                   source=source_line(inp, ['segment_note'], ['Historicals'], span=[y]), sheets=['Historicals'], units='% of segment totals', facts=facts)
+                   source=source_line(inp, ['segment_note'], ['Historicals'], '. '.join(notes) or None, span=[y]), sheets=['Historicals'], units='% of segment totals', facts=facts)
 
 
 @builder('segment_margins', 'Segment operating margins over time, with the changes of basis marked', 'history')
