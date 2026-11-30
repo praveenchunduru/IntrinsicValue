@@ -1961,6 +1961,13 @@ MIXED_LABEL = re.compile(r'\bpayables\b|accounts payable|accrued (?:liabilities|
 LABEL_DEBT_CONCEPT_NOT = re.compile(r'Equity|Capitalization|Interest|Lease|Deferred|Dividend|Tax|Premium|Discount|Issuance|Unamortized')
 
 
+# A concept that names debt together with an operating liability (Applied Materials' extension concept
+# AccountsPayableandAccruedLiabilitiesCurrentandDebtCurrent, 1,883m, labelled 'Accounts payable and accrued expenses'):
+# a mixed line whatever its label says.
+MIXED_CONCEPT = re.compile(r'(?:AccountsPayable|Accrued|Payables|OtherLiabilities)\w*(?:and|And|Plus)\w*Debt|'
+                           r'Debt\w*(?:and|And|Plus)\w*(?:AccountsPayable|Accrued|Payables|OtherLiabilities)')
+
+
 def debt_line_kind(line):
     """'debt' | 'mixed' | None for one balance-sheet line, by its concept and its label together."""
     local = _identity(_local(line['concept']))
@@ -1968,6 +1975,8 @@ def debt_line_kind(line):
     by_concept = bool(FACE_DEBT.search(local)) and not FACE_DEBT_EXCLUDE.search(local)
     if text and LABEL_NOT_DEBT.search(text):
         return None
+    if MIXED_CONCEPT.search(_local(line['concept'])):
+        return 'mixed'
     if by_concept:
         return 'debt'
     if text and DEBT_LABEL.search(text) and not FACE_EQUITY_LINE.search(_local(line['concept'])) and \
@@ -2245,7 +2254,8 @@ def _face_sum(face, kind, lines, period, what, family=None, jev_rule=None):
                 'reason': (f'The {what} row {detail["concept"]} has two high-confidence readings that disagree '
                            f'({detail["reason"]}); the figure is not carried.'), 'jev_check': jev_check}
     record = {'status': 'read', 'value': _plain(sum((value for _, value in kept), Decimal(0))), 'lines': out_lines,
-              'filing': face['accession'], 'statement': face['statements'][kind]['title'], 'date': period[1]}
+              'filing': face['accession'], 'statement': face['statements'][kind]['title'], 'date': period[1],
+              'role': face['statements'][kind].get('role'), 'statement_kind': kind}
     if jev_check:
         record['jev_check'] = jev_check
     left_out += [concept for covered in runs.values() for concept, _ in covered if concept not in left_out]
@@ -2875,7 +2885,154 @@ def _same_count(a, b):
     return unit > 1 and abs(x - y) < unit
 
 
-def share_count(found, filing=None, references=None):
+# A count derived by subtraction from parts whose own rounding is larger than this share of the result is not a count to
+# the precision a valuation needs (Disney tags 1,900 million issued, rounded to 0.1 billion, and 47 million treasury:
+# 1,853 million, against the 1,812 million its equity statement presents).
+SHARE_DERIVATION_PRECISION = .005
+SPLIT_FACTORS = tuple(Decimal(n) for n in (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100))
+
+
+def _half_unit(value, decimals=None):
+    """Half the unit a count is rounded to: from the tag's ``decimals`` where known (-8: 0.1 billion), else from the
+    zeros the value ends in, to at most a million (a count given to the unit has 0.5 of rounding)."""
+    if decimals is not None:
+        return Decimal(10) ** (-int(decimals)) / 2 if int(decimals) < 0 else Decimal('0.5')
+    digits = Decimal(str(value)).quantize(Decimal(1)) if value is not None else Decimal(0)
+    unit = Decimal(10) ** min(_trailing_zeros(digits), 6)
+    return unit / 2 if unit > 1 else Decimal('0.5')
+
+
+def equity_statement_shares(face, day):
+    """The common shares outstanding on ``day`` that the equity statement presents (the ending count of its common stock
+    column: us-gaap:CommonStockSharesOutstanding or SharesOutstanding on StatementEquityComponentsAxis, CommonStockMember),
+    {'concept', 'value', 'half_unit', 'filing', 'statement'}, or None. Counts presented by class are not read."""
+    statement = ((face or {}).get('statements') or {}).get('equity')
+    index = (face or {}).get('_index')
+    if not statement or index is None:
+        return None
+    concepts = {line['concept'] for line in statement['lines']}
+    for concept in ('us-gaap:CommonStockSharesOutstanding', 'us-gaap:SharesOutstanding'):
+        if concept not in concepts:
+            continue
+        cells = index.dimensioned.get((concept, (None, day))) or {}
+        common = [value for dims, (value, unit) in cells.items() if unit == 'shares' and len(dims) == 1 and
+                  _local(next(iter(dims))[0]) == 'StatementEquityComponentsAxis' and _local(next(iter(dims))[1]) == 'CommonStockMember']
+        if len(common) == 1 and common[0]:
+            value = Decimal(str(common[0]))
+            return {'concept': concept, 'value': value, 'half_unit': _half_unit(value), 'filing': face.get('accession'),
+                    'statement': statement['title']}
+    return None
+
+
+def _ratio_words(count, references):
+    """'cover count 1,785,288,846 (0.98 of the count)' for each reference: the figures themselves, never 'agree'."""
+    parts = []
+    for name, ref in (references or {}).items():
+        if ref and ref.get('value') and count:
+            parts.append(f'{name.replace("_", " ")} {float(ref["value"]):,.0f} ({float(ref["value"]) / float(count):.3f} of the count)')
+    return ', '.join(parts)
+
+
+def share_count(found, filing=None, references=None, rounding=None, statement=None):
+    """share_count's base reading (see _share_count_base), then the independent checks on it.
+
+    ``rounding`` is {part name: half the unit its count is rounded to}; ``statement`` is the equity statement's ending
+    count (``equity_statement_shares``). A count derived from parts the filing rounds more coarsely than
+    SHARE_DERIVATION_PRECISION of the result is not carried as derived: the equity statement's count is (where it lies
+    within the parts' rounding of the derivation), else the cover count, stated as a different date's, else a gap. Where
+    the equity statement's count and the carried one differ by more than their roundings explain, the check fails and
+    no count is carried.
+    """
+    base = _share_count_base(found, filing, references, rounding)
+    if base is None:
+        return None
+    not_applicable = None
+    issued_part = found.get('issued')
+    if statement and issued_part:
+        half_issued = (rounding or {}).get('issued', _half_unit(issued_part[1]))
+        if half_issued <= Decimal(str(issued_part[1])) * Decimal(str(SHARE_DERIVATION_PRECISION)) and \
+                abs(statement['value'] - Decimal(str(issued_part[1]))) <= half_issued + statement['half_unit']:
+            # The statement's common stock column holds the issued count (AT&T's equity statement shows 7,621 million shares
+            # beside 583 million in treasury; Salesforce's 1,009 million beside 28 million): it says nothing of the
+            # outstanding count.
+            not_applicable = dict(_statement_note(statement, statement['value']), outcome='not_applicable: the column presents the '
+                                  'issued count, which the filing rounds no coarser than the statement does')
+            statement = None
+    coarse = base.pop('coarse', None)
+    used = base.pop('used', ())
+    if base.get('status') == 'gap' and not coarse:
+        return base
+    if coarse:
+        net, half_net = coarse['net'], coarse['half_unit']
+        if statement:
+            ours = statement['value']
+            if abs(net - ours) <= half_net + statement['half_unit']:
+                return dict(base, value=_plain(ours), status='read', equity_statement=dict(
+                    _statement_note(statement, ours, base_value=net), outcome='passed'), basis=(
+                    f'Shares outstanding as the equity statement presents them ({_plain(ours):,}, {statement["concept"]} on the '
+                    f'common stock column): the balance sheet\'s outstanding tag equals the issued count ({_plain(coarse["issued"]):,}), '
+                    f'which is rounded to {_plain(coarse["issued_half_unit"] * 2):,} shares, so issued less treasury ({_plain(net):,}, '
+                    f'{_plain(coarse["treasury"]):,} treasury shares) is not a count to better than +/-{_plain(half_net):,}; '
+                    f'the equity statement\'s count lies within that rounding of it.'))
+            return dict(base, value=None, status='gap', equity_statement=dict(
+                _statement_note(statement, ours, base_value=net), outcome='failed'), reason=(
+                f'Issued less treasury shares ({_plain(net):,}) and the equity statement\'s ending count ({_plain(ours):,}) differ by '
+                f'{_plain(abs(net - ours)):,}, more than the rounding of the issued count (+/-{_plain(half_net):,}) and of the '
+                f'statement\'s count (+/-{_plain(statement["half_unit"]):,}) explain: the share check fails and no count is carried.'))
+        cover = (references or {}).get('cover')
+        if cover and cover.get('value') and abs(Decimal(str(cover['value'])) - net) <= half_net + net * Decimal(str(SHARE_BRACKET_MARGIN)):
+            return dict(base, value=_plain(Decimal(str(cover['value']))), status='cover_count', basis=(
+                f'The cover count ({_plain(Decimal(str(cover["value"]))):,}' + (f' on {cover["date"]}' if cover.get('date') else '') +
+                f'), a later date than the balance sheet\'s, not the balance-sheet-date count: the balance sheet tags {_plain(coarse["issued"]):,} '
+                f'issued shares, rounded to {_plain(coarse["issued_half_unit"] * 2):,}, so issued less treasury ({_plain(net):,}) cannot be given '
+                f'to better than +/-{_plain(half_net):,}, and no equity statement count is presented.'), source_date=(cover or {}).get('date'))
+        return dict(base, value=None, status='gap', reason=(
+            f'The issued count ({_plain(coarse["issued"]):,}) is rounded to {_plain(coarse["issued_half_unit"] * 2):,} shares, so issued less treasury '
+            f'({_plain(net):,}) is not a count to the precision a valuation needs; no equity statement count is presented and '
+            'no cover count is tied to it: the share count is a gap.'))
+    if statement and base.get('value') is not None:
+        ours = statement['value']
+        half = sum((rounding or {}).get(name, _half_unit(found[name][1])) for name in used if name in found) or Decimal('0.5')
+        carried = Decimal(str(base['value']))
+        material = carried * Decimal('0.001')   # a difference this small is not one a valuation can see
+        if abs(carried - ours) <= half + statement['half_unit'] + material:
+            note = dict(_statement_note(statement, ours, base_value=carried), outcome='passed')
+            if half > ours * Decimal(str(SHARE_DERIVATION_PRECISION)) and half > statement['half_unit']:
+                # The balance sheet's count is rounded coarser than a valuation needs; the equity statement's is the exact one.
+                return dict(base, value=_plain(ours), status='read', equity_statement=note, basis=(
+                    f'Shares outstanding as the equity statement presents them ({_plain(ours):,}, {statement["concept"]} on the common '
+                    f'stock column): the balance sheet\'s count ({_plain(carried):,}) carries a rounding of +/-{_plain(half):,} shares '
+                    '(its parts are tagged to that precision), and the statement\'s count lies within it.'))
+            return dict(base, equity_statement=note)
+        for factor in SPLIT_FACTORS:
+            if abs(carried * factor / ours - 1) <= Decimal('0.02') or abs(carried / factor / ours - 1) <= Decimal('0.02'):
+                # The statement's count is on another split's basis than the carried one (Intuitive's 38.8 million before
+                # its 3-for-1 split, 116.4 million after): no check of the count.
+                return dict(base, equity_statement=dict(_statement_note(statement, ours, base_value=carried), outcome=(
+                    f'not_applicable: the statement\'s count is on another stock split basis (a factor of {factor})')))
+        near_carried, near_statement = _nearest(carried, references), _nearest(ours, references)
+        if near_carried is not None and near_statement is not None and near_statement >= near_carried:
+            # The statement's column is farther from the cover count and the weighted shares than the balance sheet's count:
+            # it is not a year-end outstanding count (a filer's issued count, tagged as outstanding), and no check.
+            return dict(base, equity_statement=dict(_statement_note(statement, ours, base_value=carried), outcome=(
+                f'not_applicable: the statement\'s count is {near_statement:.1%} from the nearest of the cover count and weighted '
+                f'shares, the balance sheet\'s {near_carried:.1%}')))
+        return dict(base, value=None, status='gap', equity_statement=dict(
+            _statement_note(statement, ours, base_value=carried), outcome='failed'), reason=(
+            f'The count read from the balance sheet ({_plain(carried):,}; {base.get("basis", "")}) and the equity statement\'s ending '
+            f'count ({_plain(ours):,}) differ by {_plain(abs(carried - ours)):,}, more than their roundings (+/-{_plain(half):,}, '
+            f'+/-{_plain(statement["half_unit"]):,}) explain, and the statement\'s count is not farther from the cover count and '
+            'weighted shares: the share check fails and no count is carried.'))
+    return dict(base, equity_statement=not_applicable) if not_applicable and base.get('value') is not None else base
+
+
+def _statement_note(statement, ours, base_value=None):
+    return {'concept': statement['concept'], 'value': _plain(ours), 'filing': statement.get('filing'),
+            'statement': statement.get('statement'),
+            **({'ratio_to_balance_sheet_count': round(float(ours) / float(base_value), 4)} if base_value else {})}
+
+
+def _share_count_base(found, filing=None, references=None, rounding=None):
     """{'value', 'status', 'basis', 'parts'} from {'outstanding'|'issued'|'treasury'|'trust': (concept, value, where)}, or None.
 
     Where the outstanding tag equals the issued shares and treasury shares are
@@ -2898,18 +3055,26 @@ def share_count(found, filing=None, references=None):
     if outstanding and issued and treasury and treasury[1] > 0 and _same_count(outstanding, issued):
         tag, net = outstanding[1], issued[1] - treasury[1]
         near_tag, near_net = _nearest(tag, references), _nearest(net, references)
+        rounding = rounding or {}
+        half_net = rounding.get('issued', _half_unit(issued[1])) + rounding.get('treasury', _half_unit(treasury[1]))
+        if half_net > abs(net) * Decimal(str(SHARE_DERIVATION_PRECISION)):
+            return dict(base, value=None, status='gap', coarse={
+                'net': Decimal(str(net)), 'half_unit': half_net, 'issued': Decimal(str(issued[1])),
+                'treasury': Decimal(str(treasury[1])), 'issued_half_unit': rounding.get('issued', _half_unit(issued[1]))},
+            reason='The issued count is rounded too coarsely to derive a count.')
         if near_tag is None:
             return dict(base, value=None, status='gap', reason=(
                 f'The outstanding tag equals the issued shares ({_plain(tag):,}) while {_plain(treasury[1]):,} treasury shares '
                 'are presented, and no cover count or weighted share count tells whether the tag includes them.'))
         if near_net < near_tag:
-            return dict(base, value=_plain(net), status='derived', basis=(
+            return dict(base, value=_plain(net), status='derived', used=('issued', 'treasury'), basis=(
                 'Issued less treasury shares: the outstanding tag equals the issued shares although '
-                f'{_plain(treasury[1]):,} shares are held in treasury; the cover count and weighted shares agree with '
-                'issued less treasury.'))
-        return dict(base, value=_plain(tag), status='read', basis=(
-            'Shares outstanding as tagged: the tag equals issued shares, but the cover count and weighted shares agree '
-            'with it, so the treasury shares are already left out.'))
+                f'{_plain(treasury[1]):,} shares are held in treasury; the count is nearer the cover count and weighted '
+                f'shares ({_ratio_words(net, references)}) than the tag is ({_ratio_words(tag, references)}).'))
+        return dict(base, value=_plain(tag), status='read', used=('outstanding',), basis=(
+            'Shares outstanding as tagged: the tag equals issued shares, but it is nearer the cover count and weighted '
+            f'shares ({_ratio_words(tag, references)}) than issued less treasury is ({_ratio_words(net, references)}), so '
+            'the treasury shares are already left out.'))
     if outstanding and treasury and treasury[1] > 0 and not issued and references:
         # The outstanding tag holds the treasury shares, with no issued count tagged (Occidental 2011-2015 tags 891,360,091
         # 'outstanding' beside 127,681,335 in treasury; the cover of 2016-01-31 is 763,845,316): the cover count and
@@ -2917,15 +3082,18 @@ def share_count(found, filing=None, references=None):
         tag, net = outstanding[1], outstanding[1] - treasury[1]
         near_tag, near_net = _nearest(tag, references), _nearest(net, references)
         if near_net is not None and near_net < near_tag and near_tag > SHARE_CHECK and near_net <= SHARE_BRACKET_MARGIN:
-            return dict(base, value=_plain(net), status='derived', basis=(
+            return dict(base, value=_plain(net), status='derived', used=('outstanding', 'treasury'), basis=(
                 f'Shares outstanding as tagged less the {_plain(treasury[1]):,} treasury shares tagged on the date: the tag '
-                'holds them (no issued count is tagged), as the cover count and weighted shares show.'))
+                f'holds them (no issued count is tagged); the count is nearer the cover count and weighted shares '
+                f'({_ratio_words(net, references)}) than the tag is ({_ratio_words(tag, references)}).'))
     if outstanding:
-        return dict(base, value=_plain(outstanding[1]), status='read', basis='Shares outstanding as presented.')
+        return dict(base, value=_plain(outstanding[1]), status='read', used=('outstanding',), basis='Shares outstanding as presented.')
     if issued and treasury:
-        return dict(base, value=_plain(issued[1] - treasury[1]), status='derived', basis='Issued less treasury shares.')
+        return dict(base, value=_plain(issued[1] - treasury[1]), status='derived', used=('issued', 'treasury'),
+                    basis='Issued less treasury shares.')
     if issued and not treasury:
-        return dict(base, value=_plain(issued[1]), status='derived', basis='Issued shares; no treasury shares are presented.')
+        return dict(base, value=_plain(issued[1]), status='derived', used=('issued',),
+                    basis='Issued shares; no treasury shares are presented.')
     return None
 
 
@@ -3081,11 +3249,17 @@ def _class_cells(index, concept, day):
     return out
 
 
-def face_dates(face):
-    """The dates the balance sheet presents: those on which at least half of its lines have a value.
+# A date is a column of the balance sheet where this share of the busiest column's lines have a value on it. A date the
+# equity statement's opening balance or the cash flow statement's closing cash reaches (CSX's FY2024 10-K: 18 of the 34
+# lines on 2022-12-31 beside 34 on each presented year) is not a column: a balance read there is not the balance sheet's.
+FACE_COLUMN_SHARE = .75
 
-    A total-assets fact on an older date (the segment note's three years of assets)
-    does not make that date a column of the balance sheet.
+
+def face_dates(face):
+    """The dates the balance sheet presents: those on which at least three quarters of its busiest column's lines have a value.
+
+    A total-assets fact on an older date (the segment note's three years of assets), the equity statement's opening
+    balances or the cash flow statement's closing cash do not make that date a column of the balance sheet.
     """
     if '_dates' in face:
         return face['_dates']
@@ -3097,7 +3271,7 @@ def face_dates(face):
         counts = Counter(period[1] for concept, period in index.plain if concept in concepts and period[0] is None)
         if counts:
             top = max(counts.values())
-            dates = {day for day, count in counts.items() if count >= max(3, top / 2)}
+            dates = {day for day, count in counts.items() if count >= max(3, top * FACE_COLUMN_SHARE)}
     face['_dates'] = dates
     return dates
 
@@ -3476,8 +3650,13 @@ def change_kind(old, new, unit_kind, splits):
             coarse, fine = (a, b) if za > zb else (b, a)
             unit = Decimal(10) ** min(max(za, zb), 6)
             # The coarser reading keeps at least two significant digits: 4,130 million is a rounding
-            # of 4,130,162 thousand and 10 million of 10,443 thousand; 1,000 is not a rounding of 970.
-            if abs(coarse - fine) < unit < abs(coarse):
+            # of 4,130,162 thousand and 10 million of 10,443 thousand; 1,000 is not a rounding of 970. It is a rounding
+            # only where the fine reading rounds to it (half a unit) or the coarse one truncates it: 2,165,204 thousand
+            # rounds to 2,165 million, so 2,166 million is a later reading, not a rounding of it.
+            # A filer that truncates shows the coarser figure below the fine one (ITW's 2,030,634 thousand shown as 2,030
+            # million), within a unit.
+            truncated = abs(coarse) < abs(fine) and abs(coarse - fine) < unit
+            if (abs(coarse - fine) <= unit / 2 or truncated) and unit < abs(coarse):
                 return 'rounding'
     return 'restatement'
 
@@ -4221,7 +4400,16 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
                     'basis': ('Shares outstanding as presented, plus the other classes presented by class (' + ', '.join(
                         f'{_local(member)} {_plain(value):,}' for member, value in extra[2]['members'].items()) +
                               '): the cover count and weighted shares agree with the sum.')}
-    result = share_count({name: item[:3] for name, item in found.items()}, references=references)
+    rounding = {}
+    for name, item in found.items():
+        if name in (precision or {}):
+            rounding[name] = Decimal('0.5')
+        elif item[2] == 'face' and face is not None:
+            cell = face['_index'].plain.get((item[0], (None, day)))
+            rounding[name] = _half_unit(item[1], cell[2] if cell else None)
+    statement = None if (by_class or classes) else equity_statement_shares(face, day) if face is not None else None
+    result = share_count({name: item[:3] for name, item in found.items()}, references=references, rounding=rounding,
+                         statement=statement)
     if result and precision:
         result['label_precision'] = precision
     if result:
@@ -4356,7 +4544,7 @@ def _face_cover_reference(faces, day):
     return best
 
 
-def share_checks(count, references, day):
+def share_checks(count, references, day, statement=None):
     """What a carried share count was checked against: its date (the balance-sheet date), the cover count's date and
     distance in days, and each reference's ratio to the count."""
     out = {'count_date': day, 'tie_tolerance': SHARE_TIE_TOLERANCE, 'bracket_margin': SHARE_BRACKET_MARGIN}
@@ -4364,6 +4552,8 @@ def share_checks(count, references, day):
         if ref and ref.get('value'):
             out[name] = {'value': _plain(Decimal(str(ref['value']))), 'ratio_to_count': round(float(ref['value']) / float(count), 4)
                          if count else None, **({'date': ref['date'], 'days_after_count': _days(day, ref['date'])} if ref.get('date') else {})}
+    if statement:
+        out['equity_statement'] = dict(statement)
     out['bracket'] = ('passed' if references.get('cover') and any(references.get(name) for name in
                       ('weighted_basic', 'weighted_basic_and_diluted', 'weighted_diluted')) else
                       'not run: the cover count and the weighted shares are not both known')
@@ -4442,9 +4632,20 @@ def _drop(line, year, reason):
     return old
 
 
+def _replacement(record, day, before, before_source):
+    """What a balance-sheet reading replaced and why: both figures, the replaced reading's concept and filing, and the
+    statement (role) the replacing figure was read in, which presents ``day`` as one of its columns."""
+    named = before_source.get('concept') or before_source.get('derived') or 'the record'
+    return {'companyfacts_basis': named, 'companyfacts_filing': before_source.get('accession') or before_source.get('filing'),
+            'reason': (f'The balance sheet of {record.get("filing")} ({record.get("statement")}, '
+                       f'{record.get("role") or "role not named"}) presents {day} as a column and reads {_plain(record["value"]):,}; '
+                       f'the company-facts reading was {_plain(before):,} ({named}). The balance-sheet reading stands.')}
+
+
 def _face_source(record, formula):
     return {'derived': formula, 'face_lines': record.get('lines', []), 'filing': record.get('filing'),
-            'statement': record.get('statement'), **({'face_note': record['note']} if record.get('note') else {}),
+            'statement': record.get('statement'), **({'role': record['role']} if record.get('role') else {}),
+            **({'statement_kind': record['statement_kind']} if record.get('statement_kind') else {}), **({'face_note': record['note']} if record.get('note') else {}),
             **({'lines_covered_by_a_total': record['lines_covered_by_a_total']} if record.get('lines_covered_by_a_total') else {}),
             **({'jev_check': record['jev_check']} if record.get('jev_check') else {})}
 
@@ -4560,6 +4761,55 @@ def _earlier_if_unreadable(record, faces, day, reader):
     return record
 
 
+REDEEMABLE_NCI = re.compile(r'Redeemable|TemporaryEquity', re.I)
+
+
+def _face_noncontrolling_line(line, year, day, face, faces):
+    """Noncontrolling interests on ``day`` as the balance sheet presents them: the equity line (MinorityInterest) plus the
+    redeemable noncontrolling interests presented between liabilities and equity, both a subsidiary's outside holders'
+    claim. Where redeemable claims are presented the source says so (``redeemable_included``) and what the
+    company-facts reading (the equity line alone) was. Returns the face_check status."""
+    if not face:
+        return 'unavailable'
+    before = line['values'].get(year)
+    record = _earlier_if_unreadable(face_noncontrolling(face, day), faces, day, lambda other: face_noncontrolling(other, day))
+    if record['status'] != 'read' or record.get('zero_basis') or not record.get('value'):
+        return 'unchecked'
+    # Only lines that say they are a noncontrolling interest: the equity line, a redeemable noncontrolling interest, or a
+    # line the filer labels so. A temporary-equity total "including the portion attributable to noncontrolling interests"
+    # labelled 'Temporary equity' (Salesforce's convertible notes in 2012) is not one.
+    labels = {item['concept']: item.get('text') or '' for item in _balance_lines(face)}
+    kept = [item for item in record.get('lines', []) if re.match(r'^(?:MinorityInterest$|RedeemableNoncontrollingInterest)', _local(item['concept']))
+            or NONCONTROLLING_LABEL.search(labels.get(item['concept'], ''))]
+    if len(kept) != len(record.get('lines', [])):
+        if not kept:
+            return 'unchecked'
+        record = dict(record, lines=kept, value=_plain(sum((Decimal(str(item['value'])) for item in kept), Decimal(0))))
+    redeemable = [item['concept'] for item in record.get('lines', []) if REDEEMABLE_NCI.search(_local(item['concept']))]
+    status = 'tied' if _close(before, record['value']) else 'replaced' if before is not None else 'face_only'
+    if status == 'replaced' and not redeemable and abs(Decimal(str(before)) - Decimal(str(record['value']))) <= _half_unit(record['value']):
+        status = 'tied'   # the same equity line to the precision of the statement's scale: the record's exact figure stands
+    if status == 'tied':
+        line['sources'][year] = dict(line['sources'].get(year) or {}, face_check={'status': 'tied'})
+        return status
+    own = line['sources'].get(year) or {}
+    source = _face_source(record, 'face balance sheet: ' + ' + '.join(item['concept'] for item in record.get('lines', [])) or
+                          'face balance sheet: noncontrolling interests')
+    source['face_check'] = {'status': status, **({'companyfacts_reading': before, 'companyfacts_basis': own.get('concept') or 'the record'}
+                                                 if status == 'replaced' else {})}
+    if redeemable:
+        source['redeemable_included'] = {
+            'concepts': redeemable, 'value': _plain(sum((Decimal(str(item['value'])) for item in record['lines']
+                                                          if REDEEMABLE_NCI.search(_local(item['concept']))), Decimal(0))),
+            'basis': ('Redeemable noncontrolling interests, presented between liabilities and equity (temporary equity), are '
+                      'the subsidiaries\' outside holders\' claim and are added to the noncontrolling interests in equity.')}
+    for key in ('tagged_not_presented', 'basis', 'latest_face_unreadable'):
+        if record.get(key):
+            source[key] = record[key]
+    _set(line, year, record['value'], source)
+    return status
+
+
 def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, splits=(), cik=0, issuer=None):
     """Balance-sheet headline lines taken from and tied to each year end's face balance sheet.
 
@@ -4651,6 +4901,11 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                        (before + (lines['securities_current']['values'].get(year) or 0)) if before is not None else None)
                 status = 'tied' if _close(own, record['value']) else 'replaced' if own is not None else 'face_only'
                 source['face_check'] = {'status': status, **({'companyfacts_reading': own} if status == 'replaced' else {})}
+                if status == 'replaced':
+                    own_source = (lines['cash_and_short_term_investments']['sources'].get(year) if
+                                  lines['cash_and_short_term_investments']['values'].get(year) is not None else
+                                  lines['cash']['sources'].get(year)) or {}
+                    source['face_check'].update(_replacement(record, day, own, own_source))
                 _set(cash, year, record['value'], source)
             else:
                 _drop(cash, year, record['reason'])
@@ -4666,6 +4921,9 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                                                            'face_check': {'status': 'unavailable'}})
             status = 'unavailable'
         summary['cash_and_current_investments'][status] += 1
+        # Noncontrolling interests: the equity line and the redeemable claims presented between liabilities and equity.
+        status = _face_noncontrolling_line(lines['noncontrolling_interest'], year, day, face, faces)
+        summary['noncontrolling_interest'][status] += 1
         # Equity attributable to the parent: the latest statement presenting the date.
         equity = lines['equity']
         before = equity['values'].get(year)
@@ -4853,7 +5111,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             if miss:
                 _drop(shares, year, miss)
                 status = 'gap'
-            elif changed or before is None or counted['status'] in ('derived', 'classes'):
+            elif changed or before is None or counted['status'] in ('derived', 'classes', 'cover_count'):
                 old = shares['sources'].get(year) or {}
                 factor = 1.0
                 for filed, split in splits:
@@ -4866,7 +5124,10 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                                                                'companyfacts_concept': old.get('concept')} if changed else {})}}
                 if factor != 1.0:
                     source['split_factor_to_latest_basis'] = snap_split(factor)
-                source['share_checks'] = share_checks(value, references, day)
+                source['share_checks'] = share_checks(value, references, day, counted.get('equity_statement'))
+                if counted.get('source_date'):
+                    source['count_date_note'] = (f'The count is the cover count dated {counted["source_date"]}, not the balance-sheet '
+                                                 f'date {day}.')
                 if counted.get('label_precision'):
                     source['label_precision'] = counted['label_precision']
                 _set(shares, year, value, source)
@@ -4874,7 +5135,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                     (Decimal(str(value)) * Decimal(str(source.get('split_factor_to_latest_basis', 1)))).quantize(Decimal(1)))
             else:
                 shares['sources'][year]['face_check'] = {'status': status}
-                shares['sources'][year]['share_checks'] = share_checks(value, references, day)
+                shares['sources'][year]['share_checks'] = share_checks(value, references, day, counted.get('equity_statement'))
         else:
             status = 'unavailable'
             if before is not None:
