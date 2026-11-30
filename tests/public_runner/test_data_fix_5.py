@@ -266,8 +266,8 @@ class BalanceFigureFromABalanceSheetColumn(unittest.TestCase):
 
 
 class MinorFindings(unittest.TestCase):
-    """m1-m3: a later reading is a rounding only where the earlier rounds to it; the record's precise figure stands where the
-    face only rounds it; a concept that names debt with an operating liability is a stated mixed line."""
+    """m1, m3: a later reading is a rounding only where the earlier rounds to it (or the later truncates it); a concept that names
+    debt with an operating liability is a stated mixed line. (m2 was tried and reverted: see fixes-data-5.md.)"""
 
     def test_m1_a_later_reading_is_a_rounding_only_if_the_earlier_rounds_to_it(self):
         # Nucor FY2022 tax: 2,165,204 thousand in its own 10-K, 2,166 million in the later one.
@@ -275,15 +275,9 @@ class MinorFindings(unittest.TestCase):
         self.assertEqual(kind, 'restatement')
         kind = history.change_kind({'value': 2165604000, 'filed': 'a'}, {'value': 2166000000, 'filed': 'b'}, 'money', [])
         self.assertEqual(kind, 'rounding')
-
-    def test_m2_the_records_precise_figure_stands_where_the_face_only_rounds_it(self):
-        # McDonald's 2023 cash: 4,579.3 million in the year's own 10-K, 4,579 on the later balance sheet.
-        gaap = {**_rows('Revenues', [(K26[0], K26[1], *Y25, 90e9)]),
-                **_rows('CashAndCashEquivalentsAtCarryingValue', [(K26[0], K26[1], None, D, 5000300000)])}
-        cash = record(gaap, faces={K26[0]: balance([], [])})['lines']['cash_and_current_investments']
-        self.assertEqual(cash['values']['2025'], 5000300000)
-        self.assertEqual(cash['sources']['2025']['precise_reading']['face_value'], 5e9)
-        self.assertEqual(cash['sources']['2025']['face_check']['status'], 'tied')
+        # A filer that truncates (Illinois Tool Works' 2,030,634 thousand, 2,030 million later) keeps the precise reading.
+        kind = history.change_kind({'value': 2030634000, 'filed': 'a'}, {'value': 2030000000, 'filed': 'b'}, 'money', [])
+        self.assertEqual(kind, 'rounding')
 
     def test_m3_a_concept_naming_debt_with_payables_is_a_stated_mixed_line(self):
         # Applied Materials 2014: ext:AccountsPayableandAccruedLiabilitiesCurrentandDebtCurrent, 1,883 million.

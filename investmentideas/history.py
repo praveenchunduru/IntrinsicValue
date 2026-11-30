@@ -3651,9 +3651,12 @@ def change_kind(old, new, unit_kind, splits):
             unit = Decimal(10) ** min(max(za, zb), 6)
             # The coarser reading keeps at least two significant digits: 4,130 million is a rounding
             # of 4,130,162 thousand and 10 million of 10,443 thousand; 1,000 is not a rounding of 970. It is a rounding
-            # only where the fine reading rounds to it (half a unit): 2,165,204 thousand rounds to 2,165 million, so
-            # 2,166 million is a later reading, not a rounding of it.
-            if abs(coarse - fine) <= unit / 2 and unit < abs(coarse):
+            # only where the fine reading rounds to it (half a unit) or the coarse one truncates it: 2,165,204 thousand
+            # rounds to 2,165 million, so 2,166 million is a later reading, not a rounding of it.
+            # A filer that truncates shows the coarser figure below the fine one (ITW's 2,030,634 thousand shown as 2,030
+            # million), within a unit.
+            truncated = abs(coarse) < abs(fine) and abs(coarse - fine) < unit
+            if (abs(coarse - fine) <= unit / 2 or truncated) and unit < abs(coarse):
                 return 'rounding'
     return 'restatement'
 
@@ -4629,18 +4632,6 @@ def _drop(line, year, reason):
     return old
 
 
-def _precise_reading(before, face_value, status, source):
-    """The record's reading where the face's only rounds it (the same figure, a later filing in millions beside the
-    year's own in thousands: McDonald's 4,579.3 million of cash, 4,579 on the later balance sheet), as for the lines read
-    from concepts; else the face's. Stated on the source."""
-    if status == 'tied' and before is not None and Decimal(str(before)) != Decimal(str(face_value)) and \
-            change_kind({'value': before, 'filed': ''}, {'value': face_value, 'filed': ''}, 'money', []) == 'rounding':
-        source['precise_reading'] = {'value': _plain(before), 'face_value': _plain(face_value),
-                                     'basis': 'The record\'s reading is the same figure to more digits than the balance sheet presents; it stands.'}
-        return before
-    return face_value
-
-
 def _replacement(record, day, before, before_source):
     """What a balance-sheet reading replaced and why: both figures, the replaced reading's concept and filing, and the
     statement (role) the replacing figure was read in, which presents ``day`` as one of its columns."""
@@ -4877,8 +4868,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                     source['captive_finance_debt'] = captive or {
                         'value': None, 'basis': ('Consolidated debt includes the captive finance arm\'s; the balance sheet '
                                                  'does not present it apart. ' + ((issuer or {}).get('category_basis') or ''))}
-                carried = _precise_reading(before, record['value'], status, source)
-                _set(debt, year, carried, source)
+                _set(debt, year, record['value'], source)
             else:
                 status = 'gap'
                 _drop(debt, year, record['reason'])
@@ -4916,7 +4906,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                                   lines['cash_and_short_term_investments']['values'].get(year) is not None else
                                   lines['cash']['sources'].get(year)) or {}
                     source['face_check'].update(_replacement(record, day, own, own_source))
-                _set(cash, year, _precise_reading(own, record['value'], status, source), source)
+                _set(cash, year, record['value'], source)
             else:
                 _drop(cash, year, record['reason'])
                 status = 'gap'
