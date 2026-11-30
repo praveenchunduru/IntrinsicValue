@@ -402,3 +402,94 @@ class ExhibitReferenceTests(unittest.TestCase):
         rows = T.trace_text(p, "Exhibit {other} shows an operating margin of 4.2% in FY2025.")
         self.assertFalse(rows[0]['from_exhibit'])
         self.assertEqual(T.exhibit_keys('As Exhibit {a} and {b} show, and Exhibit {c} adds.'), ['a', 'b', 'c'])
+
+
+def stage5_pool():
+    out = T.Pool('Acme', 2026, segments=('Acme U.S.', 'Acme International'))
+    out.add(446.5e9, 'usd', subject='Acme', years={2012}, noun='revenue', line='revenue', origin='fact rev12')
+    out.add(713.163e9, 'usd', subject='Acme', years={2026}, noun='revenue', line='revenue', origin='fact rev26')
+    out.add(29.8e9, 'usd', subject='Acme', years={2026}, noun='operating profit', line='operating profit', origin='fact op26')
+    out.add(0.0593, 'pct', subject='Acme', years={2012}, noun='operating margin', line='operating margin', origin='fact m12')
+    out.add(0.04182, 'pct', subject='Acme', years={2026}, noun='operating margin', line='operating margin', origin='fact m26')
+    out.add(0.052, 'pct', subject='Acme U.S.', years={2026}, noun='operating margin', line='operating margin', origin='fact usm26')
+    out.add(0.039, 'pct', subject='Acme International', years={2026}, noun='operating margin', line='operating margin', origin='fact intm26')
+    out.add(34.0e9, 'usd', subject='Acme', years={2026}, noun='net debt', line='net debt', origin='fact nd26')
+    out.add(36.0, 'usd_ps', subject='Acme', noun='value per share', scenario='base', origin='case base')
+    out.add(4.2e9, 'usd', subject='Acme', years={2026}, noun='adjusted operating profit', line='adjusted operating profit', origin='fact adj26')
+    return out
+
+
+class Stage5Tests(unittest.TestCase):
+    """Stage 5: polarity, sign, line qualifiers, direction without a figure, rounding, formulas, security classes."""
+
+    def test_a_negated_figure_the_model_holds_is_untraced(self):
+        p = stage5_pool()
+        self.assertEqual(status(p, "Acme's operating margin was 4.2% in FY2026."), ['traced'])
+        for text in ("Acme's FY2026 operating margin was not 4.2%.", "Acme's FY2026 operating margin wasn't 4.2%.",
+                     "Acme's FY2026 revenue was anything but $713.2B.", "It is false that Acme's FY2026 revenue was $713.2B.",
+                     "Neither Acme U.S. nor Acme International had a 5.2% operating margin in FY2026.",
+                     "The base case is not worth $36 a share."):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        # a comparison or a colon ends the negation
+        self.assertEqual(status(p, "Acme's FY2026 operating margin did not exceed 4.2%."), ['traced'])
+        self.assertEqual(status(p, "Operating profit is not revenue: it was $29.8B in FY2026."), ['traced'])
+
+    def test_a_contrast_excludes_the_phrase_it_names(self):
+        p = stage5_pool()
+        self.assertEqual(status(p, 'Revenue, not operating profit, was $29.8B in FY2026.'), ['untraced'])
+        self.assertEqual(status(p, 'Operating profit, not revenue, was $29.8B in FY2026.'), ['traced'])
+        self.assertEqual(status(p, 'Acme International, not Acme U.S., had a 5.2% operating margin in FY2026.'), ['untraced'])
+        self.assertEqual(status(p, 'Acme U.S., not Acme International, had a 5.2% operating margin in FY2026.'), ['traced'])
+
+    def test_the_sign_of_a_figure_must_match_the_fact(self):
+        p = stage5_pool()
+        for text in ('Acme recorded revenue of -$713.2B in FY2026.', 'Acme recorded an operating loss of ($29.8B) in FY2026.',
+                     "Acme's operating margin was negative 4.2% in FY2026.", 'Net debt was a $34.0B credit balance.',
+                     "Acme's FY2026 operating margin was minus 4.2%.", 'Acme posted a $29.8B operating loss in FY2026.'):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        self.assertEqual(status(p, 'Net debt was $34.0B in FY2026.'), ['traced'])
+        p.add(-2.0e9, 'usd', subject='Acme', years={2025}, noun='free cash flow', line='free cash flow', origin='fact fcf')
+        self.assertEqual(status(p, 'Free cash flow was -$2.0B in FY2025.'), ['traced'])
+
+    def test_a_qualified_figure_traces_only_to_a_fact_with_the_qualifier(self):
+        p = stage5_pool()
+        for text in ("Acme's non-GAAP operating profit was $29.8B in FY2026.", "Acme's IFRS revenue was $713.2B in FY2026.",
+                     'Constant-currency revenue was $713.2B in FY2026.', 'Same-store revenue was $713.2B in FY2026.',
+                     'Acme U.S. e-commerce revenue was $713.2B in FY2026.', 'Membership revenue was $713.2B in FY2026.',
+                     'Revenue from discontinued operations was $713.2B in FY2026.', "Acme's online operating margin was 4.2% in FY2026.",
+                     'On a constant-currency basis, revenue was $713.2B in FY2026.', "Acme's organic revenue was $713.2B in FY2026."):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        self.assertEqual(status(p, "Acme's adjusted operating profit was $4.2B in FY2026."), ['traced'])
+        self.assertEqual(status(p, "Acme's revenue was $713.2B in FY2026."), ['traced'])
+
+    def test_a_direction_claim_without_a_figure_is_checked_against_the_series(self):
+        p = stage5_pool()
+        for text in ('Revenue did not rise from FY2012 to FY2026.', 'Operating margin did not fall from FY2012 to FY2026.',
+                     'Revenue fell between FY2012 and FY2026.', 'Operating margin rose from FY2012 to FY2026.'):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        for text in ('Revenue rose from FY2012 to FY2026.', 'Operating margin fell from FY2012 to FY2026.',
+                     'Operating margin did not rise from FY2012 to FY2026.', 'Revenue never fell from FY2012 to FY2026.'):
+            self.assertEqual(status(p, text), [], text)
+
+    def test_rounds_up_and_down_are_checked_against_the_value(self):
+        p = stage5_pool()
+        self.assertEqual(status(p, 'FY2026 revenue rounds up to $713.2B.'), ['traced'])         # 713.163 -> 713.2 is up
+        self.assertEqual(status(p, 'FY2026 revenue rounds down to $713.2B.'), ['untraced'])
+        self.assertEqual(status(p, "FY2026 operating margin rounds down to 4.2%."), ['untraced'])
+        self.assertEqual(status(p, "FY2026 operating margin rounds up to 4.2%."), ['traced'])
+
+    def test_a_formula_is_checked_as_the_formula_it_states(self):
+        p = stage5_pool()
+        p.add(0.037, 'pct', subject='Acme', years={2026}, noun='capital expenditure as a share of revenue',
+              line='capital expenditure as a share of revenue', origin='fact capex')
+        self.assertEqual(status(p, "Operating profit divided by revenue produced Acme's 4.2% operating margin in FY2026."), ['traced'])
+        self.assertEqual(status(p, "Revenue divided by operating profit produced Acme's 4.2% operating margin in FY2026."), ['untraced'])
+        self.assertEqual(status(p, 'Revenue divided by capital expenditure was 3.7% in FY2026.'), ['untraced'])
+
+    def test_a_security_the_run_holds_no_figure_for_is_refused(self):
+        p = stage5_pool()
+        for text in ('Acme Class A common stock is worth $36 a share in the base case.',
+                     "Acme's preferred shares are worth $36 a share in the base case.",
+                     "Acme's depositary shares are worth $36 each in the base case."):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        self.assertEqual(status(p, 'Acme is worth $36 a share in the base case.'), ['traced'])

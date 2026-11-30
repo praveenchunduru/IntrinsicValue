@@ -311,7 +311,7 @@ def scenario_mentions(text):
 # ---------------------------------------------------------------- the pool
 class Entry:
     __slots__ = ('value', 'unit', 'subject', 'years', 'noun', 'line', 'metrics', 'scenario', 'tokens', 'origin', 'rate', 'span',
-                 'kind', 'sign', 'sub')
+                 'kind', 'sign', 'sub', 'neg')
 
     def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None, line=None, span=False, kind=None,
                  period=None):
@@ -324,6 +324,7 @@ class Entry:
         # The direction of a change, a rate or a growth figure (+1 up, -1 down), from the fact's own sign: "rose 1.8 points"
         # never matches a fall of 1.8 points.
         raw = float(value)
+        self.neg = raw < 0              # the fact's own sign (value above is the magnitude)
         self.sign = (1 if raw > 0 else -1 if raw < 0 else None) if (self.kind in CHANGE_KINDS + ('rate',) or
                                                                       (unit == 'pct' and 'growth' in metric_words(line_head(line or noun)))) else None
         self.value, self.unit, self.subject, self.years = abs(float(value)), unit, subject, frozenset(y for y in years if y)
@@ -553,9 +554,10 @@ def split_sentences(text):
 
 
 class Figure:
-    __slots__ = ('display', 'number', 'decimals', 'units', 'scale', 'start', 'end', 'words', 'kind', 'printed', 'noun')
+    __slots__ = ('display', 'number', 'decimals', 'units', 'scale', 'start', 'end', 'words', 'kind', 'printed', 'noun', 'negative')
 
     def __init__(self, display, number, decimals, units, scale, start, end, words=False, kind='figure', printed=None, noun=None):
+        self.negative = False           # printed with a leading minus or in parentheses as an accounting negative
         self.noun = noun                # the thing a spelled count counts ("segments")
         self.display, self.number, self.decimals, self.units, self.scale = display, number, decimals, units, scale
         self.start, self.end, self.words, self.kind = start, end, words, kind
@@ -581,9 +583,23 @@ _DATE_BEFORE = re.compile(_MONTH_RE + r'\s+$', re.I)
 _DATE_AFTER = re.compile(r'^\s+' + _MONTH_RE, re.I)
 
 
+_SIGNED_PAREN = re.compile(r'\b(?:of|was|were|is|are|at|to|a|an|had|with|recorded|reported|posted|totall?ed|reached|came\s+to)\s*\($', re.I)
+
+
 def figures(text):
-    """The figures printed in ``text``, with the units each could be. Years, dates, references and names are left out."""
+    """The figures printed in ``text``, with the units each could be. Years, dates, references and names are left out.
+    A figure with a leading minus, or in parentheses where an amount stands, is negative."""
     text = text or ''
+    for f in _figures(text):
+        before, after = text[:f.start], text[f.end:]
+        if before[-1:] in ('-', '\u2212') and (len(before) < 2 or before[-2] in ' \t(\u201c"\u2018\'') and not f.words:
+            f.negative = True
+        elif before[-1:] == '(' and after[:1] == ')' and _SIGNED_PAREN.search(before) and not f.words:
+            f.negative = True
+        yield f
+
+
+def _figures(text):
     for m in _NUM.finditer(text):
         start, end = m.start(), m.end()
         before, after = text[:start], text[end:]
@@ -908,6 +924,73 @@ def unknown_names(pool, text, *, sentence_initial=False):
     return [(a, b, n) for a, b, n, c in name_mentions(pool, text, sentence_initial=sentence_initial) if c is None]
 
 
+
+# ---------------------------------------------------------------- what a sentence says about a figure beyond its value
+# Sign (a minus, parentheses, "loss", "deficit", "credit balance"), line qualifiers (non-GAAP, IFRS, constant currency, ...),
+# the security a per-share figure is of, "rounds up/down to", and formula wording are requirements, not decoration: a figure
+# traces only to a fact that has them.
+_NEG_BEFORE = re.compile(r"\bminus\s+$|\b(?:loss(?:es)?|deficit|shortfall|negative(?:\s+\w+)?|net\s+outflow|credit\s+balance)\s+(?:of\s+|was\s+|were\s+|is\s+|at\s+|"
+                         r"totall?ing\s+|came\s+to\s+|reached\s+)?(?:about\s+|roughly\s+|approximately\s+)?(?:an?\s+)?[\(\-−]?\s*$", re.I)
+_NEG_AFTER = re.compile(r"^\s*(?:(?:operating|net|pretax|pre-tax|segment|cash|trading|annual|total|gross|after-tax)\s+)?(?:credit\s+balance|deficit|loss(?:es)?|shortfall|net\s+outflow)\b", re.I)
+_NEG_LINE = re.compile(r"\bloss(?:es)?\b|\bdeficit\b|\bnegative\b|\boutflow\b|\bshortfall\b|\bcredit\b", re.I)
+
+QUALIFIERS = (
+    ('non-GAAP', re.compile(r"\bnon[- ]?GAAP\b|(?<![-\w])adjusted(?![-\w])|\bas\s+adjusted\b|\bpro\s+forma\b|\bunderlying\b", re.I),
+     re.compile(r"non[- ]?gaap|(?<![-\w])adjusted|pro\s+forma|underlying", re.I)),
+    ('IFRS', re.compile(r"\bIFRS\b"), re.compile(r"ifrs", re.I)),
+    ('constant currency', re.compile(r"\bconstant[- ]currency\b|\bcurrency[- ]neutral\b|\bat\s+constant\s+(?:exchange\s+)?rates?\b", re.I),
+     re.compile(r"constant[- ]currency|currency[- ]neutral|constant\s+(?:exchange\s+)?rate", re.I)),
+    ('same-store or comparable', re.compile(r"\bsame[- ](?:store|club|sales|restaurant|unit)s?\b|\bcomparable[- ](?:store|club|sales|unit)s?\b|"
+                                            r"\bcomps?\b|\blike[- ]for[- ]like\b|\bcomp\s+sales\b", re.I),
+     re.compile(r"same[- ](?:store|club|sales|restaurant|unit)|comparable|\bcomps?\b|like[- ]for[- ]like", re.I)),
+    ('organic', re.compile(r"\borganic(?:ally)?\b", re.I), re.compile(r"organic", re.I)),
+    ('e-commerce or online', re.compile(r"\be-?commerce\b|\bonline\b|\bdigital\s+(?:sales|revenue|channel)", re.I),
+     re.compile(r"e-?commerce|online|digital", re.I)),
+    ('membership', re.compile(r"\bmembership\b", re.I), re.compile(r"membership", re.I)),
+    ('advertising', re.compile(r"\badvertising\b", re.I), re.compile(r"advertising", re.I)),
+    ('subscription', re.compile(r"\bsubscriptions?\b", re.I), re.compile(r"subscription", re.I)),
+    ('licensing', re.compile(r"\blicen[cs](?:e|es|ing)\s+(?:revenue|income|fees?)\b|\broyalt(?:y|ies)\b", re.I),
+     re.compile(r"licen[cs]|royalt", re.I)),
+    ('discontinued operations', re.compile(r"\bdiscontinued\s+operations?\b", re.I), re.compile(r"discontinued", re.I)),
+)
+SECURITY = re.compile(r"\bclass\s+[A-C]\b|\bseries\s+[A-Z]\b|\bpreferred\b|\bpreference\s+(?:shares?|stock)\b|\bdepositary\b|\bdepository\b|"
+                      r"\bADRs?\b|\bADSs?\b|\bGDRs?\b|\bwarrants?\b|\bconvertible\s+(?:shares?|stock|notes?)\b|\brestricted\s+(?:shares?|stock)\b", re.I)
+_ROUNDS = re.compile(r"\bround(?:s|ed|ing)?\s+(up|down)\s+(?:to\s+)?(?:about\s+|roughly\s+|approximately\s+)?$", re.I)
+_FORMULA = re.compile(r"(?P<a>[^,;.]{3,60}?)\s+(?:divided\s+by|÷)\s+(?P<b>[^,;.]{3,60}?)(?=\s+(?:produced|gave|yielded|equals?|equaled|"
+                      r"results?\s+in|resulted\s+in|came\s+to|was|is|were|are|makes?|made|=)\b|\s*=)", re.I)
+_NUMERATOR_WORDS = {'profit', 'income', 'ebit', 'ebitda', 'earnings'}
+
+
+def entry_text(entry):
+    return f'{entry.line or ""} {entry.noun or ""}'.lower()
+
+
+def formula_problem(entry, sentence, figure):
+    """None, or why the sentence's "A divided by B" is not how the fact is computed (a margin is a profit over revenue; a ratio
+    named by a line such as "capex as a share of revenue" is its first over its second)."""
+    m = _FORMULA.search(sentence)
+    if not m or figure.start < m.end('b'):
+        return None
+    a, b = metric_words(m.group('a')), metric_words(m.group('b'))
+    if not a or not b:
+        return None
+    line = entry.line or entry.noun or ''
+    head = line_head(line)
+    if 'margin' in entry.metrics:
+        num, den = {'profit'} | (_NUMERATOR_WORDS & set(metric_words(head))), {'revenue'}
+    else:
+        num = set(metric_words(head))
+        rest = line[len(head):] if line.startswith(head) else ''
+        den = set(metric_words(rest)) or ({'revenue'} if _DENOMINATOR.search(line) else set())
+    if not num:
+        return None
+    if num & set(b) and (not den or den & set(a)) and not (num & set(a)):
+        return 'is the inverse of the formula the sentence states (it divides the other way round)'
+    if not num & set(a) or (den and not den & set(b)):
+        return 'is not the ratio the sentence\'s formula states'
+    return None
+
+
 class Context:
     """What a sentence names: fiscal years, subjects, lines, the case and the words that tell cases apart.
 
@@ -1105,6 +1188,51 @@ class Context:
             return 'is a change over a span, where the sentence states a level'
         return None
 
+    def figure_negative(self, figure):
+        """True when the sentence gives the figure a negative sign: a minus or an accounting parenthesis, or "loss", "deficit",
+        "credit balance", "negative" right before it ("a $34.0B credit balance" right after it)."""
+        if figure.negative:
+            return True
+        before = self.sentence[max(0, figure.start - 40):figure.start]
+        return bool(_NEG_BEFORE.search(before) or _NEG_AFTER.match(self.sentence[figure.end:figure.end + 30]))
+
+    def qualifier_problem(self, entry, figure):
+        """Why the fact lacks a qualifier the figure's clause states (non-GAAP, IFRS, constant currency, same-store, organic,
+        online, a named revenue stream, discontinued operations), or None. A qualified figure traces only to a fact that has it."""
+        clause = clause_at(self.sentence, figure.start, figure.end)
+        head = self.sentence.split(',', 1)[0] if re.match(r'\s*(?:on|under|in|using|measured|excluding|including|for)\b', self.sentence, re.I) else ''
+        text = clause + ' ' + head
+        have = entry_text(entry) + ' ' + ' '.join(sorted(entry.tokens))
+        for name, said, held in QUALIFIERS:
+            if said.search(text) and not held.search(have):
+                return f'is not a {name} figure, which the sentence states'
+        return None
+
+    def security_problem(self, entry, figure):
+        """Why a per-share figure of a class, preferred or depositary share is not a fact the run holds, or None."""
+        if figure.units[0] not in ('usd_ps', 'usd') or figure.scale != 1.0:
+            return None
+        clause = clause_at(self.sentence, figure.start, figure.end)
+        hit = SECURITY.search(clause)
+        if not hit:
+            return None
+        have = entry_text(entry) + ' ' + _norm(self.pool.company)
+        if SECURITY.search(have):
+            return None
+        return f'is a per-share figure of the common share, where the sentence names "{hit.group(0)}", a security the run holds no figure for'
+
+    def rounding_problem(self, entry, figure):
+        m = _ROUNDS.search(self.sentence[:figure.start])
+        if not m or figure.units[0] == 'bp':
+            return None
+        true = entry.value * _factor(entry.unit) / figure.scale
+        tol = 1e-9 * max(1.0, abs(figure.number))
+        if m.group(1).lower() == 'up' and not true < figure.number - tol:
+            return 'does not round up to the printed figure (the fact\'s own value is ' + f'{true:,.{figure.decimals + 3}f}' + ')'
+        if m.group(1).lower() == 'down' and not true > figure.number + tol:
+            return 'does not round down to the printed figure (the fact\'s own value is ' + f'{true:,.{figure.decimals + 3}f}' + ')'
+        return None
+
     def for_figure(self, figure):
         clause = clause_at(self.sentence, figure.start, figure.end)
         years = years_of(clause, self.fye)
@@ -1146,6 +1274,16 @@ class Context:
         kind_problem = self._kind_problem(entry, figure) if figure is not None else None
         if kind_problem:
             return kind_problem
+        if figure is not None:
+            if self.figure_negative(figure) and not (entry.neg and not entry.origin.startswith('cell')) and not _NEG_LINE.search(entry_text(entry)):
+                return 'is positive in the model, where the sentence gives the figure a negative sign (a minus, parentheses, a loss, a deficit or a credit balance)'
+            for check in (self.qualifier_problem, self.security_problem, self.rounding_problem):
+                why = check(entry, figure)
+                if why:
+                    return why
+            why = formula_problem(entry, self.sentence, figure)
+            if why:
+                return why
         if figure is not None and figure.kind == 'counted':
             stem = (figure.noun or '')[:5]
             if stem not in _norm(f'{entry.noun or ""} {entry.line or ""}'):
@@ -1538,36 +1676,190 @@ def rate_kind(label):
 
 
 # ---------------------------------------------------------------- tracing text
+_NEGATOR = re.compile(r"\b(?:(?:false|untrue|incorrect|wrong)\s+that|not\s+the\s+case\s+that|not|never|neither|nor|no\s+longer|anything\s+(?:but|other\s+than)|other\s+than|far\s+from|nowhere\s+near|cannot)\b|n['’]t\b", re.I)
+_NEG_BREAK = re.compile(r"\b(?:than|above|below|over|under|more|less|exceed\w*|surpass\w*|least|most|higher|lower|greater|fewer|beyond|within|only|"
+                        r"just|merely|simply|necessarily|always|even|beat|top|from|to|between|until|before|after)\b", re.I)
+# "X, not Y," / "X rather than Y": Y is excluded; it names nothing the sentence affirms, so its words are blanked for the context.
+_CONTRAST = re.compile(r"(?:,\s*(?:and\s+not|but\s+not|not)\s+(?!only\b|just\b|merely\b|simply\b)|\s+(?:rather\s+than|instead\s+of|as\s+opposed\s+to)\s+)"
+                       r"(?P<x>(?:the\s+|a\s+|an\s+)?[A-Za-z$€£](?:[^,;.]|\.(?=[A-Za-z,])){0,70}?)(?=,|;|\.\s|\.$|$|\s+(?:was|were|had|has|is|are|earned|posted|"
+                       r"reported|made|saw|shows?|showed|reached|came|did|do|does)\b)", re.I)
+
+
+def mask_contrast(sentence):
+    """(the sentence with each excluded contrast phrase blanked, [(start, end)] of the phrases)."""
+    spans = [(m.start('x'), m.end('x')) for m in _CONTRAST.finditer(sentence)]
+    out = sentence
+    for a, b in spans:
+        out = out[:a] + ' ' * (b - a) + out[b:]
+    return out, spans
+
+
+def negated(sentence, figure):
+    """True when the figure's own clause negates it ("was not 4.2%", "anything but $713.2B", "neither ... nor ... had 5.2%")."""
+    if re.search(r"\b(?:anything|nothing)\s+(?:but|other\s+than|like)\s+(?:\w+\s+){0,2}$", sentence[:figure.start], re.I):
+        return True
+    left, _ = clause_bounds(sentence, figure.start, figure.end)
+    before = sentence[left:figure.start]
+    found = list(_NEGATOR.finditer(before))
+    if not found:
+        return False
+    between = before[found[-1].end():]
+    between = re.sub(r"\b(?:come|came|comes|amount|amounted|amounts|add|added|adds|equal|equals|equalled|equaled|sum|summed)(?:\s+up)?\s+to\b", ' ', between)
+    return len(between.split()) <= 9 and not _NEG_BREAK.search(between) and not re.search(r"[:\u2014]", between)
+
+
+_DIR_VERB = re.compile(r"\b(?P<neg>(?:did\s+not|didn['’]t|does\s+not|doesn['’]t|has\s+not|hasn['’]t|have\s+not|haven['’]t|never|"
+                       r"failed\s+to|fail\s+to|could\s+not|couldn['’]t|cannot|can['’]t)\s+)?(?P<verb>ris(?:e|es|en|ing)|rose|grow|grows|grew|grown|growing|"
+                       r"increas(?:e|es|ed|ing)|expand(?:s|ed|ing)?|climb(?:s|ed|ing)?|improv(?:e|es|ed|ing)|widen(?:s|ed|ing)?|"
+                       r"fall|falls|fell|fallen|falling|declin(?:e|es|ed|ing)|drop(?:s|ped|ping)?|decreas(?:e|es|ed|ing)|shr[aiu]nk|shrinks?|"
+                       r"shrinking|slip(?:s|ped|ping)?|erod(?:e|es|ed|ing)|narrow(?:s|ed|ing)?|contract(?:s|ed|ing)?|compress(?:es|ed|ing)?|"
+                       r"deteriorat(?:e|es|ed|ing))\b", re.I)
+_DIR_UP = re.compile(r"^(?:ris|rose|grow|grew|increas|expand|climb|improv|widen)", re.I)
+_DIR_SPAN_WORDS = re.compile(r"\b(?:over|across|during|in|through(?:out)?)\s+the\s+(?:past\s+|last\s+)?(?P<decade>decade)\b|"
+                             r"\b(?:over|across|during|in)\s+the\s+(?:past|last)\s+(?P<n>\d{1,2}|ten|five|fifteen|twenty)\s+years\b|"
+                             r"\bsince\s+(?:FY\s?'?\d{2,4}|(?:19|20)\d\d)\b", re.I)
+_DIR_COUNT = {'ten': 10, 'five': 5, 'fifteen': 15, 'twenty': 20}
+
+
+_DIR_OTHER = re.compile(r"\b(?:before|after|excluding|ex|net\s+of|less|segments?|peers?|median|index|industry|sector|rivals?|per\s+share|"
+                       r"per\s+\$\d+|forecast|projected?|required|requires?|scenario|case|cases)\b", re.I)
+
+
+def direction_problems(pool, sentence):
+    """[(phrase, why)] for each claim of a direction over a span, with or without a figure ("Revenue did not rise from FY2012 to
+    FY2026", "margins fell over the decade"), whose line the run's own series for that span contradicts. A line the run holds no
+    series for is not judged here."""
+    out = []
+    fye = getattr(pool, 'fye_month', None)
+    for m in _DIR_VERB.finditer(sentence):
+        head = re.split(r"[;,]|\s(?:while|and|but|whereas|as)\s", sentence[:m.start()])[-1]
+        lines = metric_words(head)
+        if not lines or named_subjects(pool, head) - {pool.company} or _DIR_OTHER.search(sentence):
+            continue                    # a segment, a peer, the index, a figure before costs or per share: not the company's own series
+        rest = sentence[m.end():]
+        ys = sorted({y for y, _ in years_of(rest, fye)} | {y for y, _ in years_of(head, fye)})
+        kinds = {y: k for y, k in years_of(rest, fye)}
+        if len(ys) >= 2:
+            lo, hi = ys[0], ys[-1]
+        else:
+            sp = _DIR_SPAN_WORDS.search(sentence)
+            if not sp or pool.base_fy is None:
+                continue
+            hi = pool.base_fy
+            if sp.group('decade'):
+                lo = hi - 10
+            elif sp.group('n'):
+                n = sp.group('n').lower()
+                lo = hi - (_DIR_COUNT.get(n) or int(n))
+            else:
+                one = ys[0] if ys else None
+                if one is None:
+                    one = next((y for y, _ in years_of(sentence[sp.start():sp.end()], fye)), None)
+                if one is None:
+                    continue
+                lo = one
+            kinds = {}
+        if pool.base_fy is not None and hi > pool.base_fy:
+            continue                    # a forecast path is the model's own assumption, not a record to check
+        claim_up = bool(_DIR_UP.match(m.group('verb')))
+        negative = bool(m.group('neg'))
+        mk = margin_kinds(head)
+
+        def at(entry, y):
+            return y in entry.years or (kinds.get(y) == 'cal' and y + 1 in entry.years)
+        groups = {}
+        pool.finish()
+        # "fell from 5.3% of revenue in FY2012 to 1.9%" is a claim about a ratio, "rose from $8.3B to $9.0B" about an amount.
+        ratio = bool(re.search(r"%|\bpercent\b|\bof\s+(?:its\s+|the\s+|total\s+)?(?:revenue|sales)\b|\bshare\s+of\b|\bper\s+\$100\b", rest))
+        amounts = bool(re.search(r"\$\s?\d", rest))
+        for e in pool.entries:
+            if (e.unit == 'usd' and ratio) or (e.unit == 'pct' and amounts and not ratio):
+                continue
+            if e.unit not in ('usd', 'pct') or e.kind != 'level' or len(e.years) != 1 or e.sub or e.scenario or e.rate or e.span:
+                continue
+            if e.subject not in (None, pool.company) or lines != e.metrics:
+                continue
+            if mk and not (mk & margin_kinds(e.line)):
+                continue
+            groups.setdefault((e.line, e.unit), []).append(e)
+        # The series that is the line the sentence names: its own words are the sentence's (plus "total", "net", "operating"),
+        # else, for a bare "margins", every margin of the company. A series of a longer name (revenue outside the note) is another line.
+        said = content_words(head) | {'total', 'consolidated', 'company', 'overall', 'operating', 'gross', 'revenues'}
+        strict = {k: v for k, v in groups.items() if content_words(k[0]) <= said and (not mk or mk & margin_kinds(k[0]))}
+        if not strict and 'margin' in lines and not mk:
+            strict = {k: v for k, v in groups.items() if margin_kinds(k[0]) and content_words(k[0]) <= said | {'margin'}}
+        groups = strict
+        verdicts = []
+        for (line, unit), es in groups.items():
+            a = next((e.value for e in es if at(e, lo)), None)
+            b = next((e.value for e in es if at(e, hi)), None)
+            if a is None or b is None:
+                continue
+            actual = 1 if b > a * (1 + 1e-9) else -1 if b < a * (1 - 1e-9) else 0
+            holds = (actual == (1 if claim_up else -1)) != negative
+            show = (lambda v: f'${v / 1e9:,.1f}B') if unit == 'usd' else (lambda v: f'{v * 100:.1f}%')
+            verdicts.append((holds, line, show(a), show(b), actual))
+        if verdicts and not any(v[0] for v in verdicts):
+            _, line, a, b, actual = verdicts[0]
+            word = {1: 'rises', -1: 'falls', 0: 'does not move'}[actual]
+            out.append((m.group(0) + ' ' + rest.strip()[:40],
+                        f'the run\'s own series for {str(line)[:50]} {word} from FY{lo} ({a}) to FY{hi} ({b}), '
+                        f'where the sentence says it ' + ('did not ' if negative else '') + ('rise' if claim_up else 'fall')))
+    return out
+
+
 def trace_text(pool, text, *, refs=(), around='', where=''):
     """[{'figure', 'sentence', 'status', 'origin' or 'reason', 'where'}] for every figure in ``text``.
 
     ``refs`` are the source ids the passage cites ([S3], [D2]); a figure the run's facts do not hold is
     traced to a cited document only when that document prints it in its unit, in a sentence on the same line.
+    A figure the sentence negates ("was not 4.2%") is untraced when the run holds that value for that line, because the
+    sentence then says what is false; a phrase excluded by contrast ("revenue, not operating profit,") names no line the
+    sentence affirms.
     """
     out = []
     sentences = split_sentences(text)
     for i, sentence in enumerate(sentences):
+        start = len(out)
         figs = list(figures(sentence))
+
+        def directions():
+            # a direction claim the series contradicts; a sentence whose figure already fails needs no second item
+            if any(r['status'] == 'untraced' for r in out[start:]):
+                return
+            for phrase, why in direction_problems(pool, sentence):
+                out.append({'figure': phrase, 'sentence': sentence[:240], 'where': where, 'words': False, 'status': 'untraced', 'reason': why})
         if not figs:
+            directions()
             continue
         # The words that name a case come from the sentence itself, and from the one before it only when this one
         # refers back to it ("That floor assumes ...", "On that version our forecast is worth $90").
         near = (sentences[i - 1] if i and _BACK.search(sentence) else '') + ' ' + around
-        context = Context(pool, sentence, near, sentences[i - 1] if i else '', figs, where)
+        masked, spans = mask_contrast(sentence)
+        previous = sentences[i - 1] if i else ''
+        context = Context(pool, masked, near, previous, figs, where)
+        whole = Context(pool, sentence, near, previous, figs, where) if spans else context
         for figure in figs:
-            entry, reason = resolve(pool, figure, context)
+            excluded = any(a <= figure.start < b for a, b in spans)
+            denied = excluded or negated(sentence, figure)
+            entry, reason = resolve(pool, figure, whole if excluded else context)
             row = {'figure': figure.display, 'sentence': sentence[:240], 'where': where, 'words': figure.words}
+            if entry is not None and denied:
+                entry, reason = None, ('the sentence denies this value ("' + sentence[max(0, figure.start - 30):figure.start].strip() + ' ' +
+                                       figure.display + '"), and the run holds exactly this value for this line (' + entry.describe() +
+                                       '), so the denial is false')
             if entry is not None:
                 row.update(status='traced', origin=entry.describe())
                 if context.exhibits:
                     row.update(exhibits=list(context.exhibits), from_exhibit=from_exhibit(entry, context.exhibits))
             else:
-                ref = cited_figure(pool, figure, context, refs) if refs else None
+                ref = cited_figure(pool, figure, context, refs) if refs and not denied else None
                 if ref:
                     row.update(status='cited', origin=f'{ref}, printed in its text')
                 else:
                     row.update(status='untraced', reason=reason)
             out.append(row)
+        directions()
     return out
 
 

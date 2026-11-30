@@ -437,5 +437,48 @@ class ReportClassTests(unittest.TestCase):
         self.assertIn('paren-navigation', ids(head + 'The margin moved little (see the section on the forecast).'))
         self.assertIn('quote-speaker', ids(head + 'The plan was described as "a people-led, tech-powered omnichannel retailer".'))
         self.assertNotIn('quote-speaker', ids(head + 'The chief executive said on the April 2026 call "we are a people-led retailer".'))
+        self.assertIn('quote-speaker', ids(head + 'The shares are "uninvestable".'))              # stage 5: a quotation of any length needs a speaker
+        self.assertIn('quote-speaker', ids(head + '"Uninvestable."'))
+        self.assertIn('quote-speaker', ids(head + '> "Stay away."'))
+        self.assertNotIn('quote-speaker', ids(head + 'The chief executive said on the April 2026 call "uninvestable".'))
+        self.assertNotIn('quote-speaker', ids(head + 'The chief executive said on the April 2026 call:\n\n> "We are a people-led retailer."'))
         self.assertIn('heading-claim', ids('## 4. Acme beats every peer on cost {#industry}\n\nText.'))
         self.assertNotIn('heading-claim', ids('## 4. The industry and what would change the view {#industry}\n\nText.'))
+
+
+class Stage5QualityTests(unittest.TestCase):
+    """Stage 5: look-alike letters, inline HTML, years not in numerals, idiomatic calls and quotations with no speaker."""
+
+    def test_text_is_read_in_nfkc_and_with_lookalike_letters_as_latin(self):
+        from investmentideas import quality as Q
+        self.assertEqual(Q.read_form('Ｗe expect'), 'We expect')
+        self.assertEqual(Q.read_form('Wе expect'), 'We expect')
+        self.assertEqual(Q.foreign_letters('Wе expect the margin to rise.'), ['Wе'])
+        self.assertEqual(Q.foreign_letters('The firm Сбербанк is a lender.'), [])      # a capitalised whole word is a name
+        self.assertEqual(Q.foreign_letters('He said "привет" on the call.'), [])         # inside a quotation
+        banned, _, _ = Q._text_checks(Q.read_form('Investors should sеll the shares.'))
+        self.assertTrue(banned or Q.voice_tells(Q.read_form('Investors should sеll the shares.'))[0])
+
+    def test_inline_html_makes_the_block_a_forbidden_form(self):
+        from investmentideas import quality as Q
+        for text in ('The shares are over<em>valued</em>.', 'Investors should s&#101;ll the shares.', '<b>Sell</b> the shares.'):
+            kinds = [kind for _, kind, _ in Q.report_paragraphs('## 1. A {#price}\n\n' + text)]
+            self.assertIn('html', kinds, text)
+        self.assertEqual([k for _, k, _ in Q.report_paragraphs('## 1. A {#price}\n\nP/E was below 15 and AT&T grew.')][-1], 'p')
+
+    def test_years_in_words_roman_numerals_and_other_languages_are_found(self):
+        from investmentideas import quality as Q
+        for text in ('Revenue was $713.2B in FY MMXXV.', 'in twenty twenty-five', 'in l\'exercice deux mille vingt-cinq',
+                     'im Geschäftsjahr zweitausendfünfundzwanzig', 'trente et un janvier'):
+            self.assertTrue(Q.year_form_problems(text), text)
+        self.assertEqual(Q.year_form_problems('Revenue was $713.2B in FY2025 and the margin was twenty percent.'), [])
+
+    def test_idiomatic_calls_are_banned(self):
+        from investmentideas import quality as Q
+        for text in ('The sensible response is to step aside.', 'This stock is one to leave on the shelf.',
+                     'The shares belong in the too-hard pile.', 'No thanks at $131.94.',
+                     'Would any sensible investor touch this equity at $131.94?', 'The only rational move is elsewhere.',
+                     'Capital has better homes than Walmart.', 'Stay away.', 'The name is uninvestable.'):
+            self.assertTrue(Q._text_checks(text)[0], text)
+        for text in ('Revenue was $713.2B in FY2026.', 'The model is a discounted cash flow.', 'The board stepped back from the plan.'):
+            self.assertFalse(Q._text_checks(text)[0], text)
