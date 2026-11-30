@@ -569,7 +569,7 @@ def workbook_extras(catalog, valuation, assumptions):
             added = _param(margins.get('added'))
             fields['margin_add' if margins.get('shape') == 'level' else 'margin_ramp'] = added
             words.append(('margin %+.2f points in every year' if margins.get('shape') == 'level'
-                          else 'margin %+.2f points by the last year, rising by the same amount each year') % (100 * added))
+                          else 'margin %+.2f points by the last year, moving by the same amount each year') % (100 * added))
         if spec.get('growth_added') is not None:
             fields['growth_add'] = _param(spec['growth_added'])
             words.append('growth %+.0f point%s a year' % (100 * fields['growth_add'], '' if abs(fields['growth_add']) <= .01 else 's'))
