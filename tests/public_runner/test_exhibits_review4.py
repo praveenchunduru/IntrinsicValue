@@ -455,5 +455,61 @@ class OneSignRule(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+# ---------------------------------------------------------------- M4 and the three titles read at the margin
+class Grammar(unittest.TestCase):
+    """M4: the compositions the review found garbled, held as rules over every candidate claim of the five companies."""
+
+    RULES = (('its N% of another total', re.compile(r"\bits \d[\d.,]*[%x]? of [A-Z]")), ('products has', re.compile(r'\bproducts has\b')),
+             ('their after the only one', re.compile(r'\bthe only one\b.*\btheir latest\b')),
+             ('the same words twice', re.compile(r'\b(highest tried)\b.*\b\1\b', re.S)))
+    PAIR = re.compile(r"[\d%x], [A-Z][^,]*['’]s? \d")
+
+    def test_no_candidate_claim_reads_garbled(self):
+        count, bad = 0, []
+        for ticker in TICKERS:
+            for record in r3.build(ticker, cases=True).available():
+                for item in exhibits.candidate_claims(record):
+                    count += 1
+                    text = item['text']
+                    bad += [(ticker, record.key, name, text) for name, rx in self.RULES if rx.search(text)]
+                    if item['claim']['type'] == 'values' and len(item['claim']['facts']) == 2 and self.PAIR.search(text):
+                        bad.append((ticker, record.key, 'two figures joined by a comma', text))
+        self.assertEqual(bad, [])
+        self.assertGreater(count, 1000)
+
+    def test_the_reviewers_examples(self):
+        wmt = r3.build('WMT', cases=True).by_key['peer_capex']
+        shares = [f for f in wmt.facts if f['kind'] == 'level' and f.get('measure') == 'share'][:2]
+        texts = texts_of(wmt, {'type': 'compare', 'facts': [f['id'] for f in shares]})
+        self.assertTrue(texts)
+        self.assertNotIn('its 2.1% of', texts[0])
+        googl = r3.build('GOOGL', cases=True).by_key['segment_margins']
+        at = [f for f in googl.facts if f['kind'] == 'level' and f['noun'] == 'operating margin' and 'before corporate costs' in (f.get('conditions') or []) and f.get('at')]
+        pair = [f for f in at if f['at'] == at[0]['at']][:2]
+        if len(pair) == 2:
+            self.assertIn(' and ', texts_of(googl, {'type': 'values', 'facts': [f['id'] for f in pair]})[0])
+
+
+    def test_a_change_and_the_end_it_leads_to_are_printed_at_the_same_decimals(self):
+        rx = re.compile(r"(?:rose|fell|rises|falls) (\d+(?:\.(\d+))?) points?\b.*? to (\d+(?:\.(\d+))?)%")
+        count, bad = 0, []
+        for ticker, record in every_record():
+            for f in record.facts:
+                if f['kind'] != 'change' or f.get('unit') != 'pct':
+                    continue
+                for p in (None, 0):
+                    claim = {'type': 'change', 'facts': [f['id']]}
+                    if p is not None:
+                        claim['precision'] = p
+                    for text in texts_of(record, claim):
+                        m = rx.search(text)
+                        if m:
+                            count += 1
+                            if len(m.group(4) or '') < len(m.group(2) or ''):
+                                bad.append((ticker, record.key, text))
+        self.assertEqual(bad, [])
+        self.assertGreater(count, 20)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1160,7 +1160,7 @@ def _past(f):
 
 # Line names that take a plural verb. A name is plural only when listed: a guess from its last letter would make
 # "the operating margin the share price requires" plural.
-PLURAL_LINES = ('dividends', 'share repurchases', 'acquisitions', 'dividends and share repurchases', 'short-term borrowings',
+PLURAL_LINES = ('products', 'services', 'products and services', 'dividends', 'share repurchases', 'acquisitions', 'dividends and share repurchases', 'short-term borrowings',
                 'finance lease liabilities', 'operating lease liabilities', 'cash and short-term investments', 'operating expenses',
                 'other operating costs', 'selling, general and administrative expenses')
 
@@ -1524,6 +1524,12 @@ def _t_change(fs, p):
     np_, when, cond, cav = _np(f), f['when'], _cond(f), f.get('caveat')
     end = figure(f['unit'], f['end'], p)
     size = _size(f['unit'], f['value'], p)
+    if f['unit'] == 'pct' and size:
+        # A change of a few hundredths of a point is told with its decimals, and the end it leads to is printed at them too: "fell
+        # 0.05 points to 24.93%" can be checked against the ends, where "to 24.9%" could not.
+        places = len((re.match(r'\d+(?:\.(\d+))?', size).group(1)) or '')
+        if places > len((re.match(r'\d+(?:\.(\d+))?', end.lstrip('(').lstrip('-')).group(1)) or ''):
+            end = figure('pct', f['end'], places)
     tail = (', ' + cav) if cav else ''
     if size is None or _level(f['start'], f['end']):
         if not _nil(f):
@@ -1662,8 +1668,12 @@ def _t_compare(fs, p):
         ref = ' '.join(x for x in (f'its {word} of', _fig(b, tb), b['when'], _cond(b)) if x)
         return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), be, rel, ref)]
     if a.get('measure') == 'share':
-        return [_s(a['part'], _share_verb(a), ta, 'of', a['of'], wa, ca, sw, sc + ',', rel,
-                   (_poss(b['part']) if d['part'] else 'its'), tb, ('of ' + b['of']) if d['of'] else '', wb, cb)]
+        # The second share is "its 2.1%" of the same total, "Costco Wholesale's 2.1%" of another part, "the 2.1% of Costco
+        # Wholesale's revenue" of another total; a time phrase both share closes the sentence ("..., each in its latest fiscal year").
+        head = _poss(b['part']) if d['part'] else ('the' if d['of'] else 'its')
+        closing = sw.startswith(', each')
+        return [_s(a['part'], _share_verb(a), ta, 'of', a['of'], wa, ca, '' if closing else sw, sc + ',', rel,
+                   head, tb, ('of ' + b['of']) if d['of'] else '', wb, cb, sw if closing else '')]
     ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
     return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, rel, ref, wb, cb, sw, sc),
@@ -1831,7 +1841,8 @@ def _t_values(fs, p):
             rest = _list([f'{f["part"]} {fig(f)}' for f in fs[1:]])
             return [_s(head, _share_verb(a), fig(a), 'of', a['of'] + ',', rest, shared_when, shared_cond)]
         # The shared time phrase closes the list: "..., Microsoft's 33.1% and Amazon's 18.5%, each in its latest fiscal year".
-        return [_s(head, verb, fig(a) + ',', rest, shared_when, shared_cond)]
+        # Two figures are joined by "and", three or more by commas.
+        return [_s(head, verb, fig(a) + (' and' if len(fs) == 2 else ','), rest, shared_when, shared_cond)]
     items = _list([_s(fig(f), tail(f)) for f in fs])
     if a.get('measure') == 'requirement':
         return [_s('the share price', _verb(a, 'required', 'requires'), _article(a['noun']), 'of', items + ',', a.get('suffix'), shared_when, shared_cond)]
@@ -1933,7 +1944,7 @@ def _t_rank(fs, p):
         owner = _poss(f['subject']) if f.get('subject') else 'the'
         return [_s(owner, f['which'], f['noun'], where, when, _be(f), v + ',', lead, _cond(f)),
                 _s(owner, f['which'], f['noun'], where, when, _be(f), v + ',', lead + (', against ' + rv + ' ' + runner if runner else ''), _cond(f))]
-    has = _verb(f, 'had', 'has')
+    has = _verb(f, 'had', 'have' if _plural(f['entity']) else 'has')
     return [_s(f['entity'], has, 'the', f['which'], f['noun'], where, when, _cond(f) + ',', v + ',', beyond, _poss(f['runner_up']), rv),
             _s('Of the', f['count'], among + ',', f['entity'], has, 'the', f['which'], f['noun'], when, _cond(f) + ',', v)]
 

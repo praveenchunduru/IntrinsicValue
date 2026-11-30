@@ -1351,7 +1351,7 @@ def peer_margins_ten_years(inp, ctx):
                              conditions=['as reported']))
     risers = [n for n, g in gains if float(g) >= 0.01]
     if len(risers) == 1:
-        facts.append(only('operating margin gain of a point or more', risers[0], f'added at least 1 point of operating margin {window.replace("its", "their")}',
+        facts.append(only('operating margin gain of a point or more', risers[0], f'added at least 1 point of operating margin {window}',
                           'operating margin change', 'companies', count=len(gains)))
     up = [n for n, g in gains if float(g) > 0]
     for claim, test in (('up for every company', lambda g: float(g) > 0), ('down for every company', lambda g: float(g) < 0)):
@@ -2828,7 +2828,7 @@ def _required_grid(inp, ctx, shape):
                     texts[(label, k)] = Txt('n.r.: {} at a {} margin', F(value, 'usd2'), F(reached, 'pct0'))
                     unreached = level('value per share at the highest margin tried', value, 'usd_per_share',
                                       f'{label}, {ctx.rates[k]["label"]}: no margin up to {CAP_MARGIN:.0%} reaches the price', label, ctx.rates[k]['label'],
-                                      subject=inp.name, when='', tense='present',
+                                      subject=inp.name, when='', tense='present', noun='value per share',
                                       conditions=[f'at a {pct_text(CAP_MARGIN)} operating margin (the highest tried)'] + case_conditions(ctx, method, k))
                     unreached['bound'] = CAP_MARGIN   # the top of the grid of margins tried (a fraction): the figure the conditions and the grid's note print
                     facts.append(unreached)
