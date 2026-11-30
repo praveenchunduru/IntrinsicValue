@@ -1603,9 +1603,9 @@ REPORT_SYNONYMS = (('operating profit', 'operating income'), ('share repurchases
 REPORT_NOT_CARRIED = (
     (r'\b(?:let\'s|let us)\s+take\s+this\s+in\b|\bin\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+parts\b',
      'a counted frame for the whole piece'),
-    (r'~\s?\$?\d', 'tilde notation for "about" in a sentence (allowed only in bullets and the TL;DR)'),
     (r'(?<![\w)(])\+\d[\d.,]*\s?(?:%|x|bp|points?)', 'plus notation in prose'),
 )
+REPORT_TILDE = re.compile(r'(?<![/\w])~(?=\s?[\w$\u00a3\u20ac])')       # any tilde used as "about": before a figure, a word or a symbol
 # The owner's decision of 29 November 2026: a neutral voice. No "I", "my", "we" or "our" in the report's prose (quotations
 # of others are left out).
 REPORT_FIRST_PERSON = re.compile(
@@ -1655,7 +1655,9 @@ REPORT_BANNED_TERMS = (
 # Conclusion labels and other stock labels (owner, 29 November 2026: "super AI-written"). The conclusion is stated plainly
 # in the prose; no phrase stands in as its label. "Key takeaways:" and "TL;DR:" are the page-1 labels the style asks for.
 REPORT_BANNED_LABELS = (
-    (r'^\W*(?:the|my|our|an?)?\s*(?:read|assessment|bottom\s+line|take|verdict|key\s+insight|key\s+takeaway|takeaway|final\s+word|'
+    (r'^\W*(?:the|my|our|an?)?\s*(?:(?:final|overall|executive|brief|short|quick|closing|concluding|investment|main|full|complete|'
+     r'detailed|one[- ]line|one[- ]sentence|top[- ]line|headline|big[- ]picture|honest|quick[- ]take)\s+){0,2}'
+     r'(?:read|assessment|bottom\s+line|take|verdict|key\s+insight|key\s+takeaway|takeaway|final\s+word|'
      r'conclusion|summary|overall|in\s+short|in\s+sum|net|key\s+point|what\s+this\s+means|all\s+told)\s*(?::|$)',
      'a label standing in for the conclusion'),
     (r'(?:^|[.!?]\s+)\W*(?:all\s+told|in\s+short|in\s+sum|to\s+sum\s+up|to\s+summari[sz]e|what\s+this\s+means),',
@@ -1666,11 +1668,23 @@ REPORT_BANNED_LABELS = (
     (r'\bkey\s+(?:insight|takeaway)\b', '"key insight", "key takeaway"'))
 # Navigation inside sentences (V4): section, case, proof and version numbers, appendix tables, sheet names, drafting history.
 REPORT_NAVIGATION = re.compile(
-    r'\b(?:sections?|cases?|proofs?|versions?|rounds?)\s+\d+(?:\.\d+)?\b|\bv\d+(?:\.\d+)+\b|\btables?\s+[A-Z]\d+\b|'
+    r'\b(?:sections?|cases?|proofs?|versions?|rounds?)\s+\d+(?:\.\d+)?\b|\bv\d+(?:\.\d+)+\b|\btables?\s+(?:[A-Z]\d+|\d+)\b|'
     r'\b(?:Inputs|Cases|Checks|Historicals|Peers|Model)\s+(?:sheet|tab)\b|\bthis\s+(?:version|draft)\b|'
     r'\b(?:previous|earlier|prior)\s+(?:version|draft)s?\b|\u00a7\s*\d+|'
     r'\b(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+(?:section|appendix)\b|'
-    r'\bscenarios?\s+\d+\b', re.I)
+    r'\bscenarios?\s+\d+\b|'
+    # A pointer to another place in the document, outside parentheses too ("as noted earlier", "see the next section"): the
+    # report is read in order and each sentence stands on its own words (rule 11).
+    r'\bas\s+(?:noted|discussed|described|shown|explained|mentioned|stated|seen|covered|argued|outlined|set\s+out)\s+'
+    r'(?:earlier|above|below|before|previously|later|elsewhere|in\s+(?:the\s+)?(?:previous|preceding|next|following|prior|earlier)\s+'
+    r'(?:sections?|paragraphs?|parts?|pages?))\b|'
+    r'\b(?:see|refer\s+to|turn\s+to)\s+(?:the\s+)?(?:next|previous|preceding|following|prior|earlier|above|below)\b|'
+    r'\b(?:the\s+)?(?:next|previous|preceding|following|prior|earlier)\s+(?:sections?|chapters?|paragraphs?|parts?|pages?)\b|'
+    r'\b(?:sections?|paragraphs?|passages?|discussion|text|tables?|charts?|exhibits?|figures?)\s+(?:above|below)\b|'
+    r'\b(?:mentioned|discussed|noted|described|shown|covered|set\s+out|listed|given|stated|laid\s+out|presented|summari[sz]ed|explained|'
+    r'outlined|detailed)\s+(?:in\s+full\s+|in\s+detail\s+)?(?:above|below)\b|'
+    r'\b(?:later|earlier)\s+in\s+(?:this|the)\s+(?:report|section|paper|document)\b|'
+    r'\bwill\s+be\s+(?:discussed|covered|shown|explained|described|set\s+out)\s+(?:later|below|in\s+the\s+(?:next|following))\b', re.I)
 REPORT_NOTICE_PHRASES = ('an ai system wrote', 'public filings, market data and the attached model', 'valuation research',
                          'not investment advice', 'public information', 'check the source')
 REPORT_PROTOTYPE_LINE = re.compile(r'\bhand[- ]built\b|\bprototype\b', re.I)
@@ -1685,6 +1699,51 @@ REPORT_NOTICE_REMOVED = re.compile(
     r"\b(?:the\s+)?author\s+(?:and|or)\s+(?:his|her|their)\s+(?:family|firm|clients?)\b|"
     r"(?:^|(?<=[.!?*])[ \t]+)[\s*_>#-]*(?:written\s+|authored\s+|prepared\s+)?by\s+(?:(?-i:[A-Z])[\w.'\u2019-]*\s+){1,3}(?-i:[A-Z])[\w.'\u2019-]*"
     r"(?:,?\s+(?:CFA|CPA|MBA|PhD|Ph\.D\.|Esq\.?|Jr\.?|Sr\.?))*[\s*_.]*$|(?:^|(?<=[.!?*])[ \t]+)[\s*_>#-]*author\s*:", re.I | re.M)
+
+# The page-1 foot and the closing notice say what the report is: written with AI from public documents and the model. A sentence of
+# the body may not say otherwise: not that a person wrote it, not that AI had no part, not that it rests on non-public information
+# or private conversations with the company (rule 12; owner decisions of 29 November 2026).
+_SELF_REFERENCE = re.compile(r"\b(?:this|the|our)\s+(?:report|analysis|research|valuation|document|study|paper|note|work|text|memo)\b|"
+                              r"\b(?:author|writer|analyst|written|authored|produced|drafted|prepared|researched|compiled)\b|"
+                              r"\b(?:we|our|ours|I|my|us)\b", re.I)
+_SOURCE_VERB = re.compile(r"\b(?:draw\w*|rests?|rely|relies|relied|based\s+on|built\s+on|informed\s+by|incorporates?)\b", re.I)
+_AI_DENIAL = re.compile(
+    r"\b(?:written|authored|produced|prepared|drafted|created|compiled|researched)\s+(?:entirely\s+|solely\s+|wholly\s+|fully\s+)?by\s+"
+    r"(?:a\s+|an\s+|our\s+|the\s+|one\s+)?(?:human|person|people)\b", re.I)
+_AI_DENIAL_SELF = re.compile(                    # read only in a sentence that speaks of the report or its writer
+    r"\b(?:written|authored|produced|prepared|drafted|created|compiled|researched)\s+(?:entirely\s+|solely\s+|wholly\s+|fully\s+)?by\s+"
+    r"(?:a\s+|an\s+|our\s+|the\s+|one\s+)?(?:analysts?|team|staff|editors?|hand|man|woman)\b|"
+    r"\b(?:human|hand)[- ](?:written|authored|made|crafted)\b|\bhandcrafted\b|"
+    r"\bwithout\s+(?:the\s+(?:use|help|aid|assistance)\s+of\s+)?(?:any\s+|an?\s+)?(?:AI|A\.I\.|artificial\s+intelligence|machine\s+learning|"
+    r"language\s+models?|LLMs?|automation|a\s+model)\b|"
+    r"\b(?:not|never|neither)\s+(?:been\s+)?(?:written|generated|produced|drafted|authored|created|assisted)\s+(?:by|with)\s+"
+    r"(?:an?\s+)?(?:AI|artificial\s+intelligence|machine|language\s+model|LLM)\b|"
+    r"\bno\s+(?:AI|artificial\s+intelligence|machine|model)\s+(?:was|were|had|has|wrote|written|involved|used)\b|"
+    r"\b(?:AI|machine)[- ]free\b|\bnot\s+(?:an?\s+)?(?:AI|machine)[- ](?:written|generated|authored|made)\b", re.I)
+_NONPUBLIC = re.compile(r"\b(?:non-?public|nonpublic)\s+(?:information|knowledge|sources?|briefings?|access|meetings?|calls?|conversations?|"
+                        r"discussions?|interviews?|data)\b", re.I)
+_NONPUBLIC_SELF = re.compile(                    # read only in a sentence that speaks of the report, its writer or its sources
+    r"\b(?:inside|insider|confidential|undisclosed|private)\s+(?:management\s+|company\s+|executive\s+)?"
+    r"(?:information|knowledge|sources?|briefings?|access|meetings?|calls?|conversations?|discussions?|interviews?)\b|"
+    r"\b(?:closed[- ]door|off[- ]the[- ]record|one-on-one)\s+(?:meetings?|calls?|conversations?|discussions?|briefings?|interviews?)\b|"
+    r"\b(?:spoke|talked|met|spent\s+time)\s+(?:to|with)\s+(?:the\s+)?(?:management|executives?|the\s+company|officers?)\b", re.I)
+
+
+def notice_contradictions(text):
+    """Fragments of the writer's own text that contradict the report's notice: a denial that AI wrote it, or a claim of non-public
+    information or of private talks with the company. A quotation of another speaker is left alone, and the looser wordings count
+    only in a sentence that speaks of the report, its writer or the sources it draws on."""
+    found = []
+    for sentence in report_sentences(_QUOTED.sub('""', text or '')):
+        about_report = bool(_SELF_REFERENCE.search(sentence))
+        found += [m.group(0) for m in _AI_DENIAL.finditer(sentence)]
+        if about_report:
+            found += [m.group(0) for m in _AI_DENIAL_SELF.finditer(sentence)]
+            found += [m.group(0) for m in _NONPUBLIC_SELF.finditer(sentence)]
+        if about_report or _SOURCE_VERB.search(sentence):
+            found += [m.group(0) for m in _NONPUBLIC.finditer(sentence)]
+    return found
+
 
 # British spellings (rule 12: American spelling). A short, high-precision list.
 REPORT_BRITISH = re.compile(
@@ -2447,12 +2506,12 @@ def report_checks(material):
                                     '(rule 12): bold is for the TL;DR and the key takeaways, as complete claims.',
                                     'Bold a whole sentence that makes the claim, or remove the bold.', labels))
     # Bold stands only on the complete sentences of the TL;DR and the key takeaways (rule 12): not in the summary paragraph, the
-    # answer box's second paragraph or the debate's sentence.
+    # answer box's second paragraph, the debate's sentence, a numbered section or an appendix.
     stray = [f'{m.group(1)[:60]}: {text[:80]}' for section, kind, text in report_paragraphs(front)
              if kind in PROSE_KINDS and kind != 'item' and not text.startswith('**TL;DR')
              for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text) if m.group(1).strip() not in REPORT_BOLD_LABELS]
     in_body = [f'{section}: {m.group(1)[:60]}' for section, kind, text in report_paragraphs(draft)
-               if section != 'Opening' and not section.startswith('Appendix') and kind in PROSE_KINDS
+               if section != 'Opening' and kind in PROSE_KINDS
                for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text)]
     if in_body or stray:
         issues.append(_report_issue('bold-use', 'major', 'Bold outside the TL;DR and the key takeaways: the body, the summary '
@@ -2570,8 +2629,12 @@ def report_checks(material):
     sentences_only = '\n'.join(strip_citations(text) for section, kind, text in report_paragraphs(own)
                                if (kind in ('p', 'italic', 'source', 'heading') or (kind == 'quote' and section == 'Opening'))
                                and not re.match(r'^\*\*TL;DR', text))
-    carried = [f'{m.group(0)}: {why}' for pattern, why in REPORT_NOT_CARRIED
-               for m in re.finditer(pattern, sentences_only if 'tilde' in why else reading_prose, re.I)]
+    carried = [f'{m.group(0)}: {why}' for pattern, why in REPORT_NOT_CARRIED for m in re.finditer(pattern, reading_prose, re.I)]
+    tildes = [f'{m.group(0)}: {sentences_only[max(0, m.start() - 40):m.end() + 30]}' for m in REPORT_TILDE.finditer(sentences_only)]
+    if tildes:
+        issues.append(_report_issue('tilde-use', 'major', 'A tilde for "about" in a sentence, a heading, the title or the answer box '
+                                    '(rule 12: a tilde stands only in the TL;DR and in bullets).', 'Write "about" in words, or give the figure '
+                                    'as it is.', tildes))
     british = sorted(set(m.group(0) for m in REPORT_BRITISH.finditer(reading_prose)))
     if carried or british:
         issues.append(_report_issue('newsletter-habits', 'minor', 'Newsletter habits that do not carry over, or British '
@@ -2579,6 +2642,13 @@ def report_checks(material):
                                     'bullets and the TL;DR); no plus signs; American spelling.', carried + [f'{w}: British spelling' for w in british]))
     issues += _reference_issues(material, draft, prose)
     issues += _voice_issues(material, draft, units, evidence_units)
+    said = [f'{fragment}: {text[:100]} ({section})' for section, kind, text, _ in units + evidence_units if kind in TEXT_KINDS
+            for fragment in notice_contradictions(text)]
+    if said:
+        issues.append(_report_issue('notice-contradicted', 'major', 'A sentence of the report says it was not written with AI, or that it rests on '
+                                    'non-public information or private talks with the company: the notice says an AI system wrote it from public '
+                                    'filings, market data and the model.', 'Delete the sentence; the report states no author, no access and no '
+                                    'non-public information.', said))
     issues += _statement_issues(draft, units, pool, material.get('headline'))
     available = set(material.get('available') or [])
     placed = list(material.get('placed') or [])
@@ -2652,6 +2722,8 @@ def report_checks(material):
     if empty:
         issues.append(_report_issue('section-empty', 'blocker', 'A section or appendix with no text and no exhibit (rule B4).',
                                     'Write the section, place its exhibit, or remove the heading.', empty))
+    if pool is not None:
+        issues += _ledger_issues(units, pool, traced)
     issues += _outline_issues(material, draft)
     issues += _headline_issues(material, draft)
     issues += _signpost_issues(material, draft)
@@ -3026,6 +3098,115 @@ _HEADING_VERB = re.compile(
     r"leaves)\b", re.I)
 
 
+# ---- the report-wide ledger (the contradictions between sections): what each sentence says about a line, a direction or a
+# standing claim, kept across the whole report so that two sentences that cannot both hold are found wherever they stand.
+_LEDGER_SKIP = re.compile(r"\b(?:if|would|could|should|unless|suppose|assum\w+|require[sd]?|needs?|needed|implies?|implied|hypothetical|"
+                          r"scenario|case|cases|path|paths|alternative|version|convention|method|floor|ceiling|threshold|at\s+least|"
+                          r"at\s+most|about|roughly|nearly|almost|approximately|around)\b", re.I)
+_ADVANTAGE = re.compile(
+    r"(?P<subj>(?-i:[Tt]he\s+(?:company|firm|business|retailer|group))|(?-i:[A-Z][\w&.'\u2019-]*(?:\s+[A-Z][\w&.'\u2019-]*){0,3}))\s+"
+    r"(?P<verb>(?:(?:does|did|do|can|could|will|would)\s+not\s+|doesn't\s+|didn't\s+|cannot\s+|can't\s+|never\s+)?"
+    r"(?:has|have|holds?|enjoys?|possess(?:es)?|keeps?|maintains?|owns?|retains?|commands?|earns?|benefits\s+from|sustains?|"
+    r"lacks?|had|held)|has\s+no|holds\s+no|have\s+no)\s+"
+    r"(?P<det>(?:an?|the|any|no|its|real|true)\s+)?(?P<mods>(?:[A-Za-z-]+\s+){0,3}?)"
+    r"(?P<noun>advantages?|moats?|edge|pricing\s+power|competitive\s+position|franchise|scale\s+benefit|cost\s+lead|barrier\s+to\s+entry)\b")
+_DEGREE = frozenset('durable lasting sustainable sustained structural significant real true clear meaningful strong lasting enduring '
+                    'persistent considerable material notable genuine large big the an a any no its such that this their other further '
+                    'lasting lasting'.split())
+_COMPARED = re.compile(r"\b(?:over|against|than|versus|vs|relative\s+to|compared\s+(?:with|to)|beside|unlike)\s+(?:the\s+)?(?-i:[A-Z])|"
+                       r"\b(?:except|but|although|though|while|whereas|until|before|since|once|formerly|previously|no\s+longer|used\s+to|"
+                       r"by\s+FY|from\s+FY|in\s+FY|in\s+\d{4}|if|when|where|unless)\b", re.I)
+
+
+def polarity_claims(sentence):
+    """[(subject, topic words, +1 or -1)] for the sentences that say a company has or lacks an advantage, a moat, an edge or pricing power."""
+    out = []
+    if _COMPARED.search(sentence):
+        return out
+    for m in _ADVANTAGE.finditer(sentence):
+        verb = m.group('verb').lower()
+        det = (m.group('det') or '').strip().lower()
+        negative = bool(re.search(r"\bnot\b|n't|\bnever\b|\blacks?\b|\bno\b", verb)) or det == 'no'
+        topic = {_stem(w) for w in re.findall(r"[A-Za-z]+", m.group('mods') + ' ' + m.group('noun')) if w.lower() not in _DEGREE}
+        scope = re.match(r"\s+(?:in|on|from|within|across|for|of|outside|beyond|with)\s+((?:[A-Za-z-]+\s*){1,3})", sentence[m.end():])
+        if scope:              # "an advantage in pricing" is the pricing advantage, not the cost one
+            topic |= {_stem(w) for w in re.findall(r"[A-Za-z]+", scope.group(1)) if w.lower() not in _ARTICLES}
+        out.append((m.group('subj').strip(), frozenset(topic), -1 if negative else 1))
+    return out
+
+
+def _ledger_issues(units, pool, traced):
+    """Two sentences, anywhere in the report, that cannot both hold: opposite directions of one line over one span, two values for one
+    line in one year and case that no word tells apart, or a company said to hold and to lack the same advantage. The checks read
+    each sentence alone; this reads them against each other. What it leaves to the reviewer: a contradiction in other words (a
+    "wide" moat and "no" moat of a different noun, a rise said in a figure-free clause beside a fall said in a chart title), and any
+    claim about the same subject made in a comparison or a time frame (it keeps no sentence that names a rival, a year or "no longer")."""
+    from . import report_trace as RT
+    issues = []
+    # 1. opposite directions of one line over one span
+    claims = {}
+    for section, kind, text, _ in units:
+        if kind in ('heading', 'exhibit', 'placeholder'):
+            continue
+        for sentence in RT.split_sentences(text):
+            found = []
+            RT.direction_problems(pool, sentence, collect=found)
+            for target, lines, span, claim, negative, phrase in found:
+                if claim == 0:
+                    continue
+                claims.setdefault((target, lines, span), []).append((claim, negative, f'{section}: {sentence[:120]}'))
+    opposed = []
+    for key, rows in claims.items():
+        for i, (a, na, ta) in enumerate(rows):
+            for b, nb, tb in rows[i + 1:]:
+                if ta != tb and ((a == -b and not na and not nb) or (a == b and na != nb)):
+                    opposed.append(f'{key[0]} {" ".join(sorted(key[1]))} FY{key[2][0]} to FY{key[2][1]}: "{ta}" against "{tb}"')
+    if opposed:
+        issues.append(_report_issue('contradiction-direction', 'major', 'Two sentences say opposite things about the same line over the same '
+                                    'years (one that it rose, the other that it fell).', 'Say it once, the way the series goes, or '
+                                    'name the span each sentence means.', list(dict.fromkeys(opposed))))
+    # 2. two values for one line in one year and case
+    seen, clash = {}, []
+    for row in traced:
+        info = row.get('ledger')
+        if not info:
+            continue
+        subjects, metrics, case, years, unit, number, tol, entry = info
+        if not metrics or unit not in ('usd', 'usd_ps', 'pct', 'x') or entry.kind != 'level' or entry.tokens or entry.basis or entry.sub or \
+                len(years) > 1 or len(subjects) != 1 or _LEDGER_SKIP.search(row['sentence']):
+            continue
+        for number_b, tol_b, sentence_b, section_b, entry_b in seen.get((subjects, metrics, case, years, unit), []):
+            if abs(number - number_b) > tol + tol_b + 1e-9 and entry is not entry_b and row['sentence'] != sentence_b:
+                clash.append(f'{row["figure"]} ({row.get("section")}): "{row["sentence"][:100]}" against "{sentence_b[:100]}" ({section_b})')
+        seen.setdefault((subjects, metrics, case, years, unit), []).append((number, tol, row['sentence'], row.get('section'), entry))
+    if clash:
+        issues.append(_report_issue('contradiction-value', 'major', 'Two sentences give two values for one line, year and case.',
+                                    'Give the one value the model holds, or name what tells the two apart (the case, the year, the basis).',
+                                    list(dict.fromkeys(clash))))
+    # 3. a company said to hold and to lack the same advantage
+    held = {}
+    for section, kind, text, _ in units:
+        if kind not in ('p', 'item', 'quote'):
+            continue
+        for sentence in RT.split_sentences(text):
+            for subject, topic, sign in polarity_claims(sentence):
+                if re.fullmatch(r'(?i)the\s+(?:company|firm|business|retailer|group)', subject):
+                    subject = pool.company          # "the company" is the company the report values
+                else:
+                    subject = next(iter(RT.named_subjects(pool, subject)), subject)
+                held.setdefault(str(subject).lower(), []).append((topic, sign, f'{section}: {sentence[:120]}'))
+    split = []
+    for subject, rows in held.items():
+        for i, (topic, sign, text) in enumerate(rows):
+            for topic_b, sign_b, text_b in rows[i + 1:]:
+                if sign != sign_b and text != text_b and (topic <= topic_b or topic_b <= topic):
+                    split.append(f'{subject}: "{text}" against "{text_b}"')
+    if split:
+        issues.append(_report_issue('contradiction-claim', 'major', 'One section says a company holds an advantage and another says it holds none.',
+                                    'Hold one view and state it once; argue the case against it in its own paragraph.', list(dict.fromkeys(split))))
+    return issues
+
+
 def _units_of(display):
     from . import report_trace as RT
     found = list(RT.figures(display))
@@ -3106,6 +3287,26 @@ def style_problems(text):
     return out
 
 
+_NOT_SHEETS = {'balance', 'fact', 'term', 'data', 'work', 'cheat', 'time', 'score', 'spread', 'income', 'cash', 'answer', 'tax', 'rate',
+               'price', 'order', 'call', 'rap', 'bid', 'ask', 'summary'}
+
+
+def sheet_problems(text, names=()):
+    """Mentions of a workbook sheet or tab in a sentence (rule 11: no sheet names in prose). ``names`` are the workbook's own sheet
+    names (its keys file lists them), so a sheet outside the six the pattern knows is read too; "the Valuation sheet", a capitalised
+    word before "sheet" or "tab" after "the", is read as a sheet name when it is not an accounting word ("the balance sheet")."""
+    out = []
+    for name in dict.fromkeys(n for n in names or () if isinstance(n, str) and n.strip()):
+        n = re.escape(name.strip())
+        for m in re.finditer(r'(?-i:\b%s)\s+(?:sheet|tab|worksheet)s?\b|\b(?:sheet|tab|worksheet)\s+(?:named\s+|called\s+)?["\u201c\']?(?-i:%s)\b'
+                             % (n, n), text or '', re.I):
+            out.append(m.group(0))
+    for m in re.finditer(r'\bthe\s+(?-i:([A-Z][A-Za-z]{2,}(?:\s+[A-Z][A-Za-z]{2,})?))\s+(?:sheet|tab|worksheet)\b', text or '', re.I):
+        if m.group(1).split()[0].lower() not in _NOT_SHEETS and m.group(0) not in out:
+            out.append(m.group(0))
+    return out
+
+
 def code_style_problems(where, text):
     """``style_problems`` for text that code writes. A source line names the model sheet it draws on ("Model sheet:
     Inputs.", rule 11: each exhibit names its source and its sheet); that is a source, not navigation inside a sentence."""
@@ -3150,18 +3351,24 @@ def _tldr_issues(draft):
             items.append(f'the TL;DR is {len(spans)} bold sentences' + (' and some plain text' if rest else '') +
                          f'; it takes exactly {REPORT_TLDR_SENTENCES}, all bold')
         for span in spans:
+            if len(report_sentences(span)) > 1:
+                items.append(f'a TL;DR bold span holds {len(report_sentences(span))} sentences; each of the {REPORT_TLDR_SENTENCES} holds '
+                             f'exactly one: {span[:70]}')
             if _words(span) > REPORT_TLDR_WORDS:
                 items.append(f'a TL;DR sentence has {_words(span)} words, over {REPORT_TLDR_WORDS}: {span[:70]}')
             if _figure_count(span) > REPORT_TLDR_FIGURES:
                 items.append(f'a TL;DR sentence holds {_figure_count(span)} figures, over {REPORT_TLDR_FIGURES}: {span[:70]}')
     debate = re.search(r'^###\s+The debate\b', page1, re.M)
     head = page1[:debate.start()] if debate else page1
-    abstract = None
+    abstract, summaries = None, []
     for section, kind, text in report_paragraphs(head):
         if kind == 'p' and not text.startswith(('*', '[[', '#')):
-            abstract = text
-            break
+            summaries.append(text)
+    abstract = summaries[0] if summaries else None
     low, high = REPORT_ABSTRACT_WORDS
+    if len(summaries) > 1:
+        items.append(f'{len(summaries)} summary paragraphs between the answer box and the debate; exactly one, of about 120 words '
+                     f'({low} to {high}): the second begins "{summaries[1][:60]}"')
     if abstract is None:
         items.append(f'an abstract-style summary paragraph of about 120 words ({low} to {high}) after the answer box')
     elif not low <= _words(strip_citations(abstract)) <= high:
@@ -3302,8 +3509,8 @@ def _required_path_issues(units):
 
 def _heading_issues(draft, material):
     """Rule 5 (v0.17): the headings are the outline's numbered sections and a section carries no heading of its own. Flags, minor, a
-    sub-heading or a bold run-in heading inside a numbered section, and a numbered section the outline does not name (no kind tag, or
-    an unknown one). The outline's own headings are never counted."""
+    sub-heading or a bold run-in heading inside a numbered section. The outline's own headings are never counted; a numbered section
+    the outline does not name (no kind tag, or an unknown one) is a major finding of its own, ``outline-untagged``."""
     items, numbered = [], False
     for line in read_form(draft).split('\n'):
         stripped = line.strip()
@@ -3316,8 +3523,6 @@ def _heading_issues(draft, material):
                 items.append(f'sub-heading inside a numbered section: {title[:80]}')
         elif numbered and re.match(r'^\*\*(?!Exhibit\b)[^*]{1,80}\*\*[.:]?(?:\s|$)', stripped):
             items.append(f'run-in heading: {stripped[:80]}')
-    items += [f'section {number} is not an outline section (no kind tag, or an unknown one): {heading[:60]}'
-              for number, kind, heading in (material.get('sections') or []) if kind is None]
     if not items:
         return []
     return [_report_issue('extra-headings', 'minor', 'A heading that is not one of the outline\'s numbered sections (rule 5): a section '
@@ -3397,12 +3602,14 @@ def _voice_issues(material, draft, units, evidence_units):
     issues = []
     # The text the writer's words are checked in: every unit, and the writer's evidence-table words.
     seen = []
-    # A numbered section headed "Conclusion" or "Summary" is the plain closing section the style asks for (v0.17); a run-in
-    # label ("Conclusion:"), an unnumbered line and every other conclusion label stay banned.
-    closing = sum(1 for _, kind, text in report_paragraphs(draft) if kind == 'heading' and
-                  re.fullmatch(r'\d+\.\s+(?:Conclusion|Summary)\s*(?:\{#conclusion\})?', text.strip(), re.I))
+    # A numbered section headed "Conclusion" or "Summary", or a "### Conclusion" or "### Summary" heading, is the plain closing
+    # part the style asks for (v0.17); a run-in label ("Conclusion:"), an unnumbered "##" line and every modified or other
+    # conclusion label ("Final assessment", "Executive summary") stay banned.
+    closing = sum(1 for line in read_form(draft).split('\n')
+                  if re.fullmatch(r'(?:##\s+\d+\.\s+|###\s+)(?:Conclusion|Summary)\s*(?:\{#conclusion\})?', line.strip(), re.I))
+    sheets = material.get('sheet_names') or ()
     for section, kind, text, _ in list(units) + list(evidence_units):
-        for check, fragment in style_problems(text):
+        for check, fragment in style_problems(text) + [('prose-navigation', hit) for hit in sheet_problems(text, sheets)]:
             if check == 'banned-labels' and kind == 'heading' and closing and text.strip().lower() in ('conclusion', 'summary'):
                 closing -= 1
                 continue
@@ -3536,7 +3743,7 @@ def _voice_issues(material, draft, units, evidence_units):
 
 
 
-_TABLE_REF = re.compile(r'\b[Tt]ables?\s+((?:[A-Z]\d+)(?:\s*(?:,|and|to|or)\s*[A-Z]?\d+)*)')
+_TABLE_REF = re.compile(r'\b[Tt]ables?\s+((?:[A-Z]?\d+)(?:\s*(?:,|and|to|or)\s*[A-Z]?\d+)*)')
 
 
 def _reference_issues(material, draft, prose):
@@ -3555,15 +3762,25 @@ def _reference_issues(material, draft, prose):
                 unknown.append(f'Exhibit {{{key}}}')
     for m in re.finditer(r'\bExhibits?\s+(\d+)\b', strip_citations(draft)):
         unknown.append(f'Exhibit {m.group(1)}: exhibits are named by key ("Exhibit {{key}}"); Python numbers them')
+    for m in re.finditer(r'\b(?:Figures?|Fig\.|Charts?|Graphs?|Panels?|Plots?|Illustrations?)\s+(?:\d+|\{[^}\n]{0,60}\})', strip_citations(draft)):
+        unknown.append(f'{m.group(0)}: the report has exhibits only, named by key ("Exhibit {{key}}"); Python numbers them')
     numbered = {int(number) for number, _, _ in material.get('sections') or []}
     for match in re.finditer(r'\bsections?\s+(\d+)(?:\s*(?:,|and|to)\s*(\d+))*', prose, re.I):
         for number in re.findall(r'\d+', match.group(0)):
             if int(number) not in numbered:
                 unknown.append(f'section {number}')
-    appendices = set(re.findall(r'^## Appendix ([A-Z])\b', draft, re.M))
+    letters = re.findall(r'^## Appendix ([A-Z])\b', read_form(draft), re.M)
+    appendices = set(letters)
     for letter in re.findall(r'\bAppendix ([A-Z])\b', prose):
         if letter not in appendices:
             unknown.append(f'Appendix {letter}')
+    # The appendices run A, B, C in order, each once, and all stand before the financial appendix code places after them.
+    if letters != [chr(65 + i) for i in range(len(letters))]:
+        unknown.append('appendix letters ' + ', '.join(letters) + ': they run A, B, C in order, none skipped or repeated')
+    at = read_form(draft).find('[[financial-appendix]]')
+    last = max((m.start() for m in re.finditer(r'^## Appendix [A-Z]\b', read_form(draft), re.M)), default=-1)
+    if at >= 0 and last > at:
+        unknown.append('an appendix placed after the financial appendix: [[financial-appendix]] follows the last appendix')
     tables = set(material.get('tables') or [])
     for m in _TABLE_REF.finditer(prose):
         for number in re.findall(r'[A-Z]?\d+', m.group(1)):
@@ -3572,8 +3789,9 @@ def _reference_issues(material, draft, prose):
                 unknown.append(f'table {label} (the financial appendix has ' + (', '.join(sorted(tables)) or 'no numbered tables') + ')')
     if unknown:
         return [_report_issue('cross-reference', 'major', 'References to exhibits, sections, appendices or tables that do '
-                              'not exist (rule 5).', 'Point each reference at a placed exhibit (by key), an existing '
-                              'section or appendix, or a table of the financial appendix (F1, F2, ...).', unknown)]
+                              'not exist, or appendices out of order (rule 5).', 'Point each reference at a placed exhibit (by key), an existing '
+                              'section or appendix, or a table of the financial appendix (F1, F2, ...); letter the appendices A, B, C in order '
+                              'before the financial appendix.', unknown)]
     return []
 
 
@@ -3611,6 +3829,12 @@ def _code_text_issues(material, pool):
         b, d, v = _text_checks(text)
         items += [f'{where}: {x}' for x in b] + [f'{where}: dash "{x}"' for x in d] + [f'{where}: voice: {x}' for x in v]
         items += [f'{where}: {check}: {fragment}' for check, fragment in code_style_problems(where, text)]
+        # A descriptive label or note ("Revenue of $999.9B in FY2026") prints a figure like a sentence does: it is traced like one.
+        # (The appendix tables' labels and notes; an exhibit's own labels are read from its facts, not traced here.)
+        if pool is not None and len(text.split()) >= 3 and re.search(r'\d', text) and not str(where).startswith('label of Exhibit'):
+            # (Only amounts and percents: a count of years or a multiple in a note is a parameter the appendix prints, not a claim.)
+            items += [f'{where}: {row["figure"]}: {row["reason"]}' for row in RT.trace_text(pool, text, where=where)
+                      if row['status'] == 'untraced' and re.search(r'[$%\u20ac\u00a3]|\b(?:billion|million|percent)\b', row['figure'], re.I)]
     out = []
     if items:
         out.append(_report_issue('code-text', 'major', 'Text that code writes (a title, subtitle, source line, label, tile, '
@@ -3618,7 +3842,7 @@ def _code_text_issues(material, pool):
                                  'no first person, label, coined term or navigation) or prints a figure that traces to '
                                  'nothing.', 'A code fix (the writer cannot answer this).', items))
     # One name for each line (rule 10), across what code writes and the prose: graded as the prose's own check is.
-    code = '\n'.join(entry[1] for entry in material.get('code_texts') or [])
+    code = '\n'.join([entry[1] for entry in material.get('code_texts') or []] + [text for _, text in material.get('code_labels') or []])
     prose = report_prose(material.get('draft') or material.get('reading') or '')
     names = []
     # The short names code prints in its own labels and source lines ("Capex / revenue", "cash from operations less capex") are the
@@ -3636,10 +3860,27 @@ def _code_text_issues(material, pool):
 
 
 def empty_sections(draft):
-    """Level-two headings (numbered sections and appendices) followed by nothing before the next level-two heading."""
+    """Level-two headings (numbered sections and appendices) followed by nothing before the next level-two heading, and a level-three
+    heading ("### The debate: ...") followed by no text or exhibit before the next heading or placeholder."""
     out, current, filled = [], None, False
-    for line in (draft or '').split('\n') + ['## (end)']:
+    sub, sub_filled = None, False
+    lines = read_form(draft or '').split('\n') + ['## (end)']
+    for line in lines:
         stripped = line.strip()
+        if stripped.startswith('#'):
+            if sub is not None and not sub_filled:
+                out.append(sub)
+            sub, sub_filled = None, False
+            level = len(stripped) - len(stripped.lstrip('#'))
+            if level == 3:
+                sub = re.sub(r'\s*\{#[a-z_]+\}\s*$', '', stripped.lstrip('#').strip())
+        elif stripped and sub is not None:
+            if re.fullmatch(r'\[\[[^\[\]]*\]\]', stripped):      # a placeholder ([[contents]], [[tiles]]) ends the sub-section
+                if not sub_filled:
+                    out.append(sub)
+                sub, sub_filled = None, False
+            else:
+                sub_filled = True
         if stripped.startswith('## '):
             if current is not None and not filled:
                 out.append(current)
@@ -3685,18 +3926,35 @@ def _conclusion_issues(material, draft):
 
 
 def _outline_issues(material, draft):
-    """The outline of report-style v0.10: the required sections in order, the first page, the closing parts."""
+    """The outline of report-style v0.10: the required sections in order, the first page, the closing parts.
+
+    Every recognised kind is read against the outline's order (``material['kinds']``, the writer's SECTION_KINDS, the required kinds
+    when it is not given), so an optional section out of place or written twice is as much a fault as a required one; a numbered
+    section that carries no kind tag, or one the outline does not know, is a major fault (it is outside the outline)."""
     out = []
-    kinds = [kind for _, kind, _ in material.get('sections') or []]
+    sections = material.get('sections') or []
+    kinds = [kind for _, kind, _ in sections]
     required = list(material.get('required') or [])
+    known = list(material.get('kinds') or required)
     missing = [kind for kind in required if kind not in kinds]
-    order = [kind for kind in kinds if kind in required]
+    present = [kind for kind in kinds if kind in known]
+    twice = [kind for kind in dict.fromkeys(present) if present.count(kind) > 1]
     if missing:
         out.append(_report_issue('outline-missing', 'major', 'Required sections are missing (What the report is).',
                                  'Write each required section in the prescribed order.', missing))
-    if order != [kind for kind in required if kind in order]:
+    if twice:
+        out.append(_report_issue('outline-duplicate', 'major', 'A section of the outline is written more than once (What the report is: '
+                                 'one section for each part of the outline).', 'Keep one section of each kind and fold the second into it.',
+                                 [f'{kind} ({present.count(kind)} sections)' for kind in twice]))
+    if present != sorted(present, key=known.index):
         out.append(_report_issue('outline-order', 'major', 'Sections are out of the prescribed order.',
-                                 'Follow the order of the outline.', order))
+                                 'Follow the order of the outline.', present))
+    untagged = [f'section {number} "{heading[:60]}" carries no kind tag, or one the outline does not know'
+                for number, kind, heading in sections if kind is None]
+    if untagged:
+        out.append(_report_issue('outline-untagged', 'major', 'A numbered section outside the outline: it has no kind tag ("{#kind}") or '
+                                 'an unknown one.', 'Tag every numbered section with its outline kind, or fold its text into the section '
+                                 'it belongs to.', untagged))
     numbers = [int(number) for number, _, _ in material.get('sections') or []]
     if numbers and numbers != list(range(1, len(numbers) + 1)):
         out.append(_report_issue('outline-numbering', 'minor', 'Section numbers are not consecutive from 1.',
@@ -3772,6 +4030,17 @@ def _headline_issues(material, draft):
                          f'method\'s value per share, {money(value)} a share, then the governing thought')
         elif not re.match(r'\s+(?:a|per)\s+share\b', text[first.end:]):
             items.append(f'the title leads with {first.display} but does not say "a share"')
+        else:
+            # The value leads: nothing stands before it but the company's name and ticker ("Walmart (WMT): "), and a governing
+            # thought, a clause of its own, follows "a share" (rule 4: the value first, then the thought).
+            lead = text[:first.start]
+            if not re.fullmatch(r'\s*(?:[^:()$\d]{1,60}?(?:\(\s*[A-Za-z][A-Za-z.\-]{0,7}\s*\))?\s*[:\u2013-]\s*)?', lead):
+                items.append(f'the title does not lead with the value: "{lead.strip()[:60]}" stands before {first.display}; open with '
+                             f'{money(value)} a share, after the company\'s name and ticker at most')
+            thought = re.sub(r'^\s+(?:a|per)\s+share\b', '', text[first.end:])
+            if len(re.findall(r"[A-Za-z][A-Za-z'\u2019-]*", thought)) < 3:
+                items.append(f'the title gives {first.display} a share and no governing thought after it: follow the value with a clause '
+                             f'that states what the report finds')
     page1 = draft.split('\n## ', 1)[0].split('[[contents]]', 1)[0]
     box = [ln[1:].strip() for ln in page1.split('\n') if ln.lstrip().startswith('>')]
     paragraphs, current = [], []
@@ -3802,8 +4071,26 @@ def _headline_issues(material, draft):
                           'answer box, give the value with the pessimistic and optimistic values beside it.', items)]
 
 
+def _exhibit_homes(draft):
+    """{exhibit key: kind tag of the numbered section that places it}; an exhibit on page 1, in an appendix or under an untagged
+    section has the tag None (or "page1", "appendix")."""
+    homes, home = {}, 'page1'
+    for line in read_form(draft).split('\n'):
+        stripped = line.strip()
+        if stripped.startswith('## '):
+            m = re.match(r'^## (?:\d+\.\s+.*?\{#([a-z_]+)\}|Appendix [A-Z]\b.*|\d+\..*)\s*$', stripped)
+            home = (m.group(1) if m and m.group(1) else 'appendix' if re.match(r'^## Appendix\b', stripped) else None)
+        else:
+            m = _EXHIBIT_LINE.match(stripped)
+            if m:
+                homes.setdefault(m.group(1), home)
+    return homes
+
+
 def _signpost_issues(material, draft):
-    """Signposts separate the paths: every year the signposts exhibit shows is outside its noise band (rule 9)."""
+    """Signposts separate the paths: every year the signposts exhibit shows has every pair of paths outside the noise band (rule 9:
+    "check every pair of the base, optimistic, pessimistic and price paths against a stated noise band"), and the exhibit stands in
+    the section on what would change the view."""
     record = material.get('signposts')
     if not record:
         return []
@@ -3814,6 +4101,13 @@ def _signpost_issues(material, draft):
         out.append(_report_issue('signposts-missing', 'major', 'The signposts exhibit is not placed: what would change '
                                  'the view needs years that tell the paths apart (rule 9).',
                                  'Place Exhibit {signposts} in the section on what would change the view.'))
+    else:
+        home = _exhibit_homes(draft).get('signposts')
+        if home != 'change':
+            where = {'page1': 'page 1', 'appendix': 'an appendix', None: 'a section with no outline tag'}.get(home, f'the section tagged {{#{home}}}')
+            out.append(_report_issue('signposts-misplaced', 'major', 'The signposts exhibit is not in the section on what would change the '
+                                     'view (rule 9: the signposts are what would change the view).',
+                                     'Place Exhibit {signposts} in the section tagged {#change}.', [f'Exhibit {{signposts}} stands in {where}']))
     if band is None:
         return out
     by_year = {}
@@ -3822,22 +4116,105 @@ def _signpost_issues(material, draft):
             by_year.setdefault(fact['period'], {})[fact.get('entity')] = fact['value']
     close = []
     for year, values in by_year.items():
-        base = values.get('Base')
-        paths = [v for k, v in values.items() if k not in ('Base', 'Optimistic', 'Pessimistic')]
-        if base is None:
+        names = [k for k, v in values.items() if isinstance(v, (int, float))]
+        pairs = [(abs(values[a] - values[b]), a, b) for i, a in enumerate(names) for b in names[i + 1:]]
+        if not pairs:
             continue
-        spread = min(abs(v - base) for v in paths) if paths else (
-            max(values.values()) - min(values.values()) if len(values) > 1 else 0)
+        spread, a, b = min(pairs)
         if spread + 1e-12 < band:
-            close.append(f'{year}: the paths are {100 * spread:.2f} points apart, inside the {100 * band:.1f}-point noise band')
+            close.append(f'{year}: {a} and {b} are {100 * spread:.2f} points apart, inside the {100 * band:.1f}-point noise band')
     if close:
-        out.append(_report_issue('signposts-noise', 'major', 'A signpost year cannot tell the paths apart.',
-                                 'Show only years where the paths differ by more than the noise band.', close))
+        out.append(_report_issue('signposts-noise', 'major', 'A signpost year cannot tell the paths apart (every pair of paths is checked, '
+                                 'not only the price\'s path against the base case).',
+                                 'Show only years where every pair of paths differs by more than the noise band.', close))
     return out
 
 
+_RATIO_OP = re.compile(r'\bdivided\s+by\b|\bover\b|(?<=\w)\s*/\s*(?=\w)|\bas\s+(?:a\s+)?(?:share|percent(?:age)?|fraction|proportion|ratio)\s+of\b|'
+                       r'\brelative\s+to\b|\bratio\s+of\b', re.I)
+_LEFT_STOP = frozenset('from to is are was were be been means mean as by with and or than for in on at that which when where while but if '
+                       'switches switch switched changes change changed moves move moved becomes become became uses use used '
+                       'takes take took ran run rose rise rises fell falls grew grows went came held stays stayed moved moves ends ended stood '
+                       'sold paid reached stand stands runs'.split())
+_RIGHT_STOP = frozenset('to in and or was is are were from as when while because which that where across for with on at by but if than '
+                        'instead rather'.split())
+_NOT_DENOMINATORS = frozenset('next last past coming following previous prior forecast record period time long entire whole full several '
+                              'many each every this that these those all both one two three four five six seven eight nine ten years '
+                              'year decade quarter quarters month months cycle'.split())
+_ARTICLES = frozenset('the a an its our their his her this that these those'.split())
+
+
+def _stem(word):
+    word = word.lower().strip("'\u2019-")
+    return word[:-1] if len(word) > 3 and word.endswith('s') and not word.endswith('ss') else word
+
+
+def ratio_clauses(sentence):
+    """[(numerator words, denominator words)] of the ratio clauses of a sentence ("operating profit divided by revenue", "net
+    income over total assets", "operating profit as a share of revenue", "the ratio of A to B"), each side a set of lower-case words
+    with the articles and plurals taken off. A clause whose side holds a figure, or whose denominator opens with a time word ("over the
+    next ten years"), is no formula."""
+    out = []
+    text = sentence or ''
+    for m in _RATIO_OP.finditer(text):
+        left = re.findall(r"[A-Za-z][A-Za-z'\u2019-]*|\d[\d.,]*%?|[,;:()$]", text[:m.start()])
+        right = re.findall(r"[A-Za-z][A-Za-z'\u2019-]*|\d[\d.,]*%?|[,;:()$]", text[m.end():])
+        num, den, bad = [], [], False
+        for tok in reversed(left):
+            if tok.lower() in _LEFT_STOP or tok in ',;:()':
+                break
+            if tok[0].isdigit() or tok == '$':
+                bad = True
+                break
+            num.append(tok)
+            if len(num) >= 5:
+                break
+        for tok in right:
+            if tok.lower() in _RIGHT_STOP or tok in ',;:()':
+                break
+            if tok[0].isdigit() or tok == '$':
+                bad = True
+                break
+            den.append(tok)
+            if len(den) >= 5:
+                break
+        if m.group(0).lower().startswith('ratio') and 'to' in {t.lower() for t in right}:
+            # "the ratio of A to B": the numerator is what follows "of" up to "to", the denominator what follows "to"
+            joined = ' '.join(right)
+            parts = re.split(r'\s+to\s+', joined, 1)
+            num = parts[0].split()[:5]
+            den = re.split(r'[,;:()]|\s(?:in|and|or|was|is|are|from|as)\s', parts[1])[0].split()[:5] if len(parts) > 1 else []
+            bad = False
+        num = frozenset(_stem(t) for t in reversed(num) if t.lower() not in _ARTICLES)
+        den_words = [t for t in den if t.lower() not in _ARTICLES]
+        if bad or not num or not den_words or den_words[0].lower() in _NOT_DENOMINATORS:
+            continue
+        out.append((num, frozenset(_stem(t) for t in den_words)))
+    return out
+
+
+def _same_formula(a, b):
+    (n1, d1), (n2, d2) = a, b
+    return bool(n1 and n2 and d1 and d2) and (n1 <= n2 or n2 <= n1) and (d1 <= d2 or d2 <= d1)
+
+
+def _term_variants(term):
+    """Regex for the term as the body may write it: words joined by a space or a hyphen, the last word singular or plural, a possessive."""
+    words = re.findall(r"[A-Za-z0-9]+", term)
+    if not words:
+        return re.escape(term)
+    last = words[-1]
+    plural = r'(?:%s|%sies)' % (re.escape(last), re.escape(last[:-1])) if len(last) > 2 and last.endswith('y') and last[-2] not in 'aeiou' \
+        else re.escape(last) + r'(?:e?s)?'
+    return r"\b" + r'[\s\-]+'.join([re.escape(w) for w in words[:-1]] + [plural]) + r"(?:['\u2019]s)?\b"
+
+
+_SWITCH = re.compile(r'\b(?:switch\w*|chang\w+|mov(?:es|ed|ing)\s+(?:from|to)|replac\w+|instead\s+of|rather\s+than|now\s+(?:uses?|measures?|takes?)|'
+                     r'shift\w*|redefin\w+|restat\w+|different\s+(?:formula|definition|basis))\b', re.I)
+
+
 def _key_variable_issues(material, draft):
-    """The thesis's key variable is defined where it is first used, once (rule 7)."""
+    """The thesis's key variable is defined where it is first used, once, and measured one way (rule 7)."""
     variable = material.get('key_variable') or {}
     term, definition = (variable.get('term') or '').strip(), (variable.get('definition') or '').strip()
     if not term:
@@ -3852,7 +4229,7 @@ def _key_variable_issues(material, draft):
                                  'Define the key variable once, where it is first used.', [definition[:200]]))
     start = plain.rfind('\n\n', 0, position) if position >= 0 else -1
     start = 0 if start < 0 else start
-    pattern = re.compile(r'\b%s\b' % re.escape(term), re.I)
+    pattern = re.compile(_term_variants(term), re.I)        # the plural, the hyphen and the possessive are the term too
     before = [m.start() for m in pattern.finditer(plain, 0, start)] if position >= 0 else []
     title_end = plain.find('\n')
     before = [p for p in before if p > title_end]
@@ -3861,23 +4238,64 @@ def _key_variable_issues(material, draft):
         out.append(_report_issue('key-variable', 'major', f'"{term}" is used before the paragraph that defines it.',
                                  'Define the key variable where it is first used.', [snippet]))
     t = re.escape(term)
+    tv = _term_variants(term)
     patterns = (r'["“]?\b%s\b["”]?\s*(?:,\s*)?(?:is|are|means|measures|refers to|is defined as|is measured(?:\s+as|\s+on)?)\b' % t,
                 r'\bwe\s+define\s+(?:the\s+)?["“]?%s\b' % t,
                 r'["“]?\b%s\b["”]?\s*,\s*(?:measured|defined|calculated|computed)\b' % t,
-                r'\bdefine[sd]?\s+["“]?%s["”]?\s+as\b' % t)
-    starts = sorted({m.start() for pattern in patterns for m in re.finditer(pattern, plain, re.I)})
+                r'\bdefine[sd]?\s+["“]?%s["”]?\s+as\b' % t,
+                # wider: other verbs of definition, the term in its variants, and "we take X as ..."
+                r'%s["”]?\s*(?:,\s*)?(?:denotes?|stands\s+for|refers\s+to|equals?|is\s+(?:taken|read|computed|calculated|treated|expressed|'
+                r'understood|defined|measured)\b|are\s+(?:taken|read|computed|calculated|treated|expressed|understood|defined|measured)\b|'
+                r'can\s+be\s+(?:written|defined|expressed|read)\s+as)' % tv,
+                r'\b(?:we|the\s+report|the\s+model)\s+(?:take|takes|use|uses|treat|treats|read|reads|measure|measures|compute|computes|'
+                r'calculate|calculates|count|counts|define|defines)\s+(?:the\s+)?["“]?%s["”]?\s+(?:as|to\s+be|on)\b' % tv,
+                r'\bby\s+["“]?%s["”]?\s+(?:we|the\s+report)\s+mean\b' % tv)
+    starts = sorted({m.start() for pattern_ in patterns for m in re.finditer(pattern_, plain, re.I)})
     definitions = [p for i, p in enumerate(starts) if i == 0 or p - starts[i - 1] > 40]   # one sentence, one definition
     if len(definitions) > 1:
         out.append(_report_issue('key-variable-twice', 'major', f'"{term}" is defined more than once (rule 7; RM2).',
                                  'Define it once, where it is first used, and refer to that definition.',
                                  [plain[p:p + 120].replace('\n', ' ') for p in definitions]))
+    head = (re.findall(r"[A-Za-z]+", term) or [''])[-1]
+    near = r'(?:the\s+)?(?:%s|%s)' % (tv, re.escape(head)) if len(head) >= 4 else tv
     others = [m.group(0) for m in re.finditer(r'\b(?:our|an?|the)\s+(?:other|second|alternative|another)\s+(?:measure|metric|gauge|'
                                               r'definition|reading of)\b|\bmeasured\s+(?:another|a\s+second|two|other)\s+ways?\b|'
                                               r'\bwe\s+also\s+(?:measure|define|track|gauge)\b', plain, re.I)]
+    # The wider wordings count when the sentence is about the key variable (its term or its last word, "the spread").
+    for sentence in report_sentences(re.sub(r'\s+', ' ', plain)):
+        if re.search(near, sentence, re.I):
+            others += [m.group(0) for m in re.finditer(
+                r'\banother\s+(?:measure|metric|gauge|definition|reading|version|yardstick|proxy|way\s+(?:to|of)\s+(?:measur\w+|defin\w+))\b|'
+                r'\b(?:an?|the)\s+(?:additional|further|broader|narrower|wider|different|separate|second|alternative|other)\s+'
+                r'(?:measure|metric|gauge|definition|reading|version|yardstick|proxy)\b|'
+                r'\balternatively\b[^.]{0,40}\b(?:measur\w+|defin\w+)|\b(?:measured|defined|computed)\s+(?:in\s+)?(?:two|both)\s+ways\b',
+                sentence, re.I)]
     if others:
         out.append(_report_issue('key-variable-twice', 'major', f'The key variable "{term}" is measured more than one way, '
                                  'or a second measure stands beside it under another name (rule 7; RM2).',
                                  'Measure it one way; show every reading of that one measure in its table.', others))
+    # A formula that differs from the definition's: a ratio clause, in a sentence about the key variable, whose numerator or
+    # denominator is not the definition's ("switches from operating profit over revenue to net income over total assets").
+    wanted = ratio_clauses(definition)
+    if wanted:
+        term_words = frozenset(_stem(w) for w in re.findall(r"[A-Za-z]+", term))
+        differing = []
+        for sentence in report_sentences(re.sub(r'\s+', ' ', plain)):
+            if strip_citations(definition).replace('**', '').strip() in sentence:
+                continue
+            about = re.search(tv, sentence, re.I) or (re.search(near, sentence, re.I) and _SWITCH.search(sentence))
+            if not about:
+                continue
+            for clause in ratio_clauses(sentence):
+                if term_words and clause[0] >= term_words:
+                    continue                      # "the operating spread over the forecast": the variable itself, no formula
+                if not any(_same_formula(clause, w) for w in wanted):
+                    differing.append(f'{" ".join(sorted(clause[0]))} over {" ".join(sorted(clause[1]))}: {sentence[:120]}')
+        if differing:
+            out.append(_report_issue('key-variable-twice', 'major', f'A formula for "{term}" other than the one defined: its numerator or '
+                                     'denominator differs from the definition\'s (rule 7; RM2).',
+                                     'Measure it one way: the definition\'s formula, in the record, the peers and the forecast.',
+                                     differing))
     return out
 
 

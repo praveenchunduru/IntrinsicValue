@@ -675,3 +675,45 @@ class Stage6Tests(unittest.TestCase):
         self.assertEqual(status(p, 'The base-case operating margin is 4.4% in FY2028.'), ['traced'])
         self.assertEqual(status(p, 'On the standard method, holding the operating margin at 4.2% gives $28.20 a share.')[-1], 'traced')
         self.assertEqual(status(p, 'The standard method gives $28.20 a share.'), ['untraced'])
+
+
+class Stage7Tests(unittest.TestCase):
+    """Writer stage 7: a per-share figure beside "share price", "stock price" or "market price" is the price, and the price has no case;
+    the report-wide ledger's two readings (a direction collected, a figure's key kept)."""
+
+    def price_pool(self):
+        out = T.Pool('Acme', 2026)
+        for case, value in (('base', 36.0), ('bear', 21.0), ('bull', 44.0)):
+            out.add(value, 'usd_ps', subject='Acme', noun='value per share', scenario=case, origin=f'valuation {case} per_share_value')
+        out.add(131.94, 'usd_ps', subject='Acme', noun='share price', origin='valuation market price')
+        return out.finish()
+
+    def test_a_per_share_figure_beside_the_price_words_is_the_price_with_no_case(self):
+        p = self.price_pool()
+        for text in ('The base case is worth $36 a share against a $131.94 share price.',
+                     'Against a $131.94 stock price, the base case is worth $36 a share.',
+                     'The base case is worth $36 a share against a share price of $131.94.',
+                     'The base case is worth $36 a share and the market price is $131.94 a share.',
+                     'The optimistic case is worth $44 a share, against a stock price of $131.94.'):
+            self.assertEqual(status(p, text), ['traced', 'traced'], text)
+        # The price is not a value of a case: a sentence that calls it one is still refused.
+        self.assertEqual(status(p, 'The base case is worth $131.94 a share.'), ['untraced'])
+        self.assertEqual(status(p, 'The share price is $36 a share.'), ['untraced'])
+        self.assertEqual(status(p, 'The market price is $140.00 a share.'), ['untraced'])
+
+    def test_the_trace_hands_the_ledger_its_key(self):
+        p = self.price_pool()
+        rows = T.trace_text(p, 'The base case is worth $36 a share.')
+        subjects, metrics, case, years, unit, number, tol, entry = rows[0]['ledger']
+        self.assertEqual((case, unit, number), ('base', 'usd_ps', 36.0))
+        self.assertEqual(entry.value, 36.0)
+
+    def test_the_direction_claims_are_collected_not_judged(self):
+        p = T.Pool('Acme', 2026)
+        for year, value in ((2015, 100e9), (2026, 200e9)):
+            p.add(value, 'usd', subject='Acme', years={year}, noun='revenue', line='revenue', origin='workbook Historicals')
+        p.finish()
+        found = []
+        self.assertEqual(T.direction_problems(p, "Acme's revenue fell from FY2015 to FY2026.", collect=found), [])
+        self.assertEqual([(c[0], c[2], c[3], c[4]) for c in found], [('Acme', (2015, 2026), -1, False)])
+        self.assertEqual(len(T.direction_problems(p, "Acme's revenue fell from FY2015 to FY2026.")), 1)       # judged as before

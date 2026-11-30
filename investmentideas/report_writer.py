@@ -112,8 +112,10 @@ RULES = (
     'governing thought. Page 1 holds the answer box (a block quote that opens with "**TL;DR:**" and three bold sentences of '
     'at most 25 words and two figures each: the price and what it needs, the record against it, and the standard method\'s '
     'value per share; a second paragraph in the box gives that value with the pessimistic and optimistic cases\' values '
-    'beside it), the key figures, one plain summary paragraph of about 120 words in the manner of a paper\'s abstract, and '
-    'optionally "**Key takeaways:**" with at most four short bullets. State what the price requires as a level that must be '
+    'beside it), the key figures, one plain summary paragraph (one, never two) of about 120 words in the manner of a paper\'s '
+    'abstract, and optionally "**Key takeaways:**" with at most four short bullets. Each bold sentence of the TL;DR is exactly one '
+    'sentence. The title gives the value first, after the company\'s name and ticker at most, and then a clause that states the '
+    'governing thought. State what the price requires as a level that must be '
     'sustained, on more than one path. A required path is the base case\'s margins raised by an amount that grows evenly to '
     'the last forecast year (write it that way, with the year: "the base case\'s margins raised by an amount that grows evenly '
     'to FY2036"), which keeps the base case\'s year-to-year shape; never describe it as rising or falling by the same or an '
@@ -163,11 +165,13 @@ RULES = (
     'investors in April 2026"); name the speaker, the role and the venue with the quarter or date of any quotation. Python '
     'moves your citations to the ledger and links every source. No navigation in a sentence: no section, case, proof, '
     'version or appendix-table number, no sheet name and no drafting history ("this version", "the previous draft"); '
-    'parentheses carry sources. '
+    'parentheses carry sources. No pointer to another place in the report outside parentheses either ("as noted earlier", "see '
+    'the next section", "the exhibit below", "discussed above"): each sentence stands on its own words. '
     '12. The sentences, in a neutral voice: plain declarative statements, verdict first, evidence inside the claim\'s '
     'sentence, plain connectors, one claim a sentence (none over 40 words). No first person ("I", "my", "we", "our", "us", "let\'s"), no '
     'label for a conclusion ("the read", "my read", "bottom line", "assessment", "verdict", "key insight", "takeaway", "net", '
-    '"key point", "what this means", "all told"): state the conclusion in the prose, and close the body with the plain section '
+    '"key point", "what this means", "all told", and the same with a modifier: "final assessment", "executive summary", "overall '
+    'conclusion"): state the conclusion in the prose, and close the body with the plain section '
     'headed "Conclusion" or "Summary" (the one place the word may stand alone, as that section\'s numbered heading). No '
     'recommendation wording of any kind '
     '("Recommendation:", "a short", "an attractive opportunity", the shares called cheap, expensive, rich, fully or fairly priced, '
@@ -180,7 +184,11 @@ RULES = (
     'statement of what the evidence supports. No coined method terms ("most generous terms", "equal steps", "same points", '
     '"noise band", "fee route", "the price\'s path", "signposts\' measure", "return convention", "give-back", and their hyphenated '
     'forms): say it in plain words. No staged drama, no literary or archaic phrasing, no line made clever at the cost of precision, no claim more '
-    'categorical than the evidence. American spelling. Bold only in the TL;DR and the key takeaways. The owner\'s standing '
+    'categorical than the evidence. American spelling. Bold only in the TL;DR and the key takeaways (none in the body, the debate, '
+    'the summary paragraph or an appendix), and no tilde anywhere else ("about" in words). No sentence says the report was written by '
+    'a person or without AI, or that it rests on non-public information or private talks with the company: the foot and the notice '
+    'say what it is. Say each thing once across the whole report: one value for each line, year and case, one direction for each '
+    'line over each span, one view of each advantage. The owner\'s standing '
     'rules: no "X, not Y" contrasts, no closing sentence that restates the paragraph, no consultant abstractions, no '
     'metaphor in place of analysis, no stacked caveats, no needless decimals, no em dashes.')
 
@@ -273,8 +281,8 @@ Then:
   they support. Python removes them from the reading copy and keeps them in the ledger; every source you cite is
   listed and linked. Cite every fact that comes from a filing or an outside document; a citation does not excuse a
   figure: the document must print it, with its unit, in a sentence on the same line.
-- "## Appendix A. Timeline" (a dated list, or an evidence table), then any other appendix, then
-  "[[financial-appendix]]" on its own line. Python writes the closing notice and the Sources section.
+- "## Appendix A. Timeline" (a dated list, or an evidence table), then any other appendix lettered B, C in order (none skipped,
+  no bold), then "[[financial-appendix]]" on its own line, after the last appendix. Python writes the closing notice and the Sources section.
 The DATA object: {"key_variable":{"term":"the key variable's name as the body writes it","definition":"the body's
 sentence that defines it, copied exactly"},"evidence_tables":[...],"owner_lines":[up to five judgment lines of the report
 (the TL;DR's first sentence, the sentence that states the conclusion, a heading that states a view), each copied exactly from
@@ -318,7 +326,7 @@ def appendix_block(tables):
     if not tables:
         return 'FINANCIAL APPENDIX: the workbook was not built, so the appendix has no tables to refer to.'
     names = [_TABLE_LABEL.sub('', str(t.get('title') or '')) for t in tables]
-    return ('FINANCIAL APPENDIX (Python writes it from the workbook; it holds the tables below; refer to it only in words, as "the '
+    return ('FINANCIAL APPENDIX (Python writes it from the workbook; its tables are listed here; refer to it only in words, as "the '
             'financial appendix", and never by a table number or code):\n' + '\n'.join(f'- {name}' for name in names))
 
 
@@ -810,7 +818,59 @@ def writer_prompt(*, company, ticker, reading, catalog, keys, valuation_text, so
 
 
 # ---------------------------------------------------------------- edits
-def apply_edits(body, edits, findings, pool, *, record_keys=()):
+EDIT_GUARD_EXEMPT = frozenset({'report-length', 'page-count', 'words-per-page', 'white-space'})     # properties of the whole body, not of an edit
+
+
+def _guard_key(issue_id, item):
+    """An issue item as the guard compares it: its numbers masked (a statistic that shifts with any edit, a word count or a share,
+    is the same item), its section name taken off (an edit that renames a heading renames every item under it) and its
+    parentheses emptied."""
+    text = re.sub(r'\d[\d,.]*', '#', re.sub(r' \([0-9]+\. [^)]*\)', '', str(item)))
+    text = re.sub(r'^#\.?\s*[^:]{1,80}:\s*', '', text)
+    return (issue_id, re.sub(r'\s*\([^()]{0,60}\)', '', text).strip())
+
+
+def blocking_items(issues):
+    """Counter of the blocker and major items of a list of free-check issues, by check id: how many things the checks find wrong of each
+    kind. An edit that rewrites a passage a finding already names changes the finding's words and not its count."""
+    from collections import Counter
+    out = Counter()
+    for issue in issues or []:
+        if issue.get('severity') in ('blocker', 'major') and issue.get('id') not in EDIT_GUARD_EXEMPT:
+            out[issue['id']] += max(1, len(issue.get('items') or []))
+    return out
+
+
+def plain_guard(pool):
+    """The free checks on a body with no run behind it (a unit test, a replay): the checks that read the body and the pool alone. The
+    exhibits placed in the body are the ones the report may place, and the key variable, the headline and the signposts are not read."""
+    def issues(body):
+        placed = [key for key, _ in exhibit_lines(body)]
+        material = {'draft': body, 'reading': body, 'titles': [], 'evidence': [], 'placed': placed, 'available': placed,
+                    'sections': numbered_sections(body), 'required': REQUIRED_KINDS, 'kinds': KIND_NAMES,
+                    'pool': pool if hasattr(pool, 'entries') else None, 'key_variable': {'term': 'x', 'definition': ''},
+                    'length_range': (0, 10 ** 9), 'owner_lines_approved': True}
+        return [i for i in quality.report_checks(material) if i['id'] not in ('key-variable', 'first-page', 'appendix-missing', 'ai-notice', 'ai-foot')]
+    return issues
+
+
+def guard_problem(guard, before_issues, edited):
+    """(reason or None, the issues of the edited body): the first check id that holds more blocker or major items in the edited body than
+    in the body before it. A finding already open stays open without being the edit's, and one that merely shifted (a word count, a
+    section's name) is the same finding."""
+    after_issues = guard(edited)
+    after, before = blocking_items(after_issues), blocking_items(before_issues)
+    for issue_id in sorted(after):
+        if after[issue_id] > before.get(issue_id, 0):
+            issue = next(i for i in after_issues if i['id'] == issue_id)
+            seen = {_guard_key(issue_id, x) for i in before_issues if i['id'] == issue_id for x in i.get('items') or []}
+            shown = next((str(x) for x in issue.get('items') or [] if _guard_key(issue_id, x) not in seen), None) or \
+                next((str(x) for x in issue.get('items') or []), '') or str(issue.get('issue', ''))
+            return (f'the edit adds a finding of the free checks ({issue_id}, {issue.get("severity", "major")}): {shown[:160]}', after_issues)
+    return None, after_issues
+
+
+def apply_edits(body, edits, findings, pool, *, record_keys=(), guard=None):
     """Apply edits that each answer a named finding: (body, one record per edit).
 
     An edit is refused when it names no finding, when its quote is not exactly once in the body, when it removes a
@@ -819,8 +879,15 @@ def apply_edits(body, edits, findings, pool, *, record_keys=()):
     ``report_trace.Pool``) or a misquoted rate it did not print before; a citation never excuses a figure. An edit that
     answers a finding about wording (any rule outside FIGURE_RULES, any check outside FIGURE_CHECK_IDS) may not add a
     figure at all.
+
+    The edits that pass those quick guards face the report's whole set of free checks: ``guard(body)`` returns the issues
+    ``quality.report_checks`` raises on a body (``report_stage.edit_guard`` builds it from the run, reusing the cached figure pool;
+    without one the pool's own ``edit_guard`` or ``plain_guard`` reads the body and the pool alone). An edit that adds a blocker or a
+    major the body did not hold is refused, and the record says which.
     """
     by_id = findings if isinstance(findings, dict) else {f: {} for f in findings}
+    guard = guard or getattr(pool, 'edit_guard', None) or plain_guard(pool)
+    before_issues = None
     records = []
     for edit in edits if isinstance(edits, list) else []:
         record = {'finding': edit.get('finding') if isinstance(edit, dict) else None, 'applied': False}
@@ -830,6 +897,7 @@ def apply_edits(body, edits, findings, pool, *, record_keys=()):
                       replacement=replacement if isinstance(replacement, str) else None)
         finding = by_id.get(record['finding']) if record['finding'] in by_id else None
         reason = None
+        after_issues = None
         if not isinstance(quote, str) or not quote.strip() or not isinstance(replacement, str):
             reason = 'malformed edit'
         elif record['finding'] not in by_id:
@@ -842,10 +910,22 @@ def apply_edits(body, edits, findings, pool, *, record_keys=()):
             edited = re.sub(r'\n{3,}', '\n\n', body.replace(quote, replacement)) if not replacement.strip() else \
                 body.replace(quote, replacement)
             reason = structure_change(body, edited)
+        if not reason and guard is not None:
+            if before_issues is None:
+                try:
+                    before_issues = guard(body)
+                except Exception:           # noqa: BLE001 - the checks cannot read the body as it stands: only the quick guards apply
+                    guard = None
+            if guard is not None:
+                try:
+                    reason, after_issues = guard_problem(guard, before_issues, edited)
+                except Exception as error:  # noqa: BLE001 - a body the checks cannot read is not an edit to accept
+                    reason = f'the free checks could not read the edited body ({type(error).__name__}: {str(error)[:100]})'
         if reason:
             record['reason'] = reason
         else:
             body = edited
+            before_issues = after_issues
             record['applied'] = True
         records.append(record)
     return body, records
@@ -877,9 +957,12 @@ def _head_sig(line):
     level = len(line) - len(line.lstrip('#'))
     number = re.match(r'^#+\s+(\d+\.|Appendix [A-Z]\.)', line)
     kind = re.search(r'\{#([a-z_]+)\}\s*$', line)
-    # The title (level 1) and sub-heads (level 3 and below) may be reworded; an unnumbered level-2 line stays as it is.
+    # The title (level 1) and sub-heads (level 3 and below) may be reworded; an unnumbered level-2 line stays as it is. The debate
+    # heading ("### The debate: ...") is the one level-3 heading the outline requires: it may be reworded after "The debate" and
+    # is never dropped or renamed.
+    debate = level == 3 and re.match(r'^###\s+The\s+debate\b', line, re.I) is not None
     return (level, number.group(1) if number else None, kind.group(1) if kind else None,
-            None if number else (line if level == 2 else None))
+            None if number else (line if level == 2 else 'The debate' if debate else None))
 
 
 def text_bold_unbalanced(text):
@@ -915,13 +998,13 @@ def edit_problem(quote, replacement, finding, pool, body=None):
             if exhibit and any((_EXHIBIT.match(other) or [None, None])[1] == exhibit.group(1) for other in kept):
                 continue                         # the exhibit stays, with a new title claim
             sig = _head_sig(s) if s.startswith('#') else None
-            if sig and (sig[1] or sig[3] is None) and any(o.startswith('#') and _head_sig(o) == sig for o in kept):
+            if sig and (sig[1] or sig[3] is None or sig[3] == 'The debate') and any(o.startswith('#') and _head_sig(o) == sig for o in kept):
                 continue                         # the title, a numbered heading or a sub-head reworded in place
             return 'replacement removes the line ' + s[:80]
     dropped = set(citations(quote)) - set(citations(replacement)) - set(finding.get('source_refs') or [])
     if dropped:
         return 'replacement drops citations the finding does not name: ' + ', '.join(sorted(dropped))
-    old, new = strip_citations(quote), strip_citations(replacement)
+    old, new = quality.read_form(strip_citations(quote)), quality.read_form(strip_citations(replacement))   # look-alike letters read as the Latin letters
     from .quality import report_paragraphs as _blocks, WRITER_FORBIDDEN as _FORBIDDEN
     forbidden = lambda text: [k for _, k, t in _blocks(text) if k in _FORBIDDEN or
                               (k == 'heading' and re.match(r'^(?:Sources?|Notes?|References|Footnotes?)\b', t, re.I))]
@@ -935,6 +1018,8 @@ def edit_problem(quote, replacement, finding, pool, body=None):
             return 'replacement adds a banned word: ' + why
     if len(REPORT_NOTICE_REMOVED.findall(new)) > len(REPORT_NOTICE_REMOVED.findall(old)):
         return 'replacement adds an author, byline or holdings line (the report states none)'
+    if len(quality.notice_contradictions(new)) > len(quality.notice_contradictions(old)):
+        return 'replacement says the report was not written with AI, or rests on non-public information (the notice says otherwise)'
     for pattern, why in VOICE_FAIL:
         if len(re.findall(pattern, new, re.I)) > len(re.findall(pattern, old, re.I)):
             return 'replacement adds a voice fail: ' + why
