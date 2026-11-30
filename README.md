@@ -47,4 +47,4 @@ The rules follow best practice from leading investors and valuation experts.
 - **Report:** written from the company's filings, its peers' filings and the model. Code ties each printed figure to one fact of the run, with its unit, company and year; a report with an open blocking finding is marked not final.
 - **Review:** a model from a different lab checks the report against the evidence.
 
-More: [method](docs/underwriting.md) · [commands and outputs](docs/reference.md) · [audit record](docs/audit-status.md)
+More: [method](docs/underwriting.md) · [commands and outputs](docs/reference.md) · [known limits](docs/known-limits.md) · [audit record](docs/audit-status.md)

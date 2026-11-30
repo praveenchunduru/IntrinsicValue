@@ -2,8 +2,12 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
-## Unreleased (report/house-style)
+## 0.4.0 (2026-11-30)
 
+- What the checks and tests do not yet guarantee is listed in [docs/known-limits.md](docs/known-limits.md).
+- The writer's own evidence tables are numbered and drawn like any exhibit, and a reference to an exhibit that does not exist is a finding the writer is asked to fix, never a stopped run (the first real run stopped on it).
+- The free checks were calibrated on that first real report: figures from a cited filing are read in the filing's own units and fiscal year, the case and method a paragraph names carry from sentence to sentence, and a credit rating is not read as a rating of the shares. Every edit the reviewer proposes is checked like the draft.
+- Exhibits print only what their charts show: a blank grid cell, a subtitle naming a line the chart leaves out and a peer line drawn across missing years are fixed. The filing sections read more pay tables whole and drop three warnings that were false.
 - Three more kinds of company are refused before any paid call, each with the reason and the filings or figures it rests on: SPAC-born registrants (a 10-K cover that says shell company, or a trust account of half the assets), merger successors (total assets a later 10-K restates by a tenth, share counts restated by an exchange ratio that is no stock split's, or a registrant the company succeeded) and Up-C structures (units of an operating subsidiary exchangeable into Class A stock, exchangeable securities of a subsidiary, or a class of shares with no earnings per share beside a noncontrolling interest).
 - The history reads each year's income lines from the latest statement that presents the year, takes pretax income and revenue from the statement's own line (not a gross line before excise taxes, nor a concept that adds equity-method earnings), leaves leases out of total debt, and puts a warning on a figure it cannot be sure of (a change of reporting entity, a share recast that is no stock split, paired share classes).
 - A full run now writes a long-form research report (`report.html`, `report.md`, `report.pdf` when Chrome is installed) and its Excel model (`model.xlsx`), to the house style: a title that leads with the value per share, the answer first with the key figures, four findings and the debate, thirteen claim sections from the business to what would change the view, a timeline, a financial appendix drawn from the workbook, and every source linked. `--memo` also writes the earlier memo; `--memo-only` writes it alone.
