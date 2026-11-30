@@ -2480,8 +2480,24 @@ class Inputs:
         except (TypeError, ValueError):
             return None
 
+    def scope_category(self):
+        """The category the scope gate (``history.filer_scope``) gave the filer, kept with its history or its peer record; None
+        when the inputs hold no gate result."""
+        for record in (self.records.get('history') or {}, (self.peer(self.ticker) if self.ticker else None) or {}):
+            scope = record.get('filer_scope')
+            if isinstance(scope, dict) and scope.get('category'):
+                return scope['category']
+        return None
+
     def is_financial(self):
-        """Banks, lenders, brokers and insurers (SIC 6000-6411): enterprise value is not meaningful."""
+        """A filer whose debt is part of its operations (a bank, a lender, a broker, an insurer): enterprise value is not meaningful.
+
+        The scope gate decides, from what the company files: an operating company with a finance SIC code (a payments
+        processor, an exchange operator) is operating, and its debt, ROIC and enterprise value are read as any operating
+        company's. The SIC code (6000-6411) is the answer only for inputs that hold no gate result."""
+        category = self.scope_category()
+        if category is not None:
+            return category in ('bank', 'insurer', 'financial_layout')
         sic = self.sic()
         return sic is not None and 6000 <= sic <= 6411
 

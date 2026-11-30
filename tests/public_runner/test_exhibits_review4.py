@@ -371,5 +371,34 @@ class EvidenceTablesAgreeWithTheirColumnsAndRows(unittest.TestCase):
         self.assertNotIn("Walmart's Costco", text)
 
 
+# ---------------------------------------------------------------- N1
+class TheScopeGateSaysWhoIsFinancial(unittest.TestCase):
+    """N1: an operating filer with a finance SIC code is an operating company; the gate's category decides, not the code."""
+
+    def build(self, sic, category):
+        data = r3.records('WMT')
+        peers = data['peers']
+        next(c for c in peers['companies'] if c['ticker'] == peers['subject'])['sic'] = sic
+        if category:
+            data['history']['filer_scope'] = {'supported': category == 'operating', 'category': category, 'reasons': [], 'evidence': {}}
+        return exhibits.catalog(exhibits.Inputs(**data), cases=False)
+
+    def test_an_operating_filer_with_a_finance_sic_code_gets_every_operating_exhibit(self):
+        cat = self.build('6199', 'operating')
+        for key in ('roic_turnover', 'debt_leases', 'ev_by_period', 'peer_economics', 'peer_multiples'):
+            self.assertTrue(cat[key].available, (key, cat[key].reason))
+        for record in cat.available():
+            self.assertNotIn('financial company', record.source, record.key)
+
+    def test_a_bank_by_the_gate_is_financial_whatever_its_code(self):
+        cat = self.build('5331', 'bank')
+        for key in ('roic_turnover', 'debt_leases', 'ev_by_period'):
+            self.assertFalse(cat[key].available, key)
+
+    def test_without_a_gate_result_the_code_still_answers(self):
+        cat = self.build('6021', None)
+        self.assertFalse(cat['roic_turnover'].available)
+
+
 if __name__ == '__main__':
     unittest.main()
