@@ -882,8 +882,11 @@ class CodeTextProvenanceTests(unittest.TestCase):
     def test_source_line_thresholds_are_display_rules_not_figures(self):
         for text in ('Other Bets left out of the chart: under 2% of segment sales, or a margin beyond plus or minus 100%',
                      'n.m.: the denominator is not positive or the multiple exceeds 100x',
-                     'a margin beyond +/-100%', 'no margin up to 95% reaches the price'):
+                     'a margin beyond +/-100%'):
             self.assertIsNone(self.issues([('source line of Exhibit {x}', text)]), text)
+        # "up to" is not a display rule: a grid bound printed after it is read against the exhibit's own bound (below),
+        # so a wrong "up to 59%" with no claim behind it is still a figure that traces to nothing.
+        self.assertIsNotNone(self.issues([('source line of Exhibit {x}', 'no margin up to 59% reaches the price')]))
         found = self.issues([('source line of Exhibit {x}', 'a margin beyond plus or minus 100%, and 37% of sales')])
         self.assertIn('37%', ' '.join(found['items']))              # the threshold is blanked, the figure beside it is not
 

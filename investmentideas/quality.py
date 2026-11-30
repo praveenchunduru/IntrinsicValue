@@ -2562,7 +2562,7 @@ def _reference_issues(material, draft, prose):
 
 
 _DISPLAY_RULE = re.compile(
-    r'\b(?:exceeds?|above|below|under|over|more than|less than|at least|at most|beyond|up to)\s+'
+    r'\b(?:exceeds?|above|below|under|over|more than|less than|at least|at most|beyond)\s+'
     r'(?:(?:plus or minus|\+/-|\u00b1)\s*)?\$?\d[\d,.]*\s?(?:x|%|bp|points?)?')
 
 
@@ -2583,7 +2583,7 @@ def _code_text_issues(material, pool):
             text, wrong = RT.apply_claims(text, claims)
             items += [f'{where}: {x}' for x in wrong]
             # A display rule in a source line ("n.m.: the multiple exceeds 100x", "a margin beyond plus or minus
-            # 100%", "no margin up to 95%") states a threshold, not a figure.
+            # 100%") states a threshold, not a figure. "Up to" is not one: a grid bound it introduces is a claim.
             rules = _DISPLAY_RULE.sub(' ', text)
             items += [f'{where}: {row["figure"]}: {row["reason"]}' for row in RT.trace_text(pool, rules, where=where)
                       if row['status'] == 'untraced']
