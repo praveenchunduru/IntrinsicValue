@@ -1961,6 +1961,13 @@ MIXED_LABEL = re.compile(r'\bpayables\b|accounts payable|accrued (?:liabilities|
 LABEL_DEBT_CONCEPT_NOT = re.compile(r'Equity|Capitalization|Interest|Lease|Deferred|Dividend|Tax|Premium|Discount|Issuance|Unamortized')
 
 
+# A concept that names debt together with an operating liability (Applied Materials' extension concept
+# AccountsPayableandAccruedLiabilitiesCurrentandDebtCurrent, 1,883m, labelled 'Accounts payable and accrued expenses'):
+# a mixed line whatever its label says.
+MIXED_CONCEPT = re.compile(r'(?:AccountsPayable|Accrued|Payables|OtherLiabilities)\w*(?:and|And|Plus)\w*Debt|'
+                           r'Debt\w*(?:and|And|Plus)\w*(?:AccountsPayable|Accrued|Payables|OtherLiabilities)')
+
+
 def debt_line_kind(line):
     """'debt' | 'mixed' | None for one balance-sheet line, by its concept and its label together."""
     local = _identity(_local(line['concept']))
@@ -1968,6 +1975,8 @@ def debt_line_kind(line):
     by_concept = bool(FACE_DEBT.search(local)) and not FACE_DEBT_EXCLUDE.search(local)
     if text and LABEL_NOT_DEBT.search(text):
         return None
+    if MIXED_CONCEPT.search(_local(line['concept'])):
+        return 'mixed'
     if by_concept:
         return 'debt'
     if text and DEBT_LABEL.search(text) and not FACE_EQUITY_LINE.search(_local(line['concept'])) and \
@@ -3641,8 +3650,10 @@ def change_kind(old, new, unit_kind, splits):
             coarse, fine = (a, b) if za > zb else (b, a)
             unit = Decimal(10) ** min(max(za, zb), 6)
             # The coarser reading keeps at least two significant digits: 4,130 million is a rounding
-            # of 4,130,162 thousand and 10 million of 10,443 thousand; 1,000 is not a rounding of 970.
-            if abs(coarse - fine) < unit < abs(coarse):
+            # of 4,130,162 thousand and 10 million of 10,443 thousand; 1,000 is not a rounding of 970. It is a rounding
+            # only where the fine reading rounds to it (half a unit): 2,165,204 thousand rounds to 2,165 million, so
+            # 2,166 million is a later reading, not a rounding of it.
+            if abs(coarse - fine) <= unit / 2 and unit < abs(coarse):
                 return 'rounding'
     return 'restatement'
 
@@ -4618,6 +4629,18 @@ def _drop(line, year, reason):
     return old
 
 
+def _precise_reading(before, face_value, status, source):
+    """The record's reading where the face's only rounds it (the same figure, a later filing in millions beside the
+    year's own in thousands: McDonald's 4,579.3 million of cash, 4,579 on the later balance sheet), as for the lines read
+    from concepts; else the face's. Stated on the source."""
+    if status == 'tied' and before is not None and Decimal(str(before)) != Decimal(str(face_value)) and \
+            change_kind({'value': before, 'filed': ''}, {'value': face_value, 'filed': ''}, 'money', []) == 'rounding':
+        source['precise_reading'] = {'value': _plain(before), 'face_value': _plain(face_value),
+                                     'basis': 'The record\'s reading is the same figure to more digits than the balance sheet presents; it stands.'}
+        return before
+    return face_value
+
+
 def _replacement(record, day, before, before_source):
     """What a balance-sheet reading replaced and why: both figures, the replaced reading's concept and filing, and the
     statement (role) the replacing figure was read in, which presents ``day`` as one of its columns."""
@@ -4854,7 +4877,8 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                     source['captive_finance_debt'] = captive or {
                         'value': None, 'basis': ('Consolidated debt includes the captive finance arm\'s; the balance sheet '
                                                  'does not present it apart. ' + ((issuer or {}).get('category_basis') or ''))}
-                _set(debt, year, record['value'], source)
+                carried = _precise_reading(before, record['value'], status, source)
+                _set(debt, year, carried, source)
             else:
                 status = 'gap'
                 _drop(debt, year, record['reason'])
@@ -4892,7 +4916,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                                   lines['cash_and_short_term_investments']['values'].get(year) is not None else
                                   lines['cash']['sources'].get(year)) or {}
                     source['face_check'].update(_replacement(record, day, own, own_source))
-                _set(cash, year, record['value'], source)
+                _set(cash, year, _precise_reading(own, record['value'], status, source), source)
             else:
                 _drop(cash, year, record['reason'])
                 status = 'gap'

@@ -497,8 +497,12 @@ class RestatementKindTests(unittest.TestCase):
         old, new = {'value': 100, 'filed': '2024-01-01'}, {'value': 20, 'filed': '2024-06-01'}
         self.assertEqual(history.change_kind(old, new, 'shares', [('2024-03-01', 0.2)]), 'split')  # a 1-for-5 reverse split
         self.assertEqual(history.change_kind(old, new, 'shares', []), 'restatement')
-        self.assertEqual(history.change_kind({'value': 1862399000, 'filed': 'a'}, {'value': 1863000000, 'filed': 'b'}, 'money', []),
+        self.assertEqual(history.change_kind({'value': 1862599000, 'filed': 'a'}, {'value': 1863000000, 'filed': 'b'}, 'money', []),
                          'rounding')
+        # review-data-5 m1 (Nucor's FY2022 tax, 2,165,204 thousand, then 2,166 million): 2,165.204 rounds to 2,165, so a later
+        # 2,166 is a later reading, not a rounding of the earlier one.
+        self.assertEqual(history.change_kind({'value': 1862399000, 'filed': 'a'}, {'value': 1863000000, 'filed': 'b'}, 'money', []),
+                         'restatement')
         self.assertEqual(history.change_kind({'value': 1862000000, 'filed': 'a'}, {'value': 1863000000, 'filed': 'b'}, 'money', []),
                          'restatement')
 

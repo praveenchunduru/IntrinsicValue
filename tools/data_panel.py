@@ -748,7 +748,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
             checks.ok()
 
 
-NONCONTROLLING_CLAIM = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest\w*)$')
+# Performance shares of the parent held as temporary equity (AEP's ext:RedeemableNoncontrollingInterestEquityPerformanceShares...) are not a subsidiary's claim.
+NONCONTROLLING_CLAIM = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest(?!\w*Shares)\w*)$')
 
 
 def _check_noncontrolling_complete(checks, year, day, lines, faces):
@@ -835,6 +836,10 @@ def _check_share_equity_statement(checks, year, day, value, source, face, faces,
     if not counts or not references:
         return
     ours = counts[0]
+    if any(abs(float(value) * factor / float(ours) - 1) <= .02 or abs(float(value) / factor / float(ours) - 1) <= .02
+           for factor in (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100)):
+        checks.ok()      # the statement counts shares on another stock split's basis (Intuitive 3-for-1, Netflix 10-for-1)
+        return
     distance = lambda count: min(abs(float(count) / ref - 1) for ref in references if ref)   # noqa: E731
     if abs(_dec(value) - ours) > ours * Decimal('0.005') and distance(ours) < distance(value):
         checks.fail('independent_check', 'shares_outstanding', year,
