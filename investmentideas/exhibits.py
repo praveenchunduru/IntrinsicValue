@@ -302,6 +302,20 @@ FORMATS = {
 }
 
 
+def _house_sign(spec):
+    """The house sign rule for every printed figure: a negative one is in parentheses, never a minus sign; a change keeps its
+    plus sign, and a negative change is in parentheses too."""
+    sd = rc._spec_dict(spec, '{:,.0f}')
+    sd['sign'] = {None: 'neg_parens', 'plus': 'parens'}.get(sd.get('sign'), sd.get('sign'))
+    return sd
+
+
+# Amounts a table quotes at a scale of its own (an evidence table's $M and $K columns), at the house sign rule.
+FORMATS.update({f'usd{word}{places}': (1 / scale, {'fmt': '${:,.%df}%s' % (places, word), 'sign': 'neg_parens'})
+                for word, scale in (('K', 1e3), ('M', 1e6), ('T', 1e12), ('', 1.0)) for places in (0, 1)})
+FORMATS = {name: (scale, _house_sign(spec)) for name, (scale, spec) in FORMATS.items()}
+
+
 # One rounding rule for every figure the catalog prints: table cells, chart labels, titles and source lines.
 # A value is read as the decimal of its shortest repr and cut to 15 significant digits, the precision Excel
 # shows, which also clears the noise of binary arithmetic (0.0725 * 100 is 7.249999999999999 in binary, 7.25
@@ -592,9 +606,11 @@ def series_facts(metric, items, unit, basis, entity, missing=(), before=(), **fr
                 held = [name for name, v in before if beyond(float(v), float(value))]
                 since = held[-1] if held else None
             if since:
+                # The years after ``since`` are all short of the latest value; the one nearest it must print apart from it.
+                after = [v for _, v in (list(before) + items)[[name for name, _ in list(before) + items].index(since) + 1:-1]]
                 fact = {'kind': 'since', 'id': _fid(f'{which} since', None, metric), 'metric': metric, 'which': which,
                         'entity': last, 'value': value, 'since': since, 'unit': unit, 'basis': basis,
-                        'first': items[0][0]}
+                        'first': items[0][0], 'closest_value': lift(max(after, key=float) if which == 'highest' else min(after, key=float))}
                 out.append(_frame(fact, dict(frame, measure='since', at=last, span=span), entity, None))
         steps = [float(items[i][1]) - float(items[i - 1][1]) for i in range(1, len(items))]
         claims = []
@@ -632,17 +648,28 @@ def rank(metric, items, name, unit, basis, among, **frame):
         return None
     fact = {'kind': 'rank', 'id': _fid(f'{name} rank {metric}', None, among), 'metric': metric, 'entity': name,
             'value': value, 'position': position, 'count': len(items), 'leader': ordered[0][0], 'leader_value': ordered[0][1],
-            'unit': unit, 'basis': basis, 'among': among}
+            'unit': unit, 'basis': basis, 'among': among,
+            'neighbour_values': [ordered[i][1] for i in (position - 2, position) if 0 <= i < len(ordered)]}
     return _frame(fact, dict(frame, measure='rank'), name, None)
 
 
-def crossing(metric, path, mark, basis, **frame):
-    """The first year a path [(period, value)] reaches ``mark`` (value, words), or None within the path."""
+def crossing(metric, path, mark, basis, runner_up=None, base_value=None, **frame):
+    """The first year a path [(period, value)] reaches ``mark`` (value, words), or None within the path.
+
+    The fact carries what its words assert: the path's maximum (a path that "stays below" the mark must stay below it as
+    printed), the value in the year it reaches the mark, and the record's runner-up (``runner_up``: (label, value)), so
+    the mark is printed apart from it."""
     value, words = lift(mark[0]), mark[1]
-    hit = next((label for label, v in path if float(v) >= float(value)), None)
+    hit = next(((label, v) for label, v in path if float(v) >= float(value)), None)
     fact = {'kind': 'crossing', 'id': _fid(f'{metric} crosses', None, words), 'metric': metric, 'value': value,
-            'mark': words, 'year': hit, 'first': path[0][0], 'last': path[-1][0], 'unit': 'pct', 'basis': basis,
-            'start_value': path[0][1], 'end_value': path[-1][1]}
+            'mark': words, 'year': hit[0] if hit else None, 'first': path[0][0], 'last': path[-1][0], 'unit': 'pct', 'basis': basis,
+            'start_value': path[0][1], 'end_value': path[-1][1], 'path_max': lift(max(float(v) for _, v in path))}
+    if hit:
+        fact['year_value'] = lift(hit[1])
+    if runner_up:
+        fact['runner_up'], fact['runner_up_value'] = runner_up[0], lift(runner_up[1])
+    if base_value is not None:
+        fact['base_value'] = lift(base_value)
     return _frame(fact, dict(frame, measure='crossing'), None, None)
 
 
@@ -1049,6 +1076,18 @@ def _apart(fmt_one, values, unit, p, what='the two figures', ok=None):
     raise ClaimError(f'{what} differ but tie at this precision ({texts[clash[0][0]]}), so no relation between them can be stated')
 
 
+def _apart_from(fmt_one, value, others, unit, p, what):
+    """(the value's text, the others' texts, step): the value printed at the first step of the ladder at which it differs
+    from every one of ``others`` that is not level with it. Raises ClaimError when it ties one at every step."""
+    values = [float(value)] + [float(o) for o in others]
+    texts = []
+    for step in _ladder(unit, values, p):
+        texts = [fmt_one(v, step) for v in values]
+        if all(texts[0] != t or _level(values[0], v) for t, v in zip(texts[1:], values[1:])):
+            return texts[0], texts[1:], step
+    raise ClaimError(f'{what} differs from a neighbouring figure but ties it at this precision ({texts[0]}), so no record or rank can be stated on it')
+
+
 def _pair_texts(a, b, p, va=None, vb=None):
     """Two figures of one unit printed apart: (ta, tb, tie), tie True only when the values are level."""
     va = a['value'] if va is None else va
@@ -1121,7 +1160,7 @@ def _past(f):
 
 # Line names that take a plural verb. A name is plural only when listed: a guess from its last letter would make
 # "the operating margin the share price requires" plural.
-PLURAL_LINES = ('dividends', 'share repurchases', 'acquisitions', 'dividends and share repurchases', 'short-term borrowings',
+PLURAL_LINES = ('products', 'services', 'products and services', 'dividends', 'share repurchases', 'acquisitions', 'dividends and share repurchases', 'short-term borrowings',
                 'finance lease liabilities', 'operating lease liabilities', 'cash and short-term investments', 'operating expenses',
                 'other operating costs', 'selling, general and administrative expenses')
 
@@ -1190,9 +1229,15 @@ def _dims(a, b):
 _REFERENCE = ('level', 'average', 'median')
 
 
+# What is set against the share price: a value per share, or the price paid for shares. A residual of the bridge (the
+# shortfall or excess of a case from the price) is already a gap to the price, not a level to set against it.
+PRICE_LINES = ('value per share', 'average price paid for its own shares')
+
+
 def _against_price(a, b):
-    """A value per share set against the share price: the comparison the method exists to make."""
-    return a.get('unit') == b.get('unit') == 'usd_per_share' and b.get('noun') == 'share price' and a.get('measure') == b.get('measure') == 'level'
+    """A value per share set against the share price of the same company: the comparison the method exists to make."""
+    return (a.get('unit') == b.get('unit') == 'usd_per_share' and b.get('noun') == 'share price' and a.get('measure') == b.get('measure') == 'level'
+            and a.get('noun') in PRICE_LINES and a.get('subject') == b.get('subject'))
 
 
 def _against_reference(a, b):
@@ -1479,6 +1524,12 @@ def _t_change(fs, p):
     np_, when, cond, cav = _np(f), f['when'], _cond(f), f.get('caveat')
     end = figure(f['unit'], f['end'], p)
     size = _size(f['unit'], f['value'], p)
+    if f['unit'] == 'pct' and size:
+        # A change of a few hundredths of a point is told with its decimals, and the end it leads to is printed at them too: "fell
+        # 0.05 points to 24.93%" can be checked against the ends, where "to 24.9%" could not.
+        places = len((re.match(r'\d+(?:\.(\d+))?', size).group(1)) or '')
+        if places > len((re.match(r'\d+(?:\.(\d+))?', end.lstrip('(').lstrip('-')).group(1)) or ''):
+            end = figure('pct', f['end'], places)
     tail = (', ' + cav) if cav else ''
     if size is None or _level(f['start'], f['end']):
         if not _nil(f):
@@ -1522,9 +1573,31 @@ def _t_effect(fs, p):
     return [_s(f['noun'], verb[0], size, verb[1], f['on'], when, cond), _s(_lead(when), f['noun'], verb[0], size, verb[1], f['on'], cond) if when else None]
 
 
+_MEASURE_WORDS = {'average': 'average', 'median': 'median'}
+
+
+def _measured_noun(f):
+    """The line's noun with its measure word: "average ROIC", "median Treasury rate", "the average Treasury rate" (a figure
+    is what its measure makes it: an average is not a level, and a sentence that drops the word states the wrong figure)."""
+    noun, word = f['noun'], _MEASURE_WORDS.get(f.get('measure'))
+    if not word:
+        return noun
+    m = _DETERMINER.match(noun)
+    return f'{noun[:m.end()]} {word}{noun[m.end():]}' if m else f'{word} {noun}'
+
+
+def _fig(f, text):
+    """A figure's text with the suffix its fact carries ("4.0% a year"): the figure is not 4.0% without it."""
+    suffix = f.get('suffix')
+    return f'{text} {suffix}' if suffix and not str(text).endswith(str(suffix)) else text
+
+
 def _ratio_np(f):
-    """A ratio named with what it is over, so a multiple cannot read as an amount: "Walmart's market value over its net income"."""
-    return _np(f, f"{f['noun']} over {f['of']}") if f.get('measure') == 'ratio' else _np(f)
+    """A figure's line in prose with everything its measure adds: a ratio named with what it is over, so a multiple cannot
+    read as an amount ("Walmart's market value over its net income"), an average or a median with its word."""
+    if f.get('measure') == 'ratio':
+        return _np(f, f"{f['noun']} over {f['of']}")
+    return _np(f, _measured_noun(f))
 
 
 def _no_effects(a, claim):
@@ -1592,15 +1665,19 @@ def _t_compare(fs, p):
             ref = ' '.join(x for x in ('its share price of', tb, b['when']) if x)
             return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _cond(a), be, rel, ref)]
         word = 'average' if b['measure'] == 'average' else ('median' if b['measure'] == 'median' else 'level')
-        ref = ' '.join(x for x in (f'its {word} of', tb, b['when'], _cond(b)) if x)
-        return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref)]
+        ref = ' '.join(x for x in (f'its {word} of', _fig(b, tb), b['when'], _cond(b)) if x)
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), be, rel, ref)]
     if a.get('measure') == 'share':
-        return [_s(a['part'], _share_verb(a), ta, 'of', a['of'], wa, ca, sw, sc + ',', rel,
-                   (_poss(b['part']) if d['part'] else 'its'), tb, ('of ' + b['of']) if d['of'] else '', wb, cb)]
-    ref = _ref(other, tb)
+        # The second share is "its 2.1%" of the same total, "Costco Wholesale's 2.1%" of another part, "the 2.1% of Costco
+        # Wholesale's revenue" of another total; a time phrase both share closes the sentence ("..., each in its latest fiscal year").
+        head = _poss(b['part']) if d['part'] else ('the' if d['of'] else 'its')
+        closing = sw.startswith(', each')
+        return [_s(a['part'], _share_verb(a), ta, 'of', a['of'], wa, ca, '' if closing else sw, sc + ',', rel,
+                   head, tb, ('of ' + b['of']) if d['of'] else '', wb, cb, sw if closing else '')]
+    ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', ta, wa, ca, be, rel, ref, wb, cb, sw, sc),
-            _s('At', ta + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, rel, ref, wb, cb, sw, sc),
+            _s('At', _fig(a, ta) + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
 
 
 def _as_change(f):
@@ -1666,12 +1743,13 @@ def _t_gap(fs, p):
         ta, tb, _ = _pair_texts(a, b, p)
         word = 'its share price' if _against_price(a, b) else 'its ' + ('average' if b['measure'] == 'average' else 'median' if b['measure'] == 'median' else 'level')
         if tie:
-            return [_s(_np(a), 'of', ta, a['when'], _cond(a), _be(a), 'level with', word, 'of', tb, b['when'])]
+            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
         gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p)
         if gap is None:
             raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
         rel = 'above' if diff > 0 else 'below'
-        return [_s(_np(a), 'of', ta, a['when'], _cond(a), _be(a), gap, rel, word, 'of', tb, b['when'], _cond(b) if not _against_price(a, b) else '')]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), gap, rel, word, 'of', _fig(b, tb), b['when'],
+                   _cond(b) if not _against_price(a, b) else '')]
     if a['kind'] != 'level' or a.get('measure') not in ('level', 'requirement', 'average', 'total', 'share'):
         raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"), a["kind"])}; a gap is between two levels')
     ta, tb, _ = _pair_texts(a, b, p)
@@ -1693,14 +1771,15 @@ def _t_gap(fs, p):
     sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
     be = _be(a)
     if tie:
-        return [_s(_ratio_np(a), 'of', ta, wa, ca, be, 'level with', _ref(other, tb), wb, cb, sw, sc)]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, 'level with', _ref(other, _fig(b, tb)), wb, cb, sw, sc)]
     if gap is None:
         raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
     rel = 'above' if diff > 0 else 'below'
-    ref = _ref(other, tb)
+    ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', ta, wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
-            _s(_ratio_np(a), wa, ca, be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', ta, 'against', tb)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
+            _s(_ratio_np(a), wa, ca, be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', _fig(a, ta),
+               'against', _fig(b, tb))]
 
 
 def _what_it(f):
@@ -1741,7 +1820,8 @@ def _t_values(fs, p):
     else:
         texts, _ = _apart(_fig_fn(a), [float(f['value']) for f in fs], a['unit'], p, 'the figures')
     shown = dict(zip([f['id'] for f in fs], texts))
-    fig = lambda f: shown[f['id']] + (f' {f["of"]}' if f.get('measure') == 'ratio' and f is a else '')
+    # The suffix a fact carries ("a year") stays with each figure; a requirement says it once, after the list.
+    fig = lambda f: (shown[f['id']] if a.get('measure') == 'requirement' else _fig(f, shown[f['id']])) + (f' {f["of"]}' if f.get('measure') == 'ratio' and f is a else '')
     common = [c for c in a.get('conditions') or () if all(c in (f.get('conditions') or ()) for f in fs)]
     tail = lambda f: f['when'] if key == 'when' else (_join_conditions([c for c in f.get('conditions') or () if c not in common]) if key == 'conditions' else '')
     verb = _be(a)
@@ -1761,7 +1841,8 @@ def _t_values(fs, p):
             rest = _list([f'{f["part"]} {fig(f)}' for f in fs[1:]])
             return [_s(head, _share_verb(a), fig(a), 'of', a['of'] + ',', rest, shared_when, shared_cond)]
         # The shared time phrase closes the list: "..., Microsoft's 33.1% and Amazon's 18.5%, each in its latest fiscal year".
-        return [_s(head, verb, fig(a) + ',', rest, shared_when, shared_cond)]
+        # Two figures are joined by "and", three or more by commas.
+        return [_s(head, verb, fig(a) + (' and' if len(fs) == 2 else ','), rest, shared_when, shared_cond)]
     items = _list([_s(fig(f), tail(f)) for f in fs])
     if a.get('measure') == 'requirement':
         return [_s('the share price', _verb(a, 'required', 'requires'), _article(a['noun']), 'of', items + ',', a.get('suffix'), shared_when, shared_cond)]
@@ -1825,10 +1906,13 @@ def _t_rank(fs, p):
     if f['kind'] == 'rank':
         where = f'of the {f["count"]} {_AMONG_WORDS.get(f["among"], f["among"])}'
         when = (', each ' + f['when']) if ' its ' in f' {f["when"]} ' else f['when']
+        if f.get('neighbour_values') is None:
+            raise ClaimError(f'{f["id"]} does not carry its neighbours, so its rank cannot be checked')
         if f['position'] == 1:
-            v = figure(f['unit'], f['value'], p)
+            v, _, _ = _apart_from(_fig_fn(f), f['value'], f['neighbour_values'], f['unit'], p, f'{f["entity"]}')
             return [_s(_np(f), 'of', v, _verb(f, 'ranked', 'ranks'), _ordinal(f['position']), where, when, _cond(f))]
-        (v, lv), _ = _apart(_fig_fn(f), [float(f['value']), float(f['leader_value'])], f['unit'], p, f'{f["entity"]} and {f["leader"]}')
+        others = [f['leader_value']] + [n for n in f['neighbour_values'] if not _level(n, f['leader_value'])]
+        v, (lv, *_), _ = _apart_from(_fig_fn(f), f['value'], others, f['unit'], p, f'{f["entity"]} and its neighbours')
         behind = f', behind {_poss(f["leader"])} {lv}'
         return [_s(_np(f), 'of', v, _verb(f, 'ranked', 'ranks'), _ordinal(f['position']), where, when, _cond(f)) + behind]
     _need(f, ('extreme',), None, 'rank')
@@ -1860,7 +1944,7 @@ def _t_rank(fs, p):
         owner = _poss(f['subject']) if f.get('subject') else 'the'
         return [_s(owner, f['which'], f['noun'], where, when, _be(f), v + ',', lead, _cond(f)),
                 _s(owner, f['which'], f['noun'], where, when, _be(f), v + ',', lead + (', against ' + rv + ' ' + runner if runner else ''), _cond(f))]
-    has = _verb(f, 'had', 'has')
+    has = _verb(f, 'had', 'have' if _plural(f['entity']) else 'has')
     return [_s(f['entity'], has, 'the', f['which'], f['noun'], where, when, _cond(f) + ',', v + ',', beyond, _poss(f['runner_up']), rv),
             _s('Of the', f['count'], among + ',', f['entity'], has, 'the', f['which'], f['noun'], when, _cond(f) + ',', v)]
 
@@ -1922,7 +2006,10 @@ def _t_range(fs, p):
 def _t_since(fs, p):
     f = _one(fs)
     _need(f, ('since',), None, 'since')
-    v, np_, be = figure(f['unit'], f['value'], p), _np(f), _be(f)
+    if f.get('closest_value') is None:
+        raise ClaimError(f'{f["id"]} does not carry the nearest value between its years, so its "{f["which"]} since" cannot be checked')
+    v, _, _ = _apart_from(_fig_fn(f), f['value'], [f['closest_value']], f['unit'], p, f'the latest figure ({f["entity"]})')
+    np_, be = _np(f), _be(f)
     return [_s(np_, 'in', f['entity'] + ',', v + ',', be, 'the', f['which'], 'since', f['since']),
             _s('At', v + ',', np_, 'in', f['entity'], be, 'the', f['which'], 'since', f['since'])]
 
@@ -1980,18 +2067,46 @@ def _t_requirement(fs, p):
     if b['kind'] == 'extreme':
         ref = _s(_poss(b['subject']) if b.get('subject') else 'the', b['which'], line(b), b['when'] + ',', bv, 'in', b['entity']) + _beyond_tail(b, p)
     else:
-        ref = _s(_np(b), 'of', bv, b['when'], _cond(b))
+        ref = _s(_ratio_np(b), 'of', _fig(b, bv), b['when'], _cond(b))
     ref = ref[:1].lower() + ref[1:] if not b.get('subject') else ref
     return [_s(head + ',', rel, ref)]
+
+
+def _crossing_mark(f, p):
+    """(the mark printed, the precision step): printed apart from the record's runner-up and the year before the record,
+    and true of the path as printed: a path that stays below the mark stays below it at the printed figure, and one that
+    reaches it reaches the printed figure."""
+    for k in ('path_max', 'runner_up_value'):
+        if f.get(k) is None:
+            raise ClaimError(f'{f["id"]} does not carry its {k.replace("_", " ")}, so the mark cannot be checked against the path and the record')
+    v, runner = float(f['value']), float(f['runner_up_value'])
+    if _level(v, runner):
+        raise ClaimError(f'the record ties with {f.get("runner_up") or "another year"}, so it is not the highest')
+    values = [v, runner] + ([float(f['beyond_value'])] if f.get('beyond') and not _level(v, f['beyond_value']) else [])
+    for step in _ladder('pct', values, p):
+        text = figure('pct', v, step)
+        if any(figure('pct', o, step) == text for o in values[1:]):
+            continue
+        shown = float(text.rstrip('%').replace(',', '')) / 100
+        if f.get('year'):
+            if float(f['year_value']) < shown - 1e-12:
+                continue
+        elif float(f['path_max']) >= shown - 1e-12:
+            continue
+        return text, step
+    raise ClaimError(f'the mark cannot be printed apart from the years of the record and true of the path at this precision ({figure("pct", v, p)})')
 
 
 def _t_crossing(fs, p):
     f = _one(fs)
     _need(f, ('crossing',), None, 'crossing')
-    mark = figure('pct', f['value'], p)
+    if f.get('year') and f.get('base_value') is not None and float(f['base_value']) >= float(f['value']):
+        # "Reaches" asserts a rise to the mark; a base year that already stands at it has nothing to reach.
+        raise ClaimError(f'{f["id"]}: the last reported year already stands at the mark, so the path does not reach it')
+    mark, step = _crossing_mark(f, p)
     words = f['mark']
     if f.get('beyond'):
-        words = words.rstrip(')') + _beyond_tail(f, p) + ')' if words.endswith(')') else words + _beyond_tail(f, p)
+        words = words.rstrip(')') + _beyond_tail(f, p, step) + ')' if words.endswith(')') else words + _beyond_tail(f, p, step)
     lead = _lead(_cond(f))
     if f.get('year'):
         return [_s(lead, _np(f), _verb(f, 'reached', 'reaches'), mark + ',', words + ',', 'in', f['year'])]
@@ -2395,8 +2510,24 @@ class Inputs:
         except (TypeError, ValueError):
             return None
 
+    def scope_category(self):
+        """The category the scope gate (``history.filer_scope``) gave the filer, kept with its history or its peer record; None
+        when the inputs hold no gate result."""
+        for record in (self.records.get('history') or {}, (self.peer(self.ticker) if self.ticker else None) or {}):
+            scope = record.get('filer_scope')
+            if isinstance(scope, dict) and scope.get('category'):
+                return scope['category']
+        return None
+
     def is_financial(self):
-        """Banks, lenders, brokers and insurers (SIC 6000-6411): enterprise value is not meaningful."""
+        """A filer whose debt is part of its operations (a bank, a lender, a broker, an insurer): enterprise value is not meaningful.
+
+        The scope gate decides, from what the company files: an operating company with a finance SIC code (a payments
+        processor, an exchange operator) is operating, and its debt, ROIC and enterprise value are read as any operating
+        company's. The SIC code (6000-6411) is the answer only for inputs that hold no gate result."""
+        category = self.scope_category()
+        if category is not None:
+            return category in ('bank', 'insurer', 'financial_layout')
         sic = self.sic()
         return sic is not None and 6000 <= sic <= 6411
 
@@ -2502,6 +2633,11 @@ class Cases:
             if not math.isclose(ours, theirs, rel_tol=1e-9, abs_tol=1e-9):
                 raise ExhibitError(f'the explicit plan gives {ours:.6f} for {name}, the run {theirs:.6f}')
 
+    def capped(self, rf):
+        """Whether a stated terminal growth of the plan exceeds the risk-free rate ``rf`` and so is capped at it in a case at those rates."""
+        return any(s.get('terminal_growth') is not None and float(s['terminal_growth']) > rf + self.engine.GROWTH_CAP_TOLERANCE
+                   for s in self.plan['scenarios'].values())
+
     @staticmethod
     def _value(param):
         return param['value'] if isinstance(param, dict) else float(param)
@@ -2520,6 +2656,10 @@ class Cases:
             rate = plan['discount_rate']
             rf, erp = self._value(spec['rates']['risk_free_rate']), self._value(spec['rates']['equity_risk_premium'])
             old = rate['risk_free_rate']['value']
+            # The engine's own rate-regime rule: a stated terminal growth above the new risk-free rate is capped at it.
+            for each in plan['scenarios'].values():     # the engine values every scenario at the new rates
+                if each.get('terminal_growth') is not None and float(each['terminal_growth']) > rf + self.engine.GROWTH_CAP_TOLERANCE:
+                    each['terminal_growth'] = rf
             rate['risk_free_rate'] = dict(rate['risk_free_rate'], value=rf)
             rate['equity_risk_premium'] = dict(rate['equity_risk_premium'], value=erp)
             rate['pretax_cost_of_debt'] = dict(rate['pretax_cost_of_debt'], value=rate['pretax_cost_of_debt']['value'] + rf - old)
@@ -2536,6 +2676,9 @@ class Cases:
                 added = self._value(margins['added'])
                 steps = [1.0] * n if margins['shape'] == 'level' else [t / float(max(n - 1, 1)) for t in range(n)]
                 scenario['ebit_margins'] = [m + added * w for m, w in zip(base, steps)]
+            if float(scenario['ebit_margins'][-1]) <= 0:
+                # The premise of a going-concern case fails on these inputs: the exhibit is skipped, not failed.
+                raise Skip('the margin of the case is not positive in its last forecast year, so there is no going-concern terminal value to state')
         if spec.get('growth_added') is not None:
             scenario['growth_rates'] = [g + self._value(spec['growth_added']) for g in scenario['growth_rates']]
         return plan
@@ -3097,6 +3240,52 @@ EVIDENCE_FORMATS = {'percent': ('pct', 'pct'), 'usd': ('usd', 'usd'), 'usd_per_s
                     'multiple': ('x', 'x'), 'bp': ('bp', 'bp'), 'number': ('count', 'number')}
 
 
+_PERIOD_ORDER = re.compile(r'^(?:(Q[1-4]|1H|2H|H1|H2|9M|6M) )?(?:FY)?(\d{2}|\d{4})$')
+_SUB_YEAR = {'Q1': 1, 'Q2': 2, 'Q3': 3, 'Q4': 4, '1H': 2, 'H1': 2, '2H': 4, 'H2': 4, '6M': 2, '9M': 3}
+
+
+def _period_key(label):
+    """(fiscal year, place in the year) of a period label, so columns can be told oldest first; None when it is no period."""
+    text = str(label or '').strip()
+    m = _PERIOD_ORDER.match(text)
+    if m:
+        year = int(m.group(2)) + (2000 if len(m.group(2)) == 2 else 0)
+        return (year, _SUB_YEAR.get(m.group(1), 5))
+    m = re.match(r'^(' + '|'.join(MONTHS) + r') (\d{4})$', text)
+    return (int(m.group(2)), MONTHS.index(m.group(1)) + 1) if m else None
+
+
+def _later_than_reported(label, base_fy):
+    """A period no report can hold yet: a fiscal year after the base year, or a part of a year after the one following it."""
+    key = _period_key(label)
+    if key is None or not base_fy:
+        return False
+    return key[0] > int(base_fy) + (0 if key[1] == 5 else 1)
+
+
+_FORWARD = re.compile(r"\b(expects?|expected|expecting|anticipates?|anticipated|guidance|guides|outlook|forecasts?|projects?|projected|will|plans? to|targets?)\b", re.I)
+
+
+def _guided(column_name, quotes, base_fy):
+    """Whether a column is the company's expectation: a period no report can hold yet, whose quotes look forward."""
+    return _later_than_reported(column_name, base_fy) and any(_FORWARD.search(q or '') for q in quotes)
+
+
+def _rival_in(label, inputs):
+    """The peer company a row's label opens with ("Costco Wholesale operating margin"), or None."""
+    subject = getattr(inputs, 'name', None)
+    names = []
+    for c in (getattr(inputs, 'records', {}).get('peers') or {}).get('companies') or []:
+        try:
+            names.append(inputs.peer_name(c['ticker']))
+        except Exception:  # noqa: BLE001 - a peer without a name is no rival to look for
+            continue
+    for name in sorted({n for n in names if n and n != subject}, key=len, reverse=True):
+        if re.match(r'^' + re.escape(name) + r"(?:'s|’s|')?(?:\s|$)", str(label or ''), re.I):
+            return name
+    return None
+
+
 def _prose_label(label, quotes, inputs):
     """A row or line label inside a sentence: "Global advertising" is "global advertising", while a name ("Walmart
     Connect", "Sam's Club U.S.", "eCommerce", "VIZIO") keeps its capitals. A first word the table's quotes or the
@@ -3128,10 +3317,8 @@ def _evidence_format(column, value, moved=None):
         return F(value, {0: 'pct0', 2: 'pct2'}.get(decimals, 'pct1'))
     if kind == 'usd':
         scale = (column.get('scale') or 'B').upper()
-        name = {'B': 'usdB1' if decimals != 0 else 'usdB0'}.get(scale)
-        if name:
-            return F(value, name)
-        return Txt('${}{}', F(value / _SCALE_WORDS.get(scale, 1.0), 'num1' if decimals != 0 else 'num0'), scale if scale != '' else '')
+        scale = scale if scale in _SCALE_WORDS else ''
+        return F(value, f'usd{scale}{1 if decimals != 0 else 0}')
     if kind == 'usd_per_share':
         return F(value, 'usd2' if decimals != 0 else 'usd0')
     if kind == 'multiple':
@@ -3163,6 +3350,19 @@ def evidence_exhibit(spec, inputs):
             problems.append(f'column {c.get("name")!r}: kind must be one of {", ".join(EVIDENCE_KINDS)}')
     if not str((spec or {}).get('source_line') or '').strip():
         problems.append('source_line (who published the figures) is required')
+    series_in = (spec or {}).get('series_columns') or []
+    if series_in:
+        if not (isinstance(series_in, list) and all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(columns) for i in series_in)):
+            problems.append('series_columns are numbers of columns')
+        else:
+            # A series is one kind of figure over periods, oldest first: its change reads from the first to the last.
+            if len({columns[i].get('kind') for i in series_in}) != 1 or columns[series_in[0]].get('kind') in ('label', 'text', 'date'):
+                problems.append('series_columns hold one kind of figure (a column of dollars and a column of percents are not one series)')
+            keys = [_period_key(columns[i].get('name')) for i in series_in]
+            if any(k is None for k in keys):
+                problems.append('series_columns are named for periods ("Q3 FY2026", "FY2026")')
+            elif any(b <= a for a, b in zip(keys, keys[1:])):
+                problems.append('series_columns run oldest first: a change is told from the first column to the last')
     if problems:
         record = skipped(key or 'evidence', name, '; '.join(problems), kind='evidence')
         record.status = 'rejected'
@@ -3173,7 +3373,7 @@ def evidence_exhibit(spec, inputs):
         if (r, c) not in values:
             raise ExhibitError(f'r{r}c{c} is not a number cell')
         return values[(r, c)]
-    pending, row_quotes = [], {}
+    pending, row_quotes, cell_quotes = [], {}, {}
     label_col = next((i for i, c in enumerate(columns) if c.get('kind') == 'label'), None)
     for r, row in enumerate(rows):
         cells = row.get('cells') or []
@@ -3203,6 +3403,7 @@ def evidence_exhibit(spec, inputs):
                 continue
             value = _evidence_value(cell, kind)
             row_quotes.setdefault(r, []).append(quote)
+            cell_quotes[(r, c)] = quote
             if kind in ('label', 'text', 'date') or (value is None and 'text' in cell):
                 shown = str(cell.get('text', cell.get('value', '')))
                 # A text cell says what its quote says: its words are in the quote ("not disclosed" and the like excepted).
@@ -3291,33 +3492,44 @@ def evidence_exhibit(spec, inputs):
                 continue
             period = column['name'] if (c in series or is_period(column['name'])) else None
             when = f'in {period_words(period)}' if period else ''
-            items, kinds = [], set()
+            # A column no report can hold yet is the company's guidance: said in the present tense and named as such.
+            future = bool(period) and _guided(period, [cell_quotes.get((r, c)) for r in range(len(rows))], inputs.base_fy)
+            guided = ["per the company's guidance"] if future else []
+            items, kinds, rivals = [], set(), set()
             for r, row in enumerate(rows):
                 if (r, c) in values:
                     entity = texts.get((r, label_col)) if label_col is not None else f'row {r + 1}'
                     v = values[(r, c)] * (1e4 if column['kind'] == 'bp' else 1)
-                    noun = prose(entity) if period else f'{prose(entity)} {column["name"].lower()}'.strip()
+                    # A row of another company ("Costco Wholesale operating margin") is that company's figure, not the subject's.
+                    rival = _rival_in(entity, inputs)
+                    own = re.sub(r"^" + re.escape(rival) + r"(?:'s|’s|')?\s*", '', entity, flags=re.I).strip() if rival else entity
+                    noun = prose(own) if period else f'{prose(own)} {column["name"].lower()}'.strip()
+                    rivals.add(rival)
                     # A basis-point figure the quote says rose or fell is a change of its line, told as a change; one with
                     # no direction in its quote (a spread) is a level.
                     delta = column['kind'] == 'bp' and moved.get((r, c))
                     kinds.add(bool(delta))
-                    facts.append(level(column['name'] or 'value', v, unit, spec.get('source_line'), entity, column['name'], subject=subject, noun=noun,
-                                       at=period, when=when, tense='past', delta=delta or None))
+                    facts.append(level(column['name'] or 'value', v, unit, spec.get('source_line'), entity, column['name'], subject=rival or subject, noun=noun,
+                                       at=period, when=when, tense='present' if future else 'past', delta=delta or None, conditions=guided))
                     if not row.get('total'):
                         items.append((prose(entity), v))
-            if len(kinds) == 1:
+            if len(kinds) == 1 and rivals == {None}:
                 for which in ('highest', 'lowest'):
                     facts.append(extreme(column['name'] or 'value', items, which, unit, spec.get('source_line'), 'rows', subject=subject,
-                                         noun=(column['name'].lower() if not period else 'figure'), when=when, tense='past',
-                                         delta=(True in kinds) or None))
+                                         noun=(column['name'].lower() if not period else 'figure'), when=when, tense='present' if future else 'past',
+                                         delta=(True in kinds) or None, conditions=guided))
         if len(series) >= 2:
             first, last = series[0], series[-1]
             for r in range(len(rows)):
                 if (r, first) in values and (r, last) in values:
                     unit = EVIDENCE_FORMATS.get(columns[last]['kind'], ('count',))[0]
                     entity = texts.get((r, label_col)) if label_col is not None else f'row {r + 1}'
+                    future = _guided(columns[last]['name'], [cell_quotes.get((r, last))], inputs.base_fy)
+                    rival = _rival_in(entity, inputs)
+                    own = re.sub(r"^" + re.escape(rival) + r"(?:'s|’s|')?\s*", '', entity or '', flags=re.I).strip() if rival else entity
                     facts.append(change(entity or 'value', values[(r, first)], values[(r, last)], unit, spec.get('source_line'), entity,
-                                        columns[first]['name'], columns[last]['name'], subject=subject, noun=prose(entity or 'value'), tense='past',
+                                        columns[first]['name'], columns[last]['name'], subject=rival or subject, noun=prose(own or 'value'),
+                                        tense='present' if future else 'past', conditions=["per the company's guidance"] if future else [],
                                         span=[period_words(columns[first]['name']), period_words(columns[last]['name'])]))
         if rows_are:
             counted = [r for r in range(len(rows)) if not rows[r].get('total')]

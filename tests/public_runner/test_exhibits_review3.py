@@ -304,7 +304,7 @@ class OneRoundingRule(unittest.TestCase):
         self.assertEqual(exhibits.figure('usd', 228.85e9), '$228.9B')
         self.assertEqual(exhibits.figure('usd', 228849999999.99997), '$228.9B')     # a float sum's noise is cleared, as Excel shows it
         self.assertEqual(exhibits.figure('usd_per_share', 28.525, 2), '$28.53')
-        self.assertEqual(exhibits.fmt(-0.0725, 'pct1'), '-7.3%')
+        self.assertEqual(exhibits.fmt(-0.0725, 'pct1'), '(7.3%)')     # half away from zero; a negative figure is in parentheses (review 4, M2)
         self.assertEqual(float(exhibits.scaled(0.0725, 100)), 7.25)
 
     def test_every_title_figure_equals_its_table_cell(self):

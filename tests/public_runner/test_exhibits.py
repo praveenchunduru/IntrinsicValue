@@ -653,7 +653,9 @@ class ReviewTwoFixes(unittest.TestCase):
         # The caveat travels into every claim that cites the fact, a comparison too.
         history = build('MSFT')['segment_history']
         rates = [f for f in history.facts if f.get('measure') == 'rate' and f.get('caveat')]
-        self.assertIn(rates[0]['caveat'], compose(history, 'compare', rates[0]['id'], rates[1]['id']).text)
+        # Two segments are compared over one window (a change told from the current basis has a window of its own).
+        pair = next((a, b) for a in rates for b in rates if a is not b and a['when'] == b['when'])
+        self.assertIn(pair[0]['caveat'], compose(history, 'compare', pair[0]['id'], pair[1]['id']).text)
         one = [f for f in record.facts if f['id'].endswith('margin_change_one_basis')]
         self.assertTrue(one and all(re.fullmatch(r'[a-z0-9_]+', f['id']) for f in one))
 

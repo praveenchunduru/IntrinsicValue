@@ -258,7 +258,7 @@
    ]
   },
   "result": "impossible",
-  "text": "From FY2012 to FY2026, Walmart's gross margin fell 0.05 points to 24.9%"
+  "text": "From FY2012 to FY2026, Walmart's gross margin fell 0.05 points to 24.93%"
  },
  {
   "key": "peer_economics",
@@ -1037,7 +1037,7 @@
    ]
   },
   "result": "composed",
-  "text": "Walmart's market value was 48x its latest fiscal year's net income, Costco Wholesale's 52x at the November 25, 2026 close"
+  "text": "Walmart's market value was 48x its latest fiscal year's net income and Costco Wholesale's 52x at the November 25, 2026 close"
  },
  {
   "key": "required_margin_steps",
