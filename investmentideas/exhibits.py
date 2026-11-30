@@ -1522,9 +1522,31 @@ def _t_effect(fs, p):
     return [_s(f['noun'], verb[0], size, verb[1], f['on'], when, cond), _s(_lead(when), f['noun'], verb[0], size, verb[1], f['on'], cond) if when else None]
 
 
+_MEASURE_WORDS = {'average': 'average', 'median': 'median'}
+
+
+def _measured_noun(f):
+    """The line's noun with its measure word: "average ROIC", "median Treasury rate", "the average Treasury rate" (a figure
+    is what its measure makes it: an average is not a level, and a sentence that drops the word states the wrong figure)."""
+    noun, word = f['noun'], _MEASURE_WORDS.get(f.get('measure'))
+    if not word:
+        return noun
+    m = _DETERMINER.match(noun)
+    return f'{noun[:m.end()]} {word}{noun[m.end():]}' if m else f'{word} {noun}'
+
+
+def _fig(f, text):
+    """A figure's text with the suffix its fact carries ("4.0% a year"): the figure is not 4.0% without it."""
+    suffix = f.get('suffix')
+    return f'{text} {suffix}' if suffix and not str(text).endswith(str(suffix)) else text
+
+
 def _ratio_np(f):
-    """A ratio named with what it is over, so a multiple cannot read as an amount: "Walmart's market value over its net income"."""
-    return _np(f, f"{f['noun']} over {f['of']}") if f.get('measure') == 'ratio' else _np(f)
+    """A figure's line in prose with everything its measure adds: a ratio named with what it is over, so a multiple cannot
+    read as an amount ("Walmart's market value over its net income"), an average or a median with its word."""
+    if f.get('measure') == 'ratio':
+        return _np(f, f"{f['noun']} over {f['of']}")
+    return _np(f, _measured_noun(f))
 
 
 def _no_effects(a, claim):
@@ -1592,15 +1614,15 @@ def _t_compare(fs, p):
             ref = ' '.join(x for x in ('its share price of', tb, b['when']) if x)
             return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _cond(a), be, rel, ref)]
         word = 'average' if b['measure'] == 'average' else ('median' if b['measure'] == 'median' else 'level')
-        ref = ' '.join(x for x in (f'its {word} of', tb, b['when'], _cond(b)) if x)
-        return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref)]
+        ref = ' '.join(x for x in (f'its {word} of', _fig(b, tb), b['when'], _cond(b)) if x)
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), be, rel, ref)]
     if a.get('measure') == 'share':
         return [_s(a['part'], _share_verb(a), ta, 'of', a['of'], wa, ca, sw, sc + ',', rel,
                    (_poss(b['part']) if d['part'] else 'its'), tb, ('of ' + b['of']) if d['of'] else '', wb, cb)]
-    ref = _ref(other, tb)
+    ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', ta, wa, ca, be, rel, ref, wb, cb, sw, sc),
-            _s('At', ta + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, rel, ref, wb, cb, sw, sc),
+            _s('At', _fig(a, ta) + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
 
 
 def _as_change(f):
@@ -1666,12 +1688,13 @@ def _t_gap(fs, p):
         ta, tb, _ = _pair_texts(a, b, p)
         word = 'its share price' if _against_price(a, b) else 'its ' + ('average' if b['measure'] == 'average' else 'median' if b['measure'] == 'median' else 'level')
         if tie:
-            return [_s(_np(a), 'of', ta, a['when'], _cond(a), _be(a), 'level with', word, 'of', tb, b['when'])]
+            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
         gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p)
         if gap is None:
             raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
         rel = 'above' if diff > 0 else 'below'
-        return [_s(_np(a), 'of', ta, a['when'], _cond(a), _be(a), gap, rel, word, 'of', tb, b['when'], _cond(b) if not _against_price(a, b) else '')]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), gap, rel, word, 'of', _fig(b, tb), b['when'],
+                   _cond(b) if not _against_price(a, b) else '')]
     if a['kind'] != 'level' or a.get('measure') not in ('level', 'requirement', 'average', 'total', 'share'):
         raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"), a["kind"])}; a gap is between two levels')
     ta, tb, _ = _pair_texts(a, b, p)
@@ -1693,14 +1716,15 @@ def _t_gap(fs, p):
     sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
     be = _be(a)
     if tie:
-        return [_s(_ratio_np(a), 'of', ta, wa, ca, be, 'level with', _ref(other, tb), wb, cb, sw, sc)]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, 'level with', _ref(other, _fig(b, tb)), wb, cb, sw, sc)]
     if gap is None:
         raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
     rel = 'above' if diff > 0 else 'below'
-    ref = _ref(other, tb)
+    ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', ta, wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
-            _s(_ratio_np(a), wa, ca, be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', ta, 'against', tb)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
+            _s(_ratio_np(a), wa, ca, be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', _fig(a, ta),
+               'against', _fig(b, tb))]
 
 
 def _what_it(f):
@@ -1741,7 +1765,8 @@ def _t_values(fs, p):
     else:
         texts, _ = _apart(_fig_fn(a), [float(f['value']) for f in fs], a['unit'], p, 'the figures')
     shown = dict(zip([f['id'] for f in fs], texts))
-    fig = lambda f: shown[f['id']] + (f' {f["of"]}' if f.get('measure') == 'ratio' and f is a else '')
+    # The suffix a fact carries ("a year") stays with each figure; a requirement says it once, after the list.
+    fig = lambda f: (shown[f['id']] if a.get('measure') == 'requirement' else _fig(f, shown[f['id']])) + (f' {f["of"]}' if f.get('measure') == 'ratio' and f is a else '')
     common = [c for c in a.get('conditions') or () if all(c in (f.get('conditions') or ()) for f in fs)]
     tail = lambda f: f['when'] if key == 'when' else (_join_conditions([c for c in f.get('conditions') or () if c not in common]) if key == 'conditions' else '')
     verb = _be(a)
@@ -1980,7 +2005,7 @@ def _t_requirement(fs, p):
     if b['kind'] == 'extreme':
         ref = _s(_poss(b['subject']) if b.get('subject') else 'the', b['which'], line(b), b['when'] + ',', bv, 'in', b['entity']) + _beyond_tail(b, p)
     else:
-        ref = _s(_np(b), 'of', bv, b['when'], _cond(b))
+        ref = _s(_ratio_np(b), 'of', _fig(b, bv), b['when'], _cond(b))
     ref = ref[:1].lower() + ref[1:] if not b.get('subject') else ref
     return [_s(head + ',', rel, ref)]
 
