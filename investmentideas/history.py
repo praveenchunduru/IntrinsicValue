@@ -976,7 +976,8 @@ def _scope_share(gaap, concepts, base, end, as_of, duration=False):
     return 0.0
 
 
-def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, country=None, face=None, as_of=None):
+def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, country=None, face=None, as_of=None,
+                business_text=None, jev_client=None):
     """Whether version 1 covers a filer: {'supported', 'category', 'reasons', 'evidence', 'sic_hint'}.
 
     Version 1 covers US domestic 10-K filers whose statements follow an operating company's layout. It does not cover
@@ -999,8 +1000,28 @@ def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, coun
 
     def result(category, reason):
         supported = category == 'operating'
-        return {'supported': supported, 'category': category, 'reasons': [reason] + reasons, 'evidence': evidence,
-                'sic_hint': hint}
+        out = {'supported': supported, 'category': category, 'reasons': [reason] + reasons, 'evidence': evidence,
+               'sic_hint': hint}
+        if jev_client is None or not isinstance(business_text, str) or not business_text.strip():
+            return out
+        from . import jev
+        second = jev.classify_filer(business_text, client=jev_client, company=name)
+        if second is None:
+            return out
+        # Jev calls the statement-layout category "other financial" and treats a manufacturer with a captive finance
+        # arm as operating.  The rules' other categories have the same names as Jev's choices.
+        rule_reading = {'financial_layout': 'other_financial', 'captive_finance': 'operating'}.get(category, category)
+        jev_reading = second['category']
+        evidence['jev_scope'] = {'category': jev_reading, 'confidence': second['confidence'],
+                                 'rules_category': rule_reading}
+        if rule_reading == jev_reading:
+            out['reasons'].append(f'Two signals agree on filer scope (rules: {rule_reading}; Jev: {jev_reading}).')
+        else:
+            disagreement = f'Filer-scope signals disagree (rules: {rule_reading}; Jev: {jev_reading}); version 1 refuses it.'
+            out['supported'] = False
+            out['reasons'].insert(0, disagreement)
+            evidence['jev_scope']['disagreement'] = disagreement
+        return out
     if annual and annual[-1] in SCOPE_FOREIGN_FORMS:
         return result('foreign', f'Files its annual report on Form {annual[-1]} as a foreign private issuer'
                                  + (f' (incorporated in {incorporation})' if incorporation else '') +
@@ -1142,7 +1163,7 @@ def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, coun
                   (f' (incorporated in {incorporation})' if incorporation else '') + ': version 1 reads it.')
 
 
-def scope_from_submissions(gaap, submissions, *, face=None, as_of=None):
+def scope_from_submissions(gaap, submissions, *, face=None, as_of=None, business_text=None, jev_client=None):
     """filer_scope with the forms, SIC, name and incorporation read from the SEC submissions index."""
     recent = ((submissions or {}).get('filings') or {}).get('recent') or {}
     rows = sorted(zip(recent.get('filingDate') or [], recent.get('form') or []))
@@ -1151,7 +1172,8 @@ def scope_from_submissions(gaap, submissions, *, face=None, as_of=None):
     return filer_scope(gaap, forms=forms, sic=(submissions or {}).get('sic'), name=(submissions or {}).get('name'),
                        incorporation=(submissions or {}).get('stateOfIncorporationDescription') or
                        (submissions or {}).get('stateOfIncorporation'),
-                       country=business.get('country') or business.get('stateOrCountryDescription'), face=face, as_of=as_of)
+                       country=business.get('country') or business.get('stateOrCountryDescription'), face=face, as_of=as_of,
+                       business_text=business_text, jev_client=jev_client)
 
 
 def financial_reason(issuer):
@@ -1719,7 +1741,46 @@ class FaceIndex:
         return sum(parts.values()), chosen['unit'], detail
 
 
-def face_statements(cik, filing, retriever, facts=None):
+def _jev_face_rows(statements, index):
+    """Jev's public row states, and their source lines, once for one filing."""
+    rows, sources = [], {}
+    for kind, statement in statements.items():
+        ordered = sorted(statement['lines'], key=lambda line: line['position'])
+        first = {}
+        for line in ordered:
+            first.setdefault(line['concept'], line['position'])
+        labels = [line.get('text') or _local(line['concept']) for line in ordered]
+        for place, line in enumerate(ordered):
+            row_id = f'{kind}:{line["position"]}'
+            values = [(period, value[0]) for (concept, period), value in index.plain.items()
+                      if concept == line['concept']]
+            first_value = _plain(max(values, key=lambda item: (item[0][1], item[0][0] or ''))[1]) if values else ''
+            rows.append({'row_id': row_id, 'statement_title': statement['title'],
+                         'section_heading_above': (_section(line, ordered, first) if kind.startswith('balance') else
+                                                   _local(line.get('parent') or '')),
+                         'row_label': labels[place], 'xbrl_concept': line['concept'],
+                         'rows_before': labels[max(0, place - 2):place], 'rows_after': labels[place + 1:place + 3],
+                         'position': f'row {place + 1} of {len(ordered)}', 'first_value_shown': first_value})
+            sources[row_id] = line
+    return rows, sources
+
+
+def _map_face_rows(statements, index, jev_client):
+    """Attach high-confidence Jev readings privately; callers keep rules on every unavailable answer."""
+    if jev_client is None:
+        return
+    from . import jev
+    rows, sources = _jev_face_rows(statements, index)
+    mapped = jev.map_statement_rows(rows, client=jev_client)
+    if mapped is None:
+        return
+    for answer in mapped:
+        if answer.get('standard_line') is not None and answer.get('row_id') in sources:
+            sources[answer['row_id']]['_jev'] = {'standard_line': answer['standard_line'],
+                                                 'confidence': answer['confidence']}
+
+
+def face_statements(cik, filing, retriever, facts=None, *, jev_client=None):
     """The face statements of one filing: roles, lines and the instance's values; never raises.
 
     Returns ``{'accession', 'form', 'filed', 'report_date', 'status': 'read' | 'unavailable',
@@ -1777,6 +1838,7 @@ def face_statements(cik, filing, retriever, facts=None):
                                  for member in members if line_text(labels, member)}
     result.update(status='read', statements=statements)
     result['_index'] = FaceIndex(facts)
+    _map_face_rows(statements, result['_index'], jev_client)
     return result
 
 
@@ -1914,6 +1976,18 @@ def debt_line_kind(line):
     return None
 
 
+def _debt_standard_line(line):
+    """The fine Jev line corresponding to the debt rule that selected this presented row."""
+    local = _local(line['concept'])
+    text = line.get('text') or ''
+    if re.search(r'(?:Finance|Capital)Lease', local, re.I) or re.search(r'\b(?:finance|capital) lease', text, re.I):
+        return 'lease_liability'
+    current = (re.search(r'(?<!Non)Current|ShortTerm|CommercialPaper|CurrentMaturit|CurrentPortion', local, re.I) or
+               re.search(r'\b(?:short.term|current maturit|current portion|commercial paper|due within (?:one|a) year)\b',
+                         text, re.I) or any('Current' in _local(item) for item in line.get('ancestors') or ()))
+    return 'short_term_debt' if current else 'long_term_debt'
+
+
 def _identity(local):
     """A concept's local name without a trailing qualifier saying what it leaves out or nets (Deere's 2015 long-term
     borrowings, ext:LongTermDebtNoncurrentExcludingDebtIssuanceCosts, are debt, not an issuance cost)."""
@@ -1954,6 +2028,11 @@ FACE_PREFERRED_EXCLUDE = re.compile(r'Shares|Dividend|ParOrStated|PerShare|Autho
 # Redeemable preferred stock presented between liabilities and equity (temporary equity).
 FACE_TEMPORARY_PREFERRED = re.compile(r'^(?:TemporaryEquity\w*Preferred\w*|\w*RedeemablePreferredStock\w*(?:Value|Amount|CarryingAmount))$|'
                                       r'^PreferredStock\w*(?:Redeemable|TemporaryEquity)\w*(?:Value|Amount|CarryingAmount)?$')
+
+
+def _cash_standard_line(line):
+    return ('short_term_investments' if FACE_CURRENT_INVESTMENT.search(_local(line['concept'])) and
+            not FACE_CASH.search(_local(line['concept'])) else 'cash_and_equivalents')
 
 
 def _signed(line):
@@ -2075,7 +2154,35 @@ def _run_totals(face, kind, items, period, family):
     return found
 
 
-def _face_sum(face, kind, lines, period, what, family=None):
+_JEV_LINE_WORDS = {
+    'revenue': 'revenue', 'operating_income': 'operating income', 'income_tax_expense': 'income tax expense',
+    'cash_and_equivalents': 'cash and equivalents', 'short_term_investments': 'short-term investments',
+    'short_term_debt': 'short-term debt', 'long_term_debt': 'long-term debt',
+    'related_party_debt': 'related-party debt', 'lease_liability': 'lease liability',
+    'shares_outstanding': 'shares outstanding', 'shares_issued': 'shares issued',
+    'treasury_shares': 'treasury shares', 'diluted_shares': 'diluted shares', 'none': 'none',
+}
+
+
+def _jev_line_check(lines, rule_line):
+    """Agreement metadata, or the first high-confidence disagreement after code has chosen the operative rows."""
+    agreed = []
+    for line in lines:
+        answer = line.get('_jev')
+        expected = rule_line(line) if callable(rule_line) else rule_line
+        if not answer or expected is None:
+            continue
+        actual = answer['standard_line']
+        item = {'concept': line['concept'], 'rules': expected, 'jev': actual, 'confidence': answer['confidence']}
+        if actual != expected:
+            item['reason'] = (f'rules: {_JEV_LINE_WORDS.get(expected, expected.replace("_", " "))}; '
+                              f'Jev: {_JEV_LINE_WORDS.get(actual, actual.replace("_", " "))}')
+            return {'status': 'disagreement', 'line': item}
+        agreed.append(item)
+    return {'status': 'agree', 'note': 'The rules and Jev agree on the presented row.', 'lines': agreed} if agreed else None
+
+
+def _face_sum(face, kind, lines, period, what, family=None, jev_rule=None):
     """{'status': 'read' | 'gap', 'value', 'lines': [...], 'reason'?} for selected face lines on one date."""
     items, parts = [], []
     for line in lines:
@@ -2131,8 +2238,16 @@ def _face_sum(face, kind, lines, period, what, family=None):
                       **({'members': members} if members else {}), **({'subtracted': True} if signed[id(line)] < 0 else {}))
                  for line, value, members in parts if id(line) in signed]
     left_out = [line['concept'] for line, value, _ in parts if id(line) not in signed]
+    jev_check = _jev_line_check([line for line, _ in kept], jev_rule) if jev_rule is not None else None
+    if jev_check and jev_check['status'] == 'disagreement':
+        detail = jev_check['line']
+        return {'status': 'gap', 'value': None, 'filing': face['accession'], 'date': period[1],
+                'reason': (f'The {what} row {detail["concept"]} has two high-confidence readings that disagree '
+                           f'({detail["reason"]}); the figure is not carried.'), 'jev_check': jev_check}
     record = {'status': 'read', 'value': _plain(sum((value for _, value in kept), Decimal(0))), 'lines': out_lines,
               'filing': face['accession'], 'statement': face['statements'][kind]['title'], 'date': period[1]}
+    if jev_check:
+        record['jev_check'] = jev_check
     left_out += [concept for covered in runs.values() for concept, _ in covered if concept not in left_out]
     if left_out:
         record['lines_covered_by_a_total'] = left_out
@@ -2201,7 +2316,7 @@ def face_debt(face, day, *, leases=True):
                            + '; '.join(misplaced) + '. Debt is not taken from a structure read with doubt.')}
     lines = [line for line in debt_like if line['section'] == 'liabilities' and
              (leases or not FACE_LEASE_ONLY.search(_local(line['concept'])))]
-    record = _face_sum(face, 'balance', lines, (None, day), 'debt', FACE_DEBT)
+    record = _face_sum(face, 'balance', lines, (None, day), 'debt', FACE_DEBT, _debt_standard_line)
     if record['status'] != 'read':
         return record
     by_label = sorted({line['concept'] for line in lines if not FACE_DEBT.search(_identity(_local(line['concept']))) or
@@ -2404,7 +2519,8 @@ def face_cash(face, day):
                    FACE_CURRENT_INVESTMENT.search(_local(line['concept'])) and
                    not FACE_INVESTMENT_EXCLUDE.search(_local(line['concept'])) and line not in cash and
                    line['parent'] not in covered]
-    record = _face_sum(face, 'balance', cash + investments, (None, day), 'cash', FACE_CASH_FAMILY)
+    record = _face_sum(face, 'balance', cash + investments, (None, day), 'cash', FACE_CASH_FAMILY,
+                       _cash_standard_line)
     if record['status'] != 'read':
         return record
     if covered:
@@ -2649,6 +2765,8 @@ def face_share_parts(face, day):
     class A, B and C shares convert at different rates); such a part is left out. Only classes of common stock count:
     a preferred series on the class axis, or a count under the preferred equity component, is not a common share."""
     found = {}
+    jev_agreements = []
+    standard = {'outstanding': 'shares_outstanding', 'issued': 'shares_issued', 'treasury': 'treasury_shares'}
     for kind in ('balance_parenthetical', 'balance', 'equity', 'equity_parenthetical'):
         concepts = _face_concepts(face, kind) or set()
         labels = ((face.get('statements') or {}).get(kind) or {}).get('member_labels') or {}
@@ -2675,6 +2793,16 @@ def face_share_parts(face, day):
                     if split and split[2].get('kind') == 'partition' and 'ClassOfStock' in (split[2].get('axis') or ''):
                         value, members = split[0], split[2]
                 if value is not None and not members:
+                    presented = next((line for line in ((face.get('statements') or {}).get(kind) or {}).get('lines', [])
+                                      if line['concept'] == key), None)
+                    check = _jev_line_check([presented], standard.get(name)) if presented and name in standard else None
+                    if check and check['status'] == 'disagreement':
+                        detail = check['line']
+                        return {'_jev_gap': (f'The share row {detail["concept"]} has two high-confidence readings that '
+                                             f'disagree ({detail["reason"]}); the share count is not carried.'),
+                                '_jev_check': check}
+                    if check:
+                        jev_agreements.extend(check['lines'])
                     decimals = (face['_index'].plain.get((key, (None, day))) or (None, None, None))[2]
                     precise = _label_precise(face, value, decimals)
                     if precise is not None:
@@ -2683,6 +2811,16 @@ def face_share_parts(face, day):
                         value = precise[0]
                     found[name] = (key, value, kind)
                 elif value is not None and re.search(r'ClassOfStock', members.get('axis') or ''):
+                    presented = next((line for line in ((face.get('statements') or {}).get(kind) or {}).get('lines', [])
+                                      if line['concept'] == key), None)
+                    check = _jev_line_check([presented], standard.get(name)) if presented and name in standard else None
+                    if check and check['status'] == 'disagreement':
+                        detail = check['line']
+                        return {'_jev_gap': (f'The share row {detail["concept"]} has two high-confidence readings that '
+                                             f'disagree ({detail["reason"]}); the share count is not carried.'),
+                                '_jev_check': check}
+                    if check:
+                        jev_agreements.extend(check['lines'])
                     if any(PREFERRED_CLASS.search(_local(member)) for member in (members.get('with') or {}).values()):
                         continue
                     common = {member: amount for member, amount in members['members'].items() if _common_class(member, labels)}
@@ -2693,6 +2831,8 @@ def face_share_parts(face, day):
                     found.setdefault('_by_class_' + name, (key, value, members, kind))
                     if name == 'outstanding':
                         found.setdefault('_by_class', (key, members))
+    if jev_agreements:
+        found['_jev_check'] = {'status': 'agree', 'lines': jev_agreements}
     return found
 
 
@@ -2746,10 +2886,15 @@ def share_count(found, filing=None, references=None):
     out). The cover count and the year's weighted shares (``references``) decide;
     without them the count is a gap.
     """
+    if found.get('_jev_gap'):
+        return {'value': None, 'status': 'gap', 'reason': found['_jev_gap'],
+                **({'filing': filing} if filing else {}), 'jev_check': found.get('_jev_check')}
+    jev_check = found.get('_jev_check')
     found = {name: item for name, item in found.items() if not name.startswith('_')}
     outstanding, issued, treasury = (found.get(name) for name in ('outstanding', 'issued', 'treasury'))
     parts = {name: {'concept': item[0], 'value': _plain(item[1])} for name, item in found.items()}
-    base = {'parts': parts, **({'filing': filing} if filing else {})}
+    base = {'parts': parts, **({'filing': filing} if filing else {}),
+            **({'jev_check': jev_check} if jev_check else {})}
     if outstanding and issued and treasury and treasury[1] > 0 and _same_count(outstanding, issued):
         tag, net = outstanding[1], issued[1] - treasury[1]
         near_tag, near_net = _nearest(tag, references), _nearest(net, references)
@@ -3528,6 +3673,7 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _face_diluted_shares(lines, calendar, faces, cik)
     _check_eps_identity(lines, calendar, gaps)
     _check_operating_income(lines, calendar, by_year, gaps)
+    _apply_jev_annual_checks(lines, calendar, faces, gaps)
     face_checks = _face_balance(lines, calendar, faces, records[0][1], as_of, currency,
                                 ((payload or {}).get('facts') or {}).get('dei') or {}, splits, cik, issuer)
     annual_breaks = _annual_breaks(lines, calendar, all_readings, splits)
@@ -4299,7 +4445,8 @@ def _drop(line, year, reason):
 def _face_source(record, formula):
     return {'derived': formula, 'face_lines': record.get('lines', []), 'filing': record.get('filing'),
             'statement': record.get('statement'), **({'face_note': record['note']} if record.get('note') else {}),
-            **({'lines_covered_by_a_total': record['lines_covered_by_a_total']} if record.get('lines_covered_by_a_total') else {})}
+            **({'lines_covered_by_a_total': record['lines_covered_by_a_total']} if record.get('lines_covered_by_a_total') else {}),
+            **({'jev_check': record['jev_check']} if record.get('jev_check') else {})}
 
 
 def _close(a, b):
@@ -4714,6 +4861,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                         factor *= split
                 source = {'derived': counted['basis'], 'parts': counted['parts'],
                           **({'filing': (share_face or face)['accession']} if face else {}),
+                          **({'jev_check': counted['jev_check']} if counted.get('jev_check') else {}),
                           'face_check': {'status': status, **({'companyfacts_reading': before,
                                                                'companyfacts_concept': old.get('concept')} if changed else {})}}
                 if factor != 1.0:
@@ -4875,6 +5023,37 @@ def _face_diluted_shares(lines, calendar, faces, cik):
                 lines['diluted_shares'].get('gap_reasons', {}).pop(year, None)
                 lines['diluted_shares'].setdefault('values_split_adjusted', {})[year] = _plain(count)
                 break
+
+
+def _apply_jev_annual_checks(lines, calendar, faces, gaps):
+    """Apply Jev only after the existing face selection and accounting checks have selected each annual figure."""
+    expected = {'revenue': 'revenue', 'operating_income': 'operating_income',
+                'income_tax_expense': 'income_tax_expense', 'diluted_shares': 'diluted_shares'}
+    for name, standard in expected.items():
+        line = lines[name]
+        for entry in calendar:
+            year = str(entry['fiscal_year'])
+            if year not in line['values']:
+                continue
+            source = line['sources'].get(year) or {}
+            face = faces.get(source.get('accession'))
+            statement = ((face or {}).get('statements') or {}).get('income')
+            if not statement:
+                continue
+            concepts = [item.get('concept') for item in source.get('face_lines') or [] if item.get('concept')]
+            if not concepts and source.get('concept'):
+                concepts = [source['concept']]
+            presented = [item for item in statement['lines'] if item['concept'] in concepts]
+            check = _jev_line_check(presented, standard)
+            if not check:
+                continue
+            if check['status'] == 'agree':
+                source['jev_check'] = check
+                continue
+            detail = check['line']
+            reason = (f'The {name.replace("_", " ")} row {detail["concept"]} has two high-confidence readings that '
+                      f'disagree ({detail["reason"]}); the figure is not carried.')
+            _drop(line, year, reason)
 
 
 def _check_eps_identity(lines, calendar, gaps):
@@ -6153,7 +6332,7 @@ def _missing_reason(year, records, line):
 
 def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, as_of=None, fetch=None, offline=False,
                     segments=True, predecessor_ciks=(), index_max_age_hours=INDEX_MAX_AGE_HOURS,
-                    max_document_bytes=MAX_SOURCE_BYTES, statements=True):
+                    max_document_bytes=MAX_SOURCE_BYTES, statements=True, jev_client=None, business_text=None):
     """Annual record and segment history for one SEC filer, every value traced to its filing.
 
     ``companyfacts`` is the SEC company-facts payload when the caller already
@@ -6170,7 +6349,10 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
     ``statements`` (the default) each annual report's face statements are read
     (its schema, presentation linkbase and instance) and the annual record's
     headline lines are taken from and tied to them (``face_statements`` and
-    ``annual.face_checks`` in the output).
+    ``annual.face_checks`` in the output). ``jev_client`` optionally supplies a
+    second signal for those presented rows; ``business_text`` is the public Item
+    1 business opening used by that client for filer scope. With no client the
+    output and behavior are unchanged.
     """
     cik = _cik(cik)
     as_of = validate_as_of(as_of)
@@ -6263,7 +6445,7 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
             for filing, _ in in_window:
                 read = prefetched.get(filing['accession'])
                 if isinstance(read, tuple):
-                    faces[filing['accession']] = face_statements(cik, filing, retriever, read[0])
+                    faces[filing['accession']] = face_statements(cik, filing, retriever, read[0], jev_client=jev_client)
                 elif filing.get('is_xbrl'):
                     faces[filing['accession']] = {'accession': filing['accession'], 'form': filing['form'],
                                                   'filed': filing['filed'], 'status': 'unavailable',
@@ -6277,7 +6459,8 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
     try:
         # Version 1's scope, from what the company files and reports (the pipeline refuses before any paid call).
         submissions = retriever.json(f'{SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
-        result['filer_scope'] = scope_from_submissions(gaap, submissions, as_of=as_of)
+        result['filer_scope'] = scope_from_submissions(gaap, submissions, as_of=as_of, business_text=business_text,
+                                                       jev_client=jev_client)
     except (HistoryUnavailable, ValueError, TypeError) as error:
         result['filer_scope'] = {'supported': None, 'category': None, 'reasons': [f'Scope not read: {error}'], 'evidence': {}}
     result['annual'] = annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, predecessors=predecessors,

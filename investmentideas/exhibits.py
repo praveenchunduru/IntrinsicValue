@@ -2352,6 +2352,21 @@ class Inputs:
     def p(self, ticker, *path):
         return self.pd.num('companies', {'ticker': ticker}, *path) if self.pd else None
 
+    def peer_history_value(self, ticker, field, index=-1):
+        """(value, reason) for a peer-history field; an unavailable lease-interest figure is never read as zero."""
+        record = self.peer(ticker) or {}
+        rows = (record.get('history') or {}).get('rows') or []
+        if not rows:
+            return None, 'no peer history row is available'
+        try:
+            row = rows[index]
+        except IndexError:
+            return None, 'the requested peer history row is unavailable'
+        value = row.get(field)
+        if value is None:
+            return None, row.get(field + '_reason') or f'{field.replace("_", " ")} is not available'
+        return value, None
+
     def peer_name(self, ticker):
         if ticker == self.ticker:
             return self.name

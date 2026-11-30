@@ -1466,7 +1466,7 @@ def _statement_filings(submissions, as_of):
     return latest
 
 
-def _faces(cik, submissions, as_of, documents):
+def _faces(cik, submissions, as_of, documents, jev_client=None):
     """{accession: face statements} of the latest 10-K and 10-Q (history.face_statements), and a summary."""
     if documents is None:
         return {}, {'status': 'not_read', 'reason': 'No sec.gov document fetcher was given (fetch_document), so the face '
@@ -1477,7 +1477,7 @@ def _faces(cik, submissions, as_of, documents):
             summary.append({'accession': filing['accession'], 'form': filing['form'], 'status': 'unavailable',
                             'reason': 'Filed without XBRL.'})
             continue
-        face = _history.face_statements(cik, filing, documents)
+        face = _history.face_statements(cik, filing, documents, jev_client=jev_client)
         faces[filing['accession']] = face
         summary.append(_history.face_summary(face))
     return faces, {'status': 'read' if any(face['status'] == 'read' for face in faces.values()) else 'unavailable',
@@ -1493,7 +1493,7 @@ def _face_on(faces, day):
 
 
 def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_items=None,
-            balance_sheet='latest', years=YEARS, now=None, documents=None):
+            balance_sheet='latest', years=YEARS, now=None, documents=None, jev_client=None, business_text=None):
     """One company's record. Retrieval failures and exclusions are stated, never filled in.
 
     ``documents`` is a history.py retriever for sec.gov filing documents: with it the
@@ -1532,12 +1532,19 @@ def company(ticker, role, *, valuation_date, fetch_json, directory, one_time_ite
         return _exclusion(record, f'Files annual reports on Form {filing["form"]} (latest filed {filing["filed"]}){detail} '
                                   'as a foreign private issuer; the comparison needs a 10-K in US dollars.')
     gaap_all = (payload.get('facts') or {}).get('us-gaap') or {}
-    faces, record['face_statements'] = _faces(cik, submissions, valuation_date, documents)
+    faces, record['face_statements'] = _faces(cik, submissions, valuation_date, documents, jev_client)
     # The category needs the latest balance sheet as presented (a captive finance arm shown as a member).
     latest_face = max((face for face in faces.values() if face.get('status') == 'read' and 'balance' in face['statements']),
                       key=lambda face: face.get('filed') or '', default=None)
     issuer = _history.issuer_kind(gaap_all, record.get('sic'), valuation_date, face=latest_face)
     record['issuer_kind'] = issuer
+    if jev_client is not None and isinstance(business_text, str) and business_text.strip():
+        scope = _history.scope_from_submissions(gaap_all, submissions, face=latest_face, as_of=valuation_date,
+                                                business_text=business_text, jev_client=jev_client)
+        record['filer_scope'] = scope
+        disagreement = (scope.get('evidence') or {}).get('jev_scope', {}).get('disagreement')
+        if disagreement:
+            return _exclusion(record, disagreement)
     financial = _history.financial_reason(issuer)
     hist = history(payload, as_of=valuation_date, years=years, cik=cik, issuer=issuer, faces=faces)
     if hist is None:
@@ -1971,6 +1978,8 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None, pref
         status = 'tied' if tied else 'replaced' if old is not None else 'face_only'
         summary['lines'][key] = status
         check = {'status': status, 'filing': face['accession'], 'statement': summary['statement']}
+        if found.get('jev_check'):
+            check['jev_check'] = found['jev_check']
         extra = {}
         if key == 'debt':
             captive = _history.captive_finance_debt(found)
@@ -2737,7 +2746,8 @@ class _SECCache:
 
 def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch_text=None, years=YEARS,
                   balance_sheet='latest', one_time_items=None, fallback_count=5, now=None, cache_dir=None,
-                  cache_max_age_hours=24, fetch_document=None, statements=None, max_document_bytes=None):
+                  cache_max_age_hours=24, fetch_document=None, statements=None, max_document_bytes=None,
+                  jev_client=None, business_texts=None):
     """The peer comparison for ``subject`` against ``peers`` at ``valuation_date``.
 
     ``peers`` is the explicit list (the forecast plan's). Only when it is None does
@@ -2766,6 +2776,9 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
     or in a temporary folder removed at the end. ``max_document_bytes`` raises the
     20 MB limit on one filing document, as history.collect_history's does (the
     largest 10-Ks run past it; their face statements are otherwise not read).
+    ``jev_client`` optionally supplies a second signal for each presented row;
+    ``business_texts`` maps tickers to their public Item 1 business openings for
+    the filer-scope comparison. With no client behavior is unchanged.
     """
     day = _day(valuation_date)
     if day is None:
@@ -2794,14 +2807,15 @@ def collect_peers(subject, peers=None, *, valuation_date, fetch_json=None, fetch
         documents = _history._Retriever(folder, fetch=fetch_document or (lambda url: _history.fetch_sec(url, limit)), max_bytes=limit)
     try:
         return _collect(subject, peers, valuation_date, fetch_json, fetch_text, years, balance_sheet, one_time_items,
-                        fallback_count, now, cache_dir, cache_max_age_hours, documents)
+                        fallback_count, now, cache_dir, cache_max_age_hours, documents, jev_client,
+                        business_texts or {})
     finally:
         if temporary is not None:
             temporary.cleanup()
 
 
 def _collect(subject, peers, valuation_date, fetch_json, fetch_text, years, balance_sheet, one_time_items, fallback_count,
-             now, cache_dir, cache_max_age_hours, documents):
+             now, cache_dir, cache_max_age_hours, documents, jev_client, business_texts):
     cache = _SECCache(fetch_json, cache_dir, cache_max_age_hours) if cache_dir else None
     fetch_json = cache or fetch_json
     subject = _symbol(subject)
@@ -2818,7 +2832,8 @@ def _collect(subject, peers, valuation_date, fetch_json, fetch_text, years, bala
         requested = [_symbol(peer) for peer in peers]
     items = {_symbol(key): value for key, value in (one_time_items or {}).items()}
     records = [company(subject, 'subject', valuation_date=valuation_date, fetch_json=fetch_json, directory=directory,
-                       one_time_items=items, balance_sheet=balance_sheet, years=years, now=now, documents=documents)]
+                       one_time_items=items, balance_sheet=balance_sheet, years=years, now=now, documents=documents,
+                       jev_client=jev_client, business_text=business_texts.get(subject))]
     seen = {subject: records[0].get('cik')}
     excluded, included = [], []
     for ticker in requested:
@@ -2828,7 +2843,8 @@ def _collect(subject, peers, valuation_date, fetch_json, fetch_text, years, bala
             excluded.append({'ticker': ticker, 'reason': 'Listed twice, or the subject itself.'})
             continue
         record = company(ticker, 'peer', valuation_date=valuation_date, fetch_json=fetch_json, directory=directory,
-                         one_time_items=items, balance_sheet=balance_sheet, years=years, now=now, documents=documents)
+                         one_time_items=items, balance_sheet=balance_sheet, years=years, now=now, documents=documents,
+                         jev_client=jev_client, business_text=business_texts.get(ticker))
         if record.get('cik') and record['cik'] in seen.values():
             other = next(key for key, value in seen.items() if value == record['cik'])
             record = _exclusion({'ticker': ticker, 'role': 'peer', 'cik': record['cik'], 'notes': []},

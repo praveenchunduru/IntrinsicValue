@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from investmentideas import exhibits  # noqa: E402
+from investmentideas import exhibit_catalog  # noqa: E402
 from investmentideas import report_charts as rc  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'exhibits'
@@ -175,6 +176,28 @@ class SkipRules(unittest.TestCase):
         for key in ('peer_margins_ten_years', 'peer_multiples', 'margin_turnover', 'peer_economics'):
             self.assertSkipped(cat, key, 'no peer comparison')
         self.assertSkipped(cat, 'roic_turnover', 'no peer record')
+
+    def test_enterprise_value_rebuild_includes_temporary_equity(self):
+        data = records('WMT')
+        base = exhibits.Inputs(**data)
+        before = float(exhibit_catalog.subject_ev_at_price(base))
+        subject = next(company for company in data['peers']['companies'] if company['ticker'] == 'WMT')
+        subject.setdefault('figures', {})['temporary_equity_claims'] = {'value': 3e9}
+        after = float(exhibit_catalog.subject_ev_at_price(exhibits.Inputs(**data)))
+        self.assertEqual(after - before, 3e9)
+
+    def test_missing_operating_lease_interest_is_na_with_the_reason(self):
+        data = records('WMT')
+        subject = next(company for company in data['peers']['companies'] if company['ticker'] == 'WMT')
+        latest = subject['history']['rows'][-1]
+        latest['operating_lease_interest'] = None
+        latest['operating_lease_interest_status'] = 'n.a.'
+        latest['operating_lease_interest_reason'] = 'No weighted-average operating lease discount rate is tagged.'
+        record = build('WMT', peers=data['peers'])['peer_economics']
+        column = record.data['columns'].index('Operating lease interest ($B)')
+        row = next(item for item in record.data['rows'] if item[0] == '**Walmart**')
+        self.assertEqual(row[column], 'n.a. — No weighted-average operating lease discount rate is tagged.')
+        self.assertNotIn('0', row[column])
 
     def test_no_stated_buyback_prices(self):
         self.assertSkipped(build('KO'), 'buybacks', 'stated average repurchase price')

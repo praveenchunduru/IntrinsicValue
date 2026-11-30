@@ -1483,7 +1483,8 @@ def peer_economics(inp, ctx):
     rows = _peer_rows(inp)
     cols = [('Revenue ($B)', 'revenue', 'B0', 'usd'), ('Operating margin', None, 'pct1', 'pct'),
             ('Capex / revenue', 'capital_expenditure_to_revenue', 'pct1', 'pct'), ('Capital turnover', 'capital_turnover', 'x1', 'x'),
-            ('ROIC', 'return_on_invested_capital', 'pct0', 'pct'), ('ROIC, five-year average', 'return_on_invested_capital_five_year_average', 'pct0', 'pct')]
+            ('ROIC', 'return_on_invested_capital', 'pct0', 'pct'), ('ROIC, five-year average', 'return_on_invested_capital_five_year_average', 'pct0', 'pct'),
+            ('Operating lease interest ($B)', 'operating_lease_interest', 'B1', 'usd')]
     if inp.is_financial():
         # A bank's debt is part of its operations: no invested capital, so no turnover and no ROIC, for it or its peers.
         cols = [c for c in cols if c[1] not in ('capital_turnover', 'return_on_invested_capital', 'return_on_invested_capital_five_year_average')]
@@ -1497,9 +1498,12 @@ def peer_economics(inp, ctx):
                 value, adj = _om_latest(inp, c)
                 if adj:
                     adjusted.append(name)
+            elif key == 'operating_lease_interest':
+                value, reason = inp.peer_history_value(c['ticker'], key)
             else:
                 value = inp.p(c['ticker'], 'figures', key, 'value')
-            line.append(F(value, form, c['ticker'] == inp.ticker) if value is not None else NA)
+            line.append(F(value, form, c['ticker'] == inp.ticker) if value is not None else
+                        (f'{NA} — {reason}' if key == 'operating_lease_interest' else NA))
             if value is not None:
                 metric = label.replace(' ($B)', '').lower()
                 frame = dict(LATEST, **PEER_FRAMES.get(label, {}))
@@ -1511,11 +1515,16 @@ def peer_economics(inp, ctx):
     median = (inp.records['peers'].get('median') or {}).get('figures') or {}
     line = ['Median of the peers']
     for label, key, form, unit in cols:
+        if key == 'operating_lease_interest':
+            line.append(f'{NA} — a median operating lease interest is not reported')
+            continue
         key = key or 'operating_margin_before_one_time_items'
         value = inp.pd.num('median', 'figures', key, 'value') if (median.get(key) or {}).get('value') is not None else None
         line.append(F(value, form) if value is not None else NA)
     data.append(line)
     for label, key, _, unit in cols:
+        if key == 'operating_lease_interest':
+            continue
         metric = label.replace(' ($B)', '').lower()
         frame = {k: v for k, v in dict(LATEST, **PEER_FRAMES.get(label, {})).items() if k in ('noun', 'when', 'at')}
         if label == 'ROIC, five-year average':
@@ -1529,7 +1538,8 @@ def peer_economics(inp, ctx):
             facts.append(extreme(metric, by_col[label], which, unit, 'latest fiscal year', 'companies', **frame))
         facts.append(rank(metric, by_col[label], inp.name, unit, 'latest fiscal year', 'companies', **frame))
     head = [''] + [c[0] for c in cols]
-    note = ('Invested capital and NOPAT on one basis for every company (Mauboussin and Callahan, 2022), at each year\'s cash tax' if not inp.is_financial() else
+    note = ('Invested capital and NOPAT on one basis for every company (Mauboussin and Callahan, 2022), at each year\'s cash tax; '
+            'operating lease interest is n.a. where the filing gives no lease discount rate, with the reason in the cell' if not inp.is_financial() else
             'A financial company: its debt is part of operations, so capital turnover and ROIC are not shown')
     if adjusted:
         note += f'; {", ".join(adjusted)}: operating margin before the one-time items the filing separates'
@@ -1619,7 +1629,8 @@ MULTIPLE_RANK_NOUNS = {'price_to_earnings': 'market value over net income', 'ev_
 def subject_ev_at_price(inp, scenario='base'):
     s = lambda f: inp.v.num('scenarios', scenario, f)
     nonop = s('nonoperating_assets') if s('nonoperating_assets') is not None else lift(0.0)
-    return inp.price * s('diluted_shares') + s('net_debt') + s('other_equity_claims') - nonop
+    temporary = inp.p(inp.ticker, 'figures', 'temporary_equity_claims', 'value') if inp.ticker else None
+    return inp.price * s('diluted_shares') + s('net_debt') + s('other_equity_claims') + (temporary or lift(0.0)) - nonop
 
 
 def subject_ev(inp, ctx, method=None, rates='plan'):
@@ -1738,7 +1749,7 @@ def peer_multiples(inp, ctx):
         facts.append(rank(label.lower().replace('operating profit', 'operating income'), by_col[label], inp.name, 'x', 'latest fiscal year', 'companies',
                           noun=words, when=group_close))
     head = [''] + [c[0] for c in cols] + ([] if inp.is_financial() else ['ROIC, five-year average']) + ['Operating margin']
-    note = (f"Each peer on its latest balance sheet: enterprise value includes debt, finance leases and noncontrolling interests, less cash, and operating "
+    note = (f"Each peer on its latest balance sheet: enterprise value includes debt, finance leases, temporary equity claims and noncontrolling interests, less cash, and operating "
             f"leases in the invested-capital column only, since operating profit bears the lease cost and invested capital holds the leased assets; "
             f"operating profit before the one-time items a filing separates. {inp.possessive()} rows are on our bridge to equity (its diluted shares, the "
             f"bridge's net debt and other claims) over its {inp.fy(inp.base_fy)} figures, as in the exhibit of enterprise value over EBITDA"
@@ -2286,8 +2297,9 @@ def ev_ebitda(inp, ctx):
                    args={'head': columns, 'rows': rows}, data={'columns': columns, 'rows': rows},
                    subtitle=f'Enterprise value at the share price and at our values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss else ''),
                    source=source_line(inp, ['filings', 'model'], ['DCF', 'Historicals'],
-                                      'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt and '
-                                      'other claims to the market value of the diluted shares, as in the bridge to equity; n.m.: the denominator is not positive', span=[y]),
+                                      'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt, '
+                                      'temporary equity claims and other claims to the market value of the diluted shares, as in the bridge to equity; '
+                                      'n.m.: the denominator is not positive', span=[y]),
                    sheets=['DCF', 'Historicals'], units='x', facts=facts)
 
 
