@@ -215,7 +215,7 @@ DATA_DOC = ('Evidence tables carry what the catalog does not hold (revenue lines
 TITLE_RULES = (
     'Exhibit titles are claims, and Python writes every word of them from the facts. On the exhibit line write the claim '
     'as type(fact_id[, fact_id]), and optionally "; variant N" to choose another phrasing of the same claim or '
-    '"; precision N" to set the decimals (N from 0 to 2; leave it out and each figure prints at the decimals its own table prints, never more); a fact marked delta is claimed as change, never as '
+    '"; precision N" to set the decimals (N from 0 to 2, and never more than the table prints: a larger N is cut back to the decimals of the table; leave it out and each figure prints at the decimals its own table prints); a fact marked delta is claimed as change, never as '
     'level: "**Exhibit {segment_margins}. change(walmart_u_s_operating_margin_change_fy2026)**". '
     'The fact ids are the exhibit\'s own facts listed under it; the examples under each exhibit show claims that compose. '
     'The claim types and the facts each takes:\n' + exhibits.TITLE_DOC.split('Claim types (n = number of facts):')[1]

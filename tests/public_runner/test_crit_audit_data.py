@@ -241,7 +241,7 @@ class RoicNoteTests(unittest.TestCase):
         self.assertIn('current tax rate for the fiscal years ending 2025-09-27', note)
         self.assertIn('income tax provision less deferred tax expense, divided by pretax income', note)
         self.assertIn('effective tax rate', note)
-        self.assertIn('taken as zero', note)
+        self.assertIn('nothing is added for it', note)
         self.assertNotIn('weighted-average discount rate.', note)
         rows[0]['operating_lease_interest'] = .1
         self.assertIn('no rate is tagged for the fiscal years ending 2026-09-26', et._nopat_note(rows))

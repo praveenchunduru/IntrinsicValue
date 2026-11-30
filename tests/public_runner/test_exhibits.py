@@ -196,7 +196,7 @@ class SkipRules(unittest.TestCase):
         record = build('WMT', peers=data['peers'])['peer_economics']
         column = record.data['columns'].index('Operating lease interest ($B)')
         row = next(item for item in record.data['rows'] if item[0] == '**Walmart**')
-        self.assertEqual(row[column], 'n.a. — No weighted-average operating lease discount rate is tagged.')
+        self.assertEqual(row[column], 'n.a.: No weighted-average operating lease discount rate is tagged.')
         self.assertNotIn('0', row[column])
 
     def test_no_stated_buyback_prices(self):
@@ -446,19 +446,22 @@ class ReviewOneFixes(unittest.TestCase):
         labels = record.args['x_labels']
         self.assertIn('FY2019', labels)
         self.assertIsNone(record.args['series'][0]['values'][labels.index('FY2019')])
-        self.assertIn('no figure for FY2019', record.subtitle)
+        self.assertIn('no revenue figure for FY2019', record.subtitle)      # fix 5: operating profit keeps its own year
+        self.assertNotIn('operating profit figure', record.subtitle)
+        self.assertIsNotNone(record.args['series'][1]['values'][labels.index('FY2019')])
         rev = history['annual']['lines']['revenue']['values']
         growth = next(f for f in record.facts if f['metric'] == 'revenue growth a year')['value']
         self.assertAlmostEqual(growth, (rev['2026'] / rev['2012']) ** (1 / 14) - 1, places=12)
-        ranks = [f for f in record.facts if f['kind'] == 'extreme']
+        ranks = [f for f in record.facts if f['kind'] == 'extreme' and f['metric'] == 'revenue']
         self.assertTrue(ranks and all(f.get('missing') == 'FY2019' for f in ranks))
+        self.assertFalse([f for f in record.facts if f['kind'] == 'extreme' and f['metric'] == 'operating profit' and f.get('missing')])
         title = compose(record, 'extreme', 'highest_revenue_years')
         self.assertFalse(title.ok)
         self.assertIn('no figure for FY2019', title.problems[0])
 
     def test_alphabet_axis_keeps_the_missing_years(self):   # M1 on the real record
         record = build('GOOGL')['capex_depreciation']
-        self.assertIn('no figure for 2014 to 2020', record.subtitle)
+        self.assertIn('no depreciation and amortization figure for 2014 to 2020', record.subtitle)
         self.assertEqual(record.args['x_labels'][:11], [str(y) for y in range(2011, 2022)])
 
     def test_loss_making_unit_left_out_of_the_margin_charts(self):   # M2, m4

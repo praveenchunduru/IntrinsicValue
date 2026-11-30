@@ -139,7 +139,8 @@ GRAMMAR = [
     ('double comma', re.compile(r',\s*,')),
     ('number agreement', re.compile(r'(?<![\d.,])1 (points|years|fiscal years|months|changes|companies|segments|lines)\b')),
     ('a year a year', re.compile(r'\ba year a year\b')),
-    ('subject-verb comma', re.compile(r'(?<![\d%xBMT]), (is|are|was|were) (?!the only)')),
+    # A comma before the verb is garbled unless it closes a parenthetical the sentence opened with a comma earlier.
+    ('subject-verb comma', re.compile(r'^[^,]*(?<![\d%xBMT]), (is|are|was|were) (?!the only)')),
     ('capital mid-sentence', re.compile(r'(?<=[a-z,] )(Operating|Gross|Revenue|Net|Total|Cost|Selling|Global|Membership|Capital|Share|Dividends|Advertising)\b(?! [A-Z])')),
     ('zero size', re.compile(r'\b(rose|fell|rises|falls|grew|grows|added|adds|took|takes|by)\s+\$?0(\.0+)?( points?| bp|%|B|M|x)?(?![\d.])')),
     ('zero gap', re.compile(r'(?<![\d.])0(\.0+)?( points?| bp|%) (above|below)')),
@@ -476,9 +477,8 @@ class GrammarByConstruction(unittest.TestCase):
         self.assertEqual(grammar(text), [], text)
         sp = cat['signposts']
         self.assertFalse(compose(sp, 'compare', 'noise_band', 'smallest_gap_shown').ok)         # 0.5 points against 0.5 points
-        text = compose(sp, 'compare', 'noise_band', 'smallest_gap_shown', precision=2).text
-        self.assertTrue(text.startswith('The noise band of '), text)                             # e
-        self.assertEqual(grammar(text), [], text)
+        # A second decimal would tell the two apart, but the table prints one: the claim is refused, never printed finer.
+        self.assertFalse(compose(sp, 'compare', 'noise_band', 'smallest_gap_shown', precision=2).ok)     # e
         dl = cat['debt_leases']
         changes = [f for f in dl.facts if f['kind'] == 'change']
         for x, y in itertools.permutations(changes, 2):

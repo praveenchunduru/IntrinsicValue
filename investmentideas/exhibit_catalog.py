@@ -99,8 +99,9 @@ def span(have):
     return years, [y for y in years if y not in present]
 
 
-def missing_phrase(inp, missing):
-    """'; no figure for FY2014 to FY2020' for the subtitle, or ''."""
+def missing_phrase(inp, missing, line=None):
+    """'; no figure for FY2014 to FY2020' for the subtitle, or ''. ``line`` names the one line that lacks them
+    ('; no depreciation figure for FY2014 to FY2020'), where the exhibit has other lines that do not."""
     if not missing:
         return ''
     runs, start = [], missing[0]
@@ -108,7 +109,25 @@ def missing_phrase(inp, missing):
         if c != a + 1:
             runs.append(inp.fy(start) if start == a else f'{inp.fy(start)} to {inp.fy(a)}')
             start = c
-    return '; no figure for ' + ', '.join(runs)
+    return f'; no {line + " " if line else ""}figure for ' + ', '.join(runs)
+
+
+def missing_by_line(inp, lines):
+    """The subtitle's gap phrase for an exhibit of several lines: ``lines`` is [(line name, years it lacks)]. Lines that lack
+    the same years are named together ("; no gross margin and operating margin figure for FY2019"), and where every line lacks
+    the same years none is named ("; no figure for FY2019"): a line that has a figure is never said to lack it."""
+    groups = {}
+    for name, years in lines:
+        if years:
+            groups.setdefault(tuple(years), []).append(name)
+    if not groups:
+        return ''
+    if len(groups) == 1 and len(next(iter(groups.values()))) == len(lines):
+        return missing_phrase(inp, list(next(iter(groups))))
+    out = ''
+    for years, names in groups.items():
+        out += missing_phrase(inp, list(years), ', '.join(names[:-1]) + (' and ' if len(names) > 1 else '') + names[-1])
+    return out
 
 
 def lc_label(label):
@@ -606,8 +625,8 @@ def revenue_profit_indexed(inp, ctx):
     rev, oi = inp.series('revenue', years), inp.series('operating_income', years)
     if float(oi[0]) <= 0:
         raise Skip('operating income in the first year is not positive, so it cannot be indexed')
-    ri = [scaled(r / rev[0], 100) if r is not None and o is not None else None for r, o in zip(rev, oi)]
-    oii = [scaled(o / oi[0], 100) if r is not None and o is not None else None for r, o in zip(rev, oi)]
+    ri = [scaled(r / rev[0], 100) if r is not None else None for r in rev]
+    oii = [scaled(o / oi[0], 100) if o is not None else None for o in oi]
     f0, f1 = inp.fy(years[0]), inp.fy(years[-1])
     elapsed = years[-1] - years[0]
     facts = [change('revenue', rev[0], rev[-1], 'usd', f'reported revenue, {f0} to {f1}', inp.name, f0, f1),
@@ -622,11 +641,13 @@ def revenue_profit_indexed(inp, ctx):
     if compoundable(oi[0], oi[-1]):
         facts.append(level('operating profit growth a year', cagr(oi[0], oi[-1], elapsed), 'pct', f'compound over {elapsed} fiscal years, {f0} to {f1}', inp.name, f1,
                            window=(f0, f1), noun='operating profit', measure='rate'))
-    gaps = [inp.fy(y) for y in missing]
-    facts += series_facts('revenue', [(inp.fy(y), r) for y, r, o in zip(years, rev, oi) if o is not None], 'usd', f'reported revenue, {f0} to {f1}', inp.name, gaps,
-                          before=held_before(inp, lambda y: inp.h('revenue', y)))
-    facts += series_facts('operating profit', [(inp.fy(y), o) for y, r, o in zip(years, rev, oi) if r is not None], 'usd', f'reported operating income, {f0} to {f1}', inp.name, gaps,
-                          before=held_before(inp, lambda y: inp.h('operating_income', y)))
+    # Each line keeps the years it has: a year without operating income leaves that year's revenue where it is.
+    missing_rev, missing_oi = [y for y, r in zip(years, rev) if r is None], [y for y, o in zip(years, oi) if o is None]
+    facts += series_facts('revenue', [(inp.fy(y), r) for y, r in zip(years, rev) if r is not None], 'usd', f'reported revenue, {f0} to {f1}', inp.name,
+                          [inp.fy(y) for y in missing_rev], before=held_before(inp, lambda y: inp.h('revenue', y)))
+    facts += series_facts('operating profit', [(inp.fy(y), o) for y, o in zip(years, oi) if o is not None], 'usd', f'reported operating income, {f0} to {f1}', inp.name,
+                          [inp.fy(y) for y in missing_oi], before=held_before(inp, lambda y: inp.h('operating_income', y)))
+    missing_text = missing_by_line(inp, [('revenue', missing_rev), ('operating profit', missing_oi)])
     cell = lambda x, form: F(x, form) if x is not None else NA
     return Exhibit('revenue_profit_indexed', 'Revenue and operating profit, indexed', primitive='line_chart',
                    args={'x_labels': [inp.fy(y) for y in years],
@@ -634,9 +655,9 @@ def revenue_profit_indexed(inp, ctx):
                          'spec': {'fmt': 'int', 'baseline': 100.0, 'include_zero': False, 'tick_every': 2,
                                   'label': f"{inp.possessive()} revenue and operating profit, {f0} = 100"}},
                    data={'columns': ['', 'Revenue', 'Operating profit', 'Revenue index', 'Operating profit index'],
-                         'rows': [[inp.fy(y), cell(r if o is not None else None, 'B1'), cell(o if r is not None else None, 'B1'), cell(a, 'num0'), cell(c, 'num0')]
+                         'rows': [[inp.fy(y), cell(r, 'B1'), cell(o, 'B1'), cell(a, 'num0'), cell(c, 'num0')]
                                   for y, r, o, a, c in zip(years, rev, oi, ri, oii)]},
-                   subtitle=f'Revenue and operating profit, {f0} = 100' + missing_phrase(inp, missing), source=source_line(inp, ['filings'], ['Historicals']),
+                   subtitle=f'Revenue and operating profit, {f0} = 100' + missing_text, source=source_line(inp, ['filings'], ['Historicals']),
                    sheets=['Historicals'], units=f'index, {f0} = 100', facts=facts)
 
 
@@ -652,23 +673,35 @@ def _gross_and_opex(inp, years):
     return rows
 
 
+def _margin_parts(inp, y):
+    """(gross margin, operating expenses over revenue, operating margin) of a year, each None where its own inputs are missing:
+    a year without operating income still has its gross margin, a year without cost of revenue still has its operating margin."""
+    rev, oi = inp.h('revenue', y), inp.h('operating_income', y)
+    cor, gp = inp.h('cost_of_revenue', y), inp.h('gross_profit', y)
+    if rev is None or float(rev) <= 0:
+        return None, None, None
+    gross = rev - cor if cor is not None else gp
+    return (gross / rev if gross is not None else None, (gross - oi) / rev if gross is not None and oi is not None else None,
+            oi / rev if oi is not None else None)
+
+
 @builder('margin_structure', 'Gross margin and the operating expense ratio over time', 'history')
 def margin_structure(inp, ctx):
     rows = _gross_and_opex(inp, inp.years)
     if len(rows) < 3:
         raise Skip('fewer than three years with cost of revenue and operating income')
-    years, missing = span([r[0] for r in rows])
-    by = {r[0]: r for r in rows}
+    years, _ = span([r[0] for r in rows])      # the span runs between years with every line; inside it each line keeps its own years
     f0, f1 = inp.fy(years[0]), inp.fy(years[-1])
-    gm, ox, om = [[by[y][k] if y in by else None for y in years] for k in (1, 2, 3)]
-    gaps = [inp.fy(y) for y in missing]
+    gm, ox, om = [[_margin_parts(inp, y)[k] for y in years] for k in range(3)]
+    gap_years = {k: [y for y, v in zip(years, line) if v is None] for k, line in enumerate((gm, ox, om))}
     facts = [change('gross margin', gm[0], gm[-1], 'pct', f'gross profit over revenue, {f0} to {f1}', inp.name, f0, f1),
              change('operating expenses as a share of revenue', ox[0], ox[-1], 'pct', f'gross profit less operating income, over revenue, {f0} to {f1}', inp.name, f0, f1, fid='expense_ratio_change'),
              change('operating margin', om[0], om[-1], 'pct', f'operating income over revenue, {f0} to {f1}', inp.name, f0, f1)]
-    before = {r[0]: r for r in _gross_and_opex(inp, inp.years_before)}
-    for k, (metric, values) in enumerate((('gross margin', gm), ('operating expenses as a share of revenue', ox), ('operating margin', om)), start=1):
-        facts += series_facts(metric, [(inp.fy(y), v) for y, v in zip(years, values)], 'pct', f0 + ' to ' + f1, inp.name, gaps,
+    before = {y: _margin_parts(inp, y) for y in inp.years_before}
+    for k, (metric, values) in enumerate((('gross margin', gm), ('operating expenses as a share of revenue', ox), ('operating margin', om))):
+        facts += series_facts(metric, [(inp.fy(y), v) for y, v in zip(years, values) if v is not None], 'pct', f0 + ' to ' + f1, inp.name, [inp.fy(y) for y in gap_years[k]],
                               before=held_before(inp, lambda y, k=k: before[y][k] if y in before else None))
+    missing_text = missing_by_line(inp, [('gross margin', gap_years[0]), ('operating expenses', gap_years[1]), ('operating margin', gap_years[2])])
     return Exhibit('margin_structure', 'Gross margin and operating expenses, share of revenue', primitive='line_chart',
                    args={'x_labels': [inp.fy(y) for y in years],
                          'series': [{'name': 'Gross margin', 'values': [pc(v) for v in gm], 'role': 'subject'},
@@ -678,7 +711,7 @@ def margin_structure(inp, ctx):
                                   'label': f"{inp.possessive()} gross margin and operating expenses as shares of revenue, {f0} to {f1}"}},
                    data={'columns': ['', 'Gross margin', 'Operating expenses / revenue', 'Operating margin'],
                          'rows': [[inp.fy(y)] + [F(x, 'pct1') if x is not None else NA for x in (a, c, d)] for y, a, c, d in zip(years, gm, ox, om)]},
-                   subtitle=f'Share of revenue, {f0} to {f1}; the shaded gap is the operating margin' + missing_phrase(inp, missing),
+                   subtitle=f'Share of revenue, {f0} to {f1}; the shaded gap is the operating margin' + missing_text,
                    source=source_line(inp, ['filings'], ['Historicals'], 'Operating expenses are gross profit less operating profit'),
                    sheets=['Historicals'], units='% of revenue', facts=facts)
 
@@ -743,25 +776,35 @@ def expense_ratio_change(inp, ctx):
 
 @builder('capex_depreciation', 'Capital expenditure and depreciation as a share of revenue', 'history')
 def capex_depreciation(inp, ctx):
-    have = [y for y in inp.years if inp.h('capital_expenditure', y) is not None and inp.h('depreciation_amortization', y) is not None and inp.h('revenue', y) is not None]
-    if len(have) < 3:
+    # Each line takes its own years: a year without depreciation leaves capital expenditure's figure where it is.
+    have_cap = [y for y in inp.years if inp.h('capital_expenditure', y) is not None and inp.h('revenue', y) is not None]
+    have_da = [y for y in inp.years if inp.h('depreciation_amortization', y) is not None and inp.h('revenue', y) is not None]
+    if len(have_cap) < 3 or len(have_da) < 3:
         raise Skip('fewer than three years of capex and depreciation')
-    years, missing = span(have)
-    cap = [inp.h('capital_expenditure', y) / inp.h('revenue', y) if y in have else None for y in years]
-    da = [inp.h('depreciation_amortization', y) / inp.h('revenue', y) if y in have else None for y in years]
+    years, _ = span(sorted(set(have_cap) | set(have_da)))
+    cap = [inp.h('capital_expenditure', y) / inp.h('revenue', y) if y in have_cap else None for y in years]
+    da = [inp.h('depreciation_amortization', y) / inp.h('revenue', y) if y in have_da else None for y in years]
     labels = [inp.fy(y) for y in years]
     series = [{'name': 'Capital expenditure', 'values': [pc(v) for v in cap], 'role': 'subject'},
               {'name': 'Depreciation and amortization', 'values': [pc(v) for v in da], 'role': 'context'}]
+    first_c, last_c = inp.fy(have_cap[0]), inp.fy(have_cap[-1])
+    first_d, last_d = inp.fy(have_da[0]), inp.fy(have_da[-1])
     f0, f1 = labels[0], labels[-1]
-    facts = [change('capital expenditure as a share of revenue', cap[0], cap[-1], 'pct', f'{f0} to {f1}', inp.name, f0, f1),
-             change('depreciation and amortization as a share of revenue', da[0], da[-1], 'pct', f'{f0} to {f1}', inp.name, f0, f1),
-             level('capital expenditure over depreciation', inp.h('capital_expenditure', years[-1]) / inp.h('depreciation_amortization', years[-1]), 'x', f1, inp.name, f1,
-                   noun='capital expenditure', measure='ratio', of='its depreciation and amortization')]
-    facts += series_facts('capital expenditure as a share of revenue', list(zip(labels, cap)), 'pct', f'{f0} to {f1}', inp.name, [inp.fy(y) for y in missing],
+    cap_by, da_by = dict(zip(years, cap)), dict(zip(years, da))
+    facts = [change('capital expenditure as a share of revenue', cap_by[have_cap[0]], cap_by[have_cap[-1]], 'pct', f'{first_c} to {last_c}', inp.name, first_c, last_c),
+             change('depreciation and amortization as a share of revenue', da_by[have_da[0]], da_by[have_da[-1]], 'pct', f'{first_d} to {last_d}', inp.name, first_d, last_d)]
+    both = [y for y in have_cap if y in set(have_da)]
+    if both:
+        facts.append(level('capital expenditure over depreciation', inp.h('capital_expenditure', both[-1]) / inp.h('depreciation_amortization', both[-1]), 'x', inp.fy(both[-1]), inp.name, inp.fy(both[-1]),
+                           noun='capital expenditure', measure='ratio', of='its depreciation and amortization'))
+    cap_gaps = [y for y in range(have_cap[0], have_cap[-1] + 1) if y not in set(have_cap)]
+    facts += series_facts('capital expenditure as a share of revenue', [(inp.fy(y), cap_by[y]) for y in have_cap], 'pct', f'{first_c} to {last_c}', inp.name, [inp.fy(y) for y in cap_gaps],
                           before=held_before(inp, lambda y: ratio(inp.h('capital_expenditure', y), inp.h('revenue', y))))
+    missing_cap, missing_da = [y for y in years if cap_by[y] is None], [y for y in years if da_by[y] is None]
+    missing_text = missing_by_line(inp, [('capital expenditure', missing_cap), ('depreciation and amortization', missing_da)])
     annotations, spec_extra, note = [], {}, None
     n = inp.horizon
-    if n and years[-1] == inp.base_fy:
+    if n and years[-1] == inp.base_fy and cap[-1] is not None:
         rev_n, reinv_n = inp.cf('base', n, 'revenue'), inp.cf('base', n, 'net_reinvestment')
         implied = cap[-1] - reinv_n / rev_n
         labels = labels + [inp.forecast_fy(t) for t in range(1, n + 1)]
@@ -784,7 +827,7 @@ def capex_depreciation(inp, ctx):
                                        'label': f"{inp.possessive()} capital expenditure and depreciation as shares of revenue"}, **spec_extra)},
                    data={'columns': ['', 'Capital expenditure / revenue', 'Depreciation and amortization / revenue'],
                          'rows': [[inp.fy(y), F(c, 'pct2') if c is not None else NA, F(d, 'pct2') if d is not None else NA] for y, c, d in zip(years, cap, da)]},
-                   subtitle='Capital expenditure and depreciation and amortization as a share of revenue' + ('; the last point is our arithmetic from the base case' if annotations else '') + missing_phrase(inp, missing),
+                   subtitle='Capital expenditure and depreciation and amortization as a share of revenue' + ('; the last point is our arithmetic from the base case' if annotations else '') + missing_text,
                    source=source_line(inp, ['filings'] + (['model'] if annotations else []), ['Historicals'] + (['DCF'] if annotations else []), note),
                    sheets=['Historicals'] + (['DCF'] if annotations else []), units='% of revenue', facts=facts)
 
@@ -1566,7 +1609,7 @@ def peer_economics(inp, ctx):
             else:
                 value = inp.p(c['ticker'], 'figures', key, 'value')
             line.append(F(value, form, c['ticker'] == inp.ticker) if value is not None else
-                        (f'{NA} — {reason}' if key == 'operating_lease_interest' else NA))
+                        (f'{NA}: {reason}' if key == 'operating_lease_interest' else NA))
             if value is not None:
                 metric = label.replace(' ($B)', '').lower()
                 frame = dict(LATEST, **PEER_FRAMES.get(label, {}))
@@ -1579,7 +1622,7 @@ def peer_economics(inp, ctx):
     line = ['Median of the peers']
     for label, key, form, unit in cols:
         if key == 'operating_lease_interest':
-            line.append(f'{NA} — a median operating lease interest is not reported')
+            line.append(f'{NA}: a median operating lease interest is not reported')
             continue
         key = key or 'operating_margin_before_one_time_items'
         value = inp.pd.num('median', 'figures', key, 'value') if (median.get(key) or {}).get('value') is not None else None
@@ -2667,7 +2710,7 @@ def wacc_growth_grid(inp, ctx):
         some = next(by[(sh, g)] for g in growths if (sh, g) in by)
         i0, r0 = some
         rate = num(i0, 'initial_rate') if key == 'rate_shift' and r0.get('initial_rate') is not None else num(i0, key)
-        label = Txt('{} in the first years' + (f' ({sh * 100:+.0f} point{"s" if abs(sh) > 0.01 else ""})' if key == 'rate_shift' and sh else ''), F(rate, 'pct2'))
+        label = Txt('{} in the first years' + (f' ({abs(sh) * 100:.0f} point{"s" if abs(sh) > 0.01 else ""} {"higher" if sh > 0 else "lower"})' if key == 'rate_shift' and sh else ''), F(rate, 'pct2'))
         row_labels.append(Txt(label.template, *label.parts))
         line, cells = [], [label]
         for g, col in zip(growths, col_labels):
@@ -2688,8 +2731,16 @@ def wacc_growth_grid(inp, ctx):
         table.append(cells)
     flat = all(len({round(float(v), 6) for v in line if v is not None}) <= 1 for line in values)
     if flat and len(growths) > 1:
-        # The value does not move with terminal growth (new capital earns its cost): one growth column says it all.
-        keep = len(growths) // 2
+        # The value does not move with terminal growth (new capital earns its cost): one growth column says it all, and it is
+        # the base case's own (the growth the model uses, stated or the Treasury rate), never the grid's middle column.
+        base_growth = (inp.scenario('base') or {}).get('terminal_growth')
+        keep = next((k for k, g in enumerate(growths) if base_growth is not None and abs(g - float(base_growth)) < 1e-9), None)
+        if keep is None:
+            # No column of the grid is the base case's growth: the one column names no rate, and no sentence claims one.
+            keep = len(growths) // 2
+            col_heads = [Txt('{}', 'Any terminal growth')] * len(growths)
+            for f in facts:
+                f['conditions'] = [c for c in f['conditions'] if not str(c).startswith('with terminal growth of')]
         values = [[line[keep]] for line in values]
         table = [[cells[0], cells[1 + keep]] for cells in table]
         col_heads = [col_heads[keep]]
@@ -3154,7 +3205,8 @@ def value_by_terminal_margin(inp, ctx):
                     conditions=[f'with the operating margin rising in equal steps to {fmt_level(lev)} in {fn}'] + conds) for lev, v in zip(levels, values)]
     if d is not None:
         facts.append(level('operating margin the price requires', base10 + d, 'pct', f'standard method, {fn}, rising in equal steps', inp.name, measure='requirement',
-                           noun='operating margin', when=f'in {fn} on a path rising in equal steps from our {inp.forecast_fy(1)} forecast', conditions=conds, tense='present'))
+                           noun='operating margin', when=f'in {fn} on a path rising in equal steps from our {inp.forecast_fy(1)} forecast', conditions=conds, tense='present',
+                           places=0))   # read off a table whose rows step a whole point of margin
     annotations = [{'x': pc(base10), 'y': ctx.standard, 'dot': True, 'text': Txt('Base case: {} at {}', F(ctx.standard, 'usd0'), F(base10, 'pct1'))}]
     return Exhibit('value_by_terminal_margin', 'Value per share by the year-ten margin', primitive='line_chart',
                    args={'x_labels': [fmt_level(lev) for lev in levels], 'series': [{'name': 'Value per share', 'values': values, 'role': 'subject', 'label': False}],

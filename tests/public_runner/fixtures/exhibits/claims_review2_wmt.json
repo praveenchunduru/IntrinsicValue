@@ -540,7 +540,7 @@
    ]
   },
   "result": "impossible",
-  "text": "Walmart's value per share of $36 in our base case, on the standard method at November 2026 rates is below its share price of $132 at the November 25, 2026 close"
+  "text": "Walmart's value per share of $36 in our base case, on the standard method at November 2026 rates, is below its share price of $132 at the November 25, 2026 close"
  },
  {
   "key": "scenarios",
@@ -1102,7 +1102,7 @@
    ]
   },
   "result": "composed",
-  "text": "In FY2026, Walmart's operating profit per $100 of revenue was $4.18"
+  "text": "In FY2026, Walmart's operating profit per $100 of revenue was $4.2"
  },
  {
   "key": "cost_per_100",

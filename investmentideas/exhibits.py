@@ -681,7 +681,7 @@ def _fid(metric, entity, period):
 
 
 # ---------------------------------------------------------------- the record
-_PLACES_FORM = re.compile(r'^(pct|x|sh_B|usdB)(\d)(?:_signed)?$')
+_PLACES_FORM = re.compile(r'^(pct|x|sh_B|usdB|B|usd|usd_per)(\d)(?:_signed|_neg)?$')
 
 
 def _same(value):
@@ -767,24 +767,62 @@ class Exhibit:
         self._set_table_places()
 
     def _set_table_places(self):
-        """A percent or a multiple the exhibit prints with fewer decimals than the house default (a column of 33%, a row of 6x)
-        is told in a title at those decimals: the fact carries ``places``, the most decimals any table cell or chart label of
-        the exhibit prints its value at. A title never prints a figure more precisely than its own table."""
+        """A figure the exhibit prints with fewer decimals than the house default (a column of 33%, a row of 6x, revenue in
+        whole billions, a per-$100 figure shown as a percent) is told in a title at those decimals, and never finer: the fact
+        carries ``places``, the decimals its table (or chart label) prints its value at, lowering the default; and
+        ``table_places``, the ceiling a writer's explicit precision is clamped to. A table that quotes amounts in billions
+        (a "$B" column, with no suffix in the cell) sets ``figure_unit`` 'usdB': the title prints "$0.3B", not "$343M"."""
         shown = {}
+        kinds = {'sh_B': 'count', 'B': 'tableB', 'usd': 'usd_per_share', 'usd_per': 'usd_per_share'}
         for cell in self.cells:
             m = _PLACES_FORM.match(cell.get('format') or '')
-            if m:
-                shown.setdefault(({'sh_B': 'count'}.get(m.group(1), m.group(1)), _same(cell['value'])), set()).add(int(m.group(2)))
+            if m and isinstance(cell.get('value'), (int, float)):
+                kind = kinds.get(m.group(1), m.group(1))
+                shown.setdefault((kind, _same(cell['value'])), set()).add(int(m.group(2)))
+                if kind == 'pct':
+                    # A dollar amount per $100 of revenue is the percent times 100: "4.2%" and "$4.2".
+                    shown.setdefault(('per100', _same(float(cell['value']) * 100)), set()).add(int(m.group(2)))
         for fact in self.facts:
-            kind = {'pct': 'pct', 'x': 'x', 'ratio': 'x', 'count': 'count', 'usd': 'usdB'}.get(fact.get('unit'))
-            if kind == 'usdB' and not 1e9 <= abs(float(fact.get('value') or 0)) < 1e12:
-                kind = None
-            if not kind or fact.get('places') is not None or fact.get('delta') or fact.get('spread') or fact.get('kind') in ('term', 'crossing'):
+            if fact.get('delta') or fact.get('spread') or fact.get('kind') in ('term', 'crossing'):
                 continue
-            values = [fact.get(k) for k in (('start', 'end') if fact.get('kind') == 'change' else ('value',))]
-            found = [max(shown[(kind, _same(v))]) for v in values if isinstance(v, (int, float)) and (kind, _same(v)) in shown]
-            if found and len(found) == len(values) and max(found) < _default_places(fact['unit'], fact.get('value') or 0):
-                fact['places'] = max(found)
+            unit = fact.get('unit')
+            kind = {'pct': 'pct', 'x': 'x', 'ratio': 'x', 'count': 'count', 'usd': 'usdB', 'usd_per_share': 'usd_per_share'}.get(unit)
+            if not kind:
+                continue
+            change = fact.get('kind') == 'change'
+            lookup = lambda v: shown.get((kind, _same(v))) or (shown.get(('tableB', _same(v))) if kind == 'usdB' else None)
+            values = [fact.get(k) for k in (('start', 'end') if change else ('value',))]
+            if change and isinstance(fact.get('value'), (int, float)) and lookup(fact['value']):
+                values = [fact['value']]     # the table holds the change itself (a column of changes)
+            if not all(isinstance(v, (int, float)) for v in values):
+                continue
+            # A change's ends are matched to the prose formats first ("$2.1B"): a $351M change between them is a derived figure
+            # and keeps its own scale. Ends held only in a column of billions with no suffix ("2.1") are told in billions.
+            derived = change and values != [fact.get('value')]
+            found = [(shown.get((kind, _same(v))) if derived else lookup(v)) for v in values]
+            in_billions = not derived
+            if derived and kind == 'usdB' and not all(found):
+                found = [shown.get(('tableB', _same(v))) for v in values]
+                in_billions = all(found)
+            figure_unit = None
+            if kind == 'usdB' and not all(found) and all(abs(float(v)) < 1000 for v in values):
+                found = [shown.get(('per100', _same(v))) for v in values]
+            elif kind == 'usdB' and all(found) and all(abs(float(v)) < 1e12 for v in values):
+                figure_unit = 'usdB' if in_billions else None   # a derived change between prose-format ends keeps its own scale
+            elif kind == 'usdB':
+                found = [None]
+            if not all(found):
+                continue
+            tp = max(max(d) for d in found)
+            if fact.get('places') is None:
+                fact['table_places'] = tp
+                default = _default_places(figure_unit or unit, fact.get('value') or 0)
+                if figure_unit:
+                    fact['figure_unit'] = figure_unit
+                if tp < default:
+                    fact['places'] = tp
+            else:
+                fact['table_places'] = min(fact['places'], tp)
 
     @property
     def available(self):
@@ -851,7 +889,7 @@ A claim is a dict with no free text:
 ``type`` and ``facts`` are required; no other key is accepted. ``variant`` picks one of the type's phrasings
 (each states the same thing); without it the phrasing is chosen from the exhibit key and the fact ids, so a
 report does not read as one mould but the same claim always gives the same sentence. ``precision`` sets the
-decimals of every figure in the sentence; without it each figure is printed at the precision its own table prints
+decimals of every figure in the sentence, cut back to the decimals the cited facts' tables print (a precision never prints a figure finer than its table); without it each figure is printed at the precision its own table prints
 (one decimal for a percent or a multiple), and never at more: a change that rounds to zero at that precision is told as
 level ("held at 24.9%"), not printed. The result is a ``Title``: ok, text, problems (each a plain sentence), facts, variant.
 
@@ -950,6 +988,8 @@ def _default_places(unit, value):
         return 1
     if unit == 'bp':
         return 0
+    if unit == 'usdB':
+        return 1
     if unit == 'usd':
         if a >= 1e9:
             return 1
@@ -977,6 +1017,8 @@ def figure(unit, value, places=None):
         return sign(digits(v, q, 100, comma=False)) + '%'
     if unit == 'bp':
         return sign(digits(v, q, comma=False)) + ' bp'
+    if unit == 'usdB':
+        return sign('$' + digits(v, q, 1e-9) + 'B')
     if unit == 'usd':
         a = abs(v)
         for scale, suffix in ((1e12, 'T'), (1e9, 'B'), (1e6, 'M')):
@@ -1041,6 +1083,41 @@ def _size(unit, value, p=None, like=()):
         base = max(_default_places(unit, x) for x in like)
     out = _points(v, base) if unit == 'pct' else figure(unit, v, base)
     return None if _zero(out) else out
+
+
+_PRINTED = re.compile(r'(?:negative )?\$?(\d[\d,]*(?:\.\d+)?)\s*(T|B|M|K|%|x| bp| points?| million| billion)?(?![A-Za-z])')
+
+
+def printed_value(text):
+    """The value a printed figure shows, in base units ($21 is 21, $2.7T is 2.7e12, 4.2% and 4.2 points are 0.042, 25 bp is
+    0.0025): what a reader gets from reading it. None when ``text`` is not one figure."""
+    m = _PRINTED.fullmatch(str(text).strip())
+    if not m:
+        return None
+    n = float(m.group(1).replace(',', ''))
+    scale = {'T': 1e12, 'B': 1e9, 'M': 1e6, 'K': 1e3, '%': .01, 'x': 1, ' bp': 1e-4, ' million': 1e6, ' billion': 1e9}.get(m.group(2) or '')
+    if scale is None:
+        scale = .01 if (m.group(2) or '').strip().startswith('point') else 1
+    return -n * scale if str(text).strip().startswith(('negative', '-', '(')) else n * scale
+
+
+def relative_agrees(gap, end_a, end_b):
+    """True when a relative gap ("41%" below) is what the two printed ends give: |a / b - 1| at the gap's own decimals."""
+    g, a, b = printed_value(gap), printed_value(end_a), printed_value(end_b)
+    if None in (g, a, b) or not b:
+        return False
+    places = len(gap.split('.')[1].rstrip('%')) if '.' in gap else 0
+    return round_half(abs(a / b - 1), places, 100) == round_half(g, places, 100)
+
+
+def gap_agrees(gap, end_a, end_b):
+    """True when the gap as printed is the difference of the two ends as printed (a reader subtracts the figures a sentence
+    shows): "$15 below" for $21 against $36, never "$14". A figure that cannot be read counts as agreeing only if it is not
+    a figure of these units (a share of a ratio is a relative gap, not a difference)."""
+    g, a, b = printed_value(gap), printed_value(end_a), printed_value(end_b)
+    if None in (g, a, b):
+        return False
+    return abs(abs(a - b) - abs(g)) <= 1e-9 * max(abs(a), abs(b), abs(g), 1e-12)
 
 
 # Comparisons are decided from the values, never from their prints. Two figures are level only when they are
@@ -1141,7 +1218,7 @@ def _nil(f, value=None):
     if value is None and f.get('kind') == 'change':
         return _level(f['start'], f['end'])
     v = abs(float(f['value'] if value is None else value))
-    return v <= (1e-6 if f.get('unit') == 'usd' else TIE_ABS)
+    return v <= (1e-6 if f.get('unit') in ('usd', 'usdB') else TIE_ABS)
 
 
 def _too_small(f):
@@ -1187,6 +1264,12 @@ def _cond(f):
     return _join_conditions(f.get('conditions') or ())
 
 
+def _mid(text):
+    """Conditions that sit between a noun and its verb, set off on both sides when they hold a comma of their own:
+    "value per share in our pessimistic case, on the standard method at November 2026 rates, is below its share price"."""
+    return text + ',' if text and ',' in text else text
+
+
 def _past(f):
     return f.get('tense') in (None, 'past')
 
@@ -1209,8 +1292,15 @@ def _be(f, plural=None):
     return ('were' if plural else 'was') if _past(f) else ('are' if plural else 'is')
 
 
+# Present-tense verbs that agree with the line they are about: "Apple's products grow 3.9% a year", "services rise".
+_AGREE = {'grows': 'grow', 'rises': 'rise', 'falls': 'fall', 'holds at': 'hold at', 'is unchanged at': 'are unchanged at',
+          'is unchanged': 'are unchanged', 'is level at': 'are level at'}
+
+
 def _verb(f, past, present):
-    return past if _past(f) else present
+    if _past(f):
+        return past
+    return _AGREE.get(present, present) if present in _AGREE and _plural(f.get('noun')) else present
 
 
 def _s(*parts):
@@ -1348,7 +1438,7 @@ def _comparable(a, b, claim):
     if d['noun'] and (d['subject'] or d['when'] or d['conditions']):
         raise ClaimError(f'{a["id"]} ({a["noun"]}) and {b["id"]} ({b["noun"]}) are different lines; compare one line across '
                          'companies, periods or versions, or two lines of one company at one time')
-    if d['noun'] and a.get('unit') not in ('usd',) and a.get('measure') not in ('share',) and _family(a) != _family(b):
+    if d['noun'] and a.get('unit') not in ('usd', 'usdB') and a.get('measure') not in ('share',) and _family(a) != _family(b):
         raise ClaimError(f'{a["id"]} ({a["noun"]}) and {b["id"]} ({b["noun"]}) measure different things; set like against like')
     if _past(a) != _past(b) and not d['when']:
         raise ClaimError(f'{a["id"]} and {b["id"]} are a reported figure and a forecast; compare them as two periods')
@@ -1429,7 +1519,13 @@ def _t_level(fs, p):
     _need(f, ('level',), ('level',), 'level')
     if f.get('delta'):
         raise ClaimError(f'{f["id"]} is a change of the line, not its level; use "change"')
+    if f.get('unit') == 'index' and float(f['value']) < 0:
+        raise ClaimError(f'{f["id"]} is an index of a loss; an index is not told for a loss, state the loss itself')
     v, np_, be, when, cond = _fv(f, f['value'], p), _np(f), _be(f), f['when'], _cond(f)
+    if float(f['value']) < 0 and f.get('unit') in ('usd', 'usdB', 'usd_per_share', 'pct') and re.search(r'\bprofit\b', f.get('noun') or ''):
+        # A negative profit is a loss, told by its size: "operating loss per $100 of revenue was $3.00", not "profit ... was negative $3.00".
+        np_ = _np(f, re.sub(r'\bprofit\b', 'loss', f['noun'], count=1))
+        v = _fv(f, abs(float(f['value'])), p)
     return [_s(np_, be, v, f.get('suffix'), when, cond),
             _s(_lead(when), np_, be, v, f.get('suffix'), cond) if when else None,
             _s(_lead(cond), np_, be, v, f.get('suffix'), when) if cond else None]
@@ -1497,7 +1593,7 @@ def _share_verb(f, plural=None):
     """A share reads "accounts for 27% of", or "is 27% of" when its frame says so (a value as a share of a price)."""
     if f.get('link') == 'be':
         return _be(f, _plural(f.get('part')) if plural is None else plural)
-    return _verb(f, 'accounted for', 'accounts for')
+    return 'accounted for' if _past(f) else ('account for' if _plural(f.get('part')) else 'accounts for')
 
 
 def _t_share(fs, p):
@@ -1587,7 +1683,7 @@ def _t_change(fs, p):
     out = [_s(np_, verb, size, when + ',', 'to', end, cond) + tail, _s(_lead(when), np_, verb, size, 'to', end, cond) + tail]
     if span and start_text is not None:
         out.append(_s(np_, verb, 'from', start_text, _at(span[0]), span[0], 'to', end_text, _at(span[1]), span[1], cond) + tail)
-    if f.get('pct_change') is not None and f['unit'] in ('usd', 'usd_per_share', 'count') and float(f['start']) > 0:
+    if f.get('pct_change') is not None and f['unit'] in ('usd', 'usdB', 'usd_per_share', 'count') and float(f['start']) > 0:
         pc = abs(float(f['pct_change']))
         if pc >= 0.01:
             out.append(_s(np_, verb, digits(pc, 0, 100, comma=False) + '%', when + ',', 'to', end, cond) + tail)
@@ -1698,10 +1794,10 @@ def _t_compare(fs, p):
     if d.get('special'):
         if _against_price(a, b):
             ref = ' '.join(x for x in ('its share price of', tb, b['when']) if x)
-            return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _cond(a), be, rel, ref)]
+            return [_s(_np(a), 'of', ta, a['when'], _mid(_cond(a)), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _mid(_cond(a)), be, rel, ref)]
         word = 'average' if b['measure'] == 'average' else ('median' if b['measure'] == 'median' else 'level')
         ref = ' '.join(x for x in (f'its {word} of', _fig(b, tb), b['when'], _cond(b)) if x)
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), be, rel, ref)]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), be, rel, ref)]
     if a.get('measure') == 'share':
         # The second share is "its 2.1%" of the same total, "Costco Wholesale's 2.1%" of another part, "the 2.1% of Costco
         # Wholesale's revenue" of another total; a time phrase both share closes the sentence ("..., each in its latest fiscal year").
@@ -1711,8 +1807,8 @@ def _t_compare(fs, p):
                    head, tb, ('of ' + b['of']) if d['of'] else '', wb, cb, sw if closing else '')]
     ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, rel, ref, wb, cb, sw, sc),
-            _s('At', _fig(a, ta) + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, rel, ref, wb, cb, sw, sc),
+            _s('At', _fig(a, ta) + ',', _ratio_np(a), wa, _mid(ca), be, rel, ref, wb, cb, sw, sc)]
 
 
 def _as_change(f):
@@ -1772,18 +1868,23 @@ def _t_gap(fs, p):
     d = _comparable(a, b, 'gap')
     if a.get('delta'):
         raise ClaimError(f'{a["id"]} and {b["id"]} are changes; set two changes side by side with a "compare" claim')
+    ends_only = False
     diff = float(a['value']) - float(b['value'])
     tie = _level(a['value'], b['value'])
     if d.get('special'):
         ta, tb, _ = _pair_texts(a, b, p)
         word = 'its share price' if _against_price(a, b) else 'its ' + ('average' if b['measure'] == 'average' else 'median' if b['measure'] == 'median' else 'level')
         if tie:
-            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
+            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
         gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p, like=(a['value'], b['value']))
         if gap is None:
             raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
         rel = 'above' if diff > 0 else 'below'
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), gap, rel, word, 'of', _fig(b, tb), b['when'],
+        if not gap_agrees(gap, ta, tb):
+            # The gap and the ends are all printed, and do not subtract: say the direction at the ends, without the gap.
+            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), _be(a), rel, word, 'of', _fig(b, tb), b['when'],
+                       _cond(b) if not _against_price(a, b) else '')]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), _be(a), gap, rel, word, 'of', _fig(b, tb), b['when'],
                    _cond(b) if not _against_price(a, b) else '')]
     if a['kind'] != 'level' or a.get('measure') not in ('level', 'requirement', 'average', 'total', 'share'):
         raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"), a["kind"])}; a gap is between two levels')
@@ -1798,6 +1899,7 @@ def _t_gap(fs, p):
             if not _zero(text):
                 gap = text
                 break
+        ends_only = gap is not None and not relative_agrees(gap, ta, tb)
     else:
         gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p, like=(a['value'], b['value']))
     other = _other(a, b, d)
@@ -1806,14 +1908,17 @@ def _t_gap(fs, p):
     sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
     be = _be(a)
     if tie:
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, 'level with', _ref(other, _fig(b, tb)), wb, cb, sw, sc)]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, 'level with', _ref(other, _fig(b, tb)), wb, cb, sw, sc)]
     if gap is None:
         raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
     rel = 'above' if diff > 0 else 'below'
     ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
-            _s(_ratio_np(a), wa, ca, be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', _fig(a, ta),
+    if ends_only or (a['unit'] not in ('x', 'ratio') and not gap_agrees(gap, ta, tb)):
+        # The gap and both ends would be printed and would not subtract: the ends alone say the direction.
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, rel, ref, wb, cb, sw, sc)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, gap, rel, ref, wb, cb, sw, sc),
+            _s(_ratio_np(a), wa, _mid(ca), be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', _fig(a, ta),
                'against', _fig(b, tb))]
 
 
@@ -2241,10 +2346,22 @@ def compose_title(exhibit, claim):
     if any(f['kind'] == 'term' or 'noun' not in f for f in cited):
         bad('a fact without a claim frame cannot be cited')
         return title
+    # A table that quotes amounts in billions has its figures told in billions ("$0.3B", as the cell says), whatever the size.
+    cited = [dict(f, unit=f['figure_unit']) if f.get('figure_unit') and f.get('unit') == 'usd' else f for f in cited]
     if precision is None:
         # Each figure is printed at the precision its own table prints (the facts carry it), never at more.
         placed = [f['places'] for f in cited if f.get('places') is not None]
         precision = min(placed) if placed else None
+    else:
+        # A writer's precision may coarsen a figure but never makes it finer than its table: the table's decimals where the
+        # fact carries them, else the house default for the figure.
+        ceiling = [f['table_places'] if f.get('table_places') is not None else
+                   (f['places'] if f.get('places') is not None else
+                    _default_places(f['unit'], f['value']) if f.get('kind') != 'change' and isinstance(f.get('value'), (int, float)) and f.get('unit') in ('pct', 'x', 'ratio', 'usd', 'usdB', 'usd_per_share') else None)
+                   for f in cited]
+        ceiling = [c for c in ceiling if c is not None]
+        if ceiling:
+            precision = min(precision, min(ceiling))
     try:
         phrasings = [t for t in CLAIM_TYPES[kind](cited, precision) if t]
     except ClaimError as error:
@@ -2519,6 +2636,14 @@ class Inputs:
         value = row.get(field)
         if value is None:
             return None, row.get(field + '_reason') or f'{field.replace("_", " ")} is not available'
+        if field == 'operating_lease_interest' and value == 0:
+            # A zero beside a positive operating lease liability is an absence (the filing gave no discount rate; an
+            # older run stored 0.0 for it), never "no interest": the liability is the company's own evidence.
+            liability = row.get('operating_lease_liability')
+            if liability is None and index in (-1, len(rows) - 1):
+                liability = ((record.get('figures') or {}).get('operating_lease_liabilities') or {}).get('value')
+            if isinstance(liability, (int, float)) and liability > 0:
+                return None, row.get(field + '_reason') or 'the filing gives no operating lease discount rate'
         return value, None
 
     def peer_name(self, ticker):
@@ -2563,10 +2688,15 @@ class Inputs:
 
         The scope gate decides, from what the company files: an operating company with a finance SIC code (a payments
         processor, an exchange operator) is operating, and its debt, ROIC and enterprise value are read as any operating
-        company's. The SIC code (6000-6411) is the answer only for inputs that hold no gate result."""
+        company's. Without a gate result the history's own issuer kind decides, and the SIC code (6000-6411) only where that is absent too."""
         category = self.scope_category()
         if category is not None:
             return category in ('bank', 'insurer', 'financial_layout')
+        # No gate result held: the history's own reading of the filer (issuer_kind) is the next answer, then the SIC range.
+        for record in (self.records.get('history') or {}, (self.peer(self.ticker) if self.ticker else None) or {}):
+            kind = record.get('issuer_kind')
+            if isinstance(kind, dict) and isinstance(kind.get('financial'), bool):
+                return kind['financial']
         sic = self.sic()
         return sic is not None and 6000 <= sic <= 6411
 

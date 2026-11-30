@@ -458,10 +458,11 @@ class OneSignRule(unittest.TestCase):
     def test_no_printed_cell_of_the_five_catalogs_has_a_minus_sign(self):
         bad = []
         for ticker, record in every_record():
-            for row in record.data.get('rows') or []:
-                for cell in row[1:]:
+            # Every cell of every row, the first (the row's label) and the column heads too: a row label is printed text.
+            for row in list(record.data.get('rows') or []) + [record.data.get('columns') or []]:
+                for cell in row:
                     text = cell.text() if hasattr(cell, 'text') else str(cell)
-                    if self.MINUS.match(text.replace('**', '')):
+                    if self.MINUS.search(text.replace('**', '')):
                         bad.append((ticker, record.key, text))
         self.assertEqual(bad, [])
 
