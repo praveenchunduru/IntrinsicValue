@@ -992,6 +992,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
 
 
 # Performance shares of the parent held as temporary equity (AEP's ext:RedeemableNoncontrollingInterestEquityPerformanceShares...) are not a subsidiary's claim.
+# The panel's own reading of a label (not the collector's): a temporary-equity line a filer labels as a minority or noncontrolling interest.
+NONCONTROLLING_LABEL_PANEL = re.compile(r'noncontrolling|non-controlling|minorit(?:y|ies)\b', re.I)
 NONCONTROLLING_CLAIM = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest(?!\w*Shares)\w*)$')
 
 
@@ -1010,7 +1012,7 @@ def _check_noncontrolling_complete(checks, year, day, lines, faces):
             continue
         seen.add(line['concept'])      # one concept presented on two lines (Prologis) is one balance
         labelled = line['concept'].split(':')[-1].startswith(('TemporaryEquity', 'Redeemable')) and \
-            history.NONCONTROLLING_LABEL.search(line.get('text') or '') and line.get('section') in ('equity', 'liabilities')
+            NONCONTROLLING_LABEL_PANEL.search(line.get('text') or '') and line.get('section') in ('equity', 'liabilities')
         if NONCONTROLLING_CLAIM.search(_local(line['concept'])) or labelled:
             value, members = _read(face, line['concept'], day)
             if value not in (None, 'error') and not members and _dec(value):
