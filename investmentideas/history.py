@@ -119,6 +119,7 @@ import io
 import json
 import os
 from pathlib import Path
+import itertools
 import re
 import time
 from urllib.error import HTTPError, URLError
@@ -929,8 +930,14 @@ def issuer_kind(gaap, sic=None, as_of=None, end=None, face=None):
 # ---------------------------------------------------------------------------
 # Filer scope (version 1): US domestic 10-K filers whose statements follow an operating company's layout.
 
+# Owner decision, 30 November 2026: three more shapes are outside version 1, each read from what the company files and reports.
+SCOPE_SHAPES = ('spac_born', 'merger_successor', 'up_c')
 SCOPE_CATEGORIES = ('operating', 'foreign', 'no_us_gaap_facts', 'partnership_or_trust', 'bank', 'insurer', 'financial_layout',
-                    'reit', 'utility')
+                    'reit', 'utility') + SCOPE_SHAPES
+SCOPE_TRUST_SHARE = .50          # a blank-check company's trust account is most of its assets
+SCOPE_RESTATED_ASSETS = .10      # a balance sheet restated by a tenth of its total is another entity's
+SCOPE_WINDOW_YEARS = 16
+SCOPE_TRUST_CONCEPT = re.compile(r'^AssetsHeldInTrust(?:Noncurrent|Current)?$|TrustAccount')
 SCOPE_PREMIUMS = PREMIUM_CONCEPTS + ('HealthCareOrganizationPremiumRevenue', 'PremiumsEarnedNetAccidentAndHealth',
                                      'SupplementaryInsuranceInformationPremiumRevenue', 'PremiumsWrittenNet')
 SCOPE_INTEREST = INTEREST_INCOME_CONCEPTS + ('InterestAndDividendIncomeOperatingIncludingFeesAndOtherIncome',
@@ -965,6 +972,131 @@ SCOPE_DOMESTIC_FORMS = frozenset({'10-K', '10-K/A', '10-KT', '10-KT/A'})
 PARTNERSHIP_NAME = re.compile(r'\b(?:L\.?\s?P\.?|LLLP|Limited Partnership|Partners,? L\.?P\.?|Royalty Trust|Trust)\s*$', re.I)
 
 
+def shell_company_flag(document):
+    """True, False or None: the ``dei:EntityShellCompany`` check box on a 10-K's cover, as the inline XBRL tags it (a registrant that
+    reports itself a shell company, which a blank-check company does)."""
+    text = document if isinstance(document, str) else str(document)
+    position = text.find('EntityShellCompany')
+    while position >= 0:
+        start = text.rfind('<ix:nonNumeric', 0, position)
+        end = text.find('</ix:nonNumeric>', position)
+        if start >= 0 and end >= 0 and end - start < 2000 and text.rfind('>', start, position) < 0:
+            tag = text[start:text.find('>', position) + 1]
+            content = text[text.find('>', position) + 1:end]
+            fmt = re.search(r'format="([^"]*)"', tag, re.I)
+            fmt = fmt.group(1).lower() if fmt else ''
+            # The format names the value (the box printed for 'No' is checked under ixt:booleanfalse); only a ballot-box format is
+            # read from the box itself.
+            if 'false' in fmt:
+                return False
+            if 'true' in fmt:
+                return True
+            if 'ballot' in fmt or not fmt:
+                if '9746' in content or '2612' in content or '\u2612' in content or content.strip().lower() == 'true':
+                    return True
+                if '9744' in content or '2610' in content or '\u2610' in content or content.strip().lower() == 'false':
+                    return False
+        position = text.find('EntityShellCompany', position + 1)
+    return None
+
+
+def scope_signals(gaap, as_of=None):
+    """What the SEC company facts alone show of the three shapes version 1 refuses, inside the sixteen-year window:
+    ``trust`` (dates when a trust account was half the assets: a blank-check company's balance sheet), ``assets_restated`` (dates whose
+    total assets a later 10-K gives more than a tenth away from an earlier one: another entity's statements replaced the
+    registrant's) and ``share_recast`` (an annual share count restated by a ratio that is no stock split's: an exchange ratio)."""
+    ends = [row['end'] for _, row in _rows(gaap, 'Assets', as_of=as_of)] if gaap else []
+    cutoff = None
+    if ends:
+        last = date.fromisoformat(max(ends))
+        cutoff = date(last.year - SCOPE_WINDOW_YEARS, last.month, min(last.day, 28)).isoformat()
+    trust, restated, equity = [], [], []
+    if gaap and cutoff:
+        assets = {row['end']: float(row['val']) for _, row in _rows(gaap, 'Assets', as_of=as_of) if row['val'] > 0}
+        for concept in gaap:
+            if SCOPE_TRUST_CONCEPT.search(concept):
+                for _, row in _rows(gaap, concept, as_of=as_of):
+                    if row['end'] >= cutoff and assets.get(row['end']) and float(row['val']) / assets[row['end']] >= SCOPE_TRUST_SHARE:
+                        trust.append(row['end'])
+        vintages = defaultdict(dict)
+        for _, row in _rows(gaap, 'Assets', as_of=as_of):
+            if row['end'] >= cutoff and row['val'] > 0:
+                vintages[row['end']][row['filed']] = float(row['val'])
+        for end, versions in vintages.items():
+            ordered = [versions[key] for key in sorted(versions)]
+            for before, after in zip(ordered, ordered[1:]):
+                if abs(after / before - 1) > SCOPE_RESTATED_ASSETS:
+                    restated.append({'date': end, 'from': before, 'to': after})
+        # Equity restated by more than a tenth of the date's assets (or across zero by a tenth): a presentation change of the assets (customer
+        # funds taken on or off a balance sheet) moves total assets and leaves equity alone; another entity's statements move both.
+        for concept in ('StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'):
+            versions = defaultdict(dict)
+            for _, row in _rows(gaap, concept, as_of=as_of):
+                if row['end'] >= cutoff and 'start' not in row:
+                    versions[row['end']][row['filed']] = float(row['val'])
+            for end, found in versions.items():
+                ordered = [found[key] for key in sorted(found)]
+                for before, after in zip(ordered, ordered[1:]):
+                    if assets.get(end) and abs(after - before) > SCOPE_RESTATED_ASSETS * assets[end]:
+                        equity.append({'date': end, 'from': before, 'to': after})
+    recast = [item for item in recast_events(gaap or {}, as_of) if cutoff and item[0] >= cutoff]
+    return {'trust': sorted(set(trust)), 'assets_restated': sorted(restated, key=lambda item: item['date']),
+            'equity_restated': sorted(equity, key=lambda item: item['date']), 'share_recast': recast}
+
+
+def scope_shape(gaap, as_of, shapes):
+    """(category, reason, evidence) where the filer is a SPAC-born registrant, a merger successor or an Up-C structure, else None.
+
+    ``shapes`` are the signals the caller read from filings: ``shell_covers`` (10-K filing dates whose cover says shell company),
+    ``units_statement`` (the filing's sentence that units of its operating subsidiary can be exchanged for its Class A stock),
+    ``exchangeable_classes`` (exchangeable securities of a subsidiary on the balance sheet), ``paired_class`` (a class of shares with no
+    earnings per share beside a noncontrolling interest), ``predecessors`` (registrants it succeeded) and ``entity_change`` (balance
+    sheets another filing replaced). Each rule reports every signal it found; one is enough to refuse."""
+    shapes = shapes or {}
+    signals = scope_signals(gaap, as_of)
+    evidence = {'company_facts': signals, 'filings': {key: value for key, value in shapes.items() if value}}
+    found = []
+    if shapes.get('shell_covers'):
+        found.append(f'its 10-K cover for {", ".join(shapes["shell_covers"][:3])} says it is a shell company (dei:EntityShellCompany)')
+    if signals['trust']:
+        found.append(f'a trust account held half or more of its assets on {", ".join(signals["trust"][:3])}')
+    if found:
+        return ('spac_born', 'A SPAC-born registrant: ' + '; '.join(found) + '. Its early filings are a blank-check company\'s, not the '
+                'business it holds now; version 1 does not read it.', evidence)
+    found = []
+    # Total assets restated is not enough alone (Coinbase took customer custody off its balance sheet): the equity moves with it where the
+    # statements are another entity's. An exchange-ratio recast of annual share counts, or a predecessor registrant, is enough alone.
+    if signals['assets_restated'] and signals['equity_restated']:
+        item = signals['assets_restated'][0]
+        found.append(f'a later 10-K gives its total assets on {item["date"]} as {item["to"]:,.0f} where an earlier one gave {item["from"]:,.0f}, '
+                     f'and its equity on {signals["equity_restated"][0]["date"]} as {signals["equity_restated"][0]["to"]:,.0f} where an earlier one gave '
+                     f'{signals["equity_restated"][0]["from"]:,.0f}')
+    if signals['share_recast']:
+        found.append(f'share counts were restated by a factor of {signals["share_recast"][0][1]:g} from {signals["share_recast"][0][0]}, '
+                     'which is no stock split\'s ratio (an exchange ratio)')
+    if shapes.get('predecessors'):
+        found.append('its history reaches back through ' + ', '.join(f'CIK {item}' for item in shapes['predecessors'][:3]) +
+                     ', a registrant it succeeded')
+    if found and shapes.get('entity_change'):
+        found.append(f'the balance sheet of {shapes["entity_change"][1]} presents dates of fiscal {shapes["entity_change"][0]} and before '
+                     'with totals more than a tenth from the next filing\'s')
+    if found:
+        return ('merger_successor', 'A merger successor: its history crosses a change of reporting entity (' + '; '.join(found) +
+                '). Version 1 does not read it.', evidence)
+    found = []
+    if shapes.get('units_statement'):
+        found.append('its 10-K says units of its operating subsidiary can be exchanged for its Class A common stock')
+    if shapes.get('exchangeable_classes'):
+        found.append('its balance sheet presents exchangeable securities of a subsidiary beside its common stock')
+    if shapes.get('paired_class'):
+        found.append('a class of its shares has no earnings per share beside a noncontrolling interest, and its facts name ' +
+                     (', '.join(shapes.get('up_c_names') or ()) or 'its units'))
+    if found:
+        return ('up_c', 'An Up-C structure (exchangeable units paired with a voting class): ' + '; '.join(found) +
+                '. Version 1 does not read it.', evidence)
+    return None
+
+
 def _scope_share(gaap, concepts, base, end, as_of, duration=False):
     """The first of ``concepts`` (in order) reported on ``end``, as a share of ``base``; 0 where none is."""
     if not base or not end:
@@ -977,7 +1109,7 @@ def _scope_share(gaap, concepts, base, end, as_of, duration=False):
 
 
 def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, country=None, face=None, as_of=None,
-                business_text=None, jev_client=None):
+                business_text=None, jev_client=None, shapes=None):
     """Whether version 1 covers a filer: {'supported', 'category', 'reasons', 'evidence', 'sic_hint'}.
 
     Version 1 covers US domestic 10-K filers whose statements follow an operating company's layout. It does not cover
@@ -987,8 +1119,12 @@ def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, coun
     financials with a financial layout (an unclassified balance sheet and revenue that is mostly interest, or net of
     interest expense, or a broker-dealer's balance sheet), REITs (real estate investment property of two fifths of
     assets, or operating lease income of three fifths of revenue) and utilities (regulated revenue, utility plant of a
-    quarter of assets, or regulatory assets of 2% of assets). Each test reads what the company files and reports; the
-    SIC code is shown as a hint and never decides. ``forms`` are the filer's annual report forms, newest last.
+    quarter of assets, or regulatory assets of 2% of assets). Since 30 November 2026 it does not cover SPAC-born registrants (a
+    10-K cover that says shell company, or a trust account of half the assets), merger successors (a change of reporting entity in
+    the window: restated total assets, an exchange-ratio recast of share counts, or a predecessor registrant) or Up-C structures
+    (exchangeable units paired with a voting class); see ``scope_shape``. Each test reads what the company files and reports; the
+    SIC code is shown as a hint and never decides. ``forms`` are the filer's annual report forms, newest last. ``shapes`` are the
+    signals the caller read from filings (``scope_shape``).
     """
     code = int(sic) if isinstance(sic, str) and re.fullmatch(r'\d{4}', sic) else sic if isinstance(sic, int) else None
     reasons, evidence = [], {}
@@ -1002,7 +1138,7 @@ def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, coun
         supported = category == 'operating'
         out = {'supported': supported, 'category': category, 'reasons': [reason] + reasons, 'evidence': evidence,
                'sic_hint': hint}
-        if jev_client is None or not isinstance(business_text, str) or not business_text.strip():
+        if jev_client is None or not isinstance(business_text, str) or not business_text.strip() or category in SCOPE_SHAPES:
             return out
         from . import jev
         second = jev.classify_filer(business_text, client=jev_client, company=name)
@@ -1159,11 +1295,15 @@ def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, coun
     if code is not None and (6000 <= code <= 6399 or code == 6798 or 4900 <= code <= 4999):
         reasons.append(f'SIC {code:04d} suggests a financial, real estate or utility filer, but its statements show none of '
                        'their structures: it is read as an operating company.')
+    shape = scope_shape(gaap, as_of, shapes)
+    if shape is not None:
+        evidence.update(shape[2])
+        return result(shape[0], shape[1])
     return result('operating', 'A 10-K filer whose statements follow an operating company\'s layout' +
                   (f' (incorporated in {incorporation})' if incorporation else '') + ': version 1 reads it.')
 
 
-def scope_from_submissions(gaap, submissions, *, face=None, as_of=None, business_text=None, jev_client=None):
+def scope_from_submissions(gaap, submissions, *, face=None, as_of=None, business_text=None, jev_client=None, shapes=None):
     """filer_scope with the forms, SIC, name and incorporation read from the SEC submissions index."""
     recent = ((submissions or {}).get('filings') or {}).get('recent') or {}
     rows = sorted(zip(recent.get('filingDate') or [], recent.get('form') or []))
@@ -1173,7 +1313,25 @@ def scope_from_submissions(gaap, submissions, *, face=None, as_of=None, business
                        incorporation=(submissions or {}).get('stateOfIncorporationDescription') or
                        (submissions or {}).get('stateOfIncorporation'),
                        country=business.get('country') or business.get('stateOrCountryDescription'), face=face, as_of=as_of,
-                       business_text=business_text, jev_client=jev_client)
+                       business_text=business_text, jev_client=jev_client, shapes=shapes)
+
+
+def cover_shapes(retriever, cik, submissions, as_of=None):
+    """The scope signals the latest 10-K itself gives (its shell-company cover tag and its sentence on exchangeable units), for a run
+    that reads no history: {} where the filing cannot be read (the scope then rests on the company facts alone)."""
+    recent = ((submissions or {}).get('filings') or {}).get('recent') or {}
+    rows = sorted(zip(recent.get('filingDate') or [], recent.get('form') or [], recent.get('accessionNumber') or [],
+                      recent.get('primaryDocument') or []))
+    rows = [row for row in rows if row[1] in SCOPE_DOMESTIC_FORMS and row[3] and (not as_of or row[0] <= as_of)]
+    if not rows:
+        return {}
+    filed, form, accession, document = rows[-1]
+    try:
+        text = retriever.get(f'https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace("-", "")}/{document}').decode(
+            'utf-8', errors='replace')
+    except (HistoryUnavailable, ValueError, OSError):
+        return {}
+    return {'shell_covers': [filed] if shell_company_flag(text) else [], 'units_statement': exchangeable_units_statement(text)}
 
 
 def financial_reason(issuer):
@@ -1703,8 +1861,13 @@ class FaceIndex:
                 kind = 'single'
             # Related and nonrelated parties together are the whole line, not an "of which" amount (T-Mobile's long-term
             # debt by us-gaap:NonrelatedPartyMember, 77,323, and RelatedPartyMember, 0, on its 2026 balance sheet).
-            status = kind == 'partition' and {_local(member) for member in parts} <= RELATED_STATUS_MEMBERS and \
-                'NonrelatedPartyMember' in {_local(member) for member in parts}
+            # A third member naming one particular related lender or party beside the two status members (Banzai's
+            # convertible notes by us-gaap:RelatedPartyMember, NonrelatedPartyMember and a named lender) is one more part of the
+            # same whole: the status members show the axis partitions the line.
+            names = {_local(member) for member in parts}
+            status = kind == 'partition' and 'NonrelatedPartyMember' in names and \
+                (names <= RELATED_STATUS_MEMBERS or
+                 (_local(axis) == 'RelatedPartyTransactionsByRelatedPartyAxis' and 'RelatedPartyMember' in names))
             of_which = any(OF_WHICH_AXES.search(_local(name)) for name in axes) and not status
             breakdown = bool(PARTITION_AXES.search(_local(axis))) or status
             eliminations = all(ELIMINATION_MEMBER.search(_local(member)) for member in parts)
@@ -1843,16 +2006,36 @@ def face_statements(cik, filing, retriever, facts=None, *, jev_client=None):
     result['_index'] = FaceIndex(facts)
     # An Up-C structure (units of an operating subsidiary exchangeable into the registrant's Class A stock): the filing's own
     # sentence saying so, read only where the facts show units and an exchange agreement.
-    if any(UP_C_MARK.search(str(fact.get('concept')) + ' ' + ' '.join(str(member) for member in (fact.get('dims') or {}).values()))
-           for fact in facts) and filing.get('primary_document'):
-        try:
-            statement = exchangeable_units_statement(retriever.get(folder + filing['primary_document']).decode('utf-8', errors='replace'))
-        except (HistoryUnavailable, ValueError, OSError):
-            statement = None
-        if statement:
-            result['exchangeable_units_statement'] = statement
+    # The sentence is searched for in the filing's text whenever a class of shares is left out of the count for want of earnings per
+    # share (``units_statement``), not only where a tag name suggests units: a filer's tags need not say LLC units.
+    if filing.get('primary_document'):
+        loaded = {}
+
+        def load_document(url=folder + filing['primary_document']):
+            if 'text' not in loaded:
+                try:
+                    loaded['text'] = retriever.get(url).decode('utf-8', errors='replace')
+                except (HistoryUnavailable, ValueError, OSError):
+                    loaded['text'] = None
+            return loaded['text']
+        result['_primary_text'] = load_document
+        result['_primary_document'] = filing['primary_document']
     _map_face_rows(statements, result['_index'], jev_client)
     return result
+
+
+def units_statement(face):
+    """The filing's own sentence that units of its operating subsidiary can be redeemed or exchanged for its Class A common
+    stock, or None, with where it was searched (``(sentence, searched)``): the document's text, read once on demand."""
+    if face.get('exchangeable_units_statement'):
+        return face['exchangeable_units_statement'], face.get('_primary_document')
+    loader = face.get('_primary_text')
+    if loader is None:
+        return None, None
+    if '_units_statement' not in face:
+        text = loader()
+        face['_units_statement'] = (exchangeable_units_statement(text) if text else None, face.get('_primary_document') if text else None)
+    return face['_units_statement']
 
 
 def face_summary(face):
@@ -1932,7 +2115,18 @@ def _balance_lines(face, kind='balance'):
     first = {}
     for line in statement['lines']:
         first.setdefault(line['concept'], line['position'])
-    return [dict(line, section=_section(line, statement['lines'], first)) for line in statement['lines']]
+    out = []
+    assets, liabilities = first.get('us-gaap:Assets'), first.get('us-gaap:Liabilities')
+    for line in statement['lines']:
+        section = _section(line, statement['lines'], first)
+        if section == 'equity' and kind == 'balance' and assets is not None and liabilities is not None and \
+                assets < line['position'] < liabilities and not FACE_EQUITY_LINE.search(_local(line['concept'])) and \
+                not re.search(r'Equity|Minority|Noncontrolling|Temporary|Redeemable', _local(line['concept'])):
+            # A line laid out between total assets and total liabilities is a liability whatever abstract the presentation hangs it
+            # from (Shake Shack's presentation nests its liabilities under the stockholders' equity abstract).
+            section = 'liabilities'
+        out.append(dict(line, section=section))
+    return out
 
 
 FACE_EQUITY_LINE = re.compile(r'^(?:StockholdersEquity\w*|CommonStock\w*|PreferredStock\w*|RetainedEarnings\w*|TreasuryStock\w*|'
@@ -1946,7 +2140,7 @@ FACE_DEBT_STRONG = re.compile(r'Debt|Borrowing|CommercialPaper|NotesPayable|Loan
 # Oracle presents its notes as us-gaap:LongTermNotesAndLoans and NotesPayableCurrent; Salesforce its term loan as
 # us-gaap:LongTermLoansFromBank (fiscal 2014).
 FACE_DEBT = re.compile(FACE_DEBT_STRONG.pattern + r'|NotesAndLoans|LongTermNotes|Notes(?!Receivable)(?:Current|Noncurrent)?$')
-FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|Investment|Asset|IssuanceCost|Discount|Premium|'
+FACE_DEBT_EXCLUDE = re.compile(r'Operating\w*Lease|Interest|Receivable|Securities|Investment|Asset|IssuanceCost|Discount|Premium|'
                                r'Derivative|FairValue|Guarantee|Proceeds|Repayment|Payments|Deferred|Accrued|Covenant|Ratio|'
                                r'Percent|Rate|MaturitiesRepayment|RepaymentsOfPrincipal|Extinguish|Collateral|Deposit|'
                                r'Commitment|Remaining|Unused|Available|Maximum|Capacity|Fees?$|Expense|Income|Gain|Loss|'
@@ -1965,7 +2159,7 @@ DEBT_LABEL = re.compile(r'\b(?:debt|borrowings?|borrowed funds|notes? payable|lo
                         r'debentures?|bonds? payable|commercial paper|credit facilit\w*|revolving credit|lines? of credit|'
                         r'\b(?:senior|subordinated|convertible|exchangeable|guaranteed|secured|unsecured|term)\b[\w\s,.-]{0,30}\bnotes\b|notes due|'
                         r'indebtedness|advances from (?:the )?federal home loan)', re.I)
-LABEL_NOT_DEBT = re.compile(r'operating lease|interest payable|accrued interest|repurchase|federal funds|securities sold|'
+LABEL_NOT_DEBT = re.compile(r'operating (?:and|or|&) (?:finance|capital) lease|operating lease|interest payable|accrued interest|repurchase|federal funds|securities sold|'
                             r'\bdeposits?\b|^(?:less:? )?(?:unamortized )?(?:debt )?(?:issuance costs?|discount)|'
                             r'liabilit\w+ (?:for|under|on) derivative|dividends? payable|held for sale|discontinued', re.I)
 MIXED_LABEL = re.compile(r'\bpayables\b|accounts payable|accrued (?:liabilities|expenses)|other (?:current )?liabilities', re.I)
@@ -1991,7 +2185,7 @@ LABEL_CURRENT_DEBT = re.compile(r'\b(?:due|payable|maturing|repayable) (?:with)?
 LABEL_NET_OF_CURRENT = re.compile(r'\b(?:net of|less|excluding|exclusive of|other than|after)\b[\w\s,-]{0,25}\b(?:current|short.term)\b|'
                                   r'\bnon-?current\b', re.I)
 CURRENT_DEBT_CONCEPT_NOT = re.compile(r'Interest|Deferred|Dividend|Tax|Equity|Capitalization|Premium|Discount|Issuance|Unamortized|'
-                                      r'Receivable|Asset|Derivative|OperatingLease')
+                                      r'Receivable|Asset|Derivative|Operating\w*Lease')
 
 
 def lease_only_label(line):
@@ -2344,6 +2538,12 @@ def _tagged_elsewhere(face, day, pattern, exclude=None):
     return sorted(found.items())
 
 
+def _near_amount(presented, note, tolerance='0.01'):
+    """Whether a presented amount lies within 1% of a note's (the same debt net of its unamortized costs)."""
+    note = Decimal(str(note))
+    return bool(note) and abs(Decimal(str(presented)) - note) <= note * Decimal(tolerance)
+
+
 def face_debt(face, day, *, leases=True):
     """Debt the balance sheet presents on ``day``: its debt and borrowing lines (finance leases too when ``leases``).
 
@@ -2460,10 +2660,12 @@ def face_debt(face, day, *, leases=True):
         for concept in FACE_NOTE_CURRENT:
             found = index.plain.get(('us-gaap:' + concept, (None, day)))
             if found and found[0]:
-                if short is not None and short >= Decimal(str(found[0])):
+                # A presented line within 1% of the note's principal is that debt net of its issuance costs (Yum's short-term
+                # borrowings 2,141 against 2,146 of current maturities at principal): the note's amount is inside it.
+                if short is not None and (short >= Decimal(str(found[0])) or _near_amount(short, found[0])):
                     refused.append(f'us-gaap:{concept} {_plain(found[0]):,} (within the presented short-term debt line of '
                                    f'{_plain(short):,})')
-                elif current_lines_sum and current_lines_sum >= Decimal(str(found[0])):
+                elif current_lines_sum and (current_lines_sum >= Decimal(str(found[0])) or _near_amount(current_lines_sum, found[0])):
                     refused.append(f'us-gaap:{concept} {_plain(found[0]):,} (within the presented current debt lines, '
                                    f'{_plain(current_lines_sum):,} together, which also hold items the note leaves out)')
                 else:
@@ -2664,6 +2866,16 @@ FACE_NONCONTROLLING = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrolling
 NONCONTROLLING_LABEL = re.compile(r'noncontrolling|non-controlling|minorit(?:y|ies)\b|redeemable preferred units|'
                                   r'preferred (?:units|interests?) (?:of|in) (?:a )?subsidiar', re.I)
 NONCONTROLLING_NOT = re.compile(r'Shares|PerShare|Dividend|Distribution|Income|Loss|Ownership|Percent|Units?Outstanding')
+# A temporary-equity line that is the registrant's own common stock (a SPAC's 'Class A common stock subject to possible
+# redemption', tagged RedeemableNoncontrollingInterestEquityCommonCarryingAmount): a concept's name does not make it a
+# noncontrolling interest where the label says it is the filer's own stock and never says noncontrolling or minority.
+OWN_STOCK_LABEL = re.compile(r'\b(?:common|ordinary|capital) (?:stock|shares)\b|\bclass [a-z]\b.{0,30}\bshares\b|subject to (?:possible )?redemption',
+                             re.I)
+
+
+def own_stock_line(line):
+    text = line.get('text') or ''
+    return bool(OWN_STOCK_LABEL.search(text) and not NONCONTROLLING_LABEL.search(text))
 
 
 def face_noncontrolling(face, day):
@@ -2674,6 +2886,7 @@ def face_noncontrolling(face, day):
         return {'status': 'gap', 'value': None, 'filing': face.get('accession'), 'date': day,
                 'reason': f'The balance sheet of {face.get("accession")} has no values on {day}.'}
     lines = [line for line in _balance_lines(face) if not NONCONTROLLING_NOT.search(_local(line['concept'])) and
+             not own_stock_line(line) and
              (FACE_NONCONTROLLING.search(_local(line['concept'])) or
               (NONCONTROLLING_LABEL.search(line.get('text') or '') and line['section'] in ('equity', 'liabilities') and
                not re.search(r'^(?:StockholdersEquity|LiabilitiesAndStockholdersEquity|Liabilities)', _local(line['concept'])) and
@@ -2765,6 +2978,11 @@ def _preferred_by_label(line):
     surplus - preferred stock', us-gaap:AdditionalPaidInCapitalPreferredStock)."""
     text = line.get('text') or ''
     local = _local(line['concept'])
+    if local.startswith('TemporaryEquity') and re.match(r'(?i)^\s*redeemable preferred (?:stock|shares)\b', text) and \
+            not PREFERRED_LABEL_NOT.search(text) and not re.search(r'Shares|Dividend|PerShare|ParOr|Authorized', local):
+        # A temporary-equity line the filer labels redeemable preferred stock (News Corp's 20m in 2013, tagged
+        # us-gaap:TemporaryEquityRedemptionValue), whichever section the presentation tree puts it in.
+        return True
     return (line['section'] == 'equity' and bool(PREFERRED_LABEL.search(text)) and not PREFERRED_LABEL_NOT.search(text) and
             not PREFERRED_LABEL_CONCEPT_NOT.search(local) and not FACE_PREFERRED_EXCLUDE.search(local))
 
@@ -2933,8 +3151,16 @@ def face_share_parts(face, day):
                         found.setdefault('_by_class', (key, members))
     if jev_agreements:
         found['_jev_check'] = {'status': 'agree', 'lines': jev_agreements}
+    for kind in ('balance', 'balance_parenthetical'):
+        for line in ((face.get('statements') or {}).get(kind) or {}).get('lines', []):
+            if NET_OF_TREASURY.search(line.get('text') or '') and re.search(r'outstanding|issued', line.get('text') or '', re.I):
+                found['_net_of_treasury'] = line['text']
     return found
 
+
+# A common stock line whose label says the count it gives is already net of the treasury shares (Caesars: 'issued and
+# outstanding, net of treasury shares').
+NET_OF_TREASURY = re.compile(r'\bnet of (?:the )?(?:\d[\d,]* )?treasury|\bexcluding (?:the )?treasury|\bexclusive of (?:the )?treasury', re.I)
 
 EPS_CONCEPTS = ('us-gaap:EarningsPerShareBasic', 'us-gaap:EarningsPerShareDiluted', 'us-gaap:EarningsPerShareBasicAndDiluted')
 
@@ -2963,6 +3189,23 @@ def face_shares(face, day, references=None):
 def _nearest(value, references):
     distances = [abs(float(value) / float(ref['value']) - 1) for ref in (references or {}).values() if ref and ref.get('value')]
     return min(distances) if distances else None
+
+
+def _ambiguous_treasury(tag, net, references):
+    """A message where the references cannot tell whether a count holds its treasury shares: the nearest reference is
+    rounded more coarsely than the two candidates differ (a weighted count to the million does not separate 214,671,754 from
+    214,308,738), else None."""
+    nearest = None
+    for ref in (references or {}).values():
+        if ref and ref.get('value'):
+            distance = min(abs(Decimal(str(tag)) - Decimal(str(ref['value']))), abs(Decimal(str(net)) - Decimal(str(ref['value']))))
+            if nearest is None or distance < nearest[0]:
+                nearest = (distance, Decimal(str(ref['value'])))
+    if nearest and abs(Decimal(str(tag)) - Decimal(str(net))) <= _half_unit(nearest[1]) * 2:
+        return (f'The count with the treasury shares ({_plain(tag):,}) and without ({_plain(net):,}) differ by '
+                f'{_plain(abs(Decimal(str(tag)) - Decimal(str(net)))):,}, no more than the rounding of the nearest reference '
+                f'({_plain(nearest[1]):,}): the references cannot tell which the balance sheet means.')
+    return None
 
 
 def _same_count(a, b):
@@ -3137,11 +3380,18 @@ def _share_count_base(found, filing=None, references=None, rounding=None):
         return {'value': None, 'status': 'gap', 'reason': found['_jev_gap'],
                 **({'filing': filing} if filing else {}), 'jev_check': found.get('_jev_check')}
     jev_check = found.get('_jev_check')
+    net_label = found.get('_net_of_treasury')
     found = {name: item for name, item in found.items() if not name.startswith('_')}
     outstanding, issued, treasury = (found.get(name) for name in ('outstanding', 'issued', 'treasury'))
     parts = {name: {'concept': item[0], 'value': _plain(item[1])} for name, item in found.items()}
     base = {'parts': parts, **({'filing': filing} if filing else {}),
             **({'jev_check': jev_check} if jev_check else {})}
+    if net_label and outstanding and treasury and treasury[1] > 0 and (not issued or _same_count(outstanding, issued)):
+        # The balance sheet's own label says the count is net of the treasury shares: the tag is the outstanding count, and
+        # the treasury shares are not taken off it again.
+        return dict(base, value=_plain(outstanding[1]), status='read', used=('outstanding',), basis=(
+            f'Shares outstanding as tagged: the balance sheet\'s label says the count is net of treasury shares ({net_label!r}), so the '
+            f'{_plain(treasury[1]):,} treasury shares tagged on the date are not subtracted from it.'))
     if outstanding and issued and treasury and treasury[1] > 0 and _same_count(outstanding, issued):
         tag, net = outstanding[1], issued[1] - treasury[1]
         near_tag, near_net = _nearest(tag, references), _nearest(net, references)
@@ -3156,6 +3406,8 @@ def _share_count_base(found, filing=None, references=None, rounding=None):
             return dict(base, value=None, status='gap', reason=(
                 f'The outstanding tag equals the issued shares ({_plain(tag):,}) while {_plain(treasury[1]):,} treasury shares '
                 'are presented, and no cover count or weighted share count tells whether the tag includes them.'))
+        base = dict(base, **({'ambiguous_treasury': _ambiguous_treasury(tag, net, references)}
+                             if _ambiguous_treasury(tag, net, references) else {}))
         if near_net < near_tag:
             return dict(base, value=_plain(net), status='derived', used=('issued', 'treasury'), basis=(
                 'Issued less treasury shares: the outstanding tag equals the issued shares although '
@@ -3667,25 +3919,93 @@ def snap_split(factor):
     return best[1] if best and best[0] <= SPLIT_SNAP else factor
 
 
-def _split_events(gaap, as_of=None):
-    """[(first filing date on the new basis, factor)] for each stock split, oldest first, factors snapped."""
-    found = defaultdict(list)
+# The ratios a stock split is declared at: n-for-1 and 1-for-n up to 50, and the fractional ones (3-for-2, 5-for-4, 4-for-3,
+# 5-for-3, 5-for-2), alone or two together between two filings (two 5-for-4 splits are a 1.5625 restatement).
+_SPLIT_BASE = tuple(float(n) for n in range(2, 51)) + (1.5, 1.25, 4 / 3, 5 / 3, 2.5)
+_SPLIT_PAIR = (2.0, 3.0, 4.0, 5.0, 10.0, 1.5, 1.25, 4 / 3, 5 / 3, 2.5)
+SPLIT_RATIOS = tuple(sorted(set(_SPLIT_BASE) | {a * b for a in _SPLIT_PAIR for b in _SPLIT_PAIR}))
+# A split multiplies every share count by its ratio to the rounding of the counts: a recast by a merger's exchange ratio
+# or a recapitalization does not (AAL's 1.9922 is not 2).
+SPLIT_EXACT = .0025
+
+
+def exact_split_ratio(factor, old=None, new=None):
+    """The stock-split ratio ``factor`` is (or its inverse) within 0.25%, else None, as a factor of the same direction. Given
+    the two counts, the rounding of the later one counts too: 79,000 shown for 1,578,814 under a 1-for-20 split. A recast by a
+    ratio that is not one of a split's (0.0930, 2.85, 1.9922) is a restatement."""
+    if not factor or factor <= 0:
+        return None
+    tolerance = SPLIT_EXACT
+    for ratio in SPLIT_RATIOS:
+        for candidate in (ratio, 1 / ratio):
+            if abs(factor / candidate - 1) <= tolerance:
+                return candidate
+            if old is not None and new is not None and \
+                    abs(Decimal(str(new)) - Decimal(str(old)) * Decimal(str(candidate))) <= _half_unit(new) and abs(factor / candidate - 1) <= .02:
+                return candidate
+    return None
+
+
+def _restatement_pairs(gaap, as_of=None):
+    """[(earlier filing date, later filing date, factor)] of the share restatements at split-sized multiples (from 1.2 up)."""
+    found = []
     for concept in evidence_tables.SPLIT_SHARE_CONCEPTS:
-        for filed, factor in evidence_tables._restatements(gaap, concept, as_of):
-            found[filed].append(factor)
-    events = []
-    for filed in sorted(found):
-        factors = sorted(found[filed])
-        factor = factors[len(factors) // 2]
-        if not events or abs(factor - events[-1][1]) > 1e-6 or filed > events[-1][0]:
-            events.append((filed, snap_split(round(factor, 4))))
-    # Several filings restate for the same split (a 10-Q, then the 10-K); keep the first.
-    merged = []
-    for filed, factor in events:
-        if merged and abs(merged[-1][1] - factor) / factor < .02 and _days(merged[-1][0], filed) is not None and _days(merged[-1][0], filed) < 400:
+        found.extend(evidence_tables._vintage_pairs(gaap, concept, as_of, minimum=1.2))
+    return found
+
+
+def recast_events(gaap, as_of=None):
+    """[(filing date, factor)] of the share restatements that are not stock splits: a merger's exchange ratio, a
+    recapitalization (SiriusXM's recast of 2024, 0.093; Paramount's reverse-merger recasts). Share counts filed before one
+    are on another basis than the filings after it."""
+    groups = defaultdict(list)
+    for _, filed, factor, old, new, (start, end) in _restatement_pairs(gaap, as_of):
+        # Only a restated annual figure or a balance (not a quarter's weighted shares alone: Tyson's 10-Qs of 2024 show a prior-year
+        # quarter at 0.80 of the first report, a class's count, while its annual figures stand) says the basis of the annual lines changed.
+        if exact_split_ratio(factor, old, new) is None and (start is None or _annual(start, end)):
+            groups[filed].append(factor)
+    found = [(filed, round(sorted(factors)[len(factors) // 2], 4)) for filed, factors in sorted(groups.items())]
+    # One recast shows in several filings (the 10-Q, then the 10-K): the first of a run is the basis change.
+    starts = []
+    for filed, factor in found:
+        if not starts or _days(starts[-1][0], filed) is None or _days(starts[-1][0], filed) > 400:
+            starts.append((filed, factor))
+    return starts
+
+
+def _split_events(gaap, as_of=None):
+    """[(first filing date on the new basis, factor)] for each stock split, oldest first, factors the split's own ratio.
+
+    Each pair of successive reports of one period that differ by a split's ratio (to the rounding) puts a split between the two
+    filings. Pairs of one ratio are covered by as few splits as will do, each dated at the first filing that shows the new
+    basis, so two splits of one ratio months apart (five-for-four, twice a year) stay two: a period presented in every filing
+    (the year-end share count) dates a split to the adjacent filings, and a period shown once a year (weighted shares)
+    only confirms a split an earlier date already holds. A pair at a product of two ratios (1.5625) is explained by the splits
+    inside it, else it stands as one event."""
+    single, compound = defaultdict(list), []
+    for earlier, filed, factor, old, new, _ in _restatement_pairs(gaap, as_of):
+        ratio = exact_split_ratio(factor, old, new)
+        if ratio is None:
             continue
-        merged.append((filed, factor))
-    return merged
+        if any(abs(ratio / base - 1) < 1e-9 or abs(ratio * base - 1) < 1e-9 for base in _SPLIT_BASE):
+            single[round(ratio, 6)].append((earlier, filed))
+        else:
+            compound.append((earlier, filed, ratio))
+    events = []
+    for ratio, pairs in single.items():
+        points = []
+        for earlier, filed in sorted(pairs, key=lambda pair: (pair[1], pair[0])):
+            if not any(earlier < point <= filed for point in points):
+                points.append(filed)
+        events.extend((point, ratio) for point in points)
+    for earlier, filed, ratio in compound:
+        inside = 1.0
+        for point, split in events:
+            if earlier < point <= filed:
+                inside *= split
+        if abs(inside / ratio - 1) > SPLIT_EXACT:
+            events.append((filed, ratio))
+    return sorted(events)
 
 
 def _source(cik, reading):
@@ -3993,6 +4313,7 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _check_revenue(lines, calendar, faces, by_year, gaps, cik)
     _check_net_income(lines, calendar, faces, gaps, cik)
     _face_pretax(lines, calendar, faces, gaps, cik)
+    _check_income_lines(lines, calendar, faces, gaps, cik)
     _check_restatements(lines, restatements, all_readings, splits, gaps)
     _derive(lines, calendar)
     _face_diluted_shares(lines, calendar, faces, cik)
@@ -4004,6 +4325,8 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _check_totals(lines, calendar, faces)
     _check_debt(lines, calendar, faces)
     _check_basis_mix(lines, calendar, faces, restatements)
+    _check_recast_dates(lines, calendar, faces)
+    _check_share_basis(lines, calendar, sorted({event for _, facts in records for event in recast_events(facts, as_of)}))
     annual_breaks = _annual_breaks(lines, calendar, all_readings, splits)
     for name, kind, unit_kind, concepts, rule in ANNUAL_LINES + DERIVED_LINES:
         for entry in calendar:
@@ -4074,6 +4397,15 @@ BANK_TOTALS = ('us-gaap:RevenuesNetOfInterestExpense', 'us-gaap:Revenues')
 def _income_value(face, concept, period, single=False):
     """One income-statement line's value on ``period``; a line read from one member of an axis the statement presents
     with several (a product's line) only where ``single`` (the caller confirms it is the statement's line)."""
+    statement = ((face or {}).get('statements') or {}).get('income') or {}
+    if any('DiscontinuedOperation' in _local(line['concept']) for line in statement.get('lines') or ()):
+        # The statement shows continuing operations above a discontinued line: a line's figure is the instance's
+        # continuing-operations cell where it has one (Yum's 2016 10-K tags the tax of 2015 at 325 on
+        # us-gaap:SegmentContinuingOperationsMember and 161 on no member, the total with the discontinued part).
+        cells = face['_index'].dimensioned.get((concept, period)) or {}
+        for dims, (cell, _) in cells.items():
+            if len(dims) == 1 and _local(next(iter(dims))[1]) == 'SegmentContinuingOperationsMember':
+                return cell
     try:
         value, members = _face_read(face, 'income', concept, period)
     except ValueError:
@@ -4100,8 +4432,80 @@ def _confirmed_single(face, ordered, line, value, period):
     return False
 
 
+def income_presents(face, period):
+    """Whether the face's income statement presents ``period`` as a column: at least three of its lines have a value for it. One
+    stray fact of a statement line on another year's context (Salesforce's 2018 10-K tags 6,667m, its fiscal 2016 revenue, on fiscal
+    2013) does not make the filing present that year."""
+    statement = ((face or {}).get('statements') or {}).get('income')
+    if not statement or not face.get('_index'):
+        return False
+    found = 0
+    for line in statement['lines']:
+        if _income_value(face, line['concept'], period) is not None:
+            found += 1
+            if found >= 3:
+                return True
+    return False
+
+
 def _is_gain_line(line):
     return bool(GAIN_CONCEPT.search(_local(line['concept']))) or bool(GAIN_LABEL.search(line.get('text') or ''))
+
+
+# A line that takes something off a revenue line above it before the statement's revenue total: excise taxes, promotional
+# allowances, sales discounts, returns and rebates. Read by concept or label.
+REVENUE_DEDUCTION_CONCEPT = re.compile(r'Excise|PromotionalAllowance|SalesReturn|SalesDiscount|SalesAllowance|Rebate|ConsumptionTax|'
+                                       r'DiscountsAndAllowances|AssessedTax|SalesAndUseTax|Allowances')
+REVENUE_DEDUCTION_LABEL = re.compile(r'\bless\b|\bexcise\b|\ballowances?\b|\bdiscounts?\b|\breturns\b|\brebates?\b|\bsales taxes?\b|'
+                                     r'\bconsumption taxes?\b', re.I)
+
+
+REVENUE_LINE_NOT = re.compile(r'Cost|Expense|Deferred|Unearned|Receivable|Gain|Loss|Proceeds|Percent|Margin|Reserve|Remaining|Backlog|'
+                              r'PerShare|Ratio|Recogni|Intersegment|Payable|Liabilit|Asset|Abstract')
+
+
+def _net_of_deductions(face, ordered, period):
+    """The statement's revenue total where it is laid out as a gross revenue line, deductions, and a net line the figures tie
+    to (MillerCoors-style 'Sales', 'Excise taxes', 'Net sales'; a casino's 'Gross revenues', 'Less: promotional allowances',
+    'Net revenues'): {'value', 'concept', 'lines', 'basis', 'gross_values', 'gross_concept'} for the net line, or None.
+    Only where gross less the deductions is the net line to the statement's rounding: a layout that does not tie is not read as
+    this shape."""
+    first_cost = next((line['position'] for line in ordered if re.search(r'Cost|Expense|GrossProfit|OperatingIncome', _local(line['concept']))),
+                      None)
+    # A revenue line by concept, whatever deduction its name says it excludes (ext:SalesRevenueGoodsNetExcludingExciseAndSalesTaxes).
+    revenue = [line for line in ordered if FACE_REVENUE.search(_local(line['concept'])) and
+               not REVENUE_LINE_NOT.search(_local(line['concept']))]
+    for net in revenue:
+        if first_cost is not None and net['position'] > first_cost:
+            break
+        before = [line for line in revenue if line['position'] < net['position'] and line['parent'] == net['parent']]
+        if not before:
+            continue
+        gross = before[-1]
+        between = [line for line in ordered if gross['position'] < line['position'] < net['position'] and line['parent'] == net['parent']]
+        if not between or not all(REVENUE_DEDUCTION_CONCEPT.search(_local(line['concept'])) or
+                                  REVENUE_DEDUCTION_LABEL.search(line.get('text') or '') for line in between):
+            continue
+        amounts = []
+        for line in [gross, net] + between:
+            value = _income_value(face, line['concept'], period)
+            if value is None:
+                amounts = None
+                break
+            amounts.append(Decimal(str(value)))
+        if amounts is None:
+            continue
+        gross_value, net_value, taken = amounts[0], amounts[1], sum((abs(value) for value in amounts[2:]), Decimal(0))
+        if net_value >= gross_value or abs(gross_value - taken - net_value) > max(Decimal(1), _half_unit(net_value) * 3,
+                                                                                abs(net_value) * Decimal('0.0002')):
+            continue
+        return {'value': _plain(net_value), 'concept': net['concept'],
+                'lines': [{'concept': net['concept'], 'label': net.get('text'), 'value': _plain(net_value)}],
+                'basis': (f'The income statement\'s revenue total: the net line {net.get("text")!r}, which is the gross line '
+                          f'{gross.get("text")!r} ({_plain(gross_value):,}) less ' +
+                          ', '.join(f'{line.get("text")!r}' for line in between) + f' ({_plain(taken):,}).'),
+                'gross_values': [_plain(gross_value)], 'gross_concept': gross['concept'], 'refused_totals': []}
+    return None
 
 
 def face_top_line(face, period, issuer=None):
@@ -4142,6 +4546,10 @@ def face_top_line(face, period, issuer=None):
     if not revenue:
         return None
     operating = kind not in FINANCIAL_KINDS
+    if operating:
+        net = _net_of_deductions(face, ordered, period)
+        if net is not None:
+            return net
     first = revenue[0]['position']
     last_total, refused = None, []
     for line in revenue:
@@ -4210,6 +4618,8 @@ def _check_revenue(lines, calendar, faces, by_year, gaps, cik):
                             key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
         top, face = None, None
         for face in candidates:
+            if not income_presents(face, period):
+                continue
             top = face_top_line(face, period, issuer)
             if top is not None:
                 break
@@ -4222,10 +4632,19 @@ def _check_revenue(lines, calendar, faces, by_year, gaps, cik):
                          top_line={'value': top['value'], 'filing': face['accession'], 'basis': top['basis']})
             source['face_check'] = check
             continue
+        if before is not None and (source.get('filed') or '') > (face.get('filed') or '') and source.get('accession') != face['accession']:
+            # The reading is from a later filing than the statement found for the period: that filing presents the year under another
+            # period (Yum's calendar-year columns after its 2017 change of fiscal year), and restated it. The later reading stands.
+            continue
         bank = (issuer or {}).get('kind') == 'bank'
         holds_gains = before is not None and any(_close(before, item['value']) for item in top.get('refused_totals') or [])
+        # The reading is the gross line the statement takes deductions from to reach its revenue total: not the revenue.
+        gross_line = before is not None and any(_close(before, value) for value in top.get('gross_values') or [])
         on_face = (source.get('face_check') or {}).get('status') == 'on_face'
-        if before is not None and on_face and not bank and not holds_gains:
+        # A reading from an earlier filing than the statement whose top line it differs from is the figure that statement
+        # restated (Yum's 2014 and 2015 revenue before the spin-off, recast as continuing operations in the next 10-K).
+        same_statement = source.get('accession') == face['accession']
+        if before is not None and on_face and not bank and not holds_gains and not gross_line and same_statement:
             # The reading is a revenue line the statement itself presents (Philip Morris's revenues including excise taxes
             # beside its net revenues): it stands, and the statement's top line is stated beside it.
             source['face_check'] = dict(source['face_check'], top_line={
@@ -4318,6 +4737,8 @@ def _check_net_income(lines, calendar, faces, gaps, cik):
         period = (entry['start'], entry['end'])
         found, face = None, None
         for face in ordered:
+            if not income_presents(face, period):
+                continue
             found = face_net_income(face, period)
             if found is not None:
                 break
@@ -4396,6 +4817,120 @@ def _face_pretax(lines, calendar, faces, gaps, cik):
             break
 
 
+PRETAX_CONCEPT = re.compile(r'Before(?:Income)?Tax')
+# The money lines of the income statement read from the latest statement presenting the year (cost of revenue and the expense lines too,
+# so a derived gross profit is not a recast revenue less an old cost).
+INCOME_FACE_LINES_LATEST = ('operating_income', 'pretax_income', 'income_tax_expense', 'cost_of_revenue', 'selling_general_administrative',
+                            'research_and_development', 'selling_and_marketing', 'general_and_administrative', 'operating_expenses',
+                            'total_costs_and_expenses')
+
+
+def _pretax_candidates(face, period):
+    """[(line, value)] of the income statement's lines labelled income before taxes, under a pre-tax concept, with a value on
+    ``period``. A label that stops short of equity-method earnings ('Income before income taxes and equity method earnings')
+    is the pre-tax line, the earnings follow the tax; a label that names them first is not."""
+    statement = ((face or {}).get('statements') or {}).get('income')
+    found = []
+    for item in (statement or {}).get('lines') or ():
+        text = item.get('text') or ''
+        match = PRETAX_LABEL.search(text)
+        if not match or not PRETAX_CONCEPT.search(_local(item['concept'])):
+            continue
+        if re.search(r'attributable|per share|discontinued|noncontrolling|non-controlling', text, re.I):
+            continue
+        equity = re.search(r'equity.method|equity in|equity earnings|equity income', text, re.I)
+        if equity and equity.start() < match.start():
+            continue
+        value = _income_value(face, item['concept'], period)
+        if value is not None:
+            found.append((item, value))
+    return found
+
+
+def _faces_with_income(faces):
+    return sorted((face for face in faces.values() if (face.get('statements') or {}).get('income')),
+                  key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
+
+
+def _check_income_lines(lines, calendar, faces, gaps, cik):
+    """Operating income, pretax income and income tax against the latest income statement presenting the year.
+
+    Pretax income is the statement's own line labelled income before taxes, whatever concept the record carries it under
+    (a concept that adds equity-method earnings, tagged on a comprehensive-income statement's net income row, is not the
+    line the face presents). Every line is read from the latest statement that presents the year: a line whose reading comes
+    from an earlier filing than that statement, and differs from the figure it presents, is replaced by it, so one year's income
+    lines are all on the basis the latest statement gives (Yum's revenue and tax kept the spun-off business that its operating
+    income and pretax income left out). The record's reading is kept beside the replacement."""
+    ordered = _faces_with_income(faces)
+    for name in INCOME_FACE_LINES_LATEST:
+        line = lines[name]
+        for entry in calendar:
+            year = str(entry['fiscal_year'])
+            period = (entry['start'], entry['end'])
+            before = line['values'].get(year)
+            source = line['sources'].get(year)
+            if before is None and name == 'income_tax_expense' and year not in line.get('not_carried', {}):
+                # No reading of the year (Yum's 2016 tax is tagged on the continuing-operations member only): the latest
+                # statement presenting the tax line gives it.
+                for face in ordered:
+                    concept = next((item for item in line['concepts'] if item in (_face_concepts(face, 'income') or ())), None)
+                    value = _income_value(face, concept, period) if concept else None
+                    if value is not None:
+                        _set(line, year, _plain(value), {
+                            'concept': concept, 'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+                            'filing_url': filing_index_url(cik, face['accession']),
+                            'face_lines': [{'concept': concept, 'value': _plain(value)}],
+                            'face_check': {'status': 'face_only', 'filing': face['accession'],
+                                           'statement': face['statements']['income']['title'],
+                                           'basis': 'The income statement\'s income tax line, which the record does not carry for the year.'}})
+                        gaps[:] = [gap for gap in gaps if not (gap.get('line') == name and str(gap.get('fiscal_year')) == year)]
+                        break
+                continue
+            if before is None or not source:
+                continue
+            for face in ordered:
+                new, shown, by = None, None, None
+                if (face.get('filed') or '', face['accession']) < (source.get('filed') or '', source.get('accession') or ''):
+                    break   # an earlier filing than the reading's cannot restate it
+                if not income_presents(face, period):
+                    continue
+                if name == 'pretax_income':
+                    candidates = _pretax_candidates(face, period)
+                    if not candidates:
+                        continue
+                    figures = {value for _, value in candidates}
+                    if len(figures) > 1:
+                        if any(_same_figure(before, value) for value in figures):
+                            break
+                        _warn(line, year, 'pretax_on_face', (
+                            f'The income statement of {face["accession"]} presents several lines labelled income before taxes '
+                            f'({", ".join(sorted(f"{_plain(value):,}" for value in figures))}); the figure {_plain(before):,} '
+                            'is none of them.'))
+                        break
+                    item, new = candidates[0]
+                    by = item
+                elif source.get('concept') in _face_concepts(face, 'income'):
+                    if face['accession'] == source.get('accession'):
+                        break
+                    new = _income_value(face, source['concept'], period)
+                    by = {'concept': source['concept'], 'text': None}
+                if new is None:
+                    continue
+                if _same_figure(before, new):
+                    break
+                _set(line, year, _plain(new), {
+                    'concept': by['concept'], 'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+                    'filing_url': filing_index_url(cik, face['accession']),
+                    'face_lines': [{'concept': by['concept'], 'label': by.get('text'), 'value': _plain(new)}],
+                    'face_check': {'status': 'replaced', 'filing': face['accession'],
+                                   'statement': face['statements']['income']['title'],
+                                   'basis': ('The income statement\'s line labelled income before taxes.' if name == 'pretax_income' else
+                                             'The latest income statement presenting the year, which restates the earlier filing\'s figure.'),
+                                   'companyfacts_reading': before, 'companyfacts_concept': source.get('concept'),
+                                   'companyfacts_accession': source.get('accession')}})
+                break
+
+
 def _face_revenue(lines, calendar, faces, gaps, cik):
     """Revenue for a year no listed concept supplies, read from the income statement's own revenue line.
 
@@ -4453,7 +4988,7 @@ def _check_restatements(lines, restatements, all_readings, splits, gaps):
         first, latest = Decimal(str(item['first_reported']['value'])), Decimal(str(item['latest']['value']))
         if not first or abs(latest / first - 1) <= Decimal(str(IMPLAUSIBLE_RESTATEMENT)):
             continue
-        if (line['sources'].get(year) or {}).get('face_check', {}).get('status') == 'on_face':
+        if (line['sources'].get(year) or {}).get('face_check', {}).get('status') in ('on_face', 'replaced', 'face_only'):
             continue
         ratio = latest / first
         moved = False
@@ -4516,6 +5051,7 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
     by_class = None
     classes = {}
     precision = None
+    net_label = None
     if face is not None:
         for name, item in face_share_parts(face, day).items():
             if name == '_label_precision':
@@ -4526,6 +5062,9 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
                 continue
             if name.startswith('_by_class_'):
                 classes[name[len('_by_class_'):]] = item
+                continue
+            if name == '_net_of_treasury':
+                net_label = item
                 continue
             if name.startswith('_'):
                 continue
@@ -4613,8 +5152,9 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
             cell = face['_index'].plain.get((item[0], (None, day)))
             rounding[name] = _half_unit(item[1], cell[2] if cell else None)
     statement = None if (by_class or classes) else equity_statement_shares(face, day) if face is not None else None
-    result = share_count({name: item[:3] for name, item in found.items()}, references=references, rounding=rounding,
-                         statement=statement)
+    result = share_count({**{name: item[:3] for name, item in found.items()},
+                          **({'_net_of_treasury': net_label} if net_label else {})},
+                         references=references, rounding=rounding, statement=statement)
     if result is None and statement and references and not (set(found) & {'outstanding', 'issued'}):
         # No balance-sheet count: the parenthetical states none and the record tags none undimensioned (Archer-Daniels-Midland
         # tags us-gaap:CommonStockSharesOutstanding only in its equity statement's common stock column). That column's ending
@@ -4692,6 +5232,46 @@ def _component_count(face, day, found, classes, references):
                       f'{SHARE_CHECK:.0%} of the cover count or the weighted basic shares ({_ratio_words(value, {k: v for k, v in references.items() if k in ("cover", "weighted_basic")})}).')}
 
 
+def _earning_classes(members, references, extra=0):
+    """('classes', set of members) where the weighted basic shares count only some of the classes presented (an Up-C's paired
+    class is not in the earnings per share denominator), ('ambiguous', message) where the classes are too near in size for the
+    weighted shares to say, else None. A class is in the denominator when the classes' sum lies near the weighted shares: the
+    subset that does, clearly nearer than all the classes together."""
+    weighted = next((references[name] for name in ('weighted_basic', 'weighted_basic_and_diluted') if (references or {}).get(name)), None)
+    if weighted is None or len(members) < 2 or len(members) > 6:
+        return None
+    w = Decimal(str(weighted['value']))
+    names = sorted(members, key=str)
+    gaps = []
+    for size in range(1, len(names) + 1):
+        for combo in itertools.combinations(names, size):
+            # ``extra``: shares the filing counts with common in every case (exchangeable shares), whichever classes earn.
+            total = Decimal(str(extra)) + sum((Decimal(str(members[member])) for member in combo), Decimal(0))
+            gaps.append((abs(total / w - 1), combo))
+    full = next(gap for gap, combo in gaps if len(combo) == len(names))
+    if full <= Decimal('0.03'):
+        return None
+    subsets = sorted((item for item in gaps if len(item[1]) < len(names)), key=lambda item: item[0])
+    best = subsets[0]
+    if best[0] > Decimal('0.06'):
+        if full <= Decimal('0.06'):
+            return None
+        return 'ambiguous', (f'The weighted basic shares ({_plain(w):,}) lie {float(full):.1%} from the sum of every class and no smaller '
+                             f'combination of the classes lies within 6% of them (the nearest, {", ".join(_local(m) for m in best[1])}, is '
+                             f'{float(best[0]):.1%} away): they cannot say which classes earn.')
+    # The subsets nearly as near as the best: the classes that earn are the smallest of them if every other is made of it and
+    # more (a class that converts into another during the year is in the weighted shares for part of it).
+    near = [set(combo) for gap, combo in subsets if gap <= best[0] + Decimal('0.04')]
+    smallest = next((one for one in near if all(one <= other for other in near)), None)
+    if smallest is not None and full - best[0] >= Decimal('0.04'):
+        return 'classes', smallest
+    if full <= Decimal('0.06'):
+        return None   # the sum of every class is as near as any: no evidence that a class does not earn
+    return 'ambiguous', (f'The weighted basic shares ({_plain(w):,}) lie {float(best[0]):.1%} from the sum of '
+                         f'{", ".join(_local(member) for member in best[1])} and {float(full):.1%} from the sum of every class: too near '
+                         'for them to say which classes earn.')
+
+
 def _class_count(face, day, found, classes, references, splits=()):
     """Shares outstanding presented only by class of stock: their sum where the classes are one share each.
 
@@ -4714,7 +5294,19 @@ def _class_count(face, day, found, classes, references, splits=()):
     members = item[2]['members']
     parts = {f'{name}_{_local(member)}': {'concept': item[0], 'value': value} for member, value in members.items()}
     eps = class_earnings_per_share(face, day)
-    if len({Decimal(str(value)).quantize(Decimal('0.01')) for value in eps.values()}) > 1:
+    by_weighted, ambiguous = None, None
+    later_split = any(date > ((face or {}).get('filed') or '') for date, _ in splits)
+    if not eps and len(members) >= 2 and not later_split and name == 'outstanding':
+        # No earnings per share by class (one figure for 'Class A common stock'): the weighted basic shares say which classes it
+        # counts. A class they leave out earns nothing per share here (an Up-C's paired voting class). Only counts presented as
+        # outstanding by class: issued counts have their treasury shares still to come off, and cannot be set beside the weighted shares.
+        decided = _earning_classes(members, references, sum((Decimal(str(value)) for _, value in exchangeable_shares(face, day)), Decimal(0)))
+        if decided and decided[0] == 'classes':
+            by_weighted = decided[1]
+            eps = {member: None for member in by_weighted}
+        elif decided:
+            ambiguous = decided[1]
+    if len({Decimal(str(value)).quantize(Decimal('0.01')) for value in eps.values() if value is not None}) > 1:
         return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
             f'Shares outstanding are presented only by class ({len(members)} classes on {item[2]["axis"]}), and the '
             'classes earn different amounts per share (' + ', '.join(f'{_local(member)} {_plain(value)}' for member, value
@@ -4735,8 +5327,11 @@ def _class_count(face, day, found, classes, references, splits=()):
         names = ', '.join(_local(member) for member in silent)
         if not carried:
             return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
-                f'Shares outstanding are presented only by class; earnings per share are tagged for {", ".join(_local(m) for m in eps)} '
-                f'and not for {names}, and the balance sheet carries no noncontrolling interest that could hold their claim: '
+                (f'Shares outstanding are presented only by class; the weighted basic shares count {", ".join(_local(m) for m in eps)} '
+                 f'and not {names}' if by_weighted else
+                 f'Shares outstanding are presented only by class; earnings per share are tagged for {", ".join(_local(m) for m in eps)} '
+                 f'and not for {names}') +
+                ', and the balance sheet carries no noncontrolling interest that could hold their claim: '
                 'whether those shares earn like the others is not given, so no count is carried.')}
         total = sum((Decimal(str(value)) for member, value in members.items() if member not in silent), Decimal(0))
         if total <= 0:
@@ -4744,7 +5339,7 @@ def _class_count(face, day, found, classes, references, splits=()):
                 f'The classes with earnings per share add up to {_plain(total):,} shares: a count of zero is not the number '
                 'of shares outstanding.')}
         left = {member: value for member, value in members.items() if member in silent}
-        statement = (face or {}).get('exchangeable_units_statement')
+        statement, searched = units_statement(face or {})
         if statement:
             # The filing says the units paired with the silent class can be exchanged for Class A stock: counted as if
             # converted, as lululemon's exchangeable shares are, and the noncontrolling interest that is their claim is marked
@@ -4755,7 +5350,8 @@ def _class_count(face, day, found, classes, references, splits=()):
             counted = {key: value for key, value in parts.items()}
             counted['units_counted_as_converted'] = {_local(member): _plain(value) for member, value in left.items()}
             basis = (f'Sum of the {len(members)} classes of common stock presented by class, counting {names} '
-                     f'({", ".join(f"{_plain(Decimal(str(v))):,}" for v in left.values())} shares, which have no earnings per share) as if '
+                     f'({", ".join(f"{_plain(Decimal(str(v))):,}" for v in left.values())} shares, which have no earnings per share'
+                     + (f': the weighted basic shares count only {", ".join(_local(m) for m in eps)}' if by_weighted else '') + ') as if '
                      'converted: the filing says units of its operating subsidiary, paired with those shares, can be exchanged for '
                      f'Class A common stock ("{statement[:240]}"). The holders\' claim is in this count, so the noncontrolling interest that '
                      'represents it is not deducted again from the equity value' +
@@ -4776,7 +5372,14 @@ def _class_count(face, day, found, classes, references, splits=()):
                     'exchange_statement': statement}
         parts = {key: value for key, value in parts.items() if not any(key.endswith(_local(member)) for member in silent)}
         parts['left_out'] = {_local(member): _plain(value) for member, value in left.items()}
-        basis = (f'Shares of the classes that have an earnings per share figure ({", ".join(_local(m) for m in eps)}), one share each; '
+        parts['units_statement_searched'] = (f'The text of {searched} was searched for a sentence saying units can be exchanged for Class A '
+                                             'common stock; none was found.' if searched else
+                                             'The filing\'s text was not available to search for a sentence saying units can be exchanged '
+                                             'for Class A common stock.')
+        basis = ((f'Shares of the classes that have an earnings per share figure ({", ".join(_local(m) for m in eps)}), one share each; '
+                  if not by_weighted else
+                  f'Shares of the classes the weighted basic shares count ({", ".join(_local(m) for m in eps)}; no earnings per share is tagged by '
+                  f'class), one share each; ') +
                  f'{names} ({", ".join(f"{_plain(Decimal(str(v))):,}" for v in left.values())} shares) has none and is left out of the '
                  f'count: its holders\' economic claim is the noncontrolling interest the balance sheet carries '
                  f'({_plain(Decimal(str(nci["value"]))):,}), so that claim is counted once, there, and not again as shares')
@@ -4840,8 +5443,17 @@ def _class_count(face, day, found, classes, references, splits=()):
             f'Shares outstanding are presented only by class; their sum, {_plain(total):,}, ' +
             ('does not tie to the cover count or the weighted shares: ' + miss if miss else
              'cannot be checked against a cover count or weighted shares') + '.')}
-    return {'value': _plain(total), 'status': 'classes', 'basis': basis + ' The sum ties to the cover count or the weighted '
-            'shares.', 'parts': parts, 'source': 'face', 'filed': face.get('filed') if face else None}
+    result = {'value': _plain(total), 'status': 'classes', 'basis': basis + ' The sum ties to the cover count or the weighted '
+              'shares.', 'parts': parts, 'source': 'face', 'filed': face.get('filed') if face else None}
+    if ambiguous and not eps:
+        nci = face_noncontrolling(face, day) if face else None
+        if nci and nci.get('status') == 'read' and nci.get('value') and Decimal(str(nci['value'])) != 0:
+            # Several classes with one earnings per share figure and a noncontrolling interest on the balance sheet: an Up-C is
+            # possible, and the weighted shares cannot say whether a paired class is in the count.
+            result['classes_ambiguous'] = ambiguous + (f' The balance sheet carries a noncontrolling interest of {_plain(Decimal(str(nci["value"]))):,}: '
+                                                       'if one of the classes is paired with units of a subsidiary, its holders\' claim may be '
+                                                       'counted in the shares and again there.')
+    return result
 
 
 COVER_DAYS = 100
@@ -5018,6 +5630,18 @@ def exchangeable_shares(face, day):
             cell = index.plain.get((concept, (None, day)))
             if cell and cell[1] == 'shares' and cell[0] and cell[0] > 0 and concept not in [c for c, _ in found]:
                 found.append((concept, cell[0]))
+            elif not cell:
+                # Presented by class of stock, one cell per class (Molson Coors' Class A and Class B exchangeable shares): each
+                # class is one exchangeable class, counted if the weighted shares count them.
+                for dims, (value, unit) in sorted((index.dimensioned.get((concept, (None, day))) or {}).items(),
+                                                  key=lambda item: sorted(map(str, item[0]))):
+                    if len(dims) != 1 or unit != 'shares' or not value or value <= 0 or \
+                            not re.search(r'ClassOfStock', _local(next(iter(dims))[0])):
+                        continue
+                    member = _local(next(iter(dims))[1])
+                    if NON_ECONOMIC_CLASS.search(member) or PREFERRED_CLASS.search(member):
+                        continue
+                    found.append((f'{concept}#{member}', value))
     return found
 
 
@@ -5122,6 +5746,11 @@ def _close(a, b):
 # Products, PACCAR's Financial Services); "Company excluding Ford Credit" is the other side, not the arm.
 CAPTIVE_MEMBER = re.compile(r'Financ|Credit(?!Card)|Capital(?!Lease|Stock)|Leasing|Acceptance|Lending')
 CAPTIVE_NOT = re.compile(r'Excluding|Excl|Other|Elimination|Corporate|Parent')
+# A finance arm is an entity or a segment. A member of the debt-instrument axis, or one named for an arrangement, facility,
+# agreement, note or loan, is a borrowing.
+INSTRUMENT_AXES = re.compile(r'DebtInstrument|DebtType|DebtByType|FinancingArrangement|CreditFacilit|LineOfCredit|SecuredDebt|'
+                             r'ShortTermDebtType|LongtermDebtType|LongTermDebtType|NotesPayable|DebtInstrumentName')
+INSTRUMENT_MEMBER = re.compile(r'Arrangement|Agreement|Facilit|Instrument|Notes|Loan|Fuel|Warehouse|Debenture|Bond|Revolv|TermLoan')
 PREFERENCE_CARRY_DAYS = 456   # a preference tagged on a nearby date counts for this long (fifteen months)
 
 
@@ -5131,8 +5760,12 @@ def captive_finance_debt(record):
     total, members = Decimal(0), {}
     for line in record.get('lines') or []:
         detail = line.get('members') or {}
+        if INSTRUMENT_AXES.search(_local(detail.get('axis') or '')):
+            # A member of a debt-instrument axis is an instrument, not an entity (American's 'Fuel financing' arrangement).
+            continue
         for member, value in (detail.get('members') or {}).items():
-            if CAPTIVE_MEMBER.search(_local(member)) and not CAPTIVE_NOT.search(_local(member)):
+            if CAPTIVE_MEMBER.search(_local(member)) and not CAPTIVE_NOT.search(_local(member)) and \
+                    not INSTRUMENT_MEMBER.search(_local(member)):
                 total += Decimal(str(value))
                 members.setdefault(member, Decimal(0))
                 members[member] += Decimal(str(value))
@@ -5233,11 +5866,33 @@ def _earlier_if_unreadable(record, faces, day, reader):
     can, with the reason the latest could not (``latest_face_unreadable``)."""
     if record['status'] == 'read':
         return record
+    latest = _faces_for(faces, day)[:1]
     for other in _faces_for(faces, day)[1:]:
+        if latest and _basis_changed(latest[0], other, day):
+            # The later filing presents the date with other totals: the earlier filing's figures were replaced, not
+            # misread (a reverse merger's shell, an entity that changed in a business combination). They are not carried.
+            return dict(record, reason=(f'{record.get("reason")} The earlier filing {other["accession"]} presents {day} with '
+                                        f'different totals from the latest ({latest[0]["accession"]}): the reporting entity or basis '
+                                        'changed, so its figures are not carried.'), reporting_basis_changed=other['accession'])
         found = reader(other)
         if found['status'] == 'read' and not found.get('zero_basis'):
             return dict(found, latest_face_unreadable={'filing': record.get('filing'), 'reason': record.get('reason')})
     return record
+
+
+def _basis_changed(latest, other, day):
+    """Whether two balance sheets present ``day`` with different totals (total assets, else total liabilities and equity):
+    the later one replaced the earlier one's figures rather than restating a line."""
+    for concept in ('us-gaap:Assets', 'us-gaap:LiabilitiesAndStockholdersEquity'):
+        try:
+            a, _ = _face_read(latest, 'balance', concept, (None, day))
+            b, _ = _face_read(other, 'balance', concept, (None, day))
+        except ValueError:
+            continue
+        if a is None or b is None:
+            continue
+        return abs(Decimal(str(a)) - Decimal(str(b))) > max(Decimal(1), abs(Decimal(str(a))) * Decimal('0.005'))
+    return False
 
 
 REDEEMABLE_NCI = re.compile(r'Redeemable|TemporaryEquity', re.I)
@@ -5258,6 +5913,9 @@ def _face_noncontrolling_line(line, year, day, face, faces):
     # line the filer labels so. A temporary-equity total "including the portion attributable to noncontrolling interests"
     # labelled 'Temporary equity' (Salesforce's convertible notes in 2012) is not one.
     labels = {item['concept']: item.get('text') or '' for item in _balance_lines(face)}
+    kept = [item for item in record.get('lines', []) if not OWN_STOCK_LABEL.search(labels.get(item['concept'], '')) or
+            NONCONTROLLING_LABEL.search(labels.get(item['concept'], ''))]
+    record = dict(record, lines=kept) if len(kept) != len(record.get('lines', [])) else record
     kept = [item for item in record.get('lines', []) if re.match(r'^(?:MinorityInterest$|RedeemableNoncontrollingInterest)', _local(item['concept']))
             or (re.search(r'Noncontrolling|Minority', _local(item['concept'])) and 'IncludingPortion' not in _local(item['concept']))
             or NONCONTROLLING_LABEL.search(labels.get(item['concept'], ''))]
@@ -5628,6 +6286,12 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                 if factor != 1.0:
                     source['split_factor_to_latest_basis'] = snap_split(factor)
                 source['share_checks'] = share_checks(value, references, day, counted.get('equity_statement'))
+                if counted.get('ambiguous_treasury'):
+                    source['ambiguous_treasury'] = counted['ambiguous_treasury']
+                if counted.get('classes_ambiguous'):
+                    source['classes_ambiguous'] = counted['classes_ambiguous']
+                if counted.get('exchangeable_not_added'):
+                    source['exchangeable_not_added'] = counted['exchangeable_not_added']
                 if counted.get('source_date'):
                     source['count_date_note'] = (f'The count is the cover count dated {counted["source_date"]}, not the balance-sheet '
                                                  f'date {day}.')
@@ -5648,6 +6312,14 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                     status = 'gap'
         if year not in shares['values']:
             shares.get('values_split_adjusted', {}).pop(year, None)
+        elif counted and counted.get('exchangeable_not_added'):
+            _warn(shares, year, 'share_class', counted['exchangeable_not_added'])
+        elif counted and counted.get('classes_ambiguous'):
+            _warn(shares, year, 'unit_claim', counted['classes_ambiguous'])
+            _warn(lines['noncontrolling_interest'], year, 'unit_claim', counted['classes_ambiguous'])
+        elif counted and counted.get('ambiguous_treasury'):
+            _warn(shares, year, 'treasury_choice', counted['ambiguous_treasury'] + ' The count was chosen by nearness and may hold '
+                                                                                   'or leave out the treasury shares.')
         summary['shares_outstanding'][status] += 1
     _share_anchors(lines['shares_outstanding'], calendar, splits)
     for year, source in lines['shares_outstanding']['sources'].items():
@@ -5669,9 +6341,9 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                 'shares_left_out': left, 'basis': (
                     'These shares have no earnings per share and are left out of the shares outstanding line; their holders\' claim '
                     'is this noncontrolling interest, so a per-share bridge that subtracts it divides by the count without them.')}
+            searched = (source.get('parts') or {}).get('units_statement_searched') or ''
             message = (f'The shares {", ".join(left)} ({", ".join(f"{value:,}" for value in left.values())}) have no earnings per share and are '
-                       'left out of the count, and the filing does not say that units paired with them can be exchanged for Class A '
-                       'common stock: their claim is the noncontrolling interest at book and may be understated.')
+                       f'left out of the count. {searched} Their claim is the noncontrolling interest at book and may be understated.')
             _warn(lines['shares_outstanding'], year, 'unit_claim', message)
             _warn(nci, year, 'unit_claim', message)
     return {line: dict(counts) for line, counts in summary.items()}
@@ -5751,6 +6423,93 @@ def _share_anchors(line, calendar, splits):
                 _warn(line, year, 'share_anchor', anchor['outcome'][len('warning: '):])
 
 
+RECAST_BALANCE_LINES = ('total_debt', 'cash_and_current_investments', 'shares_outstanding', 'noncontrolling_interest', 'preferred_stock')
+
+
+def _entity_change_year(calendar, faces):
+    """The first fiscal year whose balance-sheet date a later filing presents with totals far from an earlier filing's (more than a
+    tenth), or None: from that year on the registrant's statements are another entity's than before (a reverse merger, a SPAC
+    combination)."""
+    for entry in calendar:
+        day = entry['end']
+        ordered = _faces_for(faces, day) if faces else []
+        if len(ordered) < 2:
+            continue
+        for other in ordered[1:]:
+            for concept in ('us-gaap:Assets', 'us-gaap:LiabilitiesAndStockholdersEquity'):
+                try:
+                    a, _ = _face_read(ordered[0], 'balance', concept, (None, day))
+                    b, _ = _face_read(other, 'balance', concept, (None, day))
+                except ValueError:
+                    continue
+                if a is not None and b is not None:
+                    if abs(Decimal(str(a)) - Decimal(str(b))) > max(Decimal(1), abs(Decimal(str(a))) * Decimal('0.10')):
+                        return entry['fiscal_year'], ordered[0]['accession'], other['accession']
+                    break
+    return None
+
+
+def _check_recast_dates(lines, calendar, faces=None):
+    """Warn where a later filing's equity statement presents a date's equity far from the balance sheet that first gave it (by more
+    than a tenth of total assets: an accounting change applied retrospectively moves equity by a few percent of assets and may cross zero
+    (American's 2016 equity, 3,785m to -284m, 8% of assets); a registrant recast by a merger moves it by the whole balance sheet): the registrant was recast (a merger whose
+    accounting acquirer was another company, a reorganization). The date's equity is the later, recast figure; its debt, cash,
+    share count and other balance lines are from the earlier filings, on the old registrant's basis, and carry the warning too."""
+    equity = lines.get('equity') or {}
+    changed = _entity_change_year(calendar, faces)
+    if changed:
+        for entry in calendar:
+            if entry['fiscal_year'] < changed[0]:
+                year = str(entry['fiscal_year'])
+                message = (f'From fiscal {changed[0]} the registrant\'s statements are another entity\'s: the balance sheet of {changed[1]} '
+                           f'presents its date with totals more than a tenth away from those of {changed[2]} (a reverse merger or a '
+                           'combination with a shell). This figure is the earlier registrant\'s and does not describe the business of the later years.')
+                for name in ('equity',) + RECAST_BALANCE_LINES:
+                    if (lines.get(name) or {}).get('values', {}).get(year) is not None:
+                        _warn(lines[name], year, 'recast_basis', message)
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        source = (equity.get('sources') or {}).get(year) or {}
+        before = source.get('restates_earlier_face')
+        value = equity.get('values', {}).get(year)
+        assets = (lines.get('assets') or {}).get('values', {}).get(year)
+        if not before or value is None or not assets or not before.get('value'):
+            continue
+        difference = abs(Decimal(str(value)) - Decimal(str(before['value'])))
+        size = difference / abs(Decimal(str(assets)))
+        if size > Decimal('0.10'):
+            message = (f'The equity statement of {source.get("filing")} presents {entry["end"]} at {_plain(Decimal(str(value))):,}, where the '
+                       f'balance sheet of {before.get("filing")} gives {_plain(Decimal(str(before["value"]))):,} ({float(size):.0%} of total '
+                       'assets): the registrant was recast by a later filing (a merger or reorganization). The date\'s other balance lines '
+                       'are from the earlier filings, on the old registrant\'s basis.')
+            _warn(equity, year, 'recast_basis', message)
+            for name in RECAST_BALANCE_LINES:
+                if (lines.get(name) or {}).get('values', {}).get(year) is not None:
+                    _warn(lines[name], year, 'recast_basis', message)
+
+
+def _check_share_basis(lines, calendar, recasts):
+    """Warn on a share or per-share figure that is on another basis than the latest filings, which no stock split explains.
+
+    A later filing that recasts earlier share counts by a factor that is not a stock split's ratio (a merger's exchange ratio,
+    a reverse acquisition, a recapitalization) leaves every figure filed before it on the old basis: it is not comparable with
+    the years after and is not adjusted."""
+    for name in sorted(SHARE_LINES):
+        line = lines.get(name)
+        if not line:
+            continue
+        for year in sorted(line['values'], key=int):
+            filed = (line['sources'].get(year) or {}).get('filed') or ''
+            if not filed:
+                continue
+            later = next(((date, factor) for date, factor in recasts if date > filed), None)
+            if later:
+                _warn(line, year, 'share_basis', (
+                    f'The filings from {later[0]} on recast earlier share counts by a factor of {later[1]:g}, which is not a stock '
+                    f'split\'s ratio (a merger\'s exchange ratio or a recapitalization); this figure, filed {filed}, is on the '
+                    'basis before the recast and is not comparable with the later years.'))
+
+
 # A total and the parts the balance sheet adds up to it: for one date the total equals the sum (within rounding).
 TOTALS_OVER_PARTS = (('operating_lease_liability', ('operating_lease_current', 'operating_lease_noncurrent')),
                      ('finance_lease_liability', ('finance_lease_current', 'finance_lease_noncurrent')))
@@ -5769,6 +6528,17 @@ def _check_totals(lines, calendar, faces=None):
             year = str(entry['fiscal_year'])
             value = line['values'].get(year)
             figures = [lines[part]['values'].get(year) for part in parts]
+            if value is None and all(figure is not None for figure in figures) and year not in line.get('not_carried', {}):
+                # A filer that presents the two parts and no total (Wendy's): the total is their sum.
+                part_sources = [lines[part]['sources'].get(year) or {} for part in parts]
+                if sum(Decimal(str(figure)) for figure in figures) > 0 and all(item.get('accession') for item in part_sources):
+                    _set(line, year, _plain(sum((Decimal(str(figure)) for figure in figures), Decimal(0))), {
+                        'derived': ' + '.join(parts), 'concept': ' + '.join(item.get('concept') or '' for item in part_sources),
+                        'accession': part_sources[0]['accession'], 'filed': max(item.get('filed') or '' for item in part_sources),
+                        'form': part_sources[0].get('form'), 'filing_url': part_sources[0].get('filing_url'),
+                        'basis': f'The sum of {" and ".join(parts)}, both presented for the date; the filing tags no total.',
+                        'face_check': {'status': 'derived_from_parts'}})
+                continue
             if value is None or any(figure is None for figure in figures):
                 continue
             added = sum((Decimal(str(figure)) for figure in figures), Decimal(0))
@@ -5856,18 +6626,23 @@ BASIS_INCOME_LINES = ('revenue', 'operating_income', 'pretax_income', 'net_incom
 BASIS_MATERIAL = .01
 
 
-def income_restated_after(restatements, year, filed):
+def income_restated_after(restatements, year, filed, carried=None):
     """[(line, as_filed_then, value_used, restating filing)] for the income lines of fiscal ``year`` whose figure in use is a
     restatement (not a rounding or split) of the figure the latest filing of ``filed`` or earlier gave: a discontinued
-    operation or a recast after a balance sheet dated ``filed`` was filed."""
+    operation or a recast after a balance sheet dated ``filed`` was filed. ``carried`` is {line: the figure the history carries}: a
+    revenue the history carries from the statement's own total (net of excise taxes) is not restated by a later filing's gross line."""
     found = []
     for item in restatements or ():
         if item.get('line') not in BASIS_INCOME_LINES or str(item.get('fiscal_year')) != str(year) or item.get('kind') != 'restatement' \
                 or item.get('value_used') is None:
             continue
+
         then = [version for version in item.get('versions') or () if version.get('filed') and version['filed'] <= filed]
         if not then:
             continue
+        have = (carried or {}).get(item['line'])
+        if have is not None and abs(Decimal(str(then[-1]['value'])) - Decimal(str(have))) <= abs(Decimal(str(have))) * Decimal('0.01'):
+            continue   # the figure the history carries is the one the earlier filing gave: the later reading is another line (gross for net)
         old, used = then[-1], item['latest'] if item['latest'].get('value') == item['value_used'] else item['versions'][-1]
         if (used.get('filed') or '') > filed and history_change(old['value'], item['value_used']) == 'restatement' and \
                 abs(Decimal(str(old['value'])) - Decimal(str(item['value_used']))) >= Decimal(str(BASIS_MATERIAL)) * abs(Decimal(str(item['value_used']))):
@@ -5961,7 +6736,7 @@ def _check_basis_mix(lines, calendar, faces, restatements):
             filed = source.get('filed') or ((faces or {}).get(accession) or {}).get('filed')
             if not accession or not filed:
                 continue
-            restated = income_restated_after(restatements, year, filed)
+            restated = income_restated_after(restatements, year, filed, {'revenue': (lines.get('revenue') or {}).get('values', {}).get(year)})
             if not restated:
                 continue
             # Revenue is the test of a changed scope: a business sold, spun off or reported as discontinued moves revenue by
@@ -6665,6 +7440,14 @@ def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals
     if annual_value is not None:
         result['annual_record'] = annual_value
         result['annual_record_difference'] = _plain(Decimal(str(annual_value)) - target)
+        if result.get('ties') in ('exact', 'within_rounding') and abs(Decimal(str(annual_value)) - target) > \
+                max(Decimal(1000000), abs(Decimal(str(annual_value))) * Decimal('0.001')):
+            # The segments tie to their own filing's total, which is not the annual record's figure for the year (the record takes the
+            # latest statement presenting the year, or one that presents it under other dates: Yum's 2015 after its change of fiscal year).
+            result['annual_record_note'] = (
+                f'The segments add up to the filing\'s consolidated {line.replace("_", " ")} of {_plain(target):,}, which differs from the annual '
+                f'record\'s {_plain(Decimal(str(annual_value))):,} by {_plain(Decimal(str(annual_value)) - target):,}: the record\'s figure is '
+                'another filing\'s presentation of the year (a restatement, or a change of fiscal year).')
         # The segments must add up to the income statement's figure, not only to their own concept's total: Lindsay's
         # segment revenue from contracts with customers ties exactly to that concept's total, 16,073 short of its
         # operating revenues (lease revenue left out). A difference beyond the rounding of the two figures is a failed tie.
@@ -7426,6 +8209,44 @@ def _missing_reason(year, records, line):
     return 'The annual filings that present this year tag no segment facts for this line (notes block-tagged or not tagged).'
 
 
+UP_C_NAME = re.compile(r'LLCUnit|LLCInterest|ExchangeAgreement|Unitholder|CommonUnitsMember|TaxReceivable|ExchangeableUnit|HoldingsUnit', re.I)
+
+
+def filing_shapes(faces, annual, calendar, predecessor_ciks=()):
+    """The scope signals the annual reports give (see ``scope_shape``): the shell-company cover tag of each 10-K since 2019, the latest
+    10-K's sentence on exchangeable units, exchangeable securities on a balance sheet, a class of shares with no earnings per share
+    beside a noncontrolling interest, the registrants the company succeeded, and a change of reporting entity in its balance sheets."""
+    ordered = sorted((face for face in (faces or {}).values() if face.get('status') == 'read'),
+                     key=lambda face: (face.get('filed') or '', face['accession']))
+    shell = []
+    for face in ordered:
+        if (face.get('filed') or '') >= '2019-06-01' and face.get('_primary_text'):
+            text = face['_primary_text']()
+            if text and shell_company_flag(text):
+                shell.append(face['filed'])
+    sentence = next((units_statement(face)[0] for face in reversed(ordered[-2:]) if units_statement(face)[0]), None)
+    exchangeable = any(exchangeable_shares(face, day) for face in ordered[-3:] for day in sorted(face_dates(face))[-1:])
+    paired = False
+    shares = ((annual or {}).get('lines') or {}).get('shares_outstanding') or {}
+    for source in (shares.get('sources') or {}).values():
+        parts = source.get('parts') or {}
+        if parts.get('units_counted_as_converted') or parts.get('left_out') or source.get('classes_ambiguous'):
+            paired = True
+    # A class with no earnings per share beside a noncontrolling interest is an Up-C only where the filing's facts also name the units
+    # (LLC units, an exchange agreement, a tax receivable agreement): a dual-class company with joint-venture partners is not one.
+    names = set()
+    for face in ordered[-3:]:
+        index = face.get('_index')
+        if index is None:
+            continue
+        names |= {concept for concept, _ in list(index.plain) + list(index.dimensioned) if UP_C_NAME.search(_local(concept))}
+        names |= {_local(member) for cells in index.dimensioned.values() for dims in cells for _, member in dims if UP_C_NAME.search(_local(member))}
+    change = _entity_change_year(calendar, {face['accession']: face for face in ordered})
+    return {'shell_covers': shell, 'units_statement': sentence, 'exchangeable_classes': exchangeable,
+            'paired_class': paired and bool(names), 'up_c_names': sorted(names)[:4],
+            'predecessors': [int(item) for item in predecessor_ciks or ()], 'entity_change': change}
+
+
 def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, as_of=None, fetch=None, offline=False,
                     segments=True, predecessor_ciks=(), index_max_age_hours=INDEX_MAX_AGE_HOURS,
                     max_document_bytes=MAX_SOURCE_BYTES, statements=True, jev_client=None, business_text=None):
@@ -7552,16 +8373,17 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
         # The category (captive finance) needs the latest balance sheet as presented.
         issuer = issuer_kind(gaap, identity['sic'], as_of, face=latest_face)
         result['issuer_kind'] = issuer
+    result['annual'] = annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, predecessors=predecessors,
+                                     issuer=issuer, faces=faces)
     try:
         # Version 1's scope, from what the company files and reports. report_stage.scope_gate refuses a filer whose
         # 'supported' is False, and stops on None, before any paid call (collect_before_plan and pipeline._run).
         submissions = retriever.json(f'{SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
         result['filer_scope'] = scope_from_submissions(gaap, submissions, as_of=as_of, business_text=business_text,
-                                                       jev_client=jev_client)
+                                                       jev_client=jev_client,
+                                                       shapes=filing_shapes(read_faces, result['annual'], calendar, predecessor_ciks))
     except (HistoryUnavailable, ValueError, TypeError) as error:
         result['filer_scope'] = {'supported': None, 'category': None, 'reasons': [f'Scope not read: {error}'], 'evidence': {}}
-    result['annual'] = annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, predecessors=predecessors,
-                                     issuer=issuer, faces=faces)
     if statements:
         result['face_statements'] = [face_summary(face) for face in faces.values()]
         if not faces:

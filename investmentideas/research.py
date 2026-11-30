@@ -655,7 +655,11 @@ _EXCHANGEABLE_UNITS = re.compile(
     r'\b(?:may|can|are entitled to|have the right to|right to)\b[^.]{0,80}?\b(?:receive|exchange|redeem)\b[^.]{0,120}?'
     r'\bclass\s+a\s+common\s+stock\b[^.]{0,80}?\b(?:in exchange for|for)\b[^.]{0,60}?\b(?:LLC|common|holdings|partnership|operating)?\s*units?\b|'
     r'\b(?:LLC|common|holdings|partnership|operating)\s+units?\b[^.]{0,200}?\b(?:may|can|are)\b[^.]{0,40}?\b(?:be\s+)?(?:exchanged|redeemed)\b'
-    r'[^.]{0,100}?\b(?:for|into)\b[^.]{0,60}?\bclass\s+a\s+common\s+stock\b', re.I)
+    r'[^.]{0,100}?\b(?:for|into)\b[^.]{0,60}?\bclass\s+a\s+common\s+stock\b|'
+    # 'LLC Interests' and 'OpCo Units', and the holders' right stated first ('holders of LLC Interests may require ... to redeem
+    # ... their LLC Interests for newly-issued shares of Class A common stock').
+    r'\b(?:units?|(?:LLC\s+)?interests?)\b[^.]{0,260}?\b(?:may|can|are|have the right|right to|require|elect)\b[^.]{0,200}?'
+    r'\b(?:redeem\w*|exchang\w*)\b[^.]{0,200}?\b(?:for|into)\b[^.]{0,80}?\bclass\s+a\s+common\s+stock\b', re.I)
 
 
 def exchangeable_units_statement(document):

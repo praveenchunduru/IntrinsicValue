@@ -105,7 +105,8 @@ class Collector:
             raise history.HistoryUnavailable('SEC company facts do not match the requested CIK')
         gaap = (payload.get('facts') or {}).get('us-gaap') or {}
         submissions = retriever.json(f'{history.SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
-        return history.scope_from_submissions(gaap, submissions, as_of=history.validate_as_of(as_of))
+        as_of = history.validate_as_of(as_of)
+        return history.scope_from_submissions(gaap, submissions, as_of=as_of, shapes=history.cover_shapes(retriever, cik, submissions, as_of))
 
     def succession(self, cik):
         """The registrants the SEC record shows this one succeeded: a Form 8-K12B or 8-K12G3 anywhere in its filing
@@ -337,7 +338,7 @@ def scope_problem(history):
         category = str(scope.get('category') or 'unclassified').replace('_', ' ')
         return (f'version 1 does not cover this filer: its category is {category}' + (f' ({why})' if why else '') +
                 '. Version 1 covers US domestic 10-K filers other than banks, insurers, other financials, REITs, utilities, '
-                'partnerships and foreign filers.')
+                'partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures.')
     return ('the filer\'s scope could not be read, so it is not known whether version 1 covers it' + (f' ({why})' if why else ''))
 
 

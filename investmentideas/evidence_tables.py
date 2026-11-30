@@ -229,8 +229,15 @@ SPLIT_FORMS = ANNUAL_FORMS | {'10-Q', '10-Q/A'}
 SPLIT_FACTOR_LIMIT = 50
 
 
-def _restatements(gaap, concept, as_of=None):
-    """(filing date, factor) for each later report of the same period at a split-sized multiple."""
+def _restatements(gaap, concept, as_of=None, minimum=1.5):
+    """(filing date, factor) for each later report of the same period at a split-sized multiple (at least ``minimum``)."""
+    for _, filed, factor, _, _, _ in _vintage_pairs(gaap, concept, as_of, minimum):
+        yield filed, factor
+
+
+def _vintage_pairs(gaap, concept, as_of=None, minimum=1.5):
+    """(earlier filing date, later filing date, factor, earlier value, later value, (start, end)) for each pair of successive reports of the same period whose values
+    differ by a split-sized multiple (at least ``minimum``): a split happened between the two filings."""
     vintages = {}
     for unit, rows in ((gaap.get(concept) or {}).get('units') or {}).items():
         for row in rows if isinstance(rows, list) else []:
@@ -239,11 +246,11 @@ def _restatements(gaap, concept, as_of=None):
                     and value and _day(row.get('end')) and _day(row.get('filed'))
                     and (as_of is None or row['filed'] <= as_of)):
                 vintages.setdefault((unit, row.get('start'), row['end']), []).append((row['filed'], abs(value)))
-    for observations in vintages.values():
+    for key, observations in vintages.items():
         observations.sort()
-        for (_, old), (filed, new) in zip(observations, observations[1:]):
-            if 1.5 <= max(new / old, old / new) <= SPLIT_FACTOR_LIMIT:
-                yield filed, new / old
+        for (earlier, old), (filed, new) in zip(observations, observations[1:]):
+            if minimum <= max(new / old, old / new) <= SPLIT_FACTOR_LIMIT:
+                yield earlier, filed, new / old, old, new, (key[1], key[2])
 
 
 def _split_date(gaap, as_of=None):

@@ -95,7 +95,8 @@ PANEL = (
     ('STT', 'hold-out: trust bank'), ('TM', 'hold-out: 20-F'), ('UL', 'hold-out: annual-report 20-F'),
 )
 # Out of version 1's scope (owner decision, 29 November 2026: US domestic 10-K filers only; no banks, insurers, other
-# financials, REITs, utilities, partnerships, trusts or foreign filers). Recorded and judged, reported apart.
+# financials, REITs, utilities, partnerships, trusts or foreign filers; and from 30 November 2026 no SPAC-born registrants, merger
+# successors or Up-C structures). Recorded and judged, reported apart.
 OUT_OF_SCOPE = frozenset({
     'ALL', 'AXP', 'BRK-B', 'C', 'CNI', 'CNQ', 'DUK', 'EQIX', 'GS', 'JPM', 'MET', 'MS', 'MSB', 'NRT', 'O', 'PGR', 'PLD',
     'PSA', 'RY', 'SCHW', 'SONY', 'SPG', 'TSM', 'UNH', 'USB', 'WFC',
