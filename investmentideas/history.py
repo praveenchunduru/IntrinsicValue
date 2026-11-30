@@ -5503,6 +5503,10 @@ def _check_totals(lines, calendar):
         if None in figures:
             continue
         gap = Decimal(str(figures[0])) - Decimal(str(figures[1])) - Decimal(str(figures[2]))
+        # Redeemable claims presented between liabilities and equity (carried in the noncontrolling interest line) sit in the gap.
+        redeemable = (((lines.get('noncontrolling_interest') or {}).get('sources') or {}).get(year) or {}).get('redeemable_included') or {}
+        if redeemable.get('value') is not None:
+            gap -= Decimal(str(redeemable['value']))
         if abs(gap) > max(Decimal(1), Decimal('0.005') * Decimal(str(figures[0]))):
             sources = [(lines[name]['sources'].get(year) or {}).get('accession') for name in ('assets', 'liabilities', 'equity_including_noncontrolling')]
             message = (f'assets {_plain(Decimal(str(figures[0]))):,} less liabilities {_plain(Decimal(str(figures[1]))):,} is not equity including '
