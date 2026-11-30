@@ -5420,7 +5420,7 @@ def _check_totals(lines, calendar):
             if value is None or any(figure is None for figure in figures):
                 continue
             added = sum((Decimal(str(figure)) for figure in figures), Decimal(0))
-            if added <= 0 or Decimal(str(value)) <= 0:
+            if added <= 0:
                 continue   # a part of nil is no figure (a date before the lease standard), and absence is not a disagreement
             # The parts and the total are rounded as their zeros show (Royal Caribbean's noncurrent 2,900m is to 0.1bn).
             rounding = sum((Decimal(10) ** _trailing_zeros(Decimal(str(figure))) / 2 for figure in figures + [value]), Decimal(0))
