@@ -363,10 +363,16 @@ def parse(document):
         # A data table's title set as its own first row of one cell is the table's caption, a heading (a small filer's
         # "Summary Compensation Table" over its columns), not a cell of the table.
         events = table.get('row_events') or []
-        first = [_cell_text(cell) for cell in table['rows'][0] if _cell_text(cell)] if table['rows'] else []
-        if kind in ('data', 'grid') and len(first) == 1 and len(events) >= 2 and len(first[0].split()) <= 14 and \
+        # Rows of empty or zero-width cells above it (a spacer row a table sets above its banner) are not the first row.
+        first_row = 0
+        while first_row < min(3, len(table['rows']) - 1) and \
+                not any(_cell_text(cell).strip('\u200b\u00a0 ') for cell in table['rows'][first_row]):
+            first_row += 1
+        first = [_cell_text(cell) for cell in table['rows'][first_row] if _cell_text(cell).strip('\u200b\u00a0 ')] \
+            if table['rows'] else []
+        if kind in ('data', 'grid') and len(first) == 1 and len(events) >= first_row + 2 and len(first[0].split()) <= 14 and \
                 re.search(r'[A-Za-z]{3}', first[0]) and not _FIGURE_CELL.match(first[0]):
-            low, high = positions.get(events[0]), positions.get(events[1])
+            low, high = positions.get(events[first_row]), positions.get(events[first_row + 1])
             if low is not None and high is not None and high > low:
                 captions.append((low, high))
         rows = [[_cell_text(cell) for cell in row] for row in table['rows']]

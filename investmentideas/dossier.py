@@ -734,8 +734,12 @@ def _nav_line(line):
     if len(line) <= 80 and line.isupper() and re.search(r'[A-Z]{3}', line) and not re.search(r'[$%.;!?]', line) and \
             len(line.split()) <= 12:
         return True  # one proxy's tabs: "PROXY SUMMARY" / "PROPOSAL 1: ELECTION OF DIRECTORS" / ... / "APPENDICES"
-    return len(line) <= 40 and not re.search(r'[\d$%,.;:!?()]', line) and (_title_case(line) or line.isupper() or
-                                                                         re.fullmatch(r'[A-Z][a-z]+\s*&?', line)) and \
+    # A tab of a long title ("Certain Relationships and Related Person Transactions", 53 characters) is a tab too: the
+    # length bound stands at 60 characters and eight words for a title-case line; the recurrence tests in ``page_layout``
+    # (beside at least three page breaks, four times in five) keep a body heading out.
+    return len(line) <= 60 and len(line.split()) <= (8 if len(line) > 40 else 12) and \
+        not re.search(r'[\d$%,.;:!?()]', line) and (_title_case(line) or (len(line) <= 40 and line.isupper()) or
+                                                    re.fullmatch(r'[A-Z][a-z]+\s*&?', line)) and \
         bool(re.search(r'[A-Za-z]{3}|^[A-Z]&[A-Z]$', line))
 
 
@@ -1599,6 +1603,10 @@ def _drop_trailing_heading(text, start, end):
     return _trim(text, start, line_start - 1)
 
 
+_TABLE_INTRO = re.compile(r'(?i)^(?:the\s+|this\s+)?(?:following|below)\s+table\b[^.]{0,200}:$|'
+                          r'^the\s+table\s+(?:below|that\s+follows)\b[^.]{0,200}:$|^(?:set\s+forth|presented)\s+below\s+is\b[^.]{0,200}:$')
+
+
 def _drop_dangling_heading(text, start, end):
     """At a bounded cut, drop up to two trailing short heading lines whose text was cut away."""
     for _ in range(2):
@@ -1717,8 +1725,15 @@ _PAREN_NOTE_HEAD = re.compile(r'^\((?P<num>\d{1,2})(?P<sfx>[a-z]?)\)\s*(?P<title
 # ones ("(A.1) Revenue", "(B.1) Number of Employees").
 _LETTER_NOTE_HEAD = re.compile(r'^(?i:note)\s+(?P<num>[A-Z])(?P<sfx>)\s*[' + _SEPARATOR + r')]+\s*(?P<title>[A-Z][^\n]{2,200})$')
 _SECTION_NOTE_HEAD = re.compile(r'^\((?P<num>[A-H])\.(?P<sfx>\d{1,2})\)\s*(?P<title>[A-Z][^\n]{2,150})$')
+# The number run into its title ("3Revenues", "14Commitments and Contingencies": the number is a cell or a span of its own
+# in the filing) and the number alone on its line over its title ("9." / "DEBT"). Both are read only as links of a chain of
+# notes that counts up from 1 (``_note_chain``): a list item or an exhibit number does not make one.
+_GLUED_NOTE_HEAD = re.compile(r'^(?P<num>\d{1,2})(?P<sfx>)(?P<title>[A-Z][a-z][^\n]{2,150})$')
+_SPLIT_NOTE_HEAD = re.compile(r'^(?P<num>\d{1,2})(?P<sfx>)\s*[.:]\s*(?P<title>)$')
 _NOTE_KINDS = (('note', _NOTE_HEAD), ('bare', _BARE_NOTE_HEAD), ('paren', _PAREN_NOTE_HEAD), ('letter', _LETTER_NOTE_HEAD),
                ('section', _SECTION_NOTE_HEAD))
+# The two forms above are read inside the notes only (a lone "8." is a page number or a list item anywhere else).
+_NOTE_KINDS_IN_NOTES = _NOTE_KINDS + (('glued', _GLUED_NOTE_HEAD), ('split', _SPLIT_NOTE_HEAD))
 
 
 def _note_order(match):
@@ -1758,7 +1773,8 @@ _NOTES_END = re.compile(r"(?i)^(?:report of independent registered public accoun
                         r"signatures?|exhibits? and financial statement schedules|(?:index to )?exhibits?(?: index)?|"
                         r"schedule\s+(?:i|ii|iii|iv)\b.{0,80}|key terms|glossary(?: of [\w ,&]{3,60})?|"
                         r"(?:form 10-k )?cross[- ]reference index|"
-                        r"supplementa(?:l|ry) (?:financial )?(?:data|information)(?: on .{3,80})?(?:\s*\(unaudited\))?|"
+                        r"supplementa(?:l|ry)\s+(?:(?:quarterly|oil|gas|and|natural|crude|financial|reserves?|statistical|selected|operating)\s+){0,6}?"
+                        r"(?:data|information|results|disclosures?|schedules?)(?:\s+(?:on|about|for|relating\s+to)\s+.{3,80})?(?:\s*\(unaudited\))?|"
                         r"quarterly (?:financial )?(?:data|results|information)(?:\s*\(unaudited\))?)$")
 _NOTE_BARRIER = re.compile(r"(?i)^(?:report of independent registered public accounting firm.*|"
                            r"(?:condensed\s+)?(?:consolidated\s+statements?\s+of|statements?\s+of\s+consolidated)\s+"
@@ -1778,13 +1794,15 @@ NOTE_KEYS = (('segment_note', r'segment'),
              ('revenue_note', r'^(?:net\s+)?(?:operating\s+)?revenues?$|^revenues?\s+(?:recognition|from\s+contracts.*)$|'
                               r'^revenues?\s+and\s+|^net\s+sales$|^sales$|^revenue\s+by\s+|^revenues?\b|\bnet\s+(?:product\s+)?(?:sales|revenues?)\b|'
                               r'noninterest\s+(?:revenue|income)|revenues?\s+from\s+contracts|revenue\s+recognition|'
-                              r'disaggregat\w*(?:\W+\w+){0,4}?\W+(?:revenues?|sales)|(?:revenues?|sales)(?:\W+\w+){0,4}?\W+disaggregat'),
+                              r'disaggregat\w*(?:\W+\w+){0,4}?\W+(?:revenues?|sales)|(?:revenues?|sales)(?:\W+\w+){0,4}?\W+disaggregat|'
+                              # ASC 606's other disclosures, under their own titles ("Contract Balances and Performance Obligations").
+                              r'contract\s+(?:balances?|assets?\s+and\s+(?:contract\s+)?liabilities|liabilities)|(?:remaining\s+)?performance\s+obligations'),
              ('leases_note', r'\bleases?\b|\bleasing\b'),
              ('debt_note', r'\bdebt\b|\bindebtedness\b|borrowings?|credit\s+(?:facilit|agreement|arrangement|lines?)|lines?\s+of\s+credit|'
                            r'notes\s+payable|financing\s+arrangements|long-term\s+obligations|\bbonds?\b|bank\s+loans?|'
                            r'loans?\s+payable|term\s+loans?|mortgages?\s+(?:payable|notes|loans)|senior\s+(?:unsecured\s+)?notes|'
                            r'commercial\s+paper|convertible\s+(?:senior\s+)?notes|debentures|^financing$|^financings?\s+and\s+'),
-             ('commitments_note', r'commitment|guarantees|contingen'),
+             ('commitments_note', r'commitment|guarantees|contingen|\blitigation\b|legal\s+(?:proceedings|matters|actions)'),
              ('income_tax_note', r'income\s+tax|income\s+and\s+other\s+taxes|taxes\s+on\s+income|provision\s+for\s+(?:income\s+)?taxes|'
                                  r'^taxes\b|taxation|^tax\s+matters$'))
 _NOTE_EXCLUDE = {
@@ -1806,7 +1824,7 @@ MULTI_NOTE_KEYS = frozenset({'debt_note', 'leases_note'})
 def _first_note_number(lines):
     """The number of the first note heading (of any style) in ``lines``, or None."""
     for _, _, line in lines:
-        for _, pattern in _NOTE_KINDS + (('run_in', _RUN_IN_NOTE),):
+        for _, pattern in _NOTE_KINDS_IN_NOTES + (('run_in', _RUN_IN_NOTE),):
             match = pattern.match(line)
             if match:
                 return _note_order(match)[0]
@@ -1909,9 +1927,9 @@ def find_notes(text, start, end):
     if heading is not None:
         lines = [line for line in lines if line[0] >= heading]
         block = _contents_block(lines, _contents_entries(lines))
-    found = {kind: [] for kind, _ in _NOTE_KINDS}
+    found = {kind: [] for kind, _ in _NOTE_KINDS_IN_NOTES}
     for index, (line_start, line_end, line) in enumerate(lines):
-        for kind, pattern in _NOTE_KINDS:
+        for kind, pattern in _NOTE_KINDS_IN_NOTES:
             match = pattern.match(line)
             run_in = _RUN_IN_NOTE.match(line) if kind == 'note' and len(line) > 80 else None
             if match and run_in and _note_title_ok(_note_title(match, lines, index)[0]):
@@ -1952,7 +1970,7 @@ def find_notes(text, start, end):
         found[kind] = [candidate for number, candidate in enumerate(pool) if number not in drop]
     barriers = [line_start for line_start, _, line in lines if _NOTE_BARRIER.match(line)]
     pools = (('note', found['note']), ('bare', found['bare']), ('paren', found['paren']), ('letter', found['letter']),
-             ('section', found['section']),
+             ('section', found['section']), ('glued', found['glued']), ('split', found['split']),
              ('note+bare', sorted(found['note'] + found['bare'], key=lambda candidate: candidate['start'])))
     best = None
     for rank, (_, pool) in enumerate(pools):
@@ -1998,8 +2016,8 @@ def _commitments_rank(title):
     commitments note and its Note 24 was never read.
     """
     title = ' '.join(title.lower().split())
-    if re.search(r'contingen', title):  # e.g. "21. CONTINGENT LIABILITIES"
-        return 3
+    if re.search(r'contingen|\blitigation\b|legal\s+(?:proceedings|matters|actions)', title):
+        return 3  # e.g. "21. CONTINGENT LIABILITIES", "13. Legal Proceedings", "Litigation and Environmental Matters"
     if re.search(r'^(?:other\s+)?(?:commitments?|guarantees?)\b|\bguarantees\b|(?:and|&)\s+(?:other\s+)?commitments', title):
         return 2
     return 1 if re.search(r'commitment|guarantees', title) else 0
@@ -2020,6 +2038,12 @@ def classify_note_topics(notes, text):
             leases = {id(note) for note in chosen.get('leases_note', [])}
             others = [note for note in matching if id(note) not in leases]
             matching = sorted(others or matching, key=lambda note: -_commitments_rank(note['title']))
+            # A filing that keeps its commitments and its legal proceedings in two notes ("8. Other Liabilities and
+            # Commitments", "13. Legal Proceedings") has both taken: every note that squarely is one of the two topics.
+            matching = [note for note in matching if _commitments_rank(note['title']) >= min(2, _commitments_rank(matching[0]['title']))]
+            if matching:
+                chosen[key] = matching
+            continue
         if matching:
             chosen[key] = matching if key in MULTI_NOTE_KEYS else matching[:1]
     if 'revenue_note' not in chosen:
@@ -2717,7 +2741,8 @@ _TOPIC_TITLES = {
 _ITEM_TOPIC = re.compile(r"(?i)^(?:properties|legal\s+proceedings|risk\s+factors|quantitative\s+and\s+qualitative\s+disclosures?.{0,40}|"
                          r"cybersecurity|controls\s+and\s+procedures|exhibits.{0,60}|financial\s+statements.{0,60}|"
                          r"market\s+for\s+.{3,120}|unresolved\s+staff\s+comments|mine\s+safety\s+disclosures|"
-                         r"selected\s+financial\s+data|"
+                         r"selected\s+financial\s+data|(?:(?:stock|share(?:holder)?|total\s+return)\s+)?performance\s+graph|"
+                         r"other\s+key\s+information|"
                          r"(?:form\s+10-k\s+)?cross[- ]reference\s+index|key\s+terms|glossary.{0,40})$")
 
 
@@ -2935,6 +2960,25 @@ def cross_reference_pages(text, problems=None):
         if not result and problems is not None:
             problems.append('the document names a cross-reference to the form\'s items, but its table structure is not '
                             'available and no table of item rows with page lists could be read from its text')
+    return result
+
+
+def clip_parts_to_last_page(text, ranges, parts):
+    """``parts`` (tuples whose items 2 and 3 are a part's start and end) with each part that runs past the last page the
+    cross-reference index names for its item cut at that page's end: a topic that runs past it has taken in the next
+    item's topic (an MD&A over "Other Key Information" and the stock performance graph of Item 5). An index that lists
+    only the page an item starts on ("Page 7") names no last page, and clips nothing; a part whose clipped text would be
+    shorter than 100 words is left as it is (the pages could not be read)."""
+    if not any(low < high for low, high in ranges):
+        return list(parts)
+    limit = page_spans(text).get(max(high for _, high in ranges))
+    if limit is None:
+        return list(parts)
+    result = []
+    for part in parts:
+        if part[2] < limit[1] < part[3] and len(text[part[2]:limit[1]].split()) >= 100:
+            part = part[:3] + (limit[1],) + part[4:]
+        result.append(part)
     return result
 
 
@@ -3252,7 +3296,7 @@ def filing_documents(index_html, headers_html, cik, accession_folder):
 _PROXY_BOUNDARY = re.compile(
     r"(?i)^(?:trust\s+governance$)|^(?:\d{1,2}\.?\s+|(?:[ivx]{1,5}|[a-h])[.)]\s*|proposal\s+(?:no\.?\s*)?\d+\s*[:.\-–—]?\s*|item\s+(?:no\.?\s*)?\d+\s*[:.\-–—]?\s*)?(?:"
     r"compensation discussion (?:and|&) analysis|(?:[\w&,’' ]{0,60}\s)?compensation (?:and [\w ]{3,40} )?committee report|"
-    r"report of the (?:\w+ ){0,5}committee|report of the board.{0,80}|(?:20\d\d\s+)?summary compensation(?: table)?.{0,90}|"
+    r"report of the (?:\w+ ){0,5}committee(?:\s+of\s+the\s+board(?:\s+of\s+directors)?)?(?:\s+of\s+(?!the\s+board\b)[\w.,&’'\- ]{2,60})?|report of the board.{0,80}|(?:20\d\d\s+)?summary compensation(?: table)?.{0,90}|"
     r"(?:fiscal\s+)?(?:20\d\d\s+)?grants? of plan[- ]based awards.*|"
     r"outstanding equity awards.*|(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested.*|stock vested.*|"
     # Canadian tables: "Outstanding Option-Based and Share-Based Awards", "Incentive Plan Awards – Value ...".
@@ -3285,7 +3329,9 @@ _CDNA_END = re.compile(r"(?i)^(?:section\s+\d+\s*[:.\-–—]\s*|(?:[ivxlc]{1,5}
                        r"(?:[\w&,’' ]{0,60}\s)?compensation(?:[\w&,’' \-]{0,70}?)?\s+committee\s+report|"
                        # Any committee's report closes the CD&A ("P&O Committee Report").
                        r"(?:[\w&,’']+\s){1,3}committee\s+report|"
-                       r"report of the (?:[\w&,’'\-]+ ){0,7}committee(?:\s+of\s+the\s+board(?:\s+of\s+directors)?)?(?:\s+on\s+.{3,60})?|"
+                       r"report of the (?:[\w&,’'\-]+ ){0,7}committee(?:\s+of\s+the\s+board(?:\s+of\s+directors)?)?"
+                       # "... of the Board of Directors of <Registrant>, Inc." / "... Committee of <Registrant>"
+                       r"(?:\s+of\s+(?!the\s+board\b)[\w.,&’'\- ]{2,60})?(?:\s+on\s+.{3,60})?|"
                        r"report of the board.{0,60}compensation.{0,20}|trustees[’']?\s+compensation\s+report|"
                        r"(?:20\d\d\s+)?summary compensation(?: table)?.{0,90}|"
                        r"executive compensation tables|compensation tables|(?:20\d\d\s+)?(?:named\s+)?executive officer compensation tables?)$")
@@ -3364,7 +3410,10 @@ _FIVE_HEAD = re.compile(r"(?i)^(?:principal|major|significant|certain)\s+(?:shar
                         r"(?:5%|five percent)|more than (?:5|five)")
 # A heading inside an ownership section: a utility's "Supplemental Table — Including Ownership of Units
 # Representing Common Stock" and the section title repeated atop its next page.
-_OWNERSHIP_WORDS = re.compile(r'(?i).{0,80}\b(?:ownership|beneficial(?:ly)?|(?:principal|major|significant|certain|5%)\s+'
+# A policy on how much stock the executives must hold ("Officer and Director Stock Ownership Guidelines") is a topic of
+# its own after the ownership tables, not a heading inside them.
+_OWNERSHIP_WORDS = re.compile(r'(?i)(?!.{0,80}\bownership\s+(?:guidelines?|requirements?|polic(?:y|ies)|and\s+retention)\b)'
+                              r'.{0,80}\b(?:ownership|beneficial(?:ly)?|(?:principal|major|significant|certain|5%)\s+'
                               r'(?:share|stock)?(?:owners|holders)|holdings|stock-based|shares\s+(?:owned|held))\b')
 _GROUP_ROW = re.compile(r'(?i)(?:directors|executive officers|officers)[^\n]{0,160}?\bas\s+a\s+group')
 _FIVE_PERCENT = re.compile(r'(?i)(?:more|greater)\s+than\s+(?:5|five)\s*(?:%|percent)|(?:5|five)\s*(?:%|percent)\s+(?:or\s+more|'
@@ -4261,6 +4310,16 @@ def _names_five_percent(text):
             continue
         if float(match.group(1)) >= 5:
             return True
+    if re.search(r'(?i)percent(?:age)?\s+of\s+(?:class|(?:common\s+|total\s+)?(?:stock|shares?)|outstanding)|\(\s*%\s*\)|%\s+of\s+class|five\s+percent\s+'
+                 r'(?:stock|share)holders', text):
+        # Figures under a "Percent of Class" column carry no % sign of their own ("Vanguard ... 9.6"; "Milton ... 99.9").
+        for match in re.finditer(r'(?<![\d,.$])(\d{1,2}\.\d{1,2}|100(?:\.0)?)(?![\d,%])', text):
+            context = text[max(0, match.start() - 400):match.start()]
+            if re.search(r'(?i)as\s+a\s+group', context[-200:]) and not re.search(
+                    r'(?i)\b(?:inc|llc|l\.p|group,?\s+inc|vanguard|blackrock|capital|trust|fund)\b', context[-120:]):
+                continue
+            if float(match.group(1)) >= 5 and re.search(r'(?i)[A-Za-z]{3}', text[max(0, match.start() - 120):match.start()]):
+                return True
     return False
 
 
@@ -4631,17 +4690,18 @@ def section_problems(text, key, start, end, context=None):
     return problems
 
 
-def page_break_run_on(text, end, core=None):
+def page_break_run_on(text, end, core=None, seen=None):
     """The line that carries a section on past a page break at ``end``, or None.
 
     Past the page's furniture (a page number, a footer with its page number, the next page's running header, a
     contents link), the next line is a heading when the section ended rightly. A footnote, a sentence in lower case
-    or a paragraph of prose there is the section's own text."""
+    or a paragraph of prose there is the section's own text. ``seen`` (a list) receives the heading that follows the
+    page break when the section ended at one and nothing says the section went on: the caller may still doubt the end."""
     position, broke = end, False
     before = text[:end].rstrip().rsplit('\n', 1)[-1].strip()
     if len(before.split()) >= 3 and re.fullmatch(r'[^\d$%,]*(?:20\d\d)?[^\d$%,]*?\s*\|?\s*\d{1,3}', before):
         broke = True  # the section's last line is a footer with its page number: the page broke at ``end``
-    for _ in range(10):
+    for _ in range(30):  # a page number, then a navigation bar of up to a dozen tabs, a header and a link to the contents
         while position < len(text) and text[position] in ' \t\n':
             position += 1
         if position >= len(text):
@@ -4669,6 +4729,8 @@ def page_break_run_on(text, end, core=None):
             return following  # the next page's running header over the table's next footnote
         if core and _heading_like(line, 120) and re.search('(?i)\\b(?:' + core + ')', line):
             return line  # the next page opens with a sub-heading of the same topic
+        if seen is not None:
+            seen.append(line)
         return None
     return None
 
@@ -4796,11 +4858,13 @@ def _structural(lines, index, text, form):
 
 # The three pay topics whose boundaries cannot yet be read reliably: each carries a plain warning unless both of its
 # ends are confirmed by a strong signal (``topic_boundary_doubts``).
-BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'annual_incentive', 'long_term_incentive', 'beneficial_ownership')
+BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'pay_mix', 'annual_incentive', 'long_term_incentive', 'beneficial_ownership')
 _TOPIC_NAMES = {
     'annual_incentive': r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|aip|stip",
     'long_term_incentive': r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|ltip?|"
                            r"(?:long[- ]term\s+)?equity\s+(?:incentive\s+)?(?:awards?|compensation)",
+    # The CD&A's pay mix topic (``CDNA_TOPICS``) is extracted the same way as the two incentives, so it is read the same way.
+    'pay_mix': CDNA_TOPICS[0][1],
 }
 _TOPIC_PLAIN_TAIL = r"(?:\s+(?:plans?|programs?|awards?|compensation|design|grants?))*"
 _TOPIC_OWN = {topic: re.compile(r"(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?" + _TOPIC_YEAR + r"(?:the\s+|our\s+)?(?:" + names + r")" +
@@ -4809,9 +4873,16 @@ _TOPIC_OWN = {topic: re.compile(r"(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)
 # What follows an ownership section when it ends rightly: the Section 16(a) report (run in or not), the equity plan table,
 # related-person transactions, an item heading of the form, the meeting's questions and answers or its list of items.
 _OWNERSHIP_NEXT = re.compile(
-    r"(?i)^(?:delinquent|delinqu|section\s+16\(a\)|(?:securities\s+authorized|equity\s+compensation\s+plans?)|certain\s+relationships|"
+    r"(?i)^(?:delinquent|delinqu|section\s+16\(a\)|(?:[\w&,’'\- ]{0,40}\s)?ownership\s+(?:guidelines?|requirements?|polic(?:y|ies))|"
+    r"(?:securities\s+authorized|equity\s+compensation\s+plans?)|certain\s+relationships|"
     r"(?:review|approval|policy|policies)\b.{0,60}related|related[- ](?:person|party)|frequently\s+asked|items?\s+to\s+be\s+voted|"
     r"code\s+of\s+(?:ethics|business|conduct)|(?:audit\s+matters|report\s+of\s+the\s+audit)|items?\s+(?:1[0-4]|[5-9])\b)")
+# Sections whose end, when it falls at a page break, is doubted unless the heading after the break is a strong closer.
+PAGE_BREAK_WARNED_KEYS = ('summary_compensation_table',)
+TABLE_INTRO_WARNING = ('this section ends with the sentence that introduces the next table, which may belong to the next '
+                       'section, so it may end a line or two late')
+PAGE_BREAK_WARNING = ('this section ends at a page break and the heading after it ({heading}) is not one of the tables '
+                      'that follow it, so its last rows or footnotes may be missing')
 BOUNDARY_START_WARNING = ('the start of this section could not be confirmed as the section\'s own heading, so it may begin '
                           'too early or too late')
 BOUNDARY_END_WARNING = ('the end of this section could not be confirmed against a following heading, so it may run short '
@@ -4928,7 +4999,7 @@ def boundary_guard(text, key, start, end, full_end, context):
         begins_line = True
     head = lines[first][2] if begins_line else ''
     named = context.get('named')
-    note_style = next((pattern for _, pattern in _NOTE_KINDS if pattern.match(head)), None) if family == 'note' else None
+    note_style = next((pattern for _, pattern in _NOTE_KINDS_IN_NOTES if pattern.match(head)), None) if family == 'note' else None
     if family == 'note' and note_style is None and re.match(r'(?i)^note\s*\d{1,2}[a-z]?\b\s*[.:\-–—]\s*[A-Z]', head):
         note_style = _NOTE_HEAD  # a note heading run in before its text on one long line (for example Note 24)
     # ---- start
@@ -5099,7 +5170,8 @@ def boundary_guard(text, key, start, end, full_end, context):
             return False  # a footer that carries the item's name: "Item 7 | Management's Discussion and Analysis | 35"
         # The next topic the filing's own contents lists ends a topic, though it repeats atop its pages (one 10-K's
         # "Risk Factors").
-        return bool(_structural(lines, index, text, form) or any(pattern.match(line) for _, pattern in _NOTE_KINDS) or
+        return bool(_structural(lines, index, text, form) or
+                    any(pattern.match(line) for _, pattern in (_NOTE_KINDS_IN_NOTES if family == 'note' else _NOTE_KINDS)) or
                     (family == 'proxy' and _PROXY_BOUNDARY.match(line) and not _is_furniture(line, text)) or
                     (family == 'item' and _norm_title(line) in (context.get('next_titles') or ())))
 
@@ -5175,7 +5247,7 @@ def boundary_guard(text, key, start, end, full_end, context):
             kind, ok = None, True
         titled = _heading_like(following, 160) and (_title_case(following) or following.isupper())
         if not ok and family == 'note':
-            ok = any(pattern.match(lines[after][2]) for _, pattern in _NOTE_KINDS) or bool(_ANNUAL_MAJOR.match(following))
+            ok = any(pattern.match(lines[after][2]) for _, pattern in _NOTE_KINDS_IN_NOTES) or bool(_ANNUAL_MAJOR.match(following))
         if not ok and family in ('item', 'overview', 'letter'):
             listed = context.get('next_titles') or ()
             ok = ((bool(context.get('subsection')) or family != 'item') and
@@ -5468,7 +5540,13 @@ class _Collector:
                 not (extra or {}).get('part'):
             # A section that stops at a page break while its own text goes on after it is cut short.
             core = next((topic[1] for topic in CDNA_TOPICS if topic[0] == key), None)
-            run_on = page_break_run_on(text, full_end, core)
+            at_break = []
+            run_on = page_break_run_on(text, full_end, core, at_break)
+            next_lines = [' '.join(line.split()) for line in text[full_end:full_end + 900].split('\n') if line.strip()][:6]
+            if at_break and key in PAGE_BREAK_WARNED_KEYS and not any(_RUN_INTO[key].match(line) for line in next_lines):
+                # The table ends at a page break and what follows the break is not one of the tables that rightly come
+                # after it: the heading may be a running header or a tab, and the rows or footnotes may go on.
+                notes = notes + [PAGE_BREAK_WARNING.format(heading=_quote(at_break[0], 70))]
             if run_on:
                 verdict, notes = 'reject', [f'it stops at a page break, but its text goes on after it ({_quote(run_on, 70)})']
             following_lines = [' '.join(line.split()) for line in text[full_end:full_end + 400].split('\n') if line.strip()][:2]
@@ -5494,6 +5572,11 @@ class _Collector:
                          span=(start, full_end, words))
                 return None
             notes = notes + [doubt for doubt in context.get('doubts', []) if doubt not in notes]
+            if key in PAGE_BREAK_WARNED_KEYS and _TABLE_INTRO.match(_line_at(text, text.rfind('\n', start, max(start, full_end - 1)) + 1)):
+                # Whether the sentence that introduces the next table belongs to this one or to the next is a matter of
+                # how the filing sets it ("The following table summarizes all awards granted ...:" over its own banner,
+                # or after the page's furniture): the end is plain about it.
+                notes = notes + [TABLE_INTRO_WARNING]
         if check_content:
             problems = section_problems(text, key, start, full_end, {
                 'form': doc['form'], 'role': doc['role'], 'exhibit': doc.get('exhibit'), 'doc_words': doc.get('words'),
@@ -5837,8 +5920,14 @@ class _Collector:
                 item = ITEM_KEYS[form].get(key)
                 rows = xref.get(item) or []
                 ranges = [pair for _, _, pairs in rows for pair in pair_list(pairs)]
-                if not str(location[5]).startswith('topic heading') or len(ranges) < 2 or \
-                        not any(low < high for low, high in ranges):
+                if not str(location[5]).startswith('topic heading') or not ranges:
+                    continue
+                # Whatever the index lists (one range or several), the item ends on the last page it names.
+                held_parts = clip_parts_to_last_page(text, ranges, [location] + extra_parts.get(key, []))
+                locations[key] = location = held_parts[0]
+                if extra_parts.get(key):
+                    extra_parts[key] = held_parts[1:]
+                if len(ranges) < 2 or not any(low < high for low, high in ranges):
                     continue
                 foreign = frozenset(_title_key(caption) for other, other_rows in xref.items() if other != item
                                     for _, caption, _ in other_rows if caption)
@@ -6074,9 +6163,13 @@ class _Collector:
                     other = registered[(start, end)]
                     # Revenue disaggregated inside the segment note is by design; any other shared note is a doubt
                     # (a commitments heading resolved to its lease note).
-                    doubt = None if {key, other} == {'revenue_note', 'segment_note'} else (
-                        f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): the filing '
-                        f'has no separate note on this topic')
+                    doubt = (
+                        f'no note titled for revenue was matched, so the {other.replace("_", " ")} ({label} '
+                        f'"{run[0]["title"][:60]}"), which discloses revenue by segment or product, stands in for it; a note on '
+                        f'contract balances or performance obligations, if the filing has one, was not matched'
+                        if {key, other} == {'revenue_note', 'segment_note'} else
+                        f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): no separate '
+                        f'note on this topic was matched')
                     self.same_as(owner, key, other, doubt)
                     continue
                 title = f"{label}. " + '; '.join(note['title'] for note in run)
