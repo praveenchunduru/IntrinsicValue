@@ -2778,10 +2778,12 @@ def _required_grid(inp, ctx, shape):
                 if miss:
                     reached, value = miss
                     texts[(label, k)] = Txt('n.r.: {} at a {} margin', F(value, 'usd2'), F(reached, 'pct0'))
-                    facts.append(level('value per share at the highest margin tried', value, 'usd_per_share',
-                                       f'{label}, {ctx.rates[k]["label"]}: no margin up to {CAP_MARGIN:.0%} reaches the price', label, ctx.rates[k]['label'],
-                                       subject=inp.name, when='', tense='present',
-                                       conditions=[f'at a {pct_text(CAP_MARGIN)} operating margin (the highest tried)'] + case_conditions(ctx, method, k)))
+                    unreached = level('value per share at the highest margin tried', value, 'usd_per_share',
+                                      f'{label}, {ctx.rates[k]["label"]}: no margin up to {CAP_MARGIN:.0%} reaches the price', label, ctx.rates[k]['label'],
+                                      subject=inp.name, when='', tense='present',
+                                      conditions=[f'at a {pct_text(CAP_MARGIN)} operating margin (the highest tried)'] + case_conditions(ctx, method, k))
+                    unreached['bound'] = CAP_MARGIN   # the top of the grid of margins tried (a fraction): the figure the conditions and the grid's note print
+                    facts.append(unreached)
                 continue
             m = margins[-1] + d if shape == 'ramp' else tavg(margins) + d
             row.append(m)
@@ -2794,7 +2796,10 @@ def _required_grid(inp, ctx, shape):
         values.append(row)
     if not cells:
         raise Skip('no version of the method reaches the price at any margin in range')
-    req = dict(subject=None, noun='operating margin the share price requires', when=when, tense='present')
+    # The year the requirement is reached by (a ramp) or the years it is averaged over (a level path): the facts carry
+    # what their time phrase prints.
+    req = dict(subject=None, noun='operating margin the share price requires', when=when, tense='present',
+               **({'at': fn} if shape == 'ramp' else {'span': [f1, fn]}))
     facts += [extreme('operating margin the price requires', cells, which, 'pct', 'method and rates', 'cells', **req) for which in ('highest', 'lowest')]
     # The floor on the method the value steps and the price's paths use (15% after the forecast), so floor and gap match.
     fifteen = [(name, v, c) for name, v, c in cells if name.startswith('15% after the forecast')]
@@ -2813,7 +2818,8 @@ def _grid_rows(rows, keys, values, texts, ctx):
 
 
 def _grid_note(texts):
-    return ('; n.r.: no margin up to 95% reaches the price, and the data table gives the value at 95%' if texts else '') + \
+    top = pct_text(CAP_MARGIN)
+    return (f'; n.r.: no margin up to {top} reaches the price, and the data table gives the value at {top}' if texts else '') + \
         "; the price's paths in the other exhibits use the 15% row"
 
 

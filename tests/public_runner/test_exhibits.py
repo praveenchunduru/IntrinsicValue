@@ -483,6 +483,26 @@ class ReviewOneFixes(unittest.TestCase):
         fact = next(f for f in cat['required_margin_steps'].facts if f['metric'] == 'value per share at the highest margin tried')
         self.assertLess(fact['value'], float(cat.inputs.price))
 
+    def test_facts_carry_the_year_and_the_bound_their_text_prints(self):
+        """The floor the price needs is reached by the last forecast year; a grid that stops at a margin says which."""
+        for ticker in ('AAPL', 'KO'):
+            cat = build(ticker, cases=True)
+            inp = cat.inputs
+            steps, level = cat['required_margin_steps'], cat['required_margin_level']
+            asked = lambda f: f.get('kind') == 'extreme' and f['metric'].startswith('operating margin the price requires')
+            for which in ('highest', 'lowest'):
+                fact = next(f for f in steps.facts if asked(f) and f['which'] == which)
+                self.assertEqual((fact['at'], fact['span']), (inp.forecast_fy(inp.horizon), None), ticker)
+            floor = next(f for f in steps.facts if f['metric'] == 'operating margin the price requires at a 15% return')
+            self.assertEqual(floor['at'], inp.forecast_fy(inp.horizon))
+            for fact in (f for f in level.facts if asked(f)):
+                self.assertEqual((fact['at'], fact['span']), (None, [inp.forecast_fy(1), inp.forecast_fy(inp.horizon)]), ticker)
+            bounds = [f['bound'] for f in steps.facts if 'bound' in f]
+            unreached = [f for f in steps.facts if f['metric'] == 'value per share at the highest margin tried']
+            self.assertEqual(len(bounds), len(unreached), ticker)
+            self.assertTrue(all(b == 0.95 for b in bounds))
+            self.assertEqual(bool(bounds), '95%' in steps.subtitle, ticker)
+
     def test_value_steps_and_window_say_what_they_are(self):   # M5
         cat = build('KO', cases=True)
         facts = {f['metric']: f.get('value') for f in cat['value_steps'].facts}
