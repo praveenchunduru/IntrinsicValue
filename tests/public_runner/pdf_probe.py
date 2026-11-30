@@ -105,6 +105,10 @@ class PDF:
         m = re.search(rb'/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]', self.raw(page))
         return float(m.group(4)) - float(m.group(2)) if m else 792.0
 
+    def page_width(self, page):
+        m = re.search(rb'/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]', self.raw(page))
+        return float(m.group(3)) - float(m.group(1)) if m else 612.0
+
     def fonts(self, page):
         body = self.raw(page)
         res = re.search(rb'/Resources\s+(\d+)\s+0\s+R', body)
@@ -237,7 +241,19 @@ class PDF:
 
     def lines(self, page):
         """Text lines of a page, top to bottom: [{'text', 'y', 'size' (largest), 'min' (smallest)}]."""
-        runs = sorted(self.runs(page), key=lambda r: (-round(r['y'] * 2) / 2.0, r['x']))
+        return self.join(self.runs(page))
+
+    def column_lines(self, page, low, high, split):
+        """The lines of a band of the page set in two columns (baselines from `low` to `high`, PDF points from the foot),
+        read column by column: [left column's lines, right column's lines], each top to bottom. A run starting left of
+        `split` is in the left column."""
+        band = [r for r in self.runs(page) if low <= r['y'] <= high]
+        return [self.join([r for r in band if r['x'] < split]), self.join([r for r in band if r['x'] >= split])]
+
+    @staticmethod
+    def join(runs):
+        """Runs joined into lines, top to bottom, each line's runs left to right."""
+        runs = sorted(runs, key=lambda r: (-round(r['y'] * 2) / 2.0, r['x']))
         lines = []
         for r in runs:
             if lines and abs(lines[-1]['y'] - r['y']) <= 1.0:

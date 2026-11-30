@@ -1550,7 +1550,8 @@ SECTION_PT = 12.5         # printed type at least this large opens a section (h2
 def read_print(pdf_path, page=None):
     """What the printed PDF shows: {'pages', 'sections' ({heading id: page} for each heading the contents list links to),
     'exhibits' ({number: page its label prints on}), 'gaps' (share of each page's text area left empty below its last line
-    of type), 'opens_section' (per page: its first line is a section heading), 'empty' ([(page, share)] for pages more
+    of type), 'opens_section' (per page: its first line is a section heading, or the contents list's label, which the
+    print style sets at the top of a page), 'empty' ([(page, share)] for pages more
     than MAX_EMPTY empty other than the last and a section's last), 'emptiest' ((page, share) or None, the same pages)}.
     `page`, the printed HTML, names the contents list's headings. None when the PDF cannot be read."""
     try:
@@ -1563,11 +1564,12 @@ def read_print(pdf_path, page=None):
     bottom, top = PAGE['bottom_mm'] / 25.4 * 72, PAGE['top_mm'] / 25.4 * 72
     content = PAGE['height_mm'] / 25.4 * 72 - top - bottom
     gaps, opens, exhibits = [], [], {}
+    has_toc = bool(page and re.search(r'<nav\b[^>]*class="toc"', page))
     for k, lns in enumerate(lines, 1):
         body = [ln for ln in lns if ln['y'] > bottom - 2]          # the page number prints in the bottom margin
         low = min((ln['y'] - 0.25 * ln['size'] for ln in body), default=bottom + content)
         gaps.append(round(min(max((low - bottom) / content, 0.0), 1.0), 3))
-        opens.append(bool(body) and body[0]['size'] >= SECTION_PT)
+        opens.append(bool(body) and (body[0]['size'] >= SECTION_PT or (has_toc and body[0]['text'].upper() == 'CONTENTS')))
         for ln in body:
             m = re.match(r'^exhibit (\d+)$', ln['text'], re.I)
             if m and ln['size'] < 8.5:
@@ -1620,6 +1622,7 @@ NEAR_BLANK = 1 / 3.0      # a page more empty than this mid-section is near blan
 MEASURE_JS = r"""(function(){function run(){var m=document.querySelector('main'),out=[],k=m.children;
 for(var i=0;i<k.length;i++){var e=k[i],r=e.getBoundingClientRect(),cs=getComputedStyle(e),t=e.tagName.toLowerCase();
 var it={i:i,tag:t,cls:String(e.className||''),id:e.id||'',h:r.height,mt:parseFloat(cs.marginTop)||0,mb:parseFloat(cs.marginBottom)||0,lh:parseFloat(cs.lineHeight)||0};
+if(/^(page|left|right|recto|verso|always)$/.test(cs.breakBefore)){it.pb=1;}
 if(t=='ul'||t=='ol'){it.items=[].map.call(e.children,function(li){var q=li.getBoundingClientRect();return [q.top-r.top,q.height];});}
 if(t=='figure'){var s=e.querySelector(':scope > svg');if(s){it.svg=s.getBoundingClientRect().height;}
 var th=e.querySelector('table:not(.sr-only):not(.sr-data) thead');if(th){it.thead=th.getBoundingClientRect().height;}
@@ -1764,7 +1767,8 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     next page unless taller than a page. A table in `flow` starts where it falls when its head
     and its first FLOW_MIN_ROWS rows fit there (else on the next page) and breaks between rows,
     its header repeated on each page and its source line kept with its last row. Margins
-    between blocks collapse and a page starts with none. An exhibit in `floats` that does not
+    between blocks collapse and a page starts with none. A block measured with a fixed break before it ('pb': the page's
+    own style, as nav.toc{break-before:page}) opens a page. An exhibit in `floats` that does not
     fit waits: the paragraphs after it fill the page, it opens the next page, and the rest of
     the text follows it; a block in `clears` (or any block that is not a paragraph or list) goes
     below a waiting exhibit. `order` is the print order of the blocks (default: as written);
@@ -1877,6 +1881,12 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
     for pos, i in enumerate(order):
         b = blocks[i]
         k, h = _kind(b), height(i)
+        if b.get('pb'):                          # a break the page's own style fixes (the contents list opens page 2)
+            if pending:
+                new_page()
+            if not st['top']:
+                new_page()
+            heads.clear()
         if k != 'h' and heads and any(page_of.get(j) != st['pages'] for j, _, _ in heads):
             heads.clear()
         if pending and (i in clears or k not in MOVABLE):
@@ -1957,7 +1967,8 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
 
 def empty_pages(sim, blocks, page_h, order=None, limit=MAX_EMPTY):
     """Pages more than `limit` empty at the foot, other than the last page and a section's last page
-    (a page followed by one that opens with a level-two heading): [(page, share empty)]."""
+    (a page followed by one that opens with a level-two heading, or with a block whose style breaks the page before it,
+    as the contents list does): [(page, share empty)]."""
     order = list(range(len(blocks))) if order is None else order
     first_on = {}
     for i in order:
@@ -1969,7 +1980,7 @@ def empty_pages(sim, blocks, page_h, order=None, limit=MAX_EMPTY):
         if g / page_h <= limit:
             continue
         nxt = first_on.get(p + 1)
-        if nxt is not None and blocks[nxt]['tag'] == 'h2':
+        if nxt is not None and (blocks[nxt]['tag'] == 'h2' or blocks[nxt].get('pb')):
             continue
         out.append((p, round(g / page_h, 3)))
     return out

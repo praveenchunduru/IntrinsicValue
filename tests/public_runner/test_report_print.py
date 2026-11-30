@@ -39,6 +39,25 @@ def long_body():
     return fix, '\n'.join(out)
 
 
+def contents_columns(pdf, page):
+    """The contents list on `page`, read column by column (house style v0.10 sets it in two columns at the top of page 2):
+    [left column's lines, right column's lines]. The list is the run of lines below its label in the entries' type size."""
+    lines = pdf.lines(page)
+    i = next(i for i, ln in enumerate(lines) if ln['text'] == 'CONTENTS')
+    size = lines[i + 1]['size']
+    toc = []
+    for ln in lines[i + 1:]:
+        if abs(ln['size'] - size) > 0.25:
+            break
+        toc.append(ln)
+    return pdf.column_lines(page, min(ln['y'] for ln in toc) - 1, lines[i]['y'] - 1, pdf.page_width(page) / 2)
+
+
+def contents_label(num, title):
+    """An entry's text in the contents list, as report_html writes it."""
+    return '%s %s' % (num, title) if num.isdigit() else ('%s: %s' % (num, title) if num else title)
+
+
 SHORT = """# Northwind Retail (NWR): the price needs a 12% return on capital
 
 *Northwind Retail Inc. November 28, 2026. Model: [[excel]].*
@@ -165,8 +184,10 @@ class Printed:
         return [ln for ln in self.lines[k] if ln['y'] > MARGIN_BOTTOM_PT - 2]
 
     def opens_section(self, k):
+        """The page opens a section: its first line is a section heading, or the contents list's label (house style v0.10
+        fixes a page break before the contents list, so the page before it is the front matter's last)."""
         top = self.body_lines(k)
-        return bool(top) and top[0]['size'] >= 12.5
+        return bool(top) and (top[0]['size'] >= 12.5 or top[0]['text'] == 'CONTENTS')
 
     def label_pages(self):
         label_page = {}
@@ -256,12 +277,14 @@ class Printed:
         checked = 0
         toc_pages = [k for k, lines in enumerate(self.lines) if any(ln['text'] == 'CONTENTS' for ln in lines)]
         self.assertTrue(toc_pages)
-        entries = [ln['text'] for ln in self.lines[toc_pages[0]]]
+        # Two columns (house style v0.10): each column read on its own, its lines joined, so that an entry that wraps
+        # keeps its page number and no entry runs into the one beside it.
+        columns = [' '.join(ln['text'] for ln in col) for col in contents_columns(self.pdf, self.pages[toc_pages[0]])]
         for sid, num, title in self.report.sections:
             want = re.sub(r'^Appendix [A-Z]: ', '', title)[:24]
-            line = next((t for t in entries if title[:24] in t or ('%s %s' % (num, title))[:24] in t), None)
-            self.assertIsNotNone(line, title)
-            printed = int(re.search(r'(\d+)$', line).group(1))
+            found = [m for col in columns for m in re.finditer(r'(?:^| )%s (\d+)(?= |$)' % re.escape(contents_label(num, title)), col)]
+            self.assertEqual(len(found), 1, (title, columns))
+            printed = int(found[0].group(1))
             self.assertEqual(printed, heads.get(want), title)
             checked += 1
         self.assertGreaterEqual(checked, 3)
@@ -367,11 +390,12 @@ class UnreadablePrintTests(unittest.TestCase):
                 res = rh.print_pdf(html, Path(tmp) / 'report.pdf', chrome=exe, timeout=240)
                 self.assertTrue(res.ok, res.note)
                 pdf = pdf_probe.PDF(res.pdf)
-                toc = next(pdf.lines(p) for p in pdf.pages() if any(ln['text'] == 'CONTENTS' for ln in pdf.lines(p)))
+                page = next(p for p in pdf.pages() if any(ln['text'] == 'CONTENTS' for ln in pdf.lines(p)))
+                texts = [ln['text'] for col in contents_columns(pdf, page) for ln in col]   # left column, then right
         finally:
             rh.read_print = real
-        texts = [ln['text'] for ln in toc]
-        entries = texts[texts.index('CONTENTS') + 1:texts.index('CONTENTS') + 7]
+        entries = texts[:6]
+        self.assertEqual(len(texts), 6, texts)
         self.assertEqual(entries[0], '1 Returns have ranged from 4% to 12%', texts)
         self.assertEqual(entries[-1], 'Sources', texts)
         self.assertFalse([t for t in entries if re.search(r'\d$', t)], entries)

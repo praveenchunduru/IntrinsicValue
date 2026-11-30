@@ -676,6 +676,18 @@ class FlowLayoutTests(unittest.TestCase):
         self.assertNotIn(1, empty)
         self.assertIn(3, empty)                                  # page 3 is left 60% empty inside a section
 
+    def test_a_fixed_break_opens_a_page_and_ends_the_one_before(self):
+        """The contents list opens page 2 (nav.toc{break-before:page}, house style v0.10): the plan puts it there, as
+        Chrome does, and the front matter's short page 1 is that part's last page, not a gap mid-section."""
+        self.assertIn('it.pb=1', rh.MEASURE_JS)
+        blocks = [block('h1', 60), para(5), block('nav', 120, 'toc', pb=1), block('h2', 40, mt=27, mb=12), para(10)]
+        sim = rh.simulate(blocks, self.PAGE)
+        self.assertEqual(sim['page_of'][2], 2)
+        self.assertEqual(sim['page_of'][1], 1)
+        self.assertGreater(sim['gaps'][0], 0.8 * self.PAGE)
+        self.assertEqual(rh.empty_pages(sim, blocks, self.PAGE), [])
+        self.assertEqual(rh.simulate([dict(b, pb=0) for b in blocks], self.PAGE)['pages'], 1)
+
     def test_charts_never_shrink_below_their_type_floor(self):
         blocks = [para(10), fig(300, id='exhibit-1', svg=250.0, minh=240.0), fig(300, id='exhibit-2', svg=250.0, minh=240.0),
                   fig(300, id='exhibit-3', svg=250.0, minh=240.0), block('h2', 40, mt=27, mb=12), para(30)]
