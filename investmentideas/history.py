@@ -732,9 +732,13 @@ PREFERRED_BALANCES = ('PreferredStockValue', 'PreferredStockValueOutstanding', '
 
 FINANCIAL_KINDS = frozenset({'bank', 'insurer', 'broker_dealer'})
 INSURANCE_LIABILITIES = ('LiabilityForClaimsAndClaimsAdjustmentExpense', 'LiabilityForFuturePolicyBenefits',
-                         'LiabilityForUnpaidClaimsAndClaimsAdjustmentExpenseNet')
+                         'LiabilityForUnpaidClaimsAndClaimsAdjustmentExpenseNet', 'PolicyholderContractDeposits',
+                         'LiabilityForFuturePolicyBenefitsAndUnpaidClaimsAndClaimsAdjustmentExpense')
+DEPOSIT_PARTS = ('InterestBearingDepositLiabilities', 'NoninterestBearingDepositLiabilities')
 FINANCIAL_LEVERAGE = 4.0
 STRUCTURE_SHARE = .10
+# Reserves this large make an insurer even where the income statement presents an operating income line.
+INSURER_RESERVES_ALONE = .25
 
 
 def _latest_instant(gaap, concept, as_of=None, end=None):
@@ -838,7 +842,7 @@ def issuer_kind(gaap, sic=None, as_of=None, end=None, face=None):
         amount = sum(float(row['val']) for row in found if row)
         denominator = base if base is not None else total
         return amount / denominator if denominator else 0.0
-    deposits = share(('Deposits',))
+    deposits = share(('Deposits',)) or share(DEPOSIT_PARTS)
     reserves = share(INSURANCE_LIABILITIES)
     equity = _latest_instant(gaap, 'StockholdersEquity', as_of, end) if end else None
     leverage = total / float(equity['val']) if total and equity and equity['val'] > 0 else None
@@ -860,16 +864,37 @@ def issuer_kind(gaap, sic=None, as_of=None, end=None, face=None):
 
     def financial(kind, basis):
         return dict(result, kind=kind, financial=True, basis=basis, category=kind, category_basis=basis)
+    income_lines = _face_concepts(face, 'income') or set() if face else set()
+    evidence['face_presents_operating_income'] = ('us-gaap:OperatingIncomeLoss' in income_lines) if face else None
+    # The SIC code is a prior; what the company reports decides. A bank funds itself with deposits (or, without them,
+    # is a lender geared at least four to one whose revenue is mostly interest); an insurer carries claim and policy
+    # reserves. Strategy (SIC 6199: no deposits, liabilities 0.24 times equity) and Euronet (SIC 6099) are operating.
     if code is not None and 6000 <= code <= 6199:
-        return financial('bank', f'SIC {code:04d} (depository and credit institutions, 6000-6199)')
+        if deposits >= STRUCTURE_SHARE:
+            return financial('bank', f'SIC {code:04d} (depository and credit institutions) with deposits {deposits:.0%} of '
+                                     f'liabilities on {end}')
+        if leverage is not None and leverage >= FINANCIAL_LEVERAGE and interest >= STRUCTURE_REVENUE_SHARE:
+            return financial('bank', f'SIC {code:04d} (credit institutions) with liabilities {leverage:.1f} times equity and '
+                                     f'interest income {interest:.0%} of revenue on {end}: a lender funded by debt')
+        result['flags'].append(f'SIC {code:04d} is a depository or credit code, but deposits are {deposits:.0%} of liabilities'
+                               + (f' and liabilities {leverage:.1f} times equity' if leverage is not None else '') +
+                               f' on {end}: not a bank balance sheet; it is treated as operating.')
     if code is not None and 6300 <= code <= 6399:
-        return financial('insurer', f'SIC {code:04d} (insurance carriers, 6300-6399)')
+        if (reserves >= STRUCTURE_SHARE or premiums >= .25) and \
+                not (evidence['face_presents_operating_income'] and reserves < INSURER_RESERVES_ALONE):
+            return financial('insurer', f'SIC {code:04d} (insurance carriers) with claim and policy reserves {reserves:.0%} of '
+                                        f'liabilities on {end}')
+        result['flags'].append(f'SIC {code:04d} is an insurance code, but ' + (
+            f'claim and policy reserves are {reserves:.0%} of liabilities and the income statement presents operating income '
+            '(a managed-care or insurance-services company whose reserves are short-tailed)' if reserves >= STRUCTURE_SHARE else
+            f'claim and policy reserves are {reserves:.0%} of liabilities') + f' on {end}: it is treated as operating.')
     if code is not None and 6200 <= code <= 6299 and leverage is not None and leverage >= FINANCIAL_LEVERAGE:
         return financial('broker_dealer', f'SIC {code:04d} (brokers and dealers) with liabilities {leverage:.1f} times '
                                           f'equity on {end}')
     if deposits >= STRUCTURE_SHARE and interest >= STRUCTURE_REVENUE_SHARE:
         return financial('bank', f'deposits are {deposits:.0%} of liabilities and interest income {interest:.0%} of revenue on {end}')
-    if reserves >= STRUCTURE_SHARE and premiums >= STRUCTURE_REVENUE_SHARE:
+    if reserves >= STRUCTURE_SHARE and premiums >= STRUCTURE_REVENUE_SHARE and \
+            not (evidence['face_presents_operating_income'] and reserves < INSURER_RESERVES_ALONE):
         return financial('insurer', f'insurance claim and policy reserves are {reserves:.0%} of liabilities and premiums '
                                     f'{premiums:.0%} of revenue on {end}')
     if deposits >= STRUCTURE_SHARE:
@@ -899,6 +924,234 @@ def issuer_kind(gaap, sic=None, as_of=None, end=None, face=None):
         out.update(category='captive_finance', category_basis=captive['basis'] + ': consolidated debt includes the finance '
                    'arm\'s, which funds receivables, not the operating business.', captive_finance=captive)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Filer scope (version 1): US domestic 10-K filers whose statements follow an operating company's layout.
+
+SCOPE_CATEGORIES = ('operating', 'foreign', 'no_us_gaap_facts', 'partnership_or_trust', 'bank', 'insurer', 'financial_layout',
+                    'reit', 'utility')
+SCOPE_PREMIUMS = PREMIUM_CONCEPTS + ('HealthCareOrganizationPremiumRevenue', 'PremiumsEarnedNetAccidentAndHealth',
+                                     'SupplementaryInsuranceInformationPremiumRevenue', 'PremiumsWrittenNet')
+SCOPE_INTEREST = INTEREST_INCOME_CONCEPTS + ('InterestAndDividendIncomeOperatingIncludingFeesAndOtherIncome',
+                                             'InterestIncomeLoansAndLeases')
+SCOPE_RESERVES_ALONE = .40
+SCOPE_RESERVES = INSURANCE_LIABILITIES + ('LiabilityForUnpaidClaimsAndClaimsAdjustmentExpense', 'UnearnedPremiums',
+                                          'LiabilityForClaimsAndClaimsAdjustmentExpensePropertyCasualtyLiability',
+                                          'MedicalCostsPayable', 'LiabilityForUnpaidClaimsAndClaimsAdjustmentExpenseHealth')
+SCOPE_INTEREST_PATTERN = re.compile(r'^(?:InterestAndFeeIncome\w*|InterestAndDividendIncomeOperating|InterestIncomeOperating|'
+                                    r'GrossInvestmentIncomeOperating|InterestIncomeExpenseNet)$')
+SCOPE_RECEIVABLES = ('LoansAndLeasesReceivableNetReportedAmount', 'FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss',
+                     'LoansReceivableNet', 'NotesReceivableNet', 'LoansAndLeasesReceivableNetOfDeferredIncome')
+SCOPE_INVESTMENTS = ('InvestmentOwnedAtFairValue',)
+SCOPE_PREMIUM_SHARE = .50
+SCOPE_REAL_ESTATE = ('RealEstateInvestmentPropertyNet', 'RealEstateGrossAtCarryingValue', 'RealEstateInvestmentPropertyAtCost')
+# Timberland counts as a REIT's real estate where the SIC code hints at a REIT (Weyerhaeuser, Rayonier).
+SCOPE_TIMBER = ('TimberAndTimberlands', 'TimberlandsNet')
+SCOPE_LEASE_INCOME = ('OperatingLeaseLeaseIncome', 'OperatingLeasesIncomeStatementLeaseRevenue', 'OperatingLeaseIncome')
+SCOPE_UTILITY_REVENUE = ('RegulatedAndUnregulatedOperatingRevenue', 'ElectricUtilityRevenue', 'RegulatedOperatingRevenue',
+                         'RegulatedOperatingRevenueElectricNonNuclear', 'RegulatedOperatingRevenueGas')
+SCOPE_UTILITY_PLANT = ('PublicUtilitiesPropertyPlantAndEquipmentNet', 'PublicUtilitiesPropertyPlantAndEquipmentPlantInService')
+SCOPE_REGULATORY = ('RegulatoryAssetsNoncurrent', 'RegulatoryAssets')
+SCOPE_BROKER = ('ReceivablesFromBrokersDealersAndClearingOrganizations', 'SecuritiesBorrowed',
+                'FederalFundsSoldAndSecuritiesPurchasedUnderAgreementsToResell', 'TradingSecurities',
+                'FinancialInstrumentsOwnedAtFairValue')
+SCOPE_PARTNERS = ('PartnersCapital', 'LimitedPartnersCapitalAccount', 'PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest',
+                  'MembersEquity')
+SCOPE_STOCKHOLDERS = ('StockholdersEquity', 'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',
+                      'CommonStockSharesOutstanding')
+SCOPE_FOREIGN_FORMS = frozenset({'20-F', '20-F/A', '40-F', '40-F/A'})
+SCOPE_DOMESTIC_FORMS = frozenset({'10-K', '10-K/A', '10-KT', '10-KT/A'})
+PARTNERSHIP_NAME = re.compile(r'\b(?:L\.?\s?P\.?|LLLP|Limited Partnership|Partners,? L\.?P\.?|Royalty Trust|Trust)\s*$', re.I)
+
+
+def _scope_share(gaap, concepts, base, end, as_of, duration=False):
+    """The first of ``concepts`` (in order) reported on ``end``, as a share of ``base``; 0 where none is."""
+    if not base or not end:
+        return 0.0
+    for concept in concepts:
+        row = _annual_duration(gaap, concept, end, as_of) if duration else _latest_instant(gaap, concept, as_of, end)
+        if row:
+            return float(row['val']) / base
+    return 0.0
+
+
+def filer_scope(gaap, *, forms=(), sic=None, name=None, incorporation=None, country=None, face=None, as_of=None):
+    """Whether version 1 covers a filer: {'supported', 'category', 'reasons', 'evidence', 'sic_hint'}.
+
+    Version 1 covers US domestic 10-K filers whose statements follow an operating company's layout. It does not cover
+    foreign filers (a 20-F or 40-F annual report), partnerships and trusts (partners' capital or a trust corpus and no
+    stockholders' equity), banks and other deposit-takers (deposits of a tenth of liabilities), insurers including
+    managed care (premiums of half of revenue, or claim and policy reserves of two fifths of liabilities), other
+    financials with a financial layout (an unclassified balance sheet and revenue that is mostly interest, or net of
+    interest expense, or a broker-dealer's balance sheet), REITs (real estate investment property of two fifths of
+    assets, or operating lease income of three fifths of revenue) and utilities (regulated revenue, utility plant of a
+    quarter of assets, or regulatory assets of 2% of assets). Each test reads what the company files and reports; the
+    SIC code is shown as a hint and never decides. ``forms`` are the filer's annual report forms, newest last.
+    """
+    code = int(sic) if isinstance(sic, str) and re.fullmatch(r'\d{4}', sic) else sic if isinstance(sic, int) else None
+    reasons, evidence = [], {}
+    annual = [form for form in (forms or ()) if form in SCOPE_FOREIGN_FORMS | SCOPE_DOMESTIC_FORMS]
+    evidence['latest_annual_form'] = annual[-1] if annual else None
+    evidence['incorporation'] = incorporation
+    evidence['country'] = country
+    hint = {'sic': f'{code:04d}' if code else None}
+
+    def result(category, reason):
+        supported = category == 'operating'
+        return {'supported': supported, 'category': category, 'reasons': [reason] + reasons, 'evidence': evidence,
+                'sic_hint': hint}
+    if annual and annual[-1] in SCOPE_FOREIGN_FORMS:
+        return result('foreign', f'Files its annual report on Form {annual[-1]} as a foreign private issuer'
+                                 + (f' (incorporated in {incorporation})' if incorporation else '') +
+                                 ': version 1 reads US GAAP 10-K filers only.')
+    if not gaap or not isinstance(gaap, dict):
+        if name and PARTNERSHIP_NAME.search(name):
+            return result('partnership_or_trust', f'No US GAAP facts are filed and the registrant is named {name!r}: a '
+                                                  'partnership or trust, which version 1 does not read.')
+        return result('no_us_gaap_facts', 'No US GAAP financial facts are filed (company facts hold none): version 1 reads '
+                                          'US GAAP 10-K filers only.')
+    liabilities = _latest_instant(gaap, 'Liabilities', as_of)
+    end = liabilities['end'] if liabilities else None
+    assets_row = _latest_instant(gaap, 'Assets', as_of, end) if end else _latest_instant(gaap, 'Assets', as_of)
+    end = end or (assets_row['end'] if assets_row else None)
+    total = float(liabilities['val']) if liabilities and liabilities['val'] > 0 else None
+    assets = float(assets_row['val']) if assets_row and assets_row['val'] > 0 else None
+    revenues = [float(row['val']) for row in (_annual_duration(gaap, concept, end, as_of) for concept in REVENUE)
+                if row and row['val'] > 0] if end else []
+    revenue = max(revenues) if revenues else None
+    evidence['balance_sheet_date'] = end
+    # Partnerships and trusts: the filer's own equity is partners' capital or a trust corpus, not stockholders' equity.
+    stockholders = any(_latest_instant(gaap, concept, as_of, end) for concept in SCOPE_STOCKHOLDERS) if end else False
+    partners = [concept for concept in SCOPE_PARTNERS if end and _latest_instant(gaap, concept, as_of, end)]
+    corpus = [concept for concept in gaap if re.search(r'TrustCorpus|DistributableIncome', concept)]
+    evidence.update(partners_capital=partners, stockholders_equity=stockholders, trust_concepts=corpus[:3])
+    units = bool(end and any(row['end'] == end for _, row in _rows(gaap, 'LimitedPartnersCapitalAccountUnitsOutstanding', as_of=as_of)))
+    shares = bool(end and any(row['end'] == end for _, row in _rows(gaap, 'CommonStockSharesOutstanding', as_of=as_of)))
+    plain_equity = bool(end and _latest_instant(gaap, 'StockholdersEquity', as_of, end))
+    evidence.update(limited_partner_units=units, common_shares=shares)
+    if units and not shares and not plain_equity:
+        return result('partnership_or_trust', 'It reports limited partners\' units outstanding and partners\' capital, not common '
+                                              'shares: a partnership, which version 1 does not read.')
+    if (partners or corpus) and not stockholders:
+        return result('partnership_or_trust', 'Its equity is ' + ('partners\' capital (' + ', '.join(partners) + ')' if partners
+                                                                  else 'a trust corpus (' + ', '.join(corpus[:2]) + ')') +
+                      ', not stockholders\' equity: a partnership or trust, which version 1 does not read.')
+    if not stockholders and name and PARTNERSHIP_NAME.search(name):
+        return result('partnership_or_trust', f'No stockholders\' equity is tagged and the registrant is named {name!r}: a '
+                                              'partnership or trust, which version 1 does not read.')
+    deposits = _scope_share(gaap, ('Deposits',), total, end, as_of) or _scope_share(gaap, DEPOSIT_PARTS, total, end, as_of)
+    if not deposits and end and total:
+        parts = [_latest_instant(gaap, concept, as_of, end) for concept in DEPOSIT_PARTS]
+        deposits = sum(float(row['val']) for row in parts if row) / total
+    # The largest reserve line, not their sum (a filer can tag a reserve gross and net, or a total and its part).
+    reserves = max((_scope_share(gaap, (concept,), total, end, as_of) for concept in SCOPE_RESERVES), default=0.0)
+    premiums = _scope_share(gaap, SCOPE_PREMIUMS, revenue, end, as_of, duration=True)
+    interest_rows = [float(row['val']) for row in (_annual_duration(gaap, concept, end, as_of) for concept in gaap
+                                                   if SCOPE_INTEREST_PATTERN.search(concept)) if row and row['val'] > 0] if end else []
+    # With no revenue concept at all, interest or investment income is the revenue (Annaly, Ares Capital, OneMain).
+    interest = (max(interest_rows) / revenue if revenue else 1.0) if interest_rows else 0.0
+    receivables = _scope_share(gaap, SCOPE_RECEIVABLES, assets, end, as_of)
+    investments = _scope_share(gaap, SCOPE_INVESTMENTS, assets, end, as_of)
+    net_of_interest = bool(end and _annual_duration(gaap, 'RevenuesNetOfInterestExpense', end, as_of))
+    classified = bool(end and _latest_instant(gaap, 'AssetsCurrent', as_of, end))
+    broker = _scope_share(gaap, SCOPE_BROKER, assets, end, as_of)
+    real_estate = _scope_share(gaap, SCOPE_REAL_ESTATE, assets, end, as_of)
+    if code == 6798 and not real_estate:
+        real_estate = _scope_share(gaap, SCOPE_TIMBER, assets, end, as_of)
+    lease_income = _scope_share(gaap, SCOPE_LEASE_INCOME, revenue, end, as_of, duration=True)
+    utility_revenue = _scope_share(gaap, SCOPE_UTILITY_REVENUE, revenue, end, as_of, duration=True)
+    utility_plant = _scope_share(gaap, SCOPE_UTILITY_PLANT, assets, end, as_of)
+    regulatory = _scope_share(gaap, SCOPE_REGULATORY, assets, end, as_of)
+    evidence.update({key: round(value, 4) for key, value in (
+        ('deposits_share_of_liabilities', deposits), ('reserves_share_of_liabilities', reserves),
+        ('premiums_share_of_revenue', premiums), ('interest_income_share_of_revenue', interest),
+        ('broker_assets_share', broker), ('real_estate_share_of_assets', real_estate),
+        ('receivables_share_of_assets', receivables), ('investments_share_of_assets', investments),
+        ('lease_income_share_of_revenue', lease_income), ('utility_revenue_share', utility_revenue),
+        ('utility_plant_share_of_assets', utility_plant), ('regulatory_assets_share', regulatory))})
+    evidence.update(classified_balance_sheet=classified, revenue_net_of_interest_expense=net_of_interest)
+    if deposits >= STRUCTURE_SHARE:
+        return result('bank', f'Deposits are {deposits:.0%} of liabilities on {end}: a deposit-taker, which version 1 does not read.')
+    insurance_hint = code is not None and 6300 <= code <= 6399
+    if insurance_hint and not classified and end and not _latest_instant(gaap, 'LiabilitiesCurrent', as_of, end):
+        # An insurance code with an unclassified balance sheet (Berkshire Hathaway, whose insurance lines are tagged by
+        # segment): the insurer's layout, whatever else the group holds.
+        return result('insurer', f'Its balance sheet is unclassified (no current assets or liabilities) and SIC {code:04d} '
+                                 '(insurance carriers) is the hint: an insurer\'s layout, which version 1 does not read.')
+    if insurance_hint and (reserves >= STRUCTURE_SHARE or premiums >= .25):
+        return result('insurer', f'Claim and policy reserves are {reserves:.0%} of liabilities and premiums {premiums:.0%} of '
+                                 f'revenue on {end} (SIC {code:04d}, insurance carriers, as a hint): an insurer or managed-care '
+                                 'company, which version 1 does not read.')
+    if not classified and (premiums >= STRUCTURE_SHARE or reserves >= STRUCTURE_SHARE) and end and \
+            not _latest_instant(gaap, 'LiabilitiesCurrent', as_of, end):
+        # An unclassified balance sheet that carries an insurance book (Berkshire Hathaway, Loews): an insurer's layout.
+        return result('insurer', f'Its balance sheet is unclassified and it carries an insurance book (premiums {premiums:.0%} '
+                                 f'of revenue, claim and policy reserves {reserves:.0%} of liabilities on {end}): an '
+                                 'insurer\'s layout, which version 1 does not read.')
+    if premiums >= SCOPE_PREMIUM_SHARE or reserves >= SCOPE_RESERVES_ALONE:
+        return result('insurer', (f'Premiums are {premiums:.0%} of revenue' if premiums >= SCOPE_PREMIUM_SHARE else
+                                  f'Claim and policy reserves are {reserves:.0%} of liabilities') + f' on {end}: an insurer '
+                      '(or a managed-care company whose revenue is premiums), which version 1 does not read.')
+    if not classified and (receivables >= STRUCTURE_REVENUE_SHARE and interest >= .25 or investments >= STRUCTURE_REVENUE_SHARE):
+        return result('financial_layout', 'Its balance sheet is unclassified and ' + (
+            f'loans and finance receivables are {receivables:.0%} of assets, with interest {interest:.0%} of revenue'
+            if receivables >= STRUCTURE_REVENUE_SHARE else f'investments at fair value are {investments:.0%} of assets (an '
+                                                          'investment company)') + f' on {end}: a financial layout, which '
+                      'version 1 does not read.')
+    if not classified and (interest >= STRUCTURE_REVENUE_SHARE or net_of_interest or broker >= .25):
+        return result('financial_layout', 'Its balance sheet is unclassified and ' + (
+            f'interest income is {interest:.0%} of revenue' if interest >= STRUCTURE_REVENUE_SHARE else
+            'its revenue is reported net of interest expense' if net_of_interest else
+            f'broker-dealer assets are {broker:.0%} of assets') + f' on {end}: a financial layout, which version 1 does not read.')
+    reit_hint = code == 6798
+    if reit_hint and not real_estate and not lease_income:
+        # A REIT pays almost no income tax on the income it distributes (Weyerhaeuser's timberland REIT): with the REIT
+        # code as the hint, an effective tax rate under 10% over the last three years is the evidence.
+        taxes, pretax = Decimal(0), Decimal(0)
+        for concept_tax, concept_pretax in (('IncomeTaxExpenseBenefit', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest'),
+                                            ('IncomeTaxExpenseBenefit', 'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments')):
+            rows_tax = {row['end']: Decimal(str(row['val'])) for _, row in _rows(gaap, concept_tax, as_of=as_of)
+                        if 'start' in row and _annual(row['start'], row['end'])}
+            rows_pre = {row['end']: Decimal(str(row['val'])) for _, row in _rows(gaap, concept_pretax, as_of=as_of)
+                        if 'start' in row and _annual(row['start'], row['end'])}
+            common = sorted(set(rows_tax) & set(rows_pre))[-3:]
+            if len(common) == 3:
+                taxes, pretax = sum(rows_tax[day] for day in common), sum(rows_pre[day] for day in common)
+                break
+        evidence['three_year_effective_tax_rate'] = round(float(taxes / pretax), 4) if pretax > 0 else None
+        if pretax > 0 and taxes / pretax < Decimal('0.10'):
+            return result('reit', f'Its income tax is {float(taxes / pretax):.0%} of pretax income over the last three years and '
+                                  'SIC 6798 (real estate investment trusts) is the hint: a REIT, which version 1 does not read.')
+    if real_estate >= (.20 if reit_hint else .40) or lease_income >= (.30 if reit_hint else .60):
+        return result('reit', (f'Real estate investment property is {real_estate:.0%} of assets' if real_estate >= (.20 if reit_hint else .40)
+                               else f'Operating lease income is {lease_income:.0%} of revenue') + f' on {end}' +
+                      (' (SIC 6798, real estate investment trusts, as a hint)' if reit_hint else '') +
+                      ': a REIT or real estate lessor, which version 1 does not read.')
+    if utility_revenue >= .25 or utility_plant >= .25 or regulatory >= .02:
+        return result('utility', ('Regulated operating revenue is ' + f'{utility_revenue:.0%} of revenue' if utility_revenue >= .25 else
+                                  f'Public utility plant is {utility_plant:.0%} of assets' if utility_plant >= .25 else
+                                  f'Regulatory assets are {regulatory:.0%} of assets') + f' on {end}: a utility, which version 1 '
+                      'does not read.')
+    if annual and annual[-1] not in SCOPE_DOMESTIC_FORMS:
+        return result('foreign', f'Its latest annual report is Form {annual[-1]}, not a 10-K.')
+    if code is not None and (6000 <= code <= 6399 or code == 6798 or 4900 <= code <= 4999):
+        reasons.append(f'SIC {code:04d} suggests a financial, real estate or utility filer, but its statements show none of '
+                       'their structures: it is read as an operating company.')
+    return result('operating', 'A 10-K filer whose statements follow an operating company\'s layout' +
+                  (f' (incorporated in {incorporation})' if incorporation else '') + ': version 1 reads it.')
+
+
+def scope_from_submissions(gaap, submissions, *, face=None, as_of=None):
+    """filer_scope with the forms, SIC, name and incorporation read from the SEC submissions index."""
+    recent = ((submissions or {}).get('filings') or {}).get('recent') or {}
+    rows = sorted(zip(recent.get('filingDate') or [], recent.get('form') or []))
+    forms = [form for filed, form in rows if (not as_of or filed <= as_of)]
+    business = ((submissions or {}).get('addresses') or {}).get('business') or {}
+    return filer_scope(gaap, forms=forms, sic=(submissions or {}).get('sic'), name=(submissions or {}).get('name'),
+                       incorporation=(submissions or {}).get('stateOfIncorporationDescription') or
+                       (submissions or {}).get('stateOfIncorporation'),
+                       country=business.get('country') or business.get('stateOrCountryDescription'), face=face, as_of=as_of)
 
 
 def financial_reason(issuer):
@@ -1252,6 +1505,45 @@ def presentation_lines(pre_raw, roles, max_bytes=MAX_SOURCE_BYTES):
     return out
 
 
+XML_LANG = '{http://www.w3.org/XML/1998/namespace}lang'
+
+
+def label_texts(lab_raw, concepts=None, max_bytes=MAX_SOURCE_BYTES):
+    """{concept key: {label role: text}} from a label linkbase (English labels; ``concepts`` limits the result).
+
+    The text is what the rendered statement shows: a presentation line's preferred
+    label role picks one of them (terseLabel, totalLabel, negatedLabel ...), and the
+    standard 'label' role is the fallback. A filer's linkbase labels every concept its
+    statements present, standard or extension, so the label is the filer's own words
+    for the line, read beside its concept name.
+    """
+    root = _xml_root(lab_raw, max_bytes)
+    out = defaultdict(dict)
+    for link in root.iter(LINKBASE + 'labelLink'):
+        locs = {loc.get(XLINK + 'label'): _href_key(loc.get(XLINK + 'href')) for loc in link.iter(LINKBASE + 'loc')}
+        texts = defaultdict(list)
+        for element in link.iter(LINKBASE + 'label'):
+            lang = (element.get(XML_LANG) or 'en').lower()
+            if not lang.startswith('en'):
+                continue
+            role = (element.get(XLINK + 'role') or '').rsplit('/', 1)[-1] or 'label'
+            texts[element.get(XLINK + 'label')].append((role, ' '.join(''.join(element.itertext()).split())))
+        for arc in link.iter(LINKBASE + 'labelArc'):
+            concept = locs.get(arc.get(XLINK + 'from'))
+            if concept is None or (concepts is not None and concept not in concepts):
+                continue
+            for role, text in texts.get(arc.get(XLINK + 'to'), ()):
+                if text:
+                    out[concept].setdefault(role, text)
+    return dict(out)
+
+
+def line_text(labels, concept, role=None):
+    """The label a statement shows for ``concept`` with preferred label ``role`` (else its standard label), or None."""
+    found = (labels or {}).get(concept) or {}
+    return found.get(role or 'label') or found.get('label') or found.get('terseLabel') or next(iter(found.values()), None)
+
+
 # Axes on which a statement shows a part of a line, not the line ("of which" amounts): the assets and debt of
 # consolidated variable-interest entities (Ford's VIE debt inside its debt), related-party amounts, collateral,
 # fair-value levels. A member on one of them is never read as the line.
@@ -1264,6 +1556,7 @@ PARTITION_AXES = re.compile(r'Segment|Sector|BusinessGroup|Group|ProductOrServic
                             r'Geographical|DebtInstrument|LongtermDebtType|ShortTermDebtType|DebtType|BusinessSegments|'
                             r'ConsolidatedEntities|Subsidiar|LineOfCredit|CreditFacility')
 ELIMINATION_MEMBER = re.compile(r'Elimination|Intersegment|Reconcil', re.I)
+RELATED_STATUS_MEMBERS = frozenset({'NonrelatedPartyMember', 'RelatedPartyMember'})
 
 
 def _without_subtotal_members(parts):
@@ -1386,8 +1679,12 @@ class FaceIndex:
                 axis = next((name for name, _ in sorted(dims) if not OF_WHICH_AXES.search(_local(name))), sorted(dims)[0][0])
                 parts = {dict(dims)[axis]: value}
                 kind = 'single'
-            of_which = any(OF_WHICH_AXES.search(_local(name)) for name in axes)
-            breakdown = bool(PARTITION_AXES.search(_local(axis)))
+            # Related and nonrelated parties together are the whole line, not an "of which" amount (T-Mobile's long-term
+            # debt by us-gaap:NonrelatedPartyMember, 77,323, and RelatedPartyMember, 0, on its 2026 balance sheet).
+            status = kind == 'partition' and {_local(member) for member in parts} <= RELATED_STATUS_MEMBERS and \
+                'NonrelatedPartyMember' in {_local(member) for member in parts}
+            of_which = any(OF_WHICH_AXES.search(_local(name)) for name in axes) and not status
+            breakdown = bool(PARTITION_AXES.search(_local(axis))) or status
             eliminations = all(ELIMINATION_MEMBER.search(_local(member)) for member in parts)
             candidates.append({'axes': axes, 'axis': axis, 'parts': parts, 'kind': kind, 'of_which': of_which,
                                'breakdown': breakdown, 'eliminations': eliminations, 'unit': units.pop(),
@@ -1461,6 +1758,23 @@ def face_statements(cik, filing, retriever, facts=None):
     statements.pop('comprehensive', None)
     if 'income' not in statements and 'balance' not in statements:
         return dict(result, status='unavailable', reason='The schema names no income statement or balance sheet role.')
+    # The filer's own words for each line and member (the label linkbase, or the schema where the linkbases are
+    # embedded in it): concept names alone miss lines filed under a name that does not say what they are (T-Mobile's
+    # long-term debt to affiliates, us-gaap:DueToAffiliateNoncurrent). Never fatal: without labels the label checks say so.
+    wanted = {line['concept'] for item in statements.values() for line in item['lines']} | {
+        member for item in statements.values() for members in item['members'].values() for member in members}
+    label_document = next((name for kind, _, name in documents if kind == 'EX-101.LAB'), schema)
+    try:
+        labels = label_texts(retriever.get(folder + label_document), wanted, max_bytes)
+        result['labels_status'] = 'read' if labels else 'no labels in ' + label_document
+    except (HistoryUnavailable, ValueError, OSError) as error:
+        labels = {}
+        result['labels_status'] = f'unavailable ({error})'
+    for item in statements.values():
+        for line in item['lines']:
+            line['text'] = line_text(labels, line['concept'], line.get('label'))
+        item['member_labels'] = {member: line_text(labels, member) for members in item['members'].values()
+                                 for member in members if line_text(labels, member)}
     result.update(status='read', statements=statements)
     result['_index'] = FaceIndex(facts)
     return result
@@ -1567,6 +1881,37 @@ FACE_DEBT_EXCLUDE = re.compile(r'OperatingLease|Interest|Receivable|Securities|I
 # equity, 2011-2018) and Tesla's equity component of its convertible notes in temporary equity (2014-2015) are not debt.
 FACE_LEASE_ONLY = re.compile(r'^(?:FinanceLease|CapitalLease)')
 QUALIFIER = re.compile(r'(?<=[a-z])(?:Excluding|NetOf)[A-Z]\w*$')
+# What the filer's label says, read beside the concept name. A liability line whose label says debt is debt whatever
+# its concept (T-Mobile's 'Long-term debt to affiliates', us-gaap:DueToAffiliateNoncurrent; Altice's 'Collateralized
+# indebtedness'); a line whose label says it is not debt is not, whatever its concept (federal funds purchased and
+# repurchase agreements, deposits, accrued interest); a label that names debt with other liabilities ('Current payables
+# and short-term debt to affiliates') is a mixed line: not added, and stated.
+DEBT_LABEL = re.compile(r'\b(?:debt|borrowings?|borrowed funds|notes? payable|loans? payable|loans? from|bank loans?|term loans?|'
+                        r'debentures?|bonds? payable|commercial paper|credit facilit\w*|revolving credit|lines? of credit|'
+                        r'\b(?:senior|subordinated|convertible|exchangeable|guaranteed|secured|unsecured|term)\b[\w\s,.-]{0,30}\bnotes\b|notes due|'
+                        r'indebtedness|advances from (?:the )?federal home loan)', re.I)
+LABEL_NOT_DEBT = re.compile(r'operating lease|interest payable|accrued interest|repurchase|federal funds|securities sold|'
+                            r'\bdeposits?\b|^(?:less:? )?(?:unamortized )?(?:debt )?(?:issuance costs?|discount)|'
+                            r'liabilit\w+ (?:for|under|on) derivative|dividends? payable|held for sale|discontinued', re.I)
+MIXED_LABEL = re.compile(r'\bpayables\b|accounts payable|accrued (?:liabilities|expenses)|other (?:current )?liabilities', re.I)
+# A label that names debt does not make debt of an equity, interest, lease, derivative or deferred line (Nvidia's 2016
+# convertible notes' conversion obligation in temporary equity, us-gaap:TemporaryEquityValueExcludingAdditionalPaidInCapital).
+LABEL_DEBT_CONCEPT_NOT = re.compile(r'Equity|Capitalization|Interest|Lease|Deferred|Dividend|Tax|Premium|Discount|Issuance|Unamortized')
+
+
+def debt_line_kind(line):
+    """'debt' | 'mixed' | None for one balance-sheet line, by its concept and its label together."""
+    local = _identity(_local(line['concept']))
+    text = line.get('text') or ''
+    by_concept = bool(FACE_DEBT.search(local)) and not FACE_DEBT_EXCLUDE.search(local)
+    if text and LABEL_NOT_DEBT.search(text):
+        return None
+    if by_concept:
+        return 'debt'
+    if text and DEBT_LABEL.search(text) and not FACE_EQUITY_LINE.search(_local(line['concept'])) and \
+            not LABEL_DEBT_CONCEPT_NOT.search(local):
+        return 'mixed' if MIXED_LABEL.search(text) else 'debt'
+    return None
 
 
 def _identity(local):
@@ -1691,6 +2036,7 @@ def _run_totals(face, kind, items, period, family):
     for group in by_parent.values():
         group.sort(key=lambda line: line['position'])
     found = {}
+    selected = {(line['concept'], line['position']) for line, _ in items}
     for line, value in items:
         if not value or value < 0 or _signed(line) < 0:
             continue
@@ -1700,9 +2046,14 @@ def _run_totals(face, kind, items, period, family):
         if place is None:
             continue
         named = bool(family.search(_local(line['parent'] or '')))
-        total, run = Decimal(0), []
+        # A line laid out as a total (its label role or its words) may cover lines the figure leaves out (PNC's
+        # 'Borrowed funds', us-gaap:DebtAndCapitalLeaseObligations 56,768, over its repurchase agreements of 3,510 and
+        # the borrowings): it is their total all the same, and the figure takes its parts, never both.
+        labelled_total = 'total' in str(line.get('label') or '').lower() or str(line.get('text') or '').lower().startswith('total')
+        total, run, outside = Decimal(0), [], []
         for other in reversed(group[:place]):
-            if not (named or family.search(_local(other['concept']))):
+            in_family = named or family.search(_local(other['concept'])) or (other['concept'], other['position']) in selected
+            if not in_family and not labelled_total:
                 break
             try:
                 amount, _ = _face_read(face, kind, other['concept'], period)
@@ -1712,10 +2063,12 @@ def _run_totals(face, kind, items, period, family):
                 continue
             total += _signed(other) * Decimal(str(amount))
             run.append((other['concept'], other['position']))
+            if not in_family:
+                outside.append(other['concept'])
             # One line is enough under a total label (Kroger's fiscal 2014 column, where the hedge adjustment has no value).
             enough = len(run) >= 2 or 'total' in str(line.get('label') or '').lower()
             if enough and abs(Decimal(str(value)) - total) <= max(Decimal('0.0005') * abs(Decimal(str(value))), Decimal(1)):
-                found[(line['concept'], line['position'])] = run
+                found[(line['concept'], line['position'])] = {'covers': run, 'outside': outside} if outside else run
                 break
             if len(run) >= 8:
                 break
@@ -1759,6 +2112,16 @@ def _face_sum(face, kind, lines, period, what, family=None):
         items = [(line, value) for line, value in items if id(line) not in dropped]
         parts = [part for part in parts if id(part[0]) not in dropped]
     runs = _run_totals(face, kind, items, period, family) if family is not None else {}
+    over = {key: item for key, item in runs.items() if isinstance(item, dict)}
+    runs = {key: item for key, item in runs.items() if not isinstance(item, dict)}
+    totals_over = []
+    if over:
+        # A total over lines the figure leaves out: the parts in the figure count, the total does not.
+        values = {(line['concept'], line['position']): value for line, value in items}
+        totals_over = [{'concept': key[0], 'value': _plain(values[key]), 'covers_lines_left_out': sorted(set(item['outside']))}
+                       for key, item in over.items()]
+        items = [(line, value) for line, value in items if (line['concept'], line['position']) not in over]
+        parts = [part for part in parts if (part[0]['concept'], part[0]['position']) not in over]
     inside = {key for covered in runs.values() for key in covered}
     if inside:
         items = [(line, value) for line, value in items if (line['concept'], line['position']) not in inside]
@@ -1773,6 +2136,8 @@ def _face_sum(face, kind, lines, period, what, family=None):
     left_out += [concept for covered in runs.values() for concept, _ in covered if concept not in left_out]
     if left_out:
         record['lines_covered_by_a_total'] = left_out
+    if totals_over:
+        record['totals_over_lines_left_out'] = totals_over
     if details:
         record['segment_details_left_out'] = sorted({line['concept'] for line in details})
     return record
@@ -1816,11 +2181,14 @@ def face_debt(face, day, *, leases=True):
         return {'status': 'gap', 'value': None, 'filing': face.get('accession'), 'date': day,
                 'reason': f'The balance sheet of {face.get("accession")} has no values on {day}.'}
     every = _balance_lines(face)
-    debt_like = [line for line in every if FACE_DEBT.search(_identity(_local(line['concept']))) and
-                 not FACE_DEBT_EXCLUDE.search(_identity(_local(line['concept'])))]
+    kinds = {id(line): debt_line_kind(line) for line in every}
+    debt_like = [line for line in every if kinds[id(line)] == 'debt' and
+                 (FACE_DEBT.search(_identity(_local(line['concept']))) or line['section'] == 'liabilities')]
+    mixed = [line for line in every if kinds[id(line)] == 'mixed' and line['section'] == 'liabilities']
     misplaced = []
     for line in debt_like:
-        if line['section'] not in ('liabilities', 'memo') and FACE_DEBT_STRONG.search(_local(line['concept'])):
+        if line['section'] not in ('liabilities', 'memo') and FACE_DEBT_STRONG.search(_local(line['concept'])) and \
+                FACE_DEBT.search(_identity(_local(line['concept']))) and not FACE_DEBT_EXCLUDE.search(_identity(_local(line['concept']))):
             try:
                 value, _ = _face_read(face, 'balance', line['concept'], (None, day))
             except ValueError:
@@ -1836,6 +2204,24 @@ def face_debt(face, day, *, leases=True):
     record = _face_sum(face, 'balance', lines, (None, day), 'debt', FACE_DEBT)
     if record['status'] != 'read':
         return record
+    by_label = sorted({line['concept'] for line in lines if not FACE_DEBT.search(_identity(_local(line['concept']))) or
+                       FACE_DEBT_EXCLUDE.search(_identity(_local(line['concept'])))} &
+                      {item['concept'] for item in record['lines']})
+    if by_label:
+        record['read_by_label'] = [{'concept': concept, 'label': next(line.get('text') for line in lines if line['concept'] == concept)}
+                                   for concept in by_label]
+    left = []
+    for line in mixed:
+        try:
+            value, _ = _face_read(face, 'balance', line['concept'], (None, day))
+        except ValueError:
+            value = None
+        if value:
+            left.append({'concept': line['concept'], 'label': line.get('text'), 'value': _plain(value)})
+    if left:
+        record['mixed_lines_left_out'] = left
+        record['mixed_lines_basis'] = ('These lines name debt together with other liabilities; their debt part is not '
+                                       'presented, so they are not added.')
     presented = [_local(item['concept']) for item in record['lines']] + [_local(line['concept']) for line in lines]
     index = face['_index']
     # Amounts the statement presents on the date: a note amount equal to one of them (or to the presented current
@@ -1967,6 +2353,11 @@ def face_cash(face, day):
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in lines)
     every_cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and
                   FACE_CASH.search(_local(line['concept'])) and not FACE_CASH_EXCLUDE.search(_local(line['concept']))]
+    if not every_cash:
+        # The only cash line is tagged with the concept that includes discontinued operations' cash (Mondelez's 10-Q
+        # for 2026-09-30: 'Cash and cash equivalents', 1,628m): it is the balance sheet's cash.
+        every_cash = [line for line in lines if line['section'] in ('assets', 'current_assets') and
+                      re.fullmatch(r'Cash\w*IncludingDiscontinuedOperations', _local(line['concept']))]
     matched_by_value = None
     if not every_cash:
         index = face['_index']
@@ -1981,6 +2372,17 @@ def face_cash(face, day):
             if value is not None and value in tagged:
                 every_cash, matched_by_value = [line], line['concept']
                 break
+    standard = [line for line in every_cash if line['concept'] in CASH_CONCEPTS[:2] or line['concept'] == 'us-gaap:CashAndDueFromBanks']
+    cash_left_out = []
+    if standard and not matched_by_value:
+        # A standard cash line is the cash; lines beside it named for cash under an extension (Euronet's 'ATM cash' and
+        # settlement cash) are operating balances the filer presents apart, not added. Stated on the figure.
+        extension = [line for line in every_cash if line['concept'].startswith('ext:') and
+                     not re.search(r'cash and cash equivalents', line.get('text') or '', re.I)]
+        if extension:
+            cash_left_out = [line['concept'] for line in extension]
+            every_cash = [line for line in every_cash if line not in extension]
+
     def consolidated(line):
         try:
             found = face['_index'].value(line['concept'], (None, day), face['statements']['balance']['members'])
@@ -2016,6 +2418,8 @@ def face_cash(face, day):
                            (f' (lines named for cash: {", ".join(line["concept"] for line in every_cash)})' if every_cash else '') +
                            ': cash is not read as zero.')}
     record['classified'] = classified
+    if cash_left_out:
+        record['cash_lines_left_out'] = cash_left_out
     if any('Restricted' in _local(item['concept']) for item in record['lines']):
         # The one cash line includes restricted cash (GE: 'Cash, cash equivalents and restricted cash'); the restricted
         # part the notes tag on the date is taken out, as cash that cannot settle claims.
@@ -2039,6 +2443,88 @@ def face_cash(face, day):
     return record
 
 
+FACE_NONCONTROLLING = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest\w*|TemporaryEquity\w*Noncontrolling\w*|'
+                                 r'\w*NoncontrollingInterest\w*(?:Amount|Value|Equity))$')
+NONCONTROLLING_LABEL = re.compile(r'noncontrolling|non-controlling|minority interest|redeemable preferred units|'
+                                  r'preferred (?:units|interests?) (?:of|in) (?:a )?subsidiar', re.I)
+NONCONTROLLING_NOT = re.compile(r'Shares|PerShare|Dividend|Distribution|Income|Loss|Ownership|Percent|Units?Outstanding')
+
+
+def face_noncontrolling(face, day):
+    """Noncontrolling interests on ``day``: equity and temporary-equity lines of the subsidiaries' outside holders, by
+    concept or label (Altice USA's redeemable preferred units of a subsidiary, 528m in temporary equity), never a zero by
+    absence: no line and nothing tagged is zero with its basis, a tagged amount the statement does not present is a gap."""
+    if not _has_values(face, day):
+        return {'status': 'gap', 'value': None, 'filing': face.get('accession'), 'date': day,
+                'reason': f'The balance sheet of {face.get("accession")} has no values on {day}.'}
+    lines = [line for line in _balance_lines(face) if not NONCONTROLLING_NOT.search(_local(line['concept'])) and
+             (FACE_NONCONTROLLING.search(_local(line['concept'])) or
+              (NONCONTROLLING_LABEL.search(line.get('text') or '') and line['section'] in ('equity', 'liabilities') and
+               not re.search(r'^(?:StockholdersEquity|LiabilitiesAndStockholdersEquity|Liabilities)', _local(line['concept'])) and
+               not re.search(r'total (?:equity|liabilities)', line.get('text') or '', re.I)))]
+    record = _face_sum(face, 'balance', lines, (None, day), 'noncontrolling interests')
+    if record['status'] != 'read':
+        return record
+    if not record['lines']:
+        tagged = _tagged_elsewhere(face, day, re.compile(r'^MinorityInterest$|^RedeemableNoncontrollingInterestEquityCarryingAmount$'))
+        index = face['_index']
+        plain = [(concept, value, None) for concept, value in tagged if (concept, (None, day)) in index.plain]
+        if not plain and len(tagged) == 1:
+            # One fact only, on one member of one axis that is not another entity's (Cisco's 365m of noncontrolling
+            # interests in consolidated venture funds, 2026-10-24, on srt:ConsolidatedEntitiesAxis): that fact is the
+            # filing's whole noncontrolling interest.
+            cells = index.dimensioned.get((tagged[0][0], (None, day))) or {}
+            if len(cells) == 1:
+                (dims, (value, _)), = cells.items()
+                if len(dims) == 1 and _local(next(iter(dims))[0]) != 'LegalEntityAxis' and value:
+                    plain = [(tagged[0][0], value, _local(next(iter(dims))[1]))]
+        if plain and len(plain) == len(tagged):
+            # Presented inside another line and tagged in a note: the tagged amount, with where it was read.
+            total = sum((Decimal(str(value)) for _, value, _ in plain), Decimal(0))
+            return dict(record, value=_plain(total), lines=[], tagged_not_presented=[
+                {'concept': concept, 'value': _plain(value), **({'member': member} if member else {})}
+                for concept, value, member in plain],
+                basis=('The balance sheet presents no noncontrolling-interest line; the filing tags ' +
+                       ', '.join(f'{concept} {_plain(value):,}' + (f' (on {member})' if member else '')
+                                 for concept, value, member in plain) +
+                       ' on the date in its notes, and that amount is used.'))
+        if tagged:
+            return {'status': 'gap', 'value': None, 'filing': face['accession'], 'date': day,
+                    'reason': (f'The balance sheet presents no noncontrolling-interest line with a value on {day}, but the '
+                               'filing tags ' + ', '.join(f'{concept} {_plain(value):,}' for concept, value in tagged[:3]) +
+                               ': noncontrolling interests are not read as zero.')}
+        record['zero_basis'] = 'No noncontrolling-interest line is presented on the date and none is tagged on it.'
+    return record
+
+
+def face_temporary_claims(face, day, counted=()):
+    """Lines with a value that the balance sheet presents after its total liabilities and before its equity section
+    (temporary equity), other than the ``counted`` concepts already read as debt, preferred stock or noncontrolling
+    interests: claims ahead of common equity whatever their concept or label (Optimum's 528m of redeemable preferred
+    units of a subsidiary, tagged us-gaap:SharesSubjectToMandatoryRedemptionSettlementTermsMaximumAmount at
+    2026-09-30). Returns {'status', 'value', 'lines'}; with no total liabilities line the section cannot be told and the
+    status is 'unknown'."""
+    lines = _balance_lines(face)
+    start = next((index for index, line in enumerate(lines) if line['concept'] == 'us-gaap:Liabilities'), None)
+    if start is None:
+        return {'status': 'unknown', 'value': None, 'lines': [],
+                'reason': 'The balance sheet presents no total liabilities line, so temporary equity cannot be told apart.'}
+    found = []
+    for line in lines[start + 1:]:
+        if line['section'] == 'equity' or FACE_EQUITY_LINE.match(_local(line['concept'])):
+            break
+        if line['concept'] in counted or re.search(r'Commitments|Contingenc', _local(line['concept'])):
+            continue
+        try:
+            value, _ = _face_read(face, 'balance', line['concept'], (None, day))
+        except ValueError:
+            continue
+        if value:
+            found.append({'concept': line['concept'], 'text': line.get('text'), 'value': _plain(value)})
+    total = sum((Decimal(str(item['value'])) for item in found), Decimal(0))
+    return {'status': 'read', 'value': _plain(total), 'lines': found}
+
+
 def _preferred_class_tagged(face, day):
     """Whether the filing tags temporary equity on ``day`` by a class of preferred stock (Reddit's convertible preferred
     series before its IPO): temporary equity that is preferred stock, not a convertible note's equity component."""
@@ -2052,11 +2538,27 @@ def _preferred_class_tagged(face, day):
     return False
 
 
+PREFERRED_LABEL = re.compile(r'\bpreferred\b|\bpreference (?:shares|stock)\b', re.I)
+PREFERRED_LABEL_NOT = re.compile(r'\bcommon\b|dividends?|treasury|noncontrolling|non-controlling|subsidiar', re.I)
+PREFERRED_LABEL_CONCEPT_NOT = re.compile(r'^(?:CommonStock|RetainedEarnings|TreasuryStock|AccumulatedOtherComprehensive|'
+                                         r'StockholdersEquity|MinorityInterest|LiabilitiesAndStockholdersEquity)')
+
+
+def _preferred_by_label(line):
+    """An equity line the filer labels preferred though its concept is not a preferred-stock value (PNC's 'Capital
+    surplus - preferred stock', us-gaap:AdditionalPaidInCapitalPreferredStock)."""
+    text = line.get('text') or ''
+    local = _local(line['concept'])
+    return (line['section'] == 'equity' and bool(PREFERRED_LABEL.search(text)) and not PREFERRED_LABEL_NOT.search(text) and
+            not PREFERRED_LABEL_CONCEPT_NOT.search(local) and not FACE_PREFERRED_EXCLUDE.search(local))
+
+
 def face_preferred(face, day, evidence=None):
     """Preferred stock on ``day``: the larger of the carrying amount the balance sheet presents and the liquidation preference."""
-    lines = [line for line in _balance_lines(face) if (line['section'] == 'equity' and FACE_PREFERRED.search(_local(line['concept']))
-                                                        or FACE_TEMPORARY_PREFERRED.search(_local(line['concept']))) and
-             not FACE_PREFERRED_EXCLUDE.search(_local(line['concept']))]
+    lines = [line for line in _balance_lines(face) if ((line['section'] == 'equity' and FACE_PREFERRED.search(_local(line['concept']))
+                                                         or FACE_TEMPORARY_PREFERRED.search(_local(line['concept']))) and
+                                                        not FACE_PREFERRED_EXCLUDE.search(_local(line['concept'])))
+             or _preferred_by_label(line)]
     temporary = [line for line in _balance_lines(face) if line['concept'] == 'us-gaap:TemporaryEquityCarryingAmountAttributableToParent'
                  and line not in lines]
     if temporary:
@@ -2110,24 +2612,84 @@ SHARE_CONCEPTS = {'outstanding': 'us-gaap:CommonStockSharesOutstanding', 'issued
                   'trust': ('us-gaap:CommonStockSharesHeldInEmployeeTrustShares',)}
 
 
+PREFERRED_CLASS = re.compile(r'Preferred|Preference', re.I)
+# A treasury count tagged under an extension name (Lindsay's lnn:TreasuryStockShare on its parenthetical).
+EXTENSION_TREASURY = re.compile(r'^TreasuryStock\w*Shares?$|^TreasuryShares\w*$|^SharesHeldInTreasury\w*$')
+
+
+SHARE_NUMBER = re.compile(r'(?<![\d,.])\d{1,3}(?:,\d{3}){2,}(?![\d,])')
+
+
+def _label_precise(face, value, decimals):
+    """(count, label) where a share count tagged rounded (decimals below zero) is given to the unit in a face line's
+    label (AT&T tags 583 million treasury shares and labels its treasury stock line '583,246,242 at December 31, 2025
+    and 444,853,148 at December 31, 2024, at cost'), else None. The label's number must round to the tagged count."""
+    if decimals is None or decimals >= 0 or not value:
+        return None
+    half = Decimal(10) ** (-decimals) / 2
+    hits = {}
+    for kind in ('balance', 'balance_parenthetical', 'equity'):
+        for line in ((face.get('statements') or {}).get(kind) or {}).get('lines', []):
+            for text in SHARE_NUMBER.findall(line.get('text') or ''):
+                number = Decimal(text.replace(',', ''))
+                if number != Decimal(str(value)) and abs(number - Decimal(str(value))) <= half:
+                    hits.setdefault(number, line.get('text'))
+    return next(iter(hits.items())) if len(hits) == 1 else None
+
+
+def _common_class(member, labels):
+    """Whether a class-of-stock member is a class of common stock: not a preferred series by its name or its label
+    (AT&T tags CommonStockSharesOutstanding of 0 on its Series A, B and C preferred members)."""
+    return not PREFERRED_CLASS.search(_local(member)) and not PREFERRED_CLASS.search((labels or {}).get(member) or '')
+
+
 def face_share_parts(face, day):
     """{'outstanding'|'issued'|'treasury'|'trust': (concept, value, statement)} as the balance sheet, its parenthetical or
     the equity statement present them on ``day``. Counts presented only by class of stock are not added up (Visa's
-    class A, B and C shares convert at different rates); such a part is left out."""
+    class A, B and C shares convert at different rates); such a part is left out. Only classes of common stock count:
+    a preferred series on the class axis, or a count under the preferred equity component, is not a common share."""
     found = {}
     for kind in ('balance_parenthetical', 'balance', 'equity', 'equity_parenthetical'):
         concepts = _face_concepts(face, kind) or set()
+        labels = ((face.get('statements') or {}).get(kind) or {}).get('member_labels') or {}
         for name, keys in SHARE_CONCEPTS.items():
-            for key in (keys if isinstance(keys, tuple) else (keys,)):
+            keys = keys if isinstance(keys, tuple) else (keys,)
+            if name == 'treasury':
+                keys = keys + tuple(sorted(concept for concept in concepts if concept.startswith('ext:') and
+                                           EXTENSION_TREASURY.search(_local(concept))))
+            for key in keys:
                 if name in found or key not in concepts:
                     continue
                 try:
                     value, members = _face_read(face, kind, key, (None, day))
                 except ValueError:
                     value, members = None, None
+                    # The undimensioned fact is below the classes the statement presents (Simon tags its 8,000 class B
+                    # shares without a member, beside 297,725,698 class A): the classes are the count.
+                    cells = face['_index'].dimensioned.get((key, (None, day))) or {}
+                    statement = (face.get('statements') or {}).get(kind) or {}
+                    try:
+                        split = face['_index']._members(key, cells, statement.get('members')) if cells else None
+                    except ValueError:
+                        split = None
+                    if split and split[2].get('kind') == 'partition' and 'ClassOfStock' in (split[2].get('axis') or ''):
+                        value, members = split[0], split[2]
                 if value is not None and not members:
+                    decimals = (face['_index'].plain.get((key, (None, day))) or (None, None, None))[2]
+                    precise = _label_precise(face, value, decimals)
+                    if precise is not None:
+                        found.setdefault('_label_precision', {})[name] = {'tagged': _plain(value), 'decimals': decimals,
+                                                                          'label': precise[1], 'value': _plain(precise[0])}
+                        value = precise[0]
                     found[name] = (key, value, kind)
                 elif value is not None and re.search(r'ClassOfStock', members.get('axis') or ''):
+                    if any(PREFERRED_CLASS.search(_local(member)) for member in (members.get('with') or {}).values()):
+                        continue
+                    common = {member: amount for member, amount in members['members'].items() if _common_class(member, labels)}
+                    if not common:
+                        continue
+                    members = dict(members, members=common)
+                    value = sum((Decimal(str(amount)) for amount in common.values()), Decimal(0))
                     found.setdefault('_by_class_' + name, (key, value, members, kind))
                     if name == 'outstanding':
                         found.setdefault('_by_class', (key, members))
@@ -2163,6 +2725,16 @@ def _nearest(value, references):
     return min(distances) if distances else None
 
 
+def _same_count(a, b):
+    """Whether two share parts are the same count, within the rounding of the coarser (Occidental tags 895,116,000
+    outstanding, in thousands, beside 895,115,637 issued)."""
+    x, y = Decimal(str(a[1])), Decimal(str(b[1]))
+    if x == y:
+        return True
+    unit = Decimal(10) ** min(max(_trailing_zeros(x), _trailing_zeros(y)), 6)
+    return unit > 1 and abs(x - y) < unit
+
+
 def share_count(found, filing=None, references=None):
     """{'value', 'status', 'basis', 'parts'} from {'outstanding'|'issued'|'treasury'|'trust': (concept, value, where)}, or None.
 
@@ -2174,10 +2746,11 @@ def share_count(found, filing=None, references=None):
     out). The cover count and the year's weighted shares (``references``) decide;
     without them the count is a gap.
     """
+    found = {name: item for name, item in found.items() if not name.startswith('_')}
     outstanding, issued, treasury = (found.get(name) for name in ('outstanding', 'issued', 'treasury'))
     parts = {name: {'concept': item[0], 'value': _plain(item[1])} for name, item in found.items()}
     base = {'parts': parts, **({'filing': filing} if filing else {})}
-    if outstanding and issued and treasury and treasury[1] > 0 and outstanding[1] == issued[1]:
+    if outstanding and issued and treasury and treasury[1] > 0 and _same_count(outstanding, issued):
         tag, net = outstanding[1], issued[1] - treasury[1]
         near_tag, near_net = _nearest(tag, references), _nearest(net, references)
         if near_tag is None:
@@ -2192,6 +2765,16 @@ def share_count(found, filing=None, references=None):
         return dict(base, value=_plain(tag), status='read', basis=(
             'Shares outstanding as tagged: the tag equals issued shares, but the cover count and weighted shares agree '
             'with it, so the treasury shares are already left out.'))
+    if outstanding and treasury and treasury[1] > 0 and not issued and references:
+        # The outstanding tag holds the treasury shares, with no issued count tagged (Occidental 2011-2015 tags 891,360,091
+        # 'outstanding' beside 127,681,335 in treasury; the cover of 2016-01-31 is 763,845,316): the cover count and
+        # weighted shares decide, as where the tag equals the issued count.
+        tag, net = outstanding[1], outstanding[1] - treasury[1]
+        near_tag, near_net = _nearest(tag, references), _nearest(net, references)
+        if near_net is not None and near_net < near_tag and near_tag > SHARE_CHECK and near_net <= SHARE_BRACKET_MARGIN:
+            return dict(base, value=_plain(net), status='derived', basis=(
+                f'Shares outstanding as tagged less the {_plain(treasury[1]):,} treasury shares tagged on the date: the tag '
+                'holds them (no issued count is tagged), as the cover count and weighted shares show.'))
     if outstanding:
         return dict(base, value=_plain(outstanding[1]), status='read', basis='Shares outstanding as presented.')
     if issued and treasury:
@@ -2296,7 +2879,61 @@ def _instance_preference(face, day):
             by_class[next(iter(dims))[1]] = value
     if by_class and len(by_class) == len(cells):
         return sum(by_class.values()), 'tagged by class of stock (' + ', '.join(_local(member) for member in sorted(by_class)) + ')'
+    # Shares outstanding by class times the liquidation preference per share of each class (AT&T's Series A, B and C:
+    # 48,000, 20,000 and 70,000 shares at $25,000 a share for A and C), where every class with shares has its price.
+    shares = _class_cells(index, 'us-gaap:PreferredStockSharesOutstanding', day)
+    prices = _class_cells(index, 'us-gaap:PreferredStockLiquidationPreference', day)
+    if shares and all(member in prices for member, count in shares.items() if count):
+        total = sum((Decimal(str(count)) * Decimal(str(prices[member])) for member, count in shares.items() if count), Decimal(0))
+        if total > 0:
+            return total, ('shares outstanding by class times the liquidation preference per share (' +
+                           ', '.join(f'{_local(member)} {_plain(count):,} x {_plain(prices[member]):,}'
+                                     for member, count in sorted(shares.items()) if count) + ')')
     return None, None
+
+
+def _class_preference_gap(face, day):
+    """Why the claim cannot be built from the classes outstanding on ``day``, or None: a class with shares whose
+    preference per share is in another currency (AT&T's Series B, EUR 100,000 a share) or not tagged."""
+    index = (face or {}).get('_index')
+    if index is None:
+        return None
+    shares = _class_cells(index, 'us-gaap:PreferredStockSharesOutstanding', day)
+    if not shares or 'all' in shares:
+        return None
+    prices = _class_cells(index, 'us-gaap:PreferredStockLiquidationPreference', day)
+    other = {}
+    for (name, period), cells in index.dimensioned.items():
+        if name == 'us-gaap:PreferredStockLiquidationPreference' and period[1] == day:
+            for dims, (value, unit) in cells.items():
+                if len(dims) == 1 and unit != 'USD/shares':
+                    other[next(iter(dims))[1]] = unit
+    missing = [member for member, count in shares.items() if count and member not in prices]
+    if not missing or not prices:
+        return None
+    return ('the preference per share of ' + ', '.join(f'{_local(member)} ({other[member]})' if member in other else _local(member)
+                                                        for member in sorted(missing)) +
+            (' is in another currency' if any(member in other for member in missing) else ' is not tagged') +
+            ', so the classes outstanding do not give the claim in dollars.')
+
+
+def _class_cells(index, concept, day):
+    """{class member: value} of one concept tagged by class of stock on ``day`` (instant, or any period ending on it)."""
+    want = 'shares' if concept.endswith('SharesOutstanding') else 'USD/shares'
+    out = {}
+    for (name, period), cells in index.dimensioned.items():
+        if name != concept or period[1] != day:
+            continue
+        for dims, (value, unit) in cells.items():
+            # A preference per share in another currency (AT&T's Series B at EUR 100,000 a share) is not added to dollars.
+            if len(dims) == 1 and 'ClassOfStock' in next(iter(dims))[0] and unit == want:
+                out.setdefault(next(iter(dims))[1], value)
+    if not out:
+        for (name, period), item in index.plain.items():
+            if name == concept and period[1] == day and item[1] == want:
+                out['all'] = item[0]
+                break
+    return out
 
 
 def face_dates(face):
@@ -2375,7 +3012,10 @@ ANNUAL_LINES = (
     ('net_income_including_noncontrolling', 'duration', 'money', ('ProfitLoss',), 'first'),
     ('net_income', 'duration', 'money', NET_INCOME + NET_INCOME_FALLBACK, 'net_income'),
     ('preferred_dividends', 'duration', 'money', PREFERRED_DIVIDENDS, 'first'),
-    ('diluted_shares', 'duration', 'shares', evidence_tables.DURATIONS['diluted_shares'], 'first'),
+    # A loss-making filer reports one weighted count, basic and diluted (Alnylam: WeightedAverageNumberOfShareOutstanding
+    # BasicAndDiluted, 100,590,000 for 2018).
+    ('diluted_shares', 'duration', 'shares', tuple(evidence_tables.DURATIONS['diluted_shares']) +
+     ('WeightedAverageNumberOfShareOutstandingBasicAndDiluted',), 'first'),
     ('diluted_eps', 'duration', 'per_share', evidence_tables.DURATIONS['diluted_eps'] + ('EarningsPerShareBasicAndDiluted',), 'first'),
     ('operating_cash_flow', 'duration', 'money', evidence_tables.DURATIONS['operating_cash_flow'] + LEGACY['operating_cash_flow'], 'first'),
     ('capital_expenditure', 'duration', 'money', evidence_tables.DURATIONS['capital_expenditure'], 'first'),
@@ -2881,8 +3521,12 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
             line.setdefault('values_split_adjusted', dict(line['values']))
         lines[name] = line
     _face_revenue(lines, calendar, faces, gaps, cik)
+    _check_revenue(lines, calendar, faces, by_year, gaps, cik)
+    _check_net_income(lines, calendar, faces, gaps, cik)
     _check_restatements(lines, restatements, all_readings, splits, gaps)
     _derive(lines, calendar)
+    _face_diluted_shares(lines, calendar, faces, cik)
+    _check_eps_identity(lines, calendar, gaps)
     _check_operating_income(lines, calendar, by_year, gaps)
     face_checks = _face_balance(lines, calendar, faces, records[0][1], as_of, currency,
                                 ((payload or {}).get('facts') or {}).get('dei') or {}, splits, cik, issuer)
@@ -2931,6 +3575,295 @@ FACE_REVENUE = re.compile(r'Revenue|Sales$|SalesNet$')
 FACE_REVENUE_EXCLUDE = re.compile(r'Cost|Expense|Deferred|Unearned|Receivable|Gain|Loss|Proceeds|Percent|Margin|Allowance|'
                                   r'Reserve|Returns?(?!Net)|Discount|Remaining|Backlog|PerShare|Ratio|Recogni|Excise|Taxes(?!Net)|'
                                   r'Intersegment|Interest(?!AndDividendIncome)|Payable|Liabilit|Asset')
+
+
+# A total named for revenue and other income ('Total revenues and other', 'Total revenues and other income'), not a revenue
+# line that says 'other' (ConocoPhillips' and Murphy's 'Sales and other operating revenues').
+FACE_REVENUE_AND_OTHER = re.compile(r'\band other\s*(?:income)?\s*$|\band other income\b', re.I)
+# Lines a total of revenue must not hold for an operating company (Regulation S-X Article 5): gains on the sale of
+# assets or businesses, derivative results, losses on properties sold (APA's 'Total revenues and other', 12,132 for
+# 2022, holds a 1,180 gain on divestitures over its 11,075 of revenue). An insurer's revenue holds its realized
+# investment gains (Article 7), and a bank's is its net interest and non-interest income: neither is read this way.
+GAIN_CONCEPT = re.compile(r'^(?:GainLoss|GainsLosses|Gain|LossOn|DerivativeGain|DerivativeInstruments|GainOnSale|'
+                          r'GainLossOnDerivative|GainLossOnSale|GainLossOnDisposition|DisposalGroup|ImpairmentOf)|'
+                          r'(?:GainLoss|LossesNet|GainsNet)$|SoldProperties|Divestiture')
+GAIN_LABEL = re.compile(r'\bgains?\b(?! share)|\blosses\b|\(loss\)|\bloss\b|derivative|divest|previously sold|disposal|'
+                        r'\bother,?\s+net\b|\bimpairment', re.I)
+BANK_NET_INTEREST = ('us-gaap:InterestIncomeExpenseNet',)
+BANK_NONINTEREST = ('us-gaap:NoninterestIncome',)
+BANK_TOTALS = ('us-gaap:RevenuesNetOfInterestExpense', 'us-gaap:Revenues')
+
+
+def _income_value(face, concept, period, single=False):
+    """One income-statement line's value on ``period``; a line read from one member of an axis the statement presents
+    with several (a product's line) only where ``single`` (the caller confirms it is the statement's line)."""
+    try:
+        value, members = _face_read(face, 'income', concept, period)
+    except ValueError:
+        return None
+    if value is None or ((members or {}).get('segment_detail') and not single):
+        return None
+    return value
+
+
+def _confirmed_single(face, ordered, line, value, period):
+    """Whether a revenue line read from one member is the statement's line: with the lines after it, it adds up to the
+    next total of its group (APA's us-gaap:Revenues on its oil-and-gas member, 6,491 for 2019, plus derivatives,
+    divestiture gains and other, 6,553, is its undimensioned 'Total revenues and other')."""
+    group = [other for other in ordered if other['parent'] == line['parent'] and other['position'] > line['position']]
+    total = Decimal(str(value))
+    for other in group:
+        amount = _income_value(face, other['concept'], period)
+        is_total = 'total' in str(other.get('label') or '').lower() or str(other.get('text') or '').lower().startswith('total')
+        if is_total:
+            return amount is not None and abs(Decimal(str(amount)) - total) <= max(Decimal(1), abs(total) * Decimal('0.0005'))
+        if amount is None:
+            continue
+        total += _signed(other) * Decimal(str(amount))
+    return False
+
+
+def _is_gain_line(line):
+    return bool(GAIN_CONCEPT.search(_local(line['concept']))) or bool(GAIN_LABEL.search(line.get('text') or ''))
+
+
+def face_top_line(face, period, issuer=None):
+    """The income statement's revenue on ``period`` as the statement itself presents it, or None where it cannot say.
+
+    {'value', 'concept', 'lines', 'basis'}. A bank: its total revenue line where presented, else net interest income
+    plus non-interest income. Any other issuer: the statement's revenue total, refusing for an operating company a
+    total whose label is revenues 'and other' or whose lines include gains, derivative results or disposals (then the
+    revenue lines above them: their total, or the one revenue line). A revenue line may be presented by member (APA
+    presents us-gaap:Revenues by product).
+    """
+    statement = ((face or {}).get('statements') or {}).get('income')
+    if not statement:
+        return None
+    kind = (issuer or {}).get('kind')
+    concepts = [line['concept'] for line in statement['lines']]
+    if kind == 'bank':
+        for concept in BANK_TOTALS:
+            if concept in concepts:
+                value = _income_value(face, concept, period)
+                if value is not None:
+                    return {'value': value, 'concept': concept, 'lines': [{'concept': concept, 'value': _plain(value)}],
+                            'basis': 'The bank\'s total revenue line on its income statement.'}
+        parts = []
+        for group in (BANK_NET_INTEREST, BANK_NONINTEREST):
+            concept = next((name for name in group if name in concepts), None)
+            value = _income_value(face, concept, period) if concept else None
+            if value is None:
+                return None
+            parts.append({'concept': concept, 'value': _plain(value)})
+        return {'value': _plain(sum(Decimal(str(part['value'])) for part in parts)),
+                'concept': ' + '.join(part['concept'] for part in parts), 'lines': parts,
+                'basis': 'Net interest income plus non-interest income, as the bank\'s income statement presents them: its total '
+                         'revenue (never its ASC 606 fee revenue alone).'}
+    ordered = sorted(statement['lines'], key=lambda line: line['position'])
+    revenue = [line for line in ordered if FACE_REVENUE.search(_local(line['concept'])) and
+               not FACE_REVENUE_EXCLUDE.search(_local(line['concept']))]
+    if not revenue:
+        return None
+    operating = kind not in FINANCIAL_KINDS
+    first = revenue[0]['position']
+    last_total, refused = None, []
+    for line in revenue:
+        text = line.get('text') or ''
+        is_total = 'total' in str(line.get('label') or '').lower() or text.lower().startswith('total')
+        if not is_total:
+            continue
+        between = [other for other in ordered if first <= other['position'] < line['position'] and other['parent'] == line['parent']]
+        holds_gains = any(_is_gain_line(other) for other in between)
+        if operating and (FACE_REVENUE_AND_OTHER.search(text) or holds_gains):
+            # Every later total holds them too.
+            refused = [{'concept': other['concept'], 'label': other.get('text'), 'position': other['position'],
+                        'value': _income_value(face, other['concept'], period)} for other in revenue
+                       if other['position'] >= line['position'] and ('total' in str(other.get('label') or '').lower() or
+                                                                     str(other.get('text') or '').lower().startswith('total'))]
+            break
+        last_total = line
+    if last_total is not None:
+        chosen = [last_total]
+        basis = 'The income statement\'s revenue total.'
+    else:
+        # No total that is revenue alone: the statement's revenue lines in the group before the refused total, gains and
+        # 'and other' totals left out (GE 2014: sales of goods, sales of services and GE Capital revenues from services,
+        # not its other income or GE Capital's earnings).
+        limit = refused[0]['position'] if refused and 'position' in refused[0] else None
+        if limit is None and refused:
+            limit = next((line['position'] for line in revenue if line['concept'] == refused[0]['concept']), None)
+        chosen = [line for line in revenue if (limit is None or line['position'] < limit) and not _is_gain_line(line) and
+                  not FACE_REVENUE_AND_OTHER.search(line.get('text') or '') and
+                  not ('total' in str(line.get('label') or '').lower() or str(line.get('text') or '').lower().startswith('total'))]
+        if not chosen:
+            return None
+        basis = ('The income statement\'s revenue line' if len(chosen) == 1 else 'The sum of the income statement\'s revenue lines') + \
+                (' without the gains and other income its total includes.' if refused else '.')
+    values = []
+    for line in chosen:
+        value = _income_value(face, line['concept'], period)
+        if value is None:
+            value = _income_value(face, line['concept'], period, single=True)
+            if value is None or not _confirmed_single(face, ordered, line, value, period):
+                return None
+        values.append({'concept': line['concept'], 'label': line.get('text'), 'value': _plain(value)})
+    return {'value': _plain(sum(Decimal(str(item['value'])) for item in values)),
+            'concept': ' + '.join(item['concept'] for item in values), 'lines': values, 'basis': basis,
+            'refused_totals': [{key: value for key, value in item.items() if key != 'position'} for item in refused
+                               if item['value'] is not None]}
+
+
+def _same_figure(a, b):
+    """Equal within 0.05%, or the same figure at two roundings (Nvidia's 630,587 thousand and 631 million)."""
+    return _close(a, b) or change_kind({'value': a, 'filed': ''}, {'value': b, 'filed': ''}, 'money', []) == 'rounding'
+
+
+def _check_revenue(lines, calendar, faces, by_year, gaps, cik):
+    """Every year's revenue against the latest income statement presenting the year: its top line decides.
+
+    The company-facts reading stands where it equals the statement's top line (``face_check`` 'top_line'); a reading
+    the statement contradicts (a bank's ASC 606 fee revenue, a total holding divestiture gains) is replaced by the
+    top line, the reading kept beside it; a year no reading supplies takes the top line ('face_only')."""
+    line = lines['revenue']
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        period = (entry['start'], entry['end'])
+        issuer = (by_year or {}).get(year)
+        candidates = sorted((face for face in faces.values() if (face.get('statements') or {}).get('income')),
+                            key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
+        top, face = None, None
+        for face in candidates:
+            top = face_top_line(face, period, issuer)
+            if top is not None:
+                break
+        if top is None:
+            continue
+        before = line['values'].get(year)
+        source = line['sources'].get(year) or {}
+        if before is not None and _same_figure(before, top['value']):
+            check = dict(source.get('face_check') or {}, status=(source.get('face_check') or {}).get('status') or 'on_face',
+                         top_line={'value': top['value'], 'filing': face['accession'], 'basis': top['basis']})
+            source['face_check'] = check
+            continue
+        bank = (issuer or {}).get('kind') == 'bank'
+        holds_gains = before is not None and any(_close(before, item['value']) for item in top.get('refused_totals') or [])
+        on_face = (source.get('face_check') or {}).get('status') == 'on_face'
+        if before is not None and on_face and not bank and not holds_gains:
+            # The reading is a revenue line the statement itself presents (Philip Morris's revenues including excise taxes
+            # beside its net revenues): it stands, and the statement's top line is stated beside it.
+            source['face_check'] = dict(source['face_check'], top_line={
+                'value': top['value'], 'concept': top['concept'], 'filing': face['accession'], 'basis': top['basis'],
+                'note': 'The statement\'s top line differs from this reading, which is another revenue line it presents.'})
+            continue
+        new = {'concept': top['concept'], 'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+               'filing_url': filing_index_url(cik, face['accession']), 'face_lines': top['lines'],
+               'face_check': {'status': 'replaced' if before is not None else 'face_only',
+                              'statement': face['statements']['income']['title'], 'filing': face['accession'],
+                              'basis': top['basis'], **({'companyfacts_reading': before,
+                                                        'companyfacts_concept': source.get('concept')} if before is not None else {})}}
+        _set(line, year, top['value'], new)
+        if year in line.get('not_carried', {}):
+            line.setdefault('face_rejected', {})[year] = line['not_carried'].pop(year)
+        gaps[:] = [gap for gap in gaps if not (gap.get('line') == 'revenue' and str(gap.get('fiscal_year')) == year)]
+
+
+NCI_INCOME = re.compile(r'^(?:NetIncomeLossAttributableTo\w*NoncontrollingInterest\w*|'
+                        r'IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity|MinorityInterestInNetIncomeLoss\w*)$')
+CONSOLIDATED_INCOME = ('us-gaap:ProfitLoss', 'us-gaap:NetIncomeLossIncludingPortionAttributableToNoncontrollingInterest',
+                       'us-gaap:IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest')
+AVAILABLE_TO_COMMON = re.compile(r'^NetIncomeLossAvailableToCommonStockholders(?:Basic)?$')
+FACE_PREFERRED_DIVIDENDS = re.compile(r'^(?:PreferredStockDividendsIncomeStatementImpact|PreferredStockDividendsAndOtherAdjustments|'
+                                      r'DividendsPreferredStock\w*|PreferredStockRedemptionPremium|PreferredStockAccretion\w*)$')
+
+
+def face_net_income(face, period):
+    """Net income attributable to the parent as the income statement presents it on ``period``, or None.
+
+    {'value', 'lines', 'basis'}: the parent's net income line; else consolidated net income less every
+    noncontrolling-interest line the statement presents (read by member where it is tagged by member: APA's
+    nonredeemable and redeemable interests); else net income available to common stockholders plus the preferred
+    dividends the statement deducts (APA's 'Net income attributable to common stock')."""
+    statement = ((face or {}).get('statements') or {}).get('income')
+    if not statement:
+        return None
+    concepts = [line['concept'] for line in sorted(statement['lines'], key=lambda line: line['position'])]
+    if 'us-gaap:NetIncomeLoss' in concepts:
+        value = _income_value(face, 'us-gaap:NetIncomeLoss', period)
+        if value is not None:
+            return {'value': value, 'lines': [{'concept': 'us-gaap:NetIncomeLoss', 'value': _plain(value)}],
+                    'basis': 'The income statement\'s net income attributable to the parent.'}
+    nci = [concept for concept in concepts if NCI_INCOME.search(_local(concept))]
+    for total in CONSOLIDATED_INCOME:
+        if total not in concepts:
+            continue
+        if total.endswith('IncludingPortionAttributableToNoncontrollingInterest') and 'ContinuingOperations' in total and \
+                any('DiscontinuedOperation' in _local(concept) for concept in concepts):
+            continue
+        value = _income_value(face, total, period)
+        if value is None:
+            continue
+        parts = [{'concept': total, 'value': _plain(value)}]
+        for concept in nci:
+            amount = _income_value(face, concept, period)
+            if amount:
+                parts.append({'concept': concept, 'value': -_plain(amount), 'subtracted': True})
+        result = Decimal(str(value)) + sum((Decimal(str(part['value'])) for part in parts[1:]), Decimal(0))
+        basis = ('Consolidated net income less the noncontrolling interests\' share the income statement presents.'
+                 if len(parts) > 1 else 'Consolidated net income; the income statement presents no noncontrolling-interest '
+                 'amount for the year.')
+        return {'value': _plain(result), 'lines': parts, 'basis': basis}
+    common = next((concept for concept in concepts if AVAILABLE_TO_COMMON.search(_local(concept))), None)
+    if common:
+        value = _income_value(face, common, period)
+        if value is not None:
+            parts = [{'concept': common, 'value': _plain(value)}]
+            for concept in concepts:
+                if FACE_PREFERRED_DIVIDENDS.search(_local(concept)):
+                    amount = _income_value(face, concept, period)
+                    if amount:
+                        parts.append({'concept': concept, 'value': _plain(amount)})
+            return {'value': _plain(sum(Decimal(str(part['value'])) for part in parts)), 'lines': parts,
+                    'basis': 'Net income available to common stockholders plus the preferred dividends the income statement '
+                             'deducts.'}
+    return None
+
+
+def _check_net_income(lines, calendar, faces, gaps, cik):
+    """Net income attributable to the parent against the latest income statement presenting the year (face_net_income).
+
+    The record's reading stands where the statement agrees; where it differs (a consolidated figure handed on as the
+    parent's) or is missing, the statement's figure is used and the reading kept beside it."""
+    line = lines['net_income']
+    ordered = sorted((face for face in faces.values() if (face.get('statements') or {}).get('income')),
+                     key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        period = (entry['start'], entry['end'])
+        found, face = None, None
+        for face in ordered:
+            found = face_net_income(face, period)
+            if found is not None:
+                break
+        if found is None:
+            continue
+        before = line['values'].get(year)
+        source = line['sources'].get(year) or {}
+        if before is not None and _same_figure(before, found['value']):
+            continue
+        if before is not None and source.get('concept') == 'us-gaap:NetIncomeLoss':
+            # The parent's own concept is the parent's net income; a statement that shows only consolidated income
+            # (Mastercard presents net income with its small noncontrolling share elsewhere) does not replace it.
+            continue
+        _set(line, year, found['value'], {
+            'concept': ' '.join(item['concept'] for item in found['lines']), 'accession': face['accession'], 'form': face.get('form'),
+            'filed': face.get('filed'), 'filing_url': filing_index_url(cik, face['accession']), 'face_lines': found['lines'],
+            'face_check': {'status': 'replaced' if before is not None else 'face_only', 'filing': face['accession'],
+                           'statement': face['statements']['income']['title'], 'basis': found['basis'],
+                           **({'companyfacts_reading': before, 'companyfacts_basis': source.get('basis') or source.get('concept')}
+                              if before is not None else {})}})
+        if year in line.get('not_carried', {}):
+            line.setdefault('face_rejected', {})[year] = line['not_carried'].pop(year)
+        gaps[:] = [gap for gap in gaps if not (gap.get('line') == 'net_income' and str(gap.get('fiscal_year')) == year)]
 
 
 def _face_revenue(lines, calendar, faces, gaps, cik):
@@ -3052,20 +3985,41 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
     found = {}
     by_class = None
     classes = {}
+    precision = None
     if face is not None:
         for name, item in face_share_parts(face, day).items():
+            if name == '_label_precision':
+                precision = item
+                continue
             if name == '_by_class':
                 by_class = item
                 continue
             if name.startswith('_by_class_'):
                 classes[name[len('_by_class_'):]] = item
                 continue
+            if name.startswith('_'):
+                continue
             found[name] = (item[0], Decimal(str(item[1])), 'face')
+    # Each class's own count on the face (outstanding, issued, issued less the treasury shares presented).
+    class_counts, members_by_class = set(), set()
+    for item in classes.values():
+        for member, value in item[2]['members'].items():
+            members_by_class.add(member)
+            class_counts.add(Decimal(str(value)))
+    held = found.get('treasury') or classes.get('treasury')
+    if 'issued' in classes and held and not isinstance(held[1], dict):
+        class_counts |= {Decimal(str(value)) - Decimal(str(held[1])) for value in classes['issued'][2]['members'].values()}
     for name, concepts in (('outstanding', ('CommonStockSharesOutstanding',)), ('issued', ('CommonStockSharesIssued',)),
                            ('treasury', TREASURY_SHARES)):
-        if name in found:
+        if name in found or name in classes:
+            # The record does not fill a part the face presents by class: an undimensioned figure there is one class's
+            # count (Altice USA's record carries 287,413,647 at 2025, its class A, beside 183,019,831 class B on the face).
             continue
         row = _instant_row(gaap, concepts, day, as_of, 'shares')
+        if row and name != 'treasury' and len(members_by_class) >= 2 and Decimal(str(row[1]['val'])) in class_counts:
+            # Nor does a record figure equal to one class's own count stand for all of them (Constellation's record
+            # carries 172,772,446 at 2026-02-28, its class A issued less treasury, beside 25,923 class 1 shares).
+            continue
         if row:
             found[name] = ('us-gaap:' + row[0], Decimal(str(row[1]['val'])), 'companyfacts', row[1]['filed'])
     if 'treasury' not in found and face is not None and 'outstanding' in found and 'issued' in found and \
@@ -3083,6 +4037,18 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
                                        'tagged on the date, and the cover count and weighted shares do not confirm the tag: '
                                        'shares outstanding cannot be read.')}
     if (by_class or 'issued' in classes) and 'outstanding' not in found:
+        main = share_count({name: item[:3] for name, item in found.items() if name in ('issued', 'treasury', 'trust')})
+        extra = classes.get('outstanding')
+        if main and main.get('value') and extra and Decimal(str(extra[1])) < Decimal(str(main['value'])) / 2:
+            # The main class presented without a class member and the other classes by class beside it (Simon's
+            # 297,725,698 issued common shares less 3,877,448 in treasury, plus 8,000 class B shares in 2011): their sum.
+            total = Decimal(str(main['value'])) + Decimal(str(extra[1]))
+            parts = dict(main['parts'], **{f'outstanding_{_local(member)}': {'concept': extra[0], 'value': _plain(value)}
+                                           for member, value in extra[2]['members'].items()})
+            return {'value': _plain(total), 'status': 'derived', 'parts': parts, 'source': 'face',
+                    'filed': face.get('filed') if face else None,
+                    'basis': main['basis'] + ' Plus the other classes presented by class (' + ', '.join(
+                        f'{_local(member)} {_plain(value):,}' for member, value in extra[2]['members'].items()) + ').'}
         return _class_count(face, day, found, classes, references, splits)
     if face is not None and 'outstanding' not in found and 'issued' in found and 'treasury' not in found:
         # Issued shares beside treasury stock presented at cost with no share count (FedEx): not the outstanding count.
@@ -3094,7 +4060,24 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
                     'reason': (f'Only issued shares ({_plain(found["issued"][1]):,}) are tagged on the date, while treasury '
                                f'stock of {_plain(held):,} is presented and no treasury share count is tagged: shares '
                                'outstanding cannot be read.')}
+    extra = classes.get('outstanding')
+    if extra and 'outstanding' in found and found['outstanding'][2] == 'face' and references:
+        # An undimensioned count beside other classes presented by class (Altice USA's class A without a member and its
+        # class B by member): the references (cover, weighted shares) decide whether the classes are added.
+        alone = Decimal(str(found['outstanding'][1]))
+        together = alone + Decimal(str(extra[1]))
+        if _nearest(together, references) is not None and _nearest(together, references) < (_nearest(alone, references) or 1):
+            parts = {'outstanding': {'concept': found['outstanding'][0], 'value': _plain(alone)},
+                     **{f'outstanding_{_local(member)}': {'concept': extra[0], 'value': _plain(value)}
+                        for member, value in extra[2]['members'].items()}}
+            return {'value': _plain(together), 'status': 'derived', 'parts': parts, 'source': 'face',
+                    'filed': face.get('filed') if face else None,
+                    'basis': ('Shares outstanding as presented, plus the other classes presented by class (' + ', '.join(
+                        f'{_local(member)} {_plain(value):,}' for member, value in extra[2]['members'].items()) +
+                              '): the cover count and weighted shares agree with the sum.')}
     result = share_count({name: item[:3] for name, item in found.items()}, references=references)
+    if result and precision:
+        result['label_precision'] = precision
     if result:
         result['source'] = 'face' if any(item[2] == 'face' for item in found.values()) else 'companyfacts'
         dates = [item[3] for item in found.values() if len(item) > 3] + ([face['filed']] if face is not None else [])
@@ -3124,6 +4107,28 @@ def _class_count(face, day, found, classes, references, splits=()):
             '): they convert at different rates, so they are not added into one count.')}
     total = Decimal(str(item[1]))
     basis = f'Sum of the {len(members)} classes of common stock presented by class'
+    if total <= 0:
+        return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
+            f'The classes of common stock presented by class add up to {_plain(total):,} shares: a count of zero is not '
+            'the number of shares outstanding.')}
+    issued = classes.get('issued')
+    treasury = found.get('treasury') or classes.get('treasury')
+    if name == 'outstanding' and issued and treasury and Decimal(str(treasury[1])) > 0 and \
+            Decimal(str(issued[1])) == total:
+        # The outstanding tag by class equals the issued count by class while treasury shares are tagged (Simon's
+        # 343,060,687 common 'outstanding' are its issued shares; 16,675,701 are in treasury): the cover count and the
+        # weighted shares decide whether the tag includes them, as for an undimensioned count.
+        net = total - Decimal(str(treasury[1]))
+        near_tag, near_net = _nearest(total, references), _nearest(net, references)
+        parts['treasury'] = {'concept': treasury[0], 'value': _plain(treasury[1])}
+        if near_tag is None:
+            return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
+                f'The outstanding shares by class equal the issued shares ({_plain(total):,}) while {_plain(treasury[1]):,} '
+                'treasury shares are tagged, and no cover count or weighted share count tells whether they include them.')}
+        if near_net < near_tag:
+            total = net
+            basis += (' (the outstanding tag equals the issued shares; less the treasury shares, as the cover count and '
+                      'weighted shares agree)')
     if name == 'issued':
         treasury = found.get('treasury') or classes.get('treasury')
         if treasury:
@@ -3150,20 +4155,97 @@ def _class_count(face, day, found, classes, references, splits=()):
             'shares.', 'parts': parts, 'source': 'face', 'filed': face.get('filed') if face else None}
 
 
-def _share_references(gaap, dei, day, as_of):
-    """The cover count dated within 100 days after ``day`` and the weighted shares of the period ending on it."""
+COVER_DAYS = 100
+# A count checked against both the year's weighted shares and the cover count must lie between them, within this
+# margin: shares outstanding move from the year's average toward the next count, they do not overshoot both.
+SHARE_BRACKET_MARGIN = .03
+
+
+def _share_references(gaap, dei, day, as_of, faces=None):
+    """The cover count dated within 100 days after ``day`` and the weighted shares of the period ending on it.
+
+    The cover is the record's undimensioned dei count, else the annual report's own cover summed over its classes of
+    common stock (Strategy's class A and B, Hershey's common and Class B), which the record does not carry."""
     refs = {}
-    cover = _cover_reference(dei, day, as_of)
+    cover = _cover_reference(dei, day, as_of) or _face_cover_reference(faces, day)
     if cover:
         refs['cover'] = cover
     for name, concept in (('weighted_diluted', 'WeightedAverageNumberOfDilutedSharesOutstanding'),
-                          ('weighted_basic', 'WeightedAverageNumberOfSharesOutstandingBasic')):
+                          ('weighted_basic', 'WeightedAverageNumberOfSharesOutstandingBasic'),
+                          ('weighted_basic_and_diluted', 'WeightedAverageNumberOfShareOutstandingBasicAndDiluted')):
         for unit, row in _rows(gaap, concept, as_of=as_of, forms=ANNUAL_FORMS | {'10-Q', '10-Q/A'}):
-            if unit == 'shares' and row['end'] == day and 'start' in row and row['val'] > 0:
+            if unit == 'shares' and row['end'] == day and 'start' in row and row['val'] > 0 and _annual(row['start'], row['end']):
                 if name not in refs or row['filed'] > refs[name]['filed']:
                     refs[name] = {'value': row['val'], 'filed': row['filed'], 'concept': 'us-gaap:' + concept,
                                   'accession': row['accn']}
     return refs
+
+
+def _face_cover_reference(faces, day):
+    """The cover count of the annual report for ``day`` (dated within 100 days after it), classes of common stock summed."""
+    best = None
+    for face in (faces or {}).values():
+        index = face.get('_index')
+        if index is None:
+            continue
+        labels = ((face.get('statements') or {}).get('cover') or {}).get('member_labels') or {}
+        for (concept, period), item in list(index.plain.items()) + [((c, p), None) for (c, p) in index.dimensioned]:
+            if concept != 'dei:EntityCommonStockSharesOutstanding' or period[0] is not None:
+                continue
+            days = _days(day, period[1])
+            if days is None or not 0 <= days <= COVER_DAYS:
+                continue
+            if item is not None:
+                value = Decimal(str(item[0]))
+            else:
+                cells = index.dimensioned.get((concept, period)) or {}
+                classes = {next(iter(dims))[1]: amount for dims, (amount, _) in cells.items() if len(dims) == 1 and
+                           'ClassOfStock' in next(iter(dims))[0] and _common_class(next(iter(dims))[1], labels)}
+                if not classes or len(classes) != len(cells):
+                    continue
+                value = sum((Decimal(str(amount)) for amount in classes.values()), Decimal(0))
+            if value > 0 and (best is None or period[1] < best['date']):
+                best = {'value': value, 'date': period[1], 'concept': 'dei:EntityCommonStockSharesOutstanding' +
+                        ('' if item is not None else ' (classes summed)'), 'accession': face['accession']}
+    return best
+
+
+def share_checks(count, references, day):
+    """What a carried share count was checked against: its date (the balance-sheet date), the cover count's date and
+    distance in days, and each reference's ratio to the count."""
+    out = {'count_date': day, 'tie_tolerance': SHARE_TIE_TOLERANCE, 'bracket_margin': SHARE_BRACKET_MARGIN}
+    for name, ref in (references or {}).items():
+        if ref and ref.get('value'):
+            out[name] = {'value': _plain(Decimal(str(ref['value']))), 'ratio_to_count': round(float(ref['value']) / float(count), 4)
+                         if count else None, **({'date': ref['date'], 'days_after_count': _days(day, ref['date'])} if ref.get('date') else {})}
+    out['bracket'] = ('passed' if references.get('cover') and any(references.get(name) for name in
+                      ('weighted_basic', 'weighted_basic_and_diluted', 'weighted_diluted')) else
+                      'not run: the cover count and the weighted shares are not both known')
+    return out
+
+
+def share_bracket(count, references, splits=()):
+    """None where the count lies between the year's weighted shares and the cover count (within 3%), or where both
+    are not known; else the reason. Independent of the count's own source: the weighted shares come from the income
+    statement and the cover from the cover page. A count with the treasury shares left in (Simon's 343m against
+    326m weighted and 325m on the cover) is above both."""
+    weighted = next((references[name] for name in ('weighted_basic', 'weighted_basic_and_diluted', 'weighted_diluted')
+                     if (references.get(name) or {}).get('value')), None)
+    cover = references.get('cover')
+    if not count or not weighted or not (cover or {}).get('value'):
+        return None
+    values = [float(weighted['value']), float(cover['value'])]
+    low, high = min(values) / (1 + SHARE_BRACKET_MARGIN), max(values) * (1 + SHARE_BRACKET_MARGIN)
+    count = float(count)
+    if low <= count <= high:
+        return None
+    for _, factor in splits or ():
+        if any(low <= count * f <= high for f in (factor, 1 / factor)):
+            return None
+    return (f'The count {count:,.0f} is outside the range of the year\'s weighted shares ({float(weighted["value"]):,.0f}, '
+            f'{weighted["concept"]}) and the cover count ({float(cover["value"]):,.0f} on {cover.get("date")}), by more '
+            f'than {SHARE_BRACKET_MARGIN:.0%}: a count read from the statements must lie between the year\'s average and '
+            'the next count, so it is not carried.')
 
 
 def _cover_reference(dei, day, as_of):
@@ -3185,6 +4267,8 @@ def share_tie(count, references, splits=()):
     """None where the count ties to a reference (within 15%, or by the ratio of one of the issuer's stock ``splits``),
     else the reason it does not."""
     known = {name: ref for name, ref in references.items() if ref and ref.get('value')}
+    if count is not None and Decimal(str(count)) <= 0:
+        return f'The count is {_plain(count):,}: zero shares is not the number of shares outstanding, and it is not carried.'
     if not count or not known:
         return None
     factors = [factor for _, factor in splits or ()]
@@ -3284,6 +4368,11 @@ def _preferred_shares(faces, gaap, day, as_of):
         value = face['_index'].plain.get(('us-gaap:PreferredStockSharesOutstanding', (None, day)))
         if value is not None:
             return value[0]
+    for face in faces.values():
+        # Preferred shares outstanding presented by class only (AT&T's series).
+        by_class = _class_cells(face['_index'], 'us-gaap:PreferredStockSharesOutstanding', day)
+        if by_class and 'all' not in by_class:
+            return sum((Decimal(str(value)) for value in by_class.values()), Decimal(0))
     row = _instant_row(gaap, ('PreferredStockSharesOutstanding',), day, as_of, 'shares')
     return Decimal(str(row[1]['val'])) if row else None
 
@@ -3373,7 +4462,8 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                 source['face_check'] = {'status': status, **({'companyfacts_reading': before,
                                                                'companyfacts_basis': debt['sources'][year]['derived']}
                                                               if status == 'replaced' else {})}
-                for key in ('zero_basis', 'not_added', 'latest_face_unreadable', 'segment_details_left_out', 'includes_finance_leases'):
+                for key in ('zero_basis', 'not_added', 'latest_face_unreadable', 'segment_details_left_out', 'includes_finance_leases',
+                            'read_by_label', 'mixed_lines_left_out', 'mixed_lines_basis', 'totals_over_lines_left_out'):
                     if record.get(key):
                         source[key] = record[key]
                 captive = captive_finance_debt(record)
@@ -3404,7 +4494,8 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             record = _earlier_if_unreadable(face_cash(face, day), faces, day, lambda other: face_cash(other, day))
             if record['status'] == 'read':
                 source = _face_source(record, 'face balance sheet: ' + ' + '.join(line['concept'] for line in record['lines']))
-                for key in ('cash_line_basis', 'latest_face_unreadable', 'segment_details_left_out'):
+                for key in ('cash_line_basis', 'latest_face_unreadable', 'segment_details_left_out', 'totals_over_lines_left_out',
+                            'cash_lines_left_out'):
                     if record.get(key):
                         source[key] = record[key]
                 before = lines['cash']['values'].get(year)
@@ -3515,25 +4606,37 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                 # (MetLife's $0.01 par rounds to zero); a redeemed or converted one (Danaher 2023) is none.
                 shares_out = _preferred_shares(faces, gaap, day, as_of)
                 outstanding = carrying > 0 or (shares_out is not None and shares_out > 0)
+                # Par where the dividends exceed the carrying amount (AT&T's series at $1 par round to 0 beside 202m of
+                # dividends); a nil carrying amount with no dividends and no confirmed preference stands (Bristol-Myers'
+                # 2,953 shares of $2 convertible preferred, about $0.15m).
                 par = outstanding and dividends is not None and dividends > carrying
                 if preference is not None and preference > carrying:
                     record = dict(record, value=_plain(preference), liquidation_preference=_plain(preference),
                                   preference_source=where, basis=(
                                       'The aggregate liquidation preference, above the carrying amount the balance sheet '
                                       'presents (par value, the proceeds in paid-in capital): the claim ahead of common equity.'))
+                elif par and next((why for other in [face] + list(faces.values()) for why in [_class_preference_gap(other, day)]
+                                   if why), None):
+                    why = next(why for other in [face] + list(faces.values()) for why in [_class_preference_gap(other, day)] if why)
+                    record = {'status': 'gap', 'reason': (
+                        f'Preferred stock is carried at {_plain(carrying):,} on {day}, below the preferred dividends: par value, '
+                        'not the claim; ' + why + ' The claim is not read from another date.')}
                 elif par:
                     value, when, where = _nearest_preference(faces, gaap, day, as_of)
                     if value and value > carrying:
                         record = dict(record, value=_plain(value), liquidation_preference=_plain(value), preference_source=where,
                                       preference_date=when, basis=(
-                                          f'Carried at {_plain(carrying):,}, below the preferred dividends of {_plain(dividends):,}: '
-                                          f'par value. The liquidation preference tagged on {when}, the nearest date (same '
+                                          f'Carried at {_plain(carrying):,}, ' + (f'below the preferred dividends of {_plain(dividends):,}'
+                                          if dividends is not None else f'with {_plain(shares_out):,} preferred shares outstanding') +
+                                          f': par value. The liquidation preference tagged on {when}, the nearest date (same '
                                           'preferred shares outstanding where both dates tag them), is the claim.'))
                     else:
                         record = {'status': 'gap', 'reason': (
-                            f'Preferred stock is carried at {_plain(carrying):,} on {day}, below the fiscal {year} preferred '
-                            f'dividends of {_plain(dividends):,}: that is par value, not the claim, and '
-                            'no liquidation preference is tagged on the date or within fifteen months.')}
+                            f'Preferred stock is carried at {_plain(carrying):,} on {day}, ' +
+                            (f'below the fiscal {year} preferred dividends of {_plain(dividends):,}' if dividends is not None and dividends > carrying
+                             else f'with {_plain(shares_out):,} preferred shares outstanding') +
+                            ': that is par value, not the claim, and no liquidation preference is tagged on the date or within '
+                            'fifteen months (nor a preference per share for every class with shares).')}
             if record['status'] == 'read' and record.get('zero_basis') and evidence and evidence is not dividends:
                 record = {'status': 'gap', 'reason': (
                     f'The balance sheet of {face["accession"]} presents no preferred stock on {day}, but the record carries '
@@ -3583,7 +4686,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
         # Shares outstanding.
         shares = lines['shares_outstanding']
         before = shares['values'].get(year)
-        references = _share_references(gaap, dei, day, as_of)
+        references = _share_references(gaap, dei, day, as_of, faces)
         # The latest balance sheet presenting the date may leave its share counts to the year it is for (Ford's
         # parenthetical): the latest one presenting the counts on the date, else the date's own.
         share_face = next((other for other in _faces_for(faces, day) if face_share_parts(other, day)), face) if face else None
@@ -3593,7 +4696,7 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             status = 'gap'
         elif counted and counted.get('value') is not None:
             value = counted['value']
-            miss = share_tie(value, references, splits)
+            miss = share_tie(value, references, splits) or share_bracket(value, references, splits)
             changed = before is not None and not _close(before, value)
             status = ('replaced' if changed else 'face_only' if before is None else 'tied') if face else 'unavailable'
             if not changed and before is not None and _trailing_zeros(value) < _trailing_zeros(before):
@@ -3615,15 +4718,19 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                                                                'companyfacts_concept': old.get('concept')} if changed else {})}}
                 if factor != 1.0:
                     source['split_factor_to_latest_basis'] = snap_split(factor)
+                source['share_checks'] = share_checks(value, references, day)
+                if counted.get('label_precision'):
+                    source['label_precision'] = counted['label_precision']
                 _set(shares, year, value, source)
                 shares.setdefault('values_split_adjusted', {})[year] = _plain(
                     (Decimal(str(value)) * Decimal(str(source.get('split_factor_to_latest_basis', 1)))).quantize(Decimal(1)))
             else:
                 shares['sources'][year]['face_check'] = {'status': status}
+                shares['sources'][year]['share_checks'] = share_checks(value, references, day)
         else:
             status = 'unavailable'
             if before is not None:
-                miss = share_tie(before, references, splits)
+                miss = share_tie(before, references, splits) or share_bracket(before, references, splits)
                 if miss:
                     _drop(shares, year, miss)
                     status = 'gap'
@@ -3685,9 +4792,10 @@ def _annual_breaks(lines, calendar, all_readings, splits):
 
 
 def issuer_by_year(gaap, issuer, calendar, as_of=None, faces=None):
-    """{fiscal year: issuer_kind on that year's balance sheet}. A kind the SIC code sets holds every year; one the
-    statements set is read year by year (a structure test passes or fails on each balance sheet)."""
-    if not issuer or 'evidence' not in issuer or str(issuer.get('basis') or '').startswith('SIC') and issuer.get('financial'):
+    """{fiscal year: issuer_kind on that year's balance sheet}. Every kind is read year by year from that year's
+    statements: the SIC code is today's, the structure test is the year's (deposits, reserves, leverage, interest
+    income and premiums on that balance sheet and income statement)."""
+    if not issuer or 'evidence' not in issuer:
         return {str(entry['fiscal_year']): issuer for entry in calendar}
     out = {}
     for entry in calendar:
@@ -3727,6 +4835,88 @@ def _check_operating_income(lines, calendar, issuer, gaps):
     line['checks'] = checks
     if kept:
         line['not_carried'] = kept
+
+
+EPS_IDENTITY_SHARE = .02
+
+
+def _face_diluted_shares(lines, calendar, faces, cik):
+    """Diluted shares where the record has none but the income statement gives them by class (Hershey: its common
+    stock's diluted count, which assumes its Class B converts): the class whose diluted EPS times diluted shares is net
+    income, within 2%. The identity is the check; a class that does not meet it is not used."""
+    ordered = sorted((face for face in faces.values() if (face.get('statements') or {}).get('income')),
+                     key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        income = lines['net_income']['values'].get(year)
+        if year in lines['diluted_shares']['values'] or income is None:
+            continue
+        period = (entry['start'], entry['end'])
+        for face in ordered:
+            index = face['_index']
+            shares = {next(iter(dims))[1]: value for dims, (value, unit) in
+                      (index.dimensioned.get(('us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding', period)) or {}).items()
+                      if len(dims) == 1 and 'ClassOfStock' in next(iter(dims))[0] and unit == 'shares'}
+            eps = {next(iter(dims))[1]: value for dims, (value, unit) in
+                   (index.dimensioned.get(('us-gaap:EarningsPerShareDiluted', period)) or {}).items()
+                   if len(dims) == 1 and 'ClassOfStock' in next(iter(dims))[0]}
+            fits = [(member, count) for member, count in shares.items() if member in eps and count and
+                    abs(float(eps[member]) * float(count) - float(income)) <= max(EPS_IDENTITY_SHARE * abs(float(income)),
+                                                                              .006 * float(count))]
+            if fits:
+                member, count = max(fits, key=lambda item: item[1])
+                lines['diluted_shares']['values'][year] = _plain(count)
+                lines['diluted_shares']['sources'][year] = {
+                    'concept': 'us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding', 'member': member,
+                    'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+                    'filing_url': filing_index_url(cik, face['accession']),
+                    'basis': (f'Diluted shares are given only by class: {_local(member)}\'s diluted count, whose diluted EPS '
+                              f'({_plain(eps[member])}) times it is net income within 2%.')}
+                lines['diluted_shares'].get('gap_reasons', {}).pop(year, None)
+                lines['diluted_shares'].setdefault('values_split_adjusted', {})[year] = _plain(count)
+                break
+
+
+def _check_eps_identity(lines, calendar, gaps):
+    """Diluted EPS times diluted shares against net income: a check independent of each figure's own source.
+
+    The three come from different lines of the income statement. Where the product is net income to common or the
+    parent's net income (the diluted numerator adds back convertible preferred dividends) within 2% or a cent a share,
+    the year passes (``eps_check`` 'passed'). Where only a share count a thousand or a million times larger passes,
+    the share count is tagged out of scale (McDonald's 751.8 diluted shares for 2021, in millions) and is a stated gap.
+    Any other failure is stated on both figures (``eps_check`` 'failed')."""
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        eps = lines['diluted_eps']['values'].get(year)
+        shares = lines['diluted_shares']['values'].get(year)
+        targets = [value for value in (lines['net_income_to_common']['values'].get(year), lines['net_income']['values'].get(year))
+                   if value is not None]
+        if eps is None or not shares or not targets:
+            continue
+
+        def passes(count):
+            implied = float(eps) * float(count)
+            return any(abs(implied - float(value)) <= max(EPS_IDENTITY_SHARE * abs(float(value)), .006 * float(count))
+                       for value in targets)
+        check = {'diluted_eps': _plain(Decimal(str(eps))), 'diluted_shares': _plain(Decimal(str(shares))),
+                 'implied_net_income': round(float(eps) * float(shares)), 'net_income_to_common': targets[0]}
+        if passes(shares):
+            lines['diluted_shares']['sources'][year]['eps_check'] = dict(check, status='passed')
+            continue
+        scale = next((factor for factor in (1000, 1000000) if passes(float(shares) * factor)), None)
+        if scale:
+            reason = (f'Diluted EPS {eps} times the tagged diluted share count {_plain(Decimal(str(shares))):,} is '
+                      f'{float(eps) * float(shares):,.0f}, against net income to common of {targets[0]:,}: the count is tagged '
+                      f'{scale:,} times too small (a figure in {"thousands" if scale == 1000 else "millions"} without its scale), '
+                      'so it is not carried.')
+            _drop(lines['diluted_shares'], year, reason)
+            lines['diluted_shares'].get('values_split_adjusted', {}).pop(year, None)
+            continue
+        for name in ('diluted_shares', 'net_income'):
+            if year in lines[name]['sources']:
+                lines[name]['sources'][year]['eps_check'] = dict(check, status='failed', note=(
+                    'Diluted EPS times diluted shares is not net income to common within 2%: one of the three is not the '
+                    'statement\'s, or the diluted numerator differs (two-class method, discontinued operations).'))
 
 
 def _derive(lines, calendar):
@@ -3797,7 +4987,14 @@ SEGMENT_LINES = {
     'revenue': (('RevenueFromContractWithCustomerExcludingAssessedTax', 'RevenueFromContractWithCustomerIncludingAssessedTax',
                  'Revenues', 'SalesRevenueNet', 'SalesRevenueGoodsNet', 'SalesRevenueServicesNet',
                  'SegmentReportingInformationRevenue', 'RevenuesNetOfInterestExpense',
-                 'SegmentReportingInformationRevenueFromExternalCustomers'),
+                 'SegmentReportingInformationRevenueFromExternalCustomers',
+                 # Health care organizations' revenue elements (HCA tags its segments' 2013-2015 revenue, net of the
+                 # provision for doubtful accounts, under the second); revenue before that provision is not revenue.
+                 'HealthCareOrganizationRevenue', 'HealthCareOrganizationPatientServiceRevenueLessProvisionForBadDebts') +
+                # Every concept the annual record reads as revenue is segment revenue too.
+                tuple(concept for concept in REVENUE_LINE if concept not in (
+                    'RevenueFromContractWithCustomerExcludingAssessedTax', 'RevenueFromContractWithCustomerIncludingAssessedTax',
+                    'Revenues', 'SalesRevenueNet', 'SalesRevenueGoodsNet', 'SalesRevenueServicesNet', 'RevenuesNetOfInterestExpense')),
                 re.compile(r'(?:SegmentReportingInformation|Segment)?(?:Total|Net)?(?:Operating)?(?:Revenues?|Sales)'
                            r'(?!\w*(?:Cost|Expense|Deferred|Intersegment|Unearned|Receivable|Percent|Growth|Allowance|Reserve|'
                            r'Return|Discount|Unbilled|Proceeds|Recogni|Remaining|Backlog|Gain|Loss|Tax|Margin|PerShare|Ratio))\w*'),
@@ -3982,8 +5179,47 @@ def _geographic_segments(facts):
                    for axis, member in fact['dims'].items()) for fact in facts)
 
 
+def _without_group_axis(facts):
+    """Segment facts that also carry the segment's group on one more axis (Emerson from fiscal 2023 tags each segment's
+    revenue with its business group, Intelligent Devices or Software and Control, on srt:ProductOrServiceAxis): where every
+    segment of a concept and period has exactly one member of that axis and no fact without it, the group is a label of
+    the segment, not a breakdown, and the fact is read as the segment's."""
+    plain, grouped, axes_used = set(), defaultdict(set), defaultdict(set)
+    for fact in facts:
+        dims = fact['dims']
+        segment = next(((axis, member) for axis, member in dims.items() if _local(axis) in SEGMENT_AXES), None)
+        if not segment:
+            continue
+        extra = [axis for axis in dims if _local(axis) not in SEGMENT_AXES and _local(axis) != CONSOLIDATION_AXIS]
+        key = (fact['concept'], fact['start'], fact['end'], segment)
+        if not extra:
+            plain.add(key)
+        elif len(extra) == 1:
+            grouped[key + (extra[0],)].add(dims[extra[0]])
+            axes_used[key].add(extra[0])
+    # A segment broken down on a second axis as well is not labelled by the first: Intel's FY2020 10-K tags IOTG's 2018
+    # revenue by product (3,455 and 698) and by market category (4,153, the Internet of Things total with Mobileye).
+    collapsible = {key for key, members in grouped.items() if len(members) == 1 and key[:4] not in plain and
+                   len(axes_used[key[:4]]) == 1}
+    by_axis = defaultdict(set)
+    for key in grouped:
+        by_axis[(key[0], key[1], key[2], key[4])].add(key in collapsible)
+    out = []
+    for fact in facts:
+        dims = fact['dims']
+        segment = next(((axis, member) for axis, member in dims.items() if _local(axis) in SEGMENT_AXES), None)
+        extra = [axis for axis in dims if _local(axis) not in SEGMENT_AXES and _local(axis) != CONSOLIDATION_AXIS] if segment else []
+        if segment and len(extra) == 1:
+            key = (fact['concept'], fact['start'], fact['end'], segment, extra[0])
+            if key in collapsible and by_axis[(key[0], key[1], key[2], key[4])] == {True}:
+                fact = dict(fact, dims={axis: member for axis, member in dims.items() if axis != extra[0]})
+        out.append(fact)
+    return out
+
+
 def _filing_observations(facts, ends, offset):
     """Per line and concept, the filing's segment-axis and reconciling observations by fiscal year."""
+    facts = _without_group_axis(facts)
     geographic = _geographic_segments(facts)
     axes = SEGMENT_AXES | ({GEOGRAPHIC_AXIS} if geographic else set())
     groups = set()
@@ -4087,7 +5323,7 @@ def _expense_sign(concept):
     return 1
 
 
-def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals, other, annual_line):
+def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals, other, annual_line, presented=None):
     """Tie one year's segment figures to the consolidated total in the same filing."""
     annual_value = (annual_line or {}).get('values', {}).get(str(year))
     not_carried = (annual_line or {}).get('not_carried', {}).get(str(year))
@@ -4154,6 +5390,59 @@ def _tie_year(line, concept, level, year, members, reconciling, subtotal, totals
     if annual_value is not None:
         result['annual_record'] = annual_value
         result['annual_record_difference'] = _plain(Decimal(str(annual_value)) - target)
+        # The segments must add up to the income statement's figure, not only to their own concept's total: Lindsay's
+        # segment revenue from contracts with customers ties exactly to that concept's total, 16,073 short of its
+        # operating revenues (lease revenue left out). A difference beyond the rounding of the two figures is a failed tie.
+        rounding = Decimal(10) ** min(_trailing_zeros(annual_value), 6) / 2 + Decimal(10) ** min(_trailing_zeros(target), 6) / 2
+        allowed = max(tolerance, rounding)
+        own = ((presented or {}).get('revenue') or {}).get(year) if line == 'revenue' else None
+        concepts = (presented or {}).get('concepts') if presented is not None else None
+        if own is not None:
+            # The filing's own top line: a later restatement of the year is not a failed tie.
+            rounding_own = Decimal(10) ** min(_trailing_zeros(own), 6) / 2 + Decimal(10) ** min(_trailing_zeros(target), 6) / 2
+            result['face_top_line'] = _plain(own)
+            result['ties_to_face_top_line'] = abs(own - target) <= max(tolerance, rounding_own)
+        if line == 'revenue' and own is not None and not result['ties_to_face_top_line'] and result.get('ties'):
+            result['ties_to_annual_record'] = abs(Decimal(str(annual_value)) - target) <= allowed
+            if concepts is not None and target_concept in concepts:
+                result['annual_record_note'] = (f'The segments add up to {target_concept}, a line the filing\'s income '
+                                                f'statement presents ({_plain(target):,}); its revenue top line of '
+                                                f'{_plain(own):,} includes lines outside the segment note.')
+            else:
+                result['ties_to_concept_total'] = result['ties']
+                result['ties'] = False
+                result['unexplained_difference'] = _plain(own - total)
+                result['note'] = (f'The segments add up to the filing\'s total of {target_concept} ({_plain(target):,}), a '
+                                  'figure its income statement does not present, while its revenue top line is '
+                                  f'{_plain(own):,}: the segment figures are a part of revenue (a contract, services or '
+                                  'product slice), not the segments\' revenue, and the tie fails.')
+        elif own is not None:
+            result['ties_to_annual_record'] = abs(Decimal(str(annual_value)) - target) <= allowed or result['ties_to_face_top_line']
+        elif line == 'revenue' and abs(Decimal(str(annual_value)) - target) > allowed and result.get('ties'):
+            result['ties_to_annual_record'] = False
+            if presented is None:
+                result['annual_record_note'] = (f'The segments add up to the filing\'s total of {target_concept} '
+                                                f'({_plain(target):,}), not the annual record\'s {line.replace("_", " ")} of '
+                                                f'{_plain(Decimal(str(annual_value))):,}; the filing\'s income statement was not '
+                                                'read, so whether that total is a line it presents is not checked.')
+            elif target_concept in (presented.get('concepts') or ()):
+                # The segments add up to a line the income statement itself presents (Walmart's net sales, without its
+                # membership and other income): the tie holds to that reported line, and the rest of revenue is stated.
+                result['annual_record_note'] = (f'The segments add up to {target_concept}, a line the filing\'s income '
+                                                f'statement presents ({_plain(target):,}); the annual record\'s '
+                                                f'{line.replace("_", " ")} of {_plain(Decimal(str(annual_value))):,} includes '
+                                                'lines outside the segment note.')
+            else:
+                result['ties_to_concept_total'] = result['ties']
+                result['ties'] = False
+                result['unexplained_difference'] = _plain(Decimal(str(annual_value)) - total)
+                result['note'] = (f'The segments add up to the filing\'s total of {target_concept} ({_plain(target):,}), a '
+                                  'figure its income statement does not present, but the annual record\'s '
+                                  f'{line.replace("_", " ")} is {_plain(Decimal(str(annual_value))):,}: the segment figures '
+                                  'are a part of the line (a contract, services or product slice), not the segments\' '
+                                  'figures, and the tie fails.')
+        elif line in FAMILY_LINES:
+            result['ties_to_annual_record'] = abs(Decimal(str(annual_value)) - target) <= allowed
     if not_carried:
         result['consolidated_note'] = ('The consolidated total here is the tagged us-gaap:OperatingIncomeLoss, which the '
                                        'annual record does not carry as operating income: ' + not_carried['reason'])
@@ -4359,7 +5648,7 @@ def _member_roles(observations):
     return roles
 
 
-def _options(line, observations, roles, totals, other, annual_line):
+def _options(line, observations, roles, totals, other, annual_line, presented=None):
     """Candidate readings of one line in one filing: (concept, level) with per-year members and tie-outs."""
     options = []
     for concept, slots in observations.get(line, {}).items():
@@ -4375,7 +5664,7 @@ def _options(line, observations, roles, totals, other, annual_line):
             if not members or frozenset(members) in seen:
                 continue
             seen.add(frozenset(members))
-            members, set_aside = _set_aside_members(line, concept, members, totals)
+            members, set_aside = _set_aside_members(line, concept, members, totals, reconciling)
             if not members:
                 continue
             years = sorted({year for values in members.values() for year in values})
@@ -4385,23 +5674,33 @@ def _options(line, observations, roles, totals, other, annual_line):
                 cells += len(present)
                 recon = {key: values[year] for key, values in reconciling.items() if year in values}
                 ties[year] = _tie_year(line, concept, level, year, present, recon, subtotal.get(year, {}).get('value'),
-                                       totals, other, annual_line)
+                                       totals, other, annual_line, presented)
                 for key, why in set_aside.items():
                     if year in why['years']:
                         ties[year][0].setdefault('members_set_aside', {})[key] = {
                             'reason': why['reason'], 'value': _plain(why['years'][year])}
             tie_count = sum(1 for result, _ in ties.values() if result.get('ties'))
+            # Options whose consolidated total is the annual record's figure come first (Lindsay's segment operating
+            # revenues over its contract-revenue slice; Occidental's segment net sales over its ASC 606 table).
+            # Only where the segments tie as well: a consolidated total equal to the annual record does not rank an option
+            # whose segments miss it (Walmart's segment Revenues, 36m short of total revenues in fiscal 2026, against its
+            # segment net sales, exact to the net sales line its income statement presents).
+            annual_ties = sum(1 for result, _ in ties.values() if result.get('ties') and result.get('ties_to_annual_record'))
+            # Where no option's segments tie, the one whose consolidated total is the annual record's figure still comes
+            # first (Occidental 2022 to 2025: segment net sales over the ASC 606 table, both short of revenue).
+            annual_totals = sum(1 for result, _ in ties.values() if result.get('ties_to_annual_record'))
             if len(members) < 2 and not tie_count:
                 # One segment's figure is not a breakdown (Apple tags capital expenditure for Retail only).
                 continue
             options.append({'concept': concept, 'level': level, 'members': members, 'reconciling': reconciling,
-                            'years': years, 'ties': ties, 'cells': cells, 'tie_count': tie_count,
+                            'years': years, 'ties': ties, 'cells': cells, 'tie_count': tie_count, 'annual_ties': annual_ties,
+                            'annual_totals': annual_totals,
                             'rank': _concept_rank(concept, line),
                             'level_rank': ('segment', 'segment_with_breakdown', 'segment_group').index(level)})
     return options
 
 
-def _set_aside_members(line, concept, members, totals):
+def _set_aside_members(line, concept, members, totals, reconciling=None):
     """(segments, {member: why}) with segment-axis subtotals and all-zero members left out of the segments.
 
     A member equal to the sum of two or more of the others in a year, whose removal
@@ -4411,7 +5710,9 @@ def _set_aside_members(line, concept, members, totals):
     Health and Essential Health' member is the two segments). A member whose every
     value on the line is zero in the filing is a reconciling caption tagged on the
     segment axis (Pfizer's certain significant items, purchase accounting adjustments),
-    not a segment.
+    not a segment. The test of closeness counts the filing's reconciling items for the year (Intel's intersegment
+    eliminations of 17,288m in 2024): without them, a real segment ('Client Computing Group', 33,346m, near DCAI plus
+    Intel Foundry) can look like a subtotal.
     """
     set_aside = {}
     for key, years in members.items():
@@ -4440,7 +5741,9 @@ def _set_aside_members(line, concept, members, totals):
             tolerance = _tolerance(decimals, len(others) + 1)
             subset = _subset_tie(others, value, tolerance)
             words = _words(key)
-            if (not subset or len(subset) < 2) and words and words[-1] in ('segments', 'group', 'groups'):
+            if (not subset or len(subset) < 2) and words and (words[-1] in ('segments', 'group', 'groups') or words[0] == 'total'):
+                # Also a member named as a total ('Total Optum', 101,280 for 2018: OptumHealth, OptumInsight and OptumRx
+                # less their eliminations).
                 # A group of segments named as such ('NBCUniversal Segments'): its parts add up to it within the group's
                 # own eliminations, a few percent.
                 subset = _subset_tie(others, value, max(tolerance, abs(value) * Decimal('0.03')))
@@ -4449,6 +5752,7 @@ def _set_aside_members(line, concept, members, totals):
             target = next((totals[name][year][0] for name in [concept] + ['us-gaap:' + local for local in SEGMENT_LINES[line][3]]
                            if year in totals.get(name, {})), None)
             everything = sum(members[other][year]['value'] for other in members if other not in set_aside and year in members[other])
+            everything += sum((items[year]['value'] for items in (reconciling or {}).values() if year in items), Decimal(0))
             if target is not None and abs(everything - value - target) >= abs(everything - target):
                 continue
             set_aside[key] = {'reason': ('The subtotal of ' + ', '.join(_label(other) for other, _ in subset) +
@@ -4517,7 +5821,8 @@ def read_filings(cik, filings, retriever):
     return out
 
 
-def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, first_year, last_year, prefetched=None):
+def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, first_year, last_year, prefetched=None,
+                    face_income=None):
     """Segment lines by fiscal year from each annual filing's XBRL (see the module docstring).
 
     ``prefetched`` is ``read_filings``' result where the caller already read the filings.
@@ -4565,11 +5870,13 @@ def segment_history(cik, filings, retriever, calendar, offset, annual_lines, *, 
         basis = {}            # year -> record
         for record in newest_first:
             options = _options(line, record['observations'], record['roles'], record['totals'], record['other'],
-                               annual_lines.get(line) if line in FAMILY_LINES else None)
+                               annual_lines.get(line) if line in FAMILY_LINES else None,
+                               (face_income or {}).get(record['accession']))
             if not options:
                 continue
-            option = max(options, key=lambda item: (item['tie_count'], _continuity(item, members, series), item['cells'],
-                                                     -item['level_rank'], -item['rank']))
+            option = max(options, key=lambda item: (item['annual_ties'], item['tie_count'], item['annual_totals'],
+                                                    _continuity(item, members, series),
+                                                     item['cells'], -item['level_rank'], -item['rank']))
             chosen[record['accession']] = option
             for year in option['years']:
                 if first_year <= year <= last_year and year not in basis:
@@ -4967,6 +6274,12 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
         # The category (captive finance) needs the latest balance sheet as presented.
         issuer = issuer_kind(gaap, identity['sic'], as_of, face=latest_face)
         result['issuer_kind'] = issuer
+    try:
+        # Version 1's scope, from what the company files and reports (the pipeline refuses before any paid call).
+        submissions = retriever.json(f'{SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
+        result['filer_scope'] = scope_from_submissions(gaap, submissions, as_of=as_of)
+    except (HistoryUnavailable, ValueError, TypeError) as error:
+        result['filer_scope'] = {'supported': None, 'category': None, 'reasons': [f'Scope not read: {error}'], 'evidence': {}}
     result['annual'] = annual_record(payload, cik=cik, calendar=calendar, as_of=as_of, predecessors=predecessors,
                                      issuer=issuer, faces=faces)
     if statements:
@@ -4976,9 +6289,22 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
                                    'readings, not tied to the statements (face_check "unavailable").'})
     if segments and filings is not None:
         try:
+            # Each filing's own income statement: the concepts it presents, and its revenue top line for each year it
+            # presents (a segment note is tied to its own filing's statement, not to a later restatement).
+            by_year = (result.get('annual') or {}).get('issuer_kind_by_year') or {}
+            face_income = {}
+            for accession, face in (faces or {}).items():
+                if face.get('status') != 'read':
+                    continue
+                tops = {}
+                for entry in calendar:
+                    top = face_top_line(face, (entry['start'], entry['end']), by_year.get(str(entry['fiscal_year'])))
+                    if top is not None:
+                        tops[entry['fiscal_year']] = Decimal(str(top['value']))
+                face_income[accession] = {'concepts': set(_face_concepts(face, 'income') or ()), 'revenue': tops}
             result['segments'] = segment_history(cik, filings, retriever, calendar, offset, result['annual']['lines'],
                                                  first_year=calendar[0]['fiscal_year'], last_year=calendar[-1]['fiscal_year'],
-                                                 prefetched=prefetched)
+                                                 prefetched=prefetched, face_income=face_income)
         except HistoryUnavailable as error:
             result['segments'] = None
             gaps.append({'reason': f'Segment history unavailable: {error}'})

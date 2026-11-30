@@ -121,7 +121,9 @@ class CaterpillarFaceTests(unittest.TestCase):
                  'preferred_stock': {'value': 0, 'basis': 'package_bridge', 'source': {}}}
         record = {'notes': []}
         summary = peers._face_guard(lines, self.face, '2025-12-31', {}, '2026-11-27', 18230, record)
-        self.assertEqual(summary['lines'], {'debt': 'replaced', 'cash': 'tied', 'preferred_stock': 'tied'})
+        # Noncontrolling interests are read from the face too (review-data-4 M8): no reading was given, so it is the face's.
+        self.assertEqual(summary['lines'], {'debt': 'replaced', 'cash': 'tied', 'preferred_stock': 'tied',
+                                            'noncontrolling_interests': 'face_only'})
         self.assertEqual(lines['debt']['value'], 43330e6)
         self.assertEqual(lines['debt']['face_check']['previous_reading'], 36210e6)
         self.assertEqual(lines['debt']['basis'], 'face_statement')

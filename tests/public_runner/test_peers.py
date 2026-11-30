@@ -188,7 +188,7 @@ class PeerCollectorTests(unittest.TestCase):
             for row in history['rows']:
                 for name in ('revenue', 'operating_income', 'capital_expenditure'):
                     source = row.get('sources', {}).get(name)
-                    if source:
+                    if source and source.get('kind') != 'computed':
                         self.assertEqual(source['form'], '10-K')
                         days = (date.fromisoformat(source['end']) - date.fromisoformat(source['start'])).days
                         self.assertTrue(350 <= days <= 380, (ticker, name, days))
@@ -624,8 +624,11 @@ class StaleFiscalYearTests(unittest.TestCase):
             if 'Revenue' in concept:
                 payload['facts']['us-gaap'].pop(concept)
         _, by, _ = run(('BBB',), fake=fake)
-        self.assertEqual(by['BBB']['status'], 'excluded')
-        self.assertIn('us-gaap:RevenuesNetOfInterestExpense', by['BBB']['reason'])
+        # review-data-4 M2: a company that tags net income but no revenue concept (Truist, Fifth Third from 2024) is not
+        # dropped; its fiscal years are anchored on net income and revenue is a stated gap.
+        self.assertEqual(by['BBB']['status'], 'included')
+        self.assertIsNone(by['BBB']['figures']['revenue']['value'])
+        self.assertIn('no revenue concept', by['BBB']['figures']['revenue']['source']['formula'])
 
 
 class AgreementTests(unittest.TestCase):

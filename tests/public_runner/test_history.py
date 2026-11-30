@@ -572,8 +572,12 @@ class InsurerTests(unittest.TestCase):
                   'pretax_income': 141000, 'interest_net': 3000}
         self.assertEqual(history.check_operating_income(nvidia)['status'], 'consistent')
         self.assertEqual(history.check_operating_income({'revenue': 100, 'operating_income': 9})['status'], 'unverified')
-        bank = history.issuer_kind({}, '6021')
+        # A bank by what it reports (deposits), not by its SIC code alone (review-data-4 M1).
+        row = lambda value: {'units': {'USD': [{'end': '2025-12-31', 'val': value, 'filed': '2026-02-20', 'form': '10-K',
+                                                'accn': '0000000002-26-000001'}]}}
+        bank = history.issuer_kind({'Liabilities': row(100e9), 'Deposits': row(80e9)}, '6021')
         self.assertEqual(history.check_operating_income({'revenue': 100, 'operating_income': 9}, bank)['status'], 'not_meaningful')
+        self.assertFalse(history.issuer_kind({}, '6021')['financial'])    # a bank code without deposits is not a bank
         self.assertEqual(history.issuer_kind({}, '6211')['kind'], 'operating')    # no broker-dealer balance sheet
         self.assertEqual(history.issuer_kind({}, '6411')['kind'], 'operating')    # insurance brokers
 

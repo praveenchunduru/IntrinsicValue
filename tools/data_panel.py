@@ -168,7 +168,44 @@ PANEL = [
     ('TRV', 86312, 'insurance', 'insurer', ('insurer',)),
     ('ALL', 899051, 'insurance', 'insurer', ('insurer', 'preferred')),
     ('AIG', 5272, 'insurance', 'insurer', ('insurer', 'heavy_restater', 'preferred', 'spin_off')),
+    # Recorded cases from review-data-4 (its 19 companies) and the round-4 hold-out (15), 2026-11-29.
+    ('PNC', 713676, 'bank', 'bank', ('bank', 'preferred', 'review4')),
+    ('COF', 927628, 'bank', 'bank', ('bank', 'preferred', 'review4')),
+    ('HIG', 874766, 'insurance', 'insurer', ('insurer', 'review4')),
+    ('SPG', 1063761, 'reit', 'reit', ('reit', 'op_units', 'review4')),
+    ('D', 715957, 'utility', 'utility', ('utility', 'review4')),
+    ('OXY', 797468, 'energy', 'operating', ('preferred', 'segments_slice', 'review4')),
+    ('ALNY', 1178670, 'health', 'operating', ('losses', 'basic_and_diluted', 'review4')),
+    ('CSCO', 858877, 'technology', 'operating', ('non_december', '52_53_week', 'review4')),
+    ('T', 732717, 'telecom', 'operating', ('preferred_series', 'zero_by_class', 'review4')),
+    ('BF-B', 14693, 'consumer', 'operating', ('dual_class', 'non_december', 'review4')),
+    ('MSTR', 1050446, 'technology', 'operating', ('finance_code_not_bank', 'dual_class', 'review4')),
+    ('LNN', 836157, 'industrial', 'operating', ('segments_slice', 'extension_treasury', 'review4')),
+    ('UNH', 731766, 'health', 'insurer', ('managed_care', 'review4')),
+    ('PM', 1413329, 'consumer', 'operating', ('negative_equity', 'review4')),
+    ('FOXA', 1754301, 'media', 'operating', ('dual_class', 'non_december', 'review4')),
+    ('DD', 1666700, 'materials', 'operating', ('spin_off', 'review4')),
+    ('TMUS', 1283699, 'telecom', 'operating', ('related_party_debt', 'review4')),
+    ('APA', 1841666, 'energy', 'operating', ('revenue_with_gains', 'nci_by_member', 'review4')),
+    ('WEYS', 106532, 'consumer', 'operating', ('small_cap', 'review4')),
+    ('RF', 1281761, 'bank', 'bank', ('bank', 'holdout4')),
+    ('PGR', 80661, 'insurance', 'insurer', ('insurer', 'holdout4')),
+    ('EQR', 906107, 'reit', 'reit', ('reit', 'op_units', 'merger', 'holdout4')),
+    ('ATUS', 1702780, 'telecom', 'operating', ('related_party_debt', 'dual_class', 'holdout4')),
+    ('MUR', 717423, 'energy', 'operating', ('divestitures', 'revenue_with_gains', 'holdout4')),
+    ('HSY', 47111, 'consumer', 'operating', ('dual_class', 'holdout4')),
+    ('GIS', 40704, 'consumer', 'operating', ('non_december', 'holdout4')),
+    ('EMR', 32604, 'industrial', 'operating', ('segment_change', 'non_december', 'holdout4')),
+    ('EEFT', 1029199, 'payments', 'operating', ('finance_code_not_bank', 'holdout4')),
+    ('COIN', 1679788, 'technology', 'operating', ('finance_code_not_bank', 'dual_class', 'holdout4')),
+    ('INTC', 50863, 'technology', 'operating', ('segment_change', 'holdout4')),
+    ('HCA', 860730, 'health', 'operating', ('negative_equity', 'holdout4')),
+    ('AEP', 4904, 'utility', 'utility', ('utility', 'co_registrants', 'holdout4')),
+    ('DAL', 27904, 'transport', 'operating', ('leases', 'holdout4')),
+    ('DG', 29534, 'retail', 'operating', ('52_53_week', 'non_december', 'holdout4')),
 ]
+# The owner's v1 scope (2026-11-29): these categories are refused by history.filer_scope before any paid call.
+OUT_OF_SCOPE = frozenset({'bank', 'insurer', 'broker_dealer', 'reit', 'utility', 'foreign'})
 COMPANIES = {row[0]: {'ticker': row[0], 'cik': row[1], 'sector': row[2], 'category': row[3], 'shapes': list(row[4]),
                       'predecessors': list(row[5]) if len(row) > 5 else []} for row in PANEL}
 # Companies no data review used before this panel (the hand checks of round 3 are on these).
@@ -194,7 +231,25 @@ PEER_SETS = [
     ('JPM', ['BAC', 'C', 'WFC', 'USB', 'GS', 'AXP']),
     ('V', ['MA']),
     ('MET', ['PRU', 'AFL', 'TRV', 'ALL', 'AIG']),
+    # review-data-4's sets and the hold-out's (rivals outside the panel are read as peers only).
+    ('PNC', ['TFC', 'FITB', 'KEY', 'MTB', 'COF']),
+    ('CSCO', ['ANET', 'NOK', 'ERIC']),
+    ('OXY', ['EOG', 'DVN', 'APA', 'CNQ']),
+    ('BF-B', ['STZ', 'DEO', 'BF-A']),
+    ('T', ['VZ', 'TMUS']),
+    ('SPG', ['MAC', 'KIM', 'D', 'MSTR', 'ALNY']),
+    ('HSY', ['GIS', 'MDLZ']),
+    ('DAL', ['UAL']),
+    ('OPTU', ['CHTR']),
 ]
+# Peers that are not panel companies: their expected category for the peer checks.
+RIVALS = {'TFC': 'bank', 'FITB': 'bank', 'KEY': 'bank', 'MTB': 'bank', 'NOK': 'foreign', 'ERIC': 'foreign', 'CNQ': 'foreign',
+          'DEO': 'foreign', 'ANET': 'operating', 'EOG': 'operating', 'DVN': 'operating', 'STZ': 'operating', 'BF-A': 'operating',
+          'VZ': 'operating', 'MAC': 'reit', 'KIM': 'reit', 'MDLZ': 'operating', 'UAL': 'operating', 'CHTR': 'operating',
+          'OPTU': 'operating'}
+for _ticker, _category in RIVALS.items():
+    COMPANIES.setdefault(_ticker, {'ticker': _ticker, 'cik': 0, 'sector': '', 'category': _category, 'shapes': ['rival'],
+                                   'predecessors': []})
 BASES = ('latest', 'fiscal_year_end')
 
 
@@ -274,7 +329,8 @@ CASH_RULES = (
     ('restricted cash is not available cash', re.compile(r'Restricted')),
     ('noncurrent or long-term securities are not short-term investments', re.compile(r'Noncurrent|LongTerm')),
     ('equity stakes are investments, not cash', re.compile(r'EquitySecurities|EquityMethod')),
-    ('collateral, segregated and customer cash belong to others', re.compile(r'Collateral|Segregated|Customer|Pledged|Escrow|Trust|Fiduciary|Settlement')),
+    ('collateral, segregated and customer cash belong to others',
+     re.compile(r'Collateral|Segregated|Customer|Client|Custodial|Pledged|Escrow|Trust|Fiduciary|Settlement')),
     ('cash of a disposal group or a VIE section is part of another line',
      re.compile(r'^(?!\w*IncludingDisposal)\w*(?:Disposal|Discontinued)|HeldForSale(?!$)|VariableInterest')),
     ('cash surrender value, flows and dividends are not balances', re.compile(r'SurrenderValue|Flow|Dividend|Paid|Received|Proceeds')),
@@ -404,15 +460,27 @@ def check_history(ticker, result, faces):
     # Issuer category, year by year where history applies it.
     expected = company['category']
     found = (result.get('issuer_kind') or {}).get('category') or (result.get('issuer_kind') or {}).get('kind')
-    if found != expected:
+    if expected == 'insurer' and found == 'operating' and 'managed_care' in company['shapes']:
+        # Managed care keeps its operating income where its statement presents one (issuer_kind); v1 refuses it as an
+        # insurer (filer_scope), checked below.
+        checks.ok()
+    elif found != expected:
         checks.fail('issuer_kind', None, None, f'category {found!r}, expected {expected!r}: {result.get("issuer_kind")}')
     else:
         checks.ok()
     for year, issuer in (annual.get('issuer_kind_by_year') or {}).items():
-        if expected in ('bank', 'insurer', 'broker_dealer') and not issuer.get('financial'):
+        if expected in ('bank', 'insurer', 'broker_dealer') and not issuer.get('financial') and 'managed_care' not in company['shapes']:
             checks.fail('issuer_kind', None, year, f'{expected} by SIC or structure, but operating in fiscal {year}')
         elif expected not in ('bank', 'insurer', 'broker_dealer') and issuer.get('financial'):
             checks.fail('issuer_kind', None, year, f'classed {issuer.get("kind")} in fiscal {year}: {issuer.get("basis")}')
+        else:
+            checks.ok()
+    # Version 1 scope: refused exactly where the owner's list says (from what the company files and reports).
+    scope = result.get('filer_scope') or {}
+    if scope.get('supported') is not None:
+        if scope['supported'] == (expected in OUT_OF_SCOPE):
+            checks.fail('filer_scope', None, None, f'supported={scope["supported"]} ({scope.get("category")}) for a {expected} '
+                                                   f'company: {(scope.get("reasons") or [""])[0]}')
         else:
             checks.ok()
     calendar = result.get('fiscal_years') or []
@@ -437,6 +505,18 @@ def check_history(ticker, result, faces):
                     _check_income_gap(checks, name, year, entry, read, result)
                 continue
             _check_value(checks, name, year, day, value, source, read, payload_gaap, lines, entry, result.get('_dei'))
+        _check_eps_identity(checks, year, lines, payload_gaap, entry)
+        # A segment tie is exact only where the segments add up to the annual record's figure (Lindsay's contract slice).
+        for seg_line in ('revenue',):
+            tie = (((result.get('segments') or {}).get('tie_out') or {}).get(seg_line) or {}).get(year) or {}
+            stated = tie.get('ties_to_face_top_line') or tie.get('annual_record_note')
+            if tie.get('ties') in ('exact', 'within_rounding') and not stated and tie.get('annual_record_difference') not in (None, 0) and \
+                    tie.get('annual_record') and abs(_dec(tie['annual_record_difference'])) > max(_dec(1e6),
+                                                                                                abs(_dec(tie['annual_record'])) * Decimal('0.001')):
+                checks.fail('independent_check', 'segment_' + seg_line, year,
+                            f'segment tie {tie["ties"]!r} while the segments miss the annual record by {tie["annual_record_difference"]:,}')
+            elif tie:
+                checks.ok()
         # Preferred stock is never below the year's preferred dividends.
         preferred = (lines.get('preferred_stock') or {}).get('values', {}).get(year)
         dividends = (lines.get('preferred_dividends') or {}).get('values', {}).get(year)
@@ -567,6 +647,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
                 checks.fail('absent_is_not_zero', name, year, 'zero with no stated basis')
             else:
                 checks.ok()
+        elif name == 'shares_outstanding':
+            checks.fail('absent_is_not_zero', name, year, 'a share count of zero, whatever its parts say')
         elif not zero_line:
             checks.fail('absent_is_not_zero', name, year, 'zero with no face line reported as zero')
     filing = source.get('filing') or source.get('accession')
@@ -576,6 +658,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
         checks.fail('checked', name, year, f'the face statements of {filing}, which the value cites, could not be read by the panel')
     if name in HEADLINE_BALANCE and source.get('face_lines') is not None and face is not None:
         _check_face_lines(checks, name, year, day, value, source, face, faces)
+        if name == 'total_debt':
+            _check_label_debt(checks, year, day, value, source, face)
     elif name in HEADLINE_BALANCE and status not in (None, 'unavailable', 'restated_later', 'tied', 'replaced', 'face_only'):
         checks.fail('face_value', name, year, f'face check {status!r} without face lines')
     if name in HEADLINE_INCOME and status in ('on_face', 'face_only') and face is not None:
@@ -622,6 +706,7 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
         for row in (((((result_dei or {}).get('EntityCommonStockSharesOutstanding')) or {}).get('units') or {}).get('shares') or []):
             if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100:
                 references.append(float(row['val']))
+        _check_share_bracket(checks, year, day, value, gaap, result_dei, entry)
         ratios = (1, 1.5, 2, 3, 4, 5, 7, 8, 10, 15, 20, 1000)   # 1000: a reference tagged in thousands
         if references and not any(abs(float(value) / (ref * factor) - 1) <= .15 or abs(float(value) * factor / ref - 1) <= .15
                                   for ref in references for factor in ratios):
@@ -659,6 +744,90 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
             checks.ok()
 
 
+def _check_share_bracket(checks, year, day, value, gaap, dei, entry):
+    """independent_check: a carried share count lies between the year's weighted basic shares (the income statement)
+    and the cover count within 100 days after the date (the cover page), within 3%, where both are reported."""
+    weighted = None
+    for concept in ('WeightedAverageNumberOfSharesOutstandingBasic', 'WeightedAverageNumberOfShareOutstandingBasicAndDiluted'):
+        rows = [row for row in (((gaap.get(concept) or {}).get('units') or {}).get('shares') or [])
+                if row.get('end') == day and row.get('start') == entry['start'] and row.get('val')]
+        if rows:
+            weighted = float(max(rows, key=lambda row: row['filed'])['val'])
+            break
+    covers = [row for row in (((((dei or {}).get('EntityCommonStockSharesOutstanding')) or {}).get('units') or {}).get('shares') or [])
+              if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100]
+    if not weighted or not covers:
+        return
+    cover = float(min(covers, key=lambda row: row['end'])['val'])
+    low, high = min(weighted, cover) / 1.03, max(weighted, cover) * 1.03
+    if low <= float(value) <= high or any(low <= float(value) * f <= high for f in (2, 3, 4, 5, 10, .5, 1 / 3, .25, .2, .1)):
+        checks.ok()
+    else:
+        checks.fail('independent_check', 'shares_outstanding', year,
+                    f'{value:,} is outside the year\'s weighted basic shares ({weighted:,.0f}) and the cover count ({cover:,.0f}) '
+                    'by more than 3%')
+
+
+EPS_IDENTITY_SHARE = .02
+
+
+def _check_eps_identity(checks, year, lines, gaap, entry):
+    """independent_check: diluted EPS times diluted shares is net income to common, within 2% (or a cent a share). The
+    EPS and the share count come from other lines of the statement than net income; a consolidated figure handed on
+    as the parent's, or a share count out by a scale, breaks it. Recorded where all three are carried."""
+    eps = (lines.get('diluted_eps') or {}).get('values', {}).get(year)
+    shares = (lines.get('diluted_shares') or {}).get('values', {}).get(year)
+    income = (lines.get('net_income_to_common') or {}).get('values', {}).get(year)
+    parent = (lines.get('net_income') or {}).get('values', {}).get(year)
+    if eps is None or not shares or income is None:
+        return
+    implied = float(eps) * float(shares)
+    allowed = max(EPS_IDENTITY_SHARE * abs(float(income)), .006 * float(shares))
+    # The diluted numerator adds back the dividends of convertible preferred counted in diluted shares (Procter & Gamble):
+    # net income to common or net income attributable to the parent.
+    if any(abs(implied - float(value)) <= max(allowed, EPS_IDENTITY_SHARE * abs(float(value)))
+           for value in (income, parent) if value is not None):
+        checks.ok()
+    elif ((lines.get('diluted_shares') or {}).get('sources', {}).get(year) or {}).get('eps_check', {}).get('status') == 'failed':
+        checks.notes.append(f'eps identity {year}: stated by the collector (diluted EPS {eps} x {shares:,} = {implied:,.0f} '
+                            f'against {income:,})')
+        checks.ok()
+    else:
+        checks.notes.append(f'eps identity {year}: diluted EPS {eps} x {shares:,} diluted shares = {implied:,.0f} against net '
+                            f'income to common {income:,}')
+        checks.fail('independent_check', 'net_income', year, f'diluted EPS {eps} x diluted shares {shares:,} = {implied:,.0f}, '
+                                                             f'not net income to common {income:,} (beyond 2%)')
+
+
+def _check_label_debt(checks, year, day, value, source, face):
+    """independent_check: every liability line the balance sheet's own label calls debt (history.DEBT_LABEL, whatever
+    the concept) is in the debt figure, covered by a total in it, or stated as a mixed line; a debt line by concept or
+    label missing from all three is a violation (T-Mobile's 'Long-term debt to affiliates', us-gaap:DueToAffiliateNoncurrent)."""
+    if face is None or (face.get('labels_status') or '') != 'read':
+        return
+    included = {item['concept'] for item in source.get('face_lines') or []}
+    covered = set(source.get('lines_covered_by_a_total') or [])
+    mixed = {item['concept'] for item in source.get('mixed_lines_left_out') or []}
+    mixed |= set(source.get('segment_details_left_out') or [])
+    over = {item['concept'] for item in source.get('totals_over_lines_left_out') or []}
+    missing = []
+    for line in history._balance_lines(face):
+        if line['section'] != 'liabilities' or history.debt_line_kind(line) != 'debt':
+            continue
+        if history.FACE_LEASE_ONLY.search(history._local(line['concept'])) or line['concept'] in included | covered | mixed | over:
+            continue
+        try:
+            amount, _ = history._face_read(face, 'balance', line['concept'], (None, day))
+        except ValueError:
+            continue
+        if amount:
+            missing.append(f'{line["concept"]} "{line.get("text")}" {amount:,}')
+    if missing:
+        checks.fail('independent_check', 'total_debt', year, 'debt lines by label or concept not in the figure: ' + '; '.join(missing))
+    else:
+        checks.ok()
+
+
 def _check_face_lines(checks, name, year, day, value, source, face, faces):
     items = source.get('face_lines') or []
     total = sum((_dec(item['value']) for item in items), Decimal(0))
@@ -669,12 +838,21 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
     words, rules = {'total_debt': (DEBT_WORDS, DEBT_RULES[:4] + DEBT_RULES[5:]),
                     'cash_and_current_investments': (re.compile(CASH_WORDS.pattern + r'|AvailableForSale|HeldToMaturity|Securities|'
                                                                 r'Investments?$|InvestmentsCurrent'), CASH_RULES[2:])}.get(name, (None, ()))
+    texts = {line['concept']: line.get('text') or '' for line in _face_lines_of(face)} if face else {}
     for item in items:
         local = _identity(item['concept']) if name == 'total_debt' else _local(item['concept'])
         if words is None or _dec(item['value']) <= 0:
             continue
         rule = next((label for label, pattern in rules if pattern is not None and pattern.search(local)), None)
-        if not words.search(local) or rule:
+        # A line the filer's label calls debt is named for it whatever its concept (Netflix's 2011 note held by a related
+        # party, us-gaap:RelatedPartyTransactionDueFromToRelatedParty).
+        labelled = name == 'total_debt' and bool(history.DEBT_LABEL.search(texts.get(item['concept'], ''))) and \
+            not history.LABEL_NOT_DEBT.search(texts.get(item['concept'], ''))
+        if labelled and rule == 'totals of liabilities are not debt':
+            rule = None      # a line the label names as a note or debt ('Note payable to DIRECTV', us-gaap:OtherLiabilitiesCurrent)
+        if rule == 'receivables and assets are not debt' and re.search(r'Borrowings?$', local):
+            rule = None      # borrowings of an asset are a liability (Coinbase's crypto asset borrowings, its short-term borrowings)
+        if not (words.search(local) or labelled) or rule:
             checks.fail('of_its_kind', name, year, f'{item["concept"]} ({item["value"]:,}) is in the figure but is not '
                                                     + (f'of its kind: {rule}' if rule else 'named for it'))
         else:
@@ -836,7 +1014,10 @@ def _check_covered_layout(checks, name, year, day, source, face):
 
 def _check_complete(checks, name, year, day, source, face, words, rules, sections, financial=False):
     used = {item['concept'] for item in source.get('face_lines') or []}
-    covered = set(source.get('lines_covered_by_a_total') or []) | set(source.get('segment_details_left_out') or [])
+    # Lines the figure states it leaves out: segment details, and extension cash lines beside a standard cash line (Euronet's
+    # cash in ATMs, Coinbase's customer custodial cash), named on the figure as cash_lines_left_out.
+    covered = (set(source.get('lines_covered_by_a_total') or []) | set(source.get('segment_details_left_out') or []) |
+               set(source.get('cash_lines_left_out') or []))
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in _face_lines_of(face))
     lines_all = _face_lines_of(face)
     current_total = next((line['position'] for line in lines_all if line['concept'] == 'us-gaap:AssetsCurrent'), None)
@@ -973,6 +1154,23 @@ def _same_basis(checks, record, hist):
             checks.ok()
         else:
             checks.fail('same_basis', record['ticker'], mine, f'peers {value} against history {theirs} {other} for fiscal {year} ({day})')
+    # Shares: a count peers dates on the fiscal year end is history's count for that year (Brown-Forman's stale count).
+    shares_figure = figures.get('shares_outstanding') or {}
+    count, when = shares_figure.get('value'), shares_figure.get('as_of')
+    # A count dated on the fiscal year end is on that date's basis; history's split-adjusted figure is accepted too
+    # (Honeywell's 635,300,000 at 2025-12-31 is 317,650,000 after its 2026 one-for-two reverse split).
+    shares_line = lines.get('shares_outstanding') or {}
+    candidates = [value for value in (shares_line.get('values', {}).get(year), shares_line.get('values_split_adjusted', {}).get(year))
+                  if value]
+    other = candidates[0] if candidates else None
+    if count and other and when == day:
+        if any(_near(count, value, Decimal(2)) or abs(_dec(count) / _dec(value) - 1) <= Decimal('0.001') for value in candidates):
+            checks.ok()
+        else:
+            checks.fail('same_basis', record['ticker'], 'shares_outstanding', f'peers {count} on {when} against history {other} '
+                                                                               f'for fiscal {year}')
+    elif count and when and when < day:
+        checks.fail('same_basis', record['ticker'], 'shares_outstanding', f'peers count dated {when}, before the fiscal year end {day}')
 
 
 # --------------------------------------------------------------------------- runs
@@ -1118,8 +1316,12 @@ SLICE = (
     ('DE', None, 1),              # captive finance by financing receivables, pledged and not pledged
     ('CMCSA', '2017-06-30', 2),   # a co-registrant's line; shares by class
     ('PFE', '2014-06-30', 2),     # a memo line after the balance sheet's grand total
+    ('TMUS', '2014-06-30', 2),    # review-data-4 B3: long-term debt to affiliates under a due-to concept, read by its label
+    ('T', '2026-06-30', 2),       # review-data-4 B1, M3: preferred series on the class axis, treasury rounded in the instance
+    ('APA', '2026-06-30', 2),     # review-data-4 B6: revenue by product member, a total holding divestiture gains
 )
 FIXTURE_EXTRA = {'us-gaap:PreferredStockLiquidationPreferenceValue', 'us-gaap:PreferredStockSharesOutstanding',
+                 'us-gaap:PreferredStockLiquidationPreference', 'dei:EntityCommonStockSharesOutstanding',
                  'us-gaap:RestrictedCash', 'us-gaap:RestrictedCashCurrent', 'us-gaap:RestrictedCashAndCashEquivalentsCurrent',
                  'us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue', 'us-gaap:LongTermDebtCurrent',
                  'us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent', 'us-gaap:ShortTermBorrowings', 'us-gaap:CommercialPaper',
@@ -1227,6 +1429,31 @@ def export_fixtures(target, cache, slice_spec=SLICE):
             folder = history._folder(filing.get('cik', company['cik']), accession)
             if url.endswith('-index.htm'):
                 continue
+            if url.endswith('_lab.xml'):
+                root = ET.fromstring(raw)
+                link = '{http://www.xbrl.org/2003/linkbase}'
+                xlink = '{http://www.w3.org/1999/xlink}'
+                presented = {line['concept'] for item in found['statements'].values() for line in item['lines']}
+                presented |= {member for item in found['statements'].values() for members in (item.get('members') or {}).values()
+                              for member in members}
+                out = ET.Element(link + 'linkbase')
+                for label_link in root.iter(link + 'labelLink'):
+                    keep_link = ET.SubElement(out, link + 'labelLink', dict(label_link.attrib))
+                    locs = {loc.get(xlink + 'label'): loc for loc in label_link.iter(link + 'loc')
+                            if history._href_key(loc.get(xlink + 'href')) in presented}
+                    targets = set()
+                    for arc in label_link.iter(link + 'labelArc'):
+                        if arc.get(xlink + 'from') in locs:
+                            keep_link.append(arc)
+                            targets.add(arc.get(xlink + 'to'))
+                    for loc in locs.values():
+                        keep_link.append(loc)
+                    for element in label_link.iter(link + 'label'):
+                        if element.get(xlink + 'label') in targets and (element.get('{http://www.w3.org/XML/1998/namespace}lang') or 'en').startswith('en'):
+                            keep_link.append(element)
+                files[url] = None
+                put(url, ET.tostring(out))
+                continue
             if url.endswith('.xsd') or url.endswith('_pre.xml'):
                 root = ET.fromstring(raw)
                 roles = {item['role'] for item in found['statements'].values()}
@@ -1263,12 +1490,15 @@ def export_fixtures(target, cache, slice_spec=SLICE):
             put(folder + name, _instance_xml(wanted))
             schema = next(url for url in files if url.startswith(folder) and url.endswith('.xsd'))
             pre = next((url for url in files if url.startswith(folder) and url.endswith('_pre.xml')), schema)
+            lab = next((url for url in files if url.startswith(folder) and url.endswith('_lab.xml')), None)
             index = ('<html><body><table class="tableFile">' + ''.join(
                 f'<tr><td>{n}</td><td>{description}</td><td><a href="/{link.split("/", 3)[3]}">{link.rsplit("/", 1)[1]}</a></td>'
                 f'<td>{kind}</td><td>1</td></tr>' for n, (description, link, kind) in enumerate(
                     (('XBRL TAXONOMY EXTENSION SCHEMA DOCUMENT', schema, 'EX-101.SCH'),
                      ('XBRL TAXONOMY EXTENSION PRESENTATION LINKBASE DOCUMENT', pre, 'EX-101.PRE'),
-                     ('XBRL INSTANCE DOCUMENT', folder + name, 'EX-101.INS')), 1)) + '</table></body></html>')
+                     ('XBRL INSTANCE DOCUMENT', folder + name, 'EX-101.INS')) +
+                    ((('XBRL TAXONOMY EXTENSION LABEL LINKBASE DOCUMENT', lab, 'EX-101.LAB'),) if lab else ()), 1)) +
+                     '</table></body></html>')
             put(history.filing_index_url(owner, accession), index.encode())
         manifest[ticker] = {'cik': company['cik'], 'as_of': as_of, 'years': years, 'files': {url: name for url, name in files.items() if name}}
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=1, sort_keys=True))
@@ -1381,7 +1611,8 @@ def main(argv=None):
         return 0
     out = Path(args.out or Path(args.cache) / 'out')
     only = set(args.only.split(',')) if args.only else None
-    tickers = [ticker for ticker in COMPANIES if not only or ticker in only]
+    # Rivals (cik 0) are read only inside their peer sets, never as history cases of their own.
+    tickers = [ticker for ticker in COMPANIES if COMPANIES[ticker]['cik'] and (not only or ticker in only)]
     if args.check_only:
         (out / 'checks').mkdir(parents=True, exist_ok=True)
         for stale in (out / 'checks').glob('*.json'):

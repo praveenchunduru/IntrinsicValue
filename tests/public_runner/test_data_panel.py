@@ -111,6 +111,27 @@ class PanelSlice(unittest.TestCase):
     def test_deere_is_a_captive_finance_manufacturer(self):
         self.assertEqual(self.results['DE']['issuer_kind']['category'], 'captive_finance')
 
+    def test_t_mobile_debt_to_affiliates_by_its_label(self):
+        # review-data-4 B3: 'Long-term debt to affiliates', us-gaap:DueToAffiliateNoncurrent.
+        self.assertEqual(self.value('TMUS', 'total_debt', 2012), 13655 * MILLION)
+        self.assertEqual(self.value('TMUS', 'total_debt', 2013), (244 + 14345 + 5600) * MILLION)
+
+    def test_att_common_shares_and_preferred_series(self):
+        # review-data-4 B1 and M3: preferred series on the class axis are not common shares; the treasury count is read
+        # to the unit from its label; the 2025 claim is the series in dollars at $25,000 a share.
+        self.assertEqual(self.value('T', 'shares_outstanding', 2025), 7037502356)
+        self.assertEqual(self.value('T', 'preferred_stock', 2025), 2950 * MILLION)
+        self.assertIsNone(self.value('T', 'preferred_stock', 2024))   # Series B priced in euros: a stated gap
+
+    def test_apa_revenue_without_divestiture_gains(self):
+        # review-data-4 B6: us-gaap:Revenues by product member, 8,920, not 'Total revenues and other', 9,220.
+        self.assertEqual(self.value('APA', 'revenue', 2025), 8920 * MILLION)
+
+    def test_scope_of_version_one(self):
+        for ticker in ('TMUS', 'T', 'APA', 'GE', 'F', 'DE'):
+            self.assertTrue(self.results[ticker]['filer_scope']['supported'], ticker)
+        self.assertFalse(self.results['NEE']['filer_scope']['supported'])
+
 
 if __name__ == '__main__':
     unittest.main()
