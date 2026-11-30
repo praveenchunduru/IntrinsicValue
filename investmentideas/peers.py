@@ -1999,6 +1999,7 @@ def _face_guard(lines, face, day, gaap, as_of, cik, record, financial=None, pref
                        'form': face['form'], 'filed': face['filed'], 'instant': day,
                        'filing_index': _filing_index(cik, face['accession'])},
                       **({'members': item['members']} if item.get('members') else {}),
+                      **({'within_another_line': True} if item.get('within_another_line') else {}),
                       **({'subtracted': True} if item.get('subtracted') else {})) for item in found['lines']]
         formula = (f'face balance sheet ({summary["statement"]}, {face["form"]} {face["accession"]}): ' +
                    (' + '.join(item['concept'] for item in found['lines']) or f'no {label} line'))
