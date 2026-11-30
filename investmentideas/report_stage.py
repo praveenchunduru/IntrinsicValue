@@ -62,7 +62,7 @@ PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_
           'openai/gpt-6.2-sol': {'input': 2.0, 'cache_read': 0.1, 'cache_write': 2.5, 'output': 10.0}}
 BYTES_PER_TOKEN = 3.6
 # Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
-CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'render-problems', 'ai-foot'})
+CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'code-label-names', 'render-problems', 'ai-foot'})
 # The report's own length (WHAT_THE_REPORT_IS: 4,800 to 6,200 words of prose) sets the writer's output: tokens a word
 # of English prose (1.35 on the saved runs' prompts), with the evidence tables and the DATA block on top (0.35 of the
 # body on the offline Walmart conversion), and the writer's reasoning allowance.
@@ -1447,9 +1447,8 @@ def evidence_text(tables):
     return out
 
 
-def assemble(material, draft, *, status=None, open_ids=(), debate_second=False):
-    """(markdown, info, exhibits for render_report, evidence records) for one draft."""
-    evidence = evidence_records(material.inputs, draft.get('evidence_tables'))
+def assemble_text(material, draft, evidence, *, status=None, open_ids=(), debate_second=False):
+    """(markdown, info, records): the reading copy of one draft as text, without drawing any exhibit."""
     records = material.records(evidence)
     model = ((material.state.get(KEY) or {}).get('model') or {}).get('master')
     disclosure = disclosure_line(material.inputs, material.state, material.folder, status, open_ids, model)
@@ -1459,6 +1458,13 @@ def assemble(material, draft, *, status=None, open_ids=(), debate_second=False):
     if market:
         markdown = markdown.replace('\n[[tiles]]\n', '\n[[tiles]]\n\n' + market + '\n', 1)
     info['market_line'], info['disclosure'] = market, disclosure
+    return markdown, info, records
+
+
+def assemble(material, draft, *, status=None, open_ids=(), debate_second=False):
+    """(markdown, info, exhibits for render_report, evidence records) for one draft."""
+    evidence = evidence_records(material.inputs, draft.get('evidence_tables'))
+    markdown, info, records = assemble_text(material, draft, evidence, status=status, open_ids=open_ids, debate_second=debate_second)
     rendered = {}
     for key in dict.fromkeys(info['placed']):
         record = records.get(key)
@@ -1580,7 +1586,23 @@ def _title_unexplained(record, title):
     return out
 
 
-def check_material(material, draft, info, evidence, printed=None, body_pages=None, appendix=None, tiles_row=None, placement=None):
+def edit_guard(material, draft, evidence, pool=None):
+    """A function from a body to the issues the free checks raise on the report as it would stand with that body: the assembly of
+    its text and ``quality.report_checks`` on it, with the run's cached figure pool, as ``render`` makes them (nothing is drawn and
+    no PDF is printed, so a check costs a second or two). The edit loop reads it (``report_writer.apply_edits``) so that an edit
+    cannot add a blocker or a major the body did not hold."""
+    pool = pool if pool is not None else trace_material(material, evidence)
+
+    def issues(body):
+        candidate = dict(draft, body=body)
+        markdown, info, _ = assemble_text(material, candidate, evidence, status='review')
+        info['reading'] = markdown.replace('[[financial-appendix]]', '')
+        return quality.report_checks(check_material(material, candidate, info, evidence, pool=pool, guard=False))
+    return issues
+
+
+def check_material(material, draft, info, evidence, printed=None, body_pages=None, appendix=None, tiles_row=None, placement=None,
+                   pool=None, guard=True):
     placed = info['placed']
     available = [r.key for r in material.catalog.available()] + [r.key for r in evidence if r.available]
     try:
@@ -1589,11 +1611,15 @@ def check_material(material, draft, info, evidence, printed=None, body_pages=Non
     except KeyError:
         signposts = None
     facts = [dict(f, record=r.key) for r in material.catalog.available() for f in r.facts]
+    pool = pool if pool is not None else trace_material(material, evidence)
+    if guard:
+        pool.edit_guard = edit_guard(material, draft, evidence, pool)       # the edit loop reads it from the pool it is handed
     return {'draft': draft['body'], 'reading': info.get('reading', ''), 'titles': info['titles'],
             'evidence': [{'key': r.key, 'status': r.status, 'problems': [r.reason] if r.reason else []} for r in evidence],
             'evidence_text': evidence_text(draft.get('evidence_tables')), 'placed': placed, 'available': available,
-            'sections': W.numbered_sections(draft['body']), 'required': W.REQUIRED_KINDS,
-            'pool': trace_material(material, evidence), 'record': _record_span(material), 'facts': facts,
+            'sections': W.numbered_sections(draft['body']), 'required': W.REQUIRED_KINDS, 'kinds': W.KIND_NAMES,
+            'sheet_names': [n for n in ((material.keys or {}).get('sheet_names') or []) if isinstance(n, str)],
+            'pool': pool, 'record': _record_span(material), 'facts': facts,
             'signposts': signposts, 'key_variable': draft.get('key_variable') or {}, 'printed': printed,
             'body_pages': body_pages, 'placement': placement or {},
             'tables': [t['number'] for t in (appendix or {}).get('tables') or []],
@@ -1939,9 +1965,12 @@ def run(ctx):
                             '\nProblems:\n' + json.dumps(fixable)[:60000] + '\nBody:\n' + draft['body'],
                             tokens=W.FIX_TOKENS, prefix=prefix)
             edits, tables = W.parse_edits(response)
-            pool = trace_material(material, evidence_records(inputs, draft.get('evidence_tables')))
-            body, applied = W.apply_edits(draft['body'], edits or [], {c['id']: c for c in fixable}, pool)
-            record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
+            merged = W.merge_tables(draft.get('evidence_tables') or [], tables)         # the response's tables join the draft whatever its edits do
+            records_after = evidence_records(inputs, merged)
+            pool = trace_material(material, records_after)
+            body, applied = W.apply_edits(draft['body'], edits or [], {c['id']: c for c in fixable}, pool,
+                                          guard=edit_guard(material, dict(draft, evidence_tables=merged), records_after, pool))
+            record['draft'] = dict(draft, body=body, evidence_tables=merged)
             _save(folder / 'reviews' / f'report-fix-{iteration}.json', {'checks': [c['id'] for c in fixable], 'edits': applied})
             checkpoint()
             checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='review')
@@ -1978,9 +2007,12 @@ def run(ctx):
                         'current_excerpt', 'fix', 'source_refs')} for f in prose])[:80000] + '\nBody:\n' + draft['body'],
                         tokens=W.EDIT_TOKENS, prefix=prefix)
         edits, tables = W.parse_edits(response)
-        pool = trace_material(material, evidence_records(inputs, draft.get('evidence_tables')))
-        body, applied = W.apply_edits(draft['body'], edits or [], {f['id']: f for f in prose}, pool)
-        record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
+        merged = W.merge_tables(draft.get('evidence_tables') or [], tables)
+        records_after = evidence_records(inputs, merged)
+        pool = trace_material(material, records_after)
+        body, applied = W.apply_edits(draft['body'], edits or [], {f['id']: f for f in prose}, pool,
+                                      guard=edit_guard(material, dict(draft, evidence_tables=merged), records_after, pool))
+        record['draft'] = dict(draft, body=body, evidence_tables=merged)
         _save(folder / 'reviews' / f'report-edits-{iteration + 1}.json', {'iteration': iteration, 'edits': applied,
               'unanswered': [f['id'] for f in material_findings if not any(e['applied'] and e['finding'] == f['id'] for e in applied)]})
         record['iteration'] = iteration + 1

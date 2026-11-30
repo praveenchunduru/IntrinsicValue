@@ -1346,6 +1346,15 @@ class Context:
         prior = [f.end for f in self.figures if left < f.end <= figure.start]
         return self.sentence[max([left] + prior):figure.start]
 
+    def ledger_key(self, figure, entry):
+        """What the sentence says one figure is, for the report-wide ledger: (subjects, line words, the case it names, the years it
+        names, unit, number, rounding, the fact it resolved to). Two sentences with the same first five and different numbers that
+        both resolve to facts of the run say two things about one line."""
+        years, subjects, metrics = self.for_figure(figure)
+        tol = 0.5 * 10 ** -figure.decimals * figure.scale
+        return (frozenset(subjects), frozenset(metrics), self.scenario_for(figure), frozenset(y for y, _ in years),
+                figure.units[0] if figure.units else None, figure.number * figure.scale, tol, entry)
+
     def figure_kind(self, figure):
         """'rate' (a rate a year), 'change' (a change over a span) or 'level', as the figure's own words say."""
         left, _ = clause_bounds(self.sentence, figure.start, figure.end)
@@ -1415,6 +1424,18 @@ class Context:
         later = named_subjects(self.pool, local[end:]) - {'peer median', 'S&P 500'}
         return None if later else name
 
+    _PRICE_AFTER = re.compile(r"^\s*(?:(?:a|per|each)\s+share\s+)?(?:share|stock|market)\s+price\b", re.I)
+    _PRICE_BEFORE = re.compile(r"\b(?:share|stock|market)\s+prices?\s*(?:[:,]|\(|of|at|is|was|are|were|stood\s+at|closed\s+at|near|around|about|"
+                               r"roughly|to|from)?\s*(?:(?:of|at|near|around|about|roughly|to|from)\s*)*(?:a\s+|an\s+|the\s+)?$", re.I)
+
+    def price_figure_of(self, figure):
+        """True when a per-share figure stands next to "share price", "stock price" or "market price" ("a $131.94 share price", "the stock
+        price is $131.94"): it is the price the market pays, which has no case, whatever case the rest of the sentence names."""
+        if not figure.units or figure.units[0] not in ('usd_ps', 'usd'):
+            return False
+        return bool(self._PRICE_AFTER.match(self.sentence[figure.end:figure.end + 40]) or
+                    self._PRICE_BEFORE.search(self.sentence[max(0, figure.start - 48):figure.start]))
+
     def scenario_for(self, figure):
         """The scenario grammatically attached to one figure, including parallel lists.
 
@@ -1422,8 +1443,10 @@ class Context:
         names and two per-share figures pair in reading order.  A single named scenario
         governs every figure in its clause.
         """
+        if self.price_figure_of(figure):
+            return None                       # the market price has no case
         mentions = scenario_mentions(self.sentence)
-        peers = [f for f in self.figures if f.units and f.units[0] == figure.units[0]]
+        peers = [f for f in self.figures if f.units and f.units[0] == figure.units[0] and not self.price_figure_of(f)]
         if len(mentions) == len(peers) and len(mentions) > 1:
             try:
                 return mentions[peers.index(figure)][1]
@@ -1749,6 +1772,7 @@ class Context:
             prices = [m.start() for m in _PRICE_CLAUSE.finditer(local)]
             values = [m.start() for m in _VALUE_WORDS.finditer(local)]
             price_figure = bool(prices) and (not values or max(prices) > max(values))      # the price is the nearest thing named
+            price_figure = price_figure or self.price_figure_of(figure)
         if price_figure and is_value_per_share(entry):
             return 'is a value per share, where the clause names the share price'
         kind_problem = self._kind_problem(entry, figure) if figure is not None else None
@@ -2236,10 +2260,12 @@ _DIR_CMP = re.compile(r"\b(?:was|were|is|are)\s+(?:\w+\s+){0,2}?(?P<cmp>higher|l
 _YEAR_TOKEN = re.compile(r"\bFY\s?'?(\d{4})\b|(?<![\w$.])((?:19|20)\d\d)(?![\w%]|\.\d)")
 
 
-def direction_problems(pool, sentence):
+def direction_problems(pool, sentence, collect=None):
     """[(phrase, why)] for each claim of a direction over a span, with or without a figure ("Revenue did not rise from FY2012 to
     FY2026", "margins fell over the decade", "revenue was lower in FY2026 than in FY2012", "revenue was flat"), whose line the
-    run's own series for that span contradicts. A line the run holds no series for is not judged here."""
+    run's own series for that span contradicts. A line the run holds no series for is not judged here. With ``collect`` (a list), each
+    claim a sentence makes is appended instead, as (subject, line words, (first year, last year), direction, negated), and none is
+    judged: the report-wide ledger reads them (``quality._ledger_issues``)."""
     out = []
     fye = getattr(pool, 'fye_month', None)
     claims = []                                  # (phrase, head, rest, claim -1/0/+1, negative, years or None)
@@ -2297,6 +2323,9 @@ def direction_problems(pool, sentence):
                 kinds = {}
         if pool.base_fy is not None and hi > pool.base_fy:
             continue                    # a forecast path is the model's own assumption, not a record to check
+        if collect is not None:
+            collect.append((target, frozenset(lines), (lo, hi), claim, negative, phrase))
+            continue
         mk = margin_kinds(head)
 
         def at(entry, y):
@@ -2435,7 +2464,33 @@ def sensitivity_problems(pool, sentence):
     return out
 
 
+def _trace_memo(pool):
+    """The pool's memory of what it has traced: a sentence read twice against the same facts is read once. The memory is dropped whenever the
+    pool's facts, texts or names change, and a pool copied for more facts starts its own."""
+    stamp = (len(pool.entries), len(pool.texts), id(pool._index), pool.default_case, len(pool.subjects), len(pool.doc_subjects))
+    held = pool.__dict__.get('_trace_memo')
+    if held is None or held[0] != stamp:
+        held = (stamp, {})
+        pool.__dict__['_trace_memo'] = held
+    return held[1]
+
+
 def trace_text(pool, text, *, refs=(), around='', where=''):
+    """``_trace_text`` with the pool's memory: the free checks read the whole report again after every edit, and only the edited
+    paragraph is new. Each call returns its own copies of the rows (callers add keys to them)."""
+    memo = _trace_memo(pool) if hasattr(pool, 'entries') else None
+    key = (text, tuple(refs), around, where)
+    if memo is not None and key in memo:
+        return [dict(row) for row in memo[key]]
+    rows = _trace_text(pool, text, refs=refs, around=around, where=where)
+    if memo is not None:
+        memo[key] = [dict(row) for row in rows]
+        if len(memo) > 20000:
+            memo.clear()
+    return rows
+
+
+def _trace_text(pool, text, *, refs=(), around='', where=''):
     """[{'figure', 'sentence', 'status', 'origin' or 'reason', 'where'}] for every figure in ``text``.
 
     ``refs`` are the source ids the passage cites ([S3], [D2]); a figure the run's facts do not hold is
@@ -2479,6 +2534,7 @@ def trace_text(pool, text, *, refs=(), around='', where=''):
                                        '), so the denial is false')
             if entry is not None:
                 row.update(status='traced', origin=entry.describe())
+                row['ledger'] = context.ledger_key(figure, entry)
                 if context.exhibits:
                     row.update(exhibits=list(context.exhibits), from_exhibit=from_exhibit(entry, context.exhibits))
             else:

@@ -550,3 +550,68 @@ class Stage6QualityTests(unittest.TestCase):
         material['code_texts'] = [('source line', 'Operating profit less EBIT is shown.')]
         material['draft'] = '## 1. The record {#record}\n\nOperating profit was $29.8B in FY2026.\n'
         self.assertTrue([i for i in Q._code_text_issues(material, None) if i['id'] == 'code-text-names'])
+
+
+class Stage7QualityTests(unittest.TestCase):
+    """Writer stage 7: the readers the report-level checks share (ratio clauses, notice contradictions, sheet names, standing claims)."""
+
+    def test_ratio_clauses_read_numerator_and_denominator(self):
+        from investmentideas import quality as Q
+        got = Q.ratio_clauses('Operating spread means operating profit divided by revenue, measured the same way.')
+        self.assertEqual(got, [(frozenset({'operating', 'profit'}), frozenset({'revenue'}))])
+        both = Q.ratio_clauses('The spread switches from operating profit over revenue to net income over total assets.')
+        self.assertEqual(both, [(frozenset({'operating', 'profit'}), frozenset({'revenue'})), (frozenset({'net', 'income'}), frozenset({'total', 'asset'}))])
+        self.assertEqual(Q.ratio_clauses('Operating profit as a share of revenue was thin.'), [(frozenset({'operating', 'profit'}), frozenset({'revenue'}))])
+        self.assertEqual(Q.ratio_clauses('The ratio of net income to total assets was low.'), [(frozenset({'net', 'income'}), frozenset({'total', 'asset'}))])
+        # A span of years, a figure and a bare preposition are no formula.
+        for text in ('The margin over the next ten years rises.', 'It rose 4.2% over 3.8% a year earlier.', 'Costs ran over budget.'):
+            self.assertEqual(Q.ratio_clauses(text), [], text)
+        self.assertTrue(Q._same_formula(got[0], (frozenset({'operating', 'profit', 'total'}), frozenset({'revenue'}))))
+        self.assertFalse(Q._same_formula(got[0], both[1]))
+
+    def test_the_notice_is_contradicted_only_by_a_sentence_about_the_report(self):
+        from investmentideas import quality as Q
+        for text in ('This report was written by a human analyst without AI.', 'The report was written without AI.',
+                     'The valuation rests on non-public information.', 'We spoke to executives in private calls.',
+                     'The research draws on non-public sources.'):
+            self.assertTrue(Q.notice_contradictions(text), text)
+        for text in ('Microsoft sells search without AI summaries.', 'Insider ownership is 1.2% of shares.', 'Acme sells private label goods.',
+                     'A breach could expose confidential information.', 'The 10-K was written by the chief financial officer.',
+                     'The chief executive said "we spoke to executives in private calls" in April 2026.', 'Acme sells hand-made goods.'):
+            self.assertEqual(Q.notice_contradictions(text), [], text)
+
+    def test_sheet_names_come_from_the_workbook(self):
+        from investmentideas import quality as Q
+        names = ['Cover', 'Summary', 'DCF', 'Valuation']
+        self.assertTrue(Q.sheet_problems('The DCF sheet holds the flows.', names))
+        self.assertTrue(Q.sheet_problems('The Valuation tab holds the value.', names))
+        self.assertTrue(Q.sheet_problems('The Margin sheet holds the margins.', ()))       # a capitalised word after "the": a sheet by its look
+        self.assertEqual(Q.sheet_problems('The balance sheet and the Balance sheet carry the debt.', names), [])
+        self.assertEqual(Q.sheet_problems('A spread sheet and the cash flow statement.', names), [])
+
+    def test_standing_claims_about_an_advantage(self):
+        from investmentideas import quality as Q
+        self.assertEqual(Q.polarity_claims('Acme holds a durable cost advantage over its rivals.')[0][2], 1)
+        self.assertEqual(Q.polarity_claims('Acme does not hold a cost advantage.')[0][2], -1)
+        self.assertEqual(Q.polarity_claims('Acme has no cost advantage.')[0][2], -1)
+        for text in ('Acme has no cost advantage over Bolt Industries.', 'Acme held an advantage until 2019.', 'Acme has an advantage, but it is small.'):
+            self.assertEqual(Q.polarity_claims(text), [], text)
+        # An advantage "in pricing" is the pricing one, not the cost one.
+        a, b = Q.polarity_claims('Acme has a cost advantage.')[0][1], Q.polarity_claims('Acme has no advantage in pricing.')[0][1]
+        self.assertFalse(a <= b or b <= a)
+
+    def test_the_modified_conclusion_labels_and_the_relative_pointers(self):
+        from investmentideas import quality as Q
+        for text in ('Final assessment: the value holds.', 'Executive summary: the value holds.', 'Overall conclusion: x', 'The final verdict: x'):
+            self.assertTrue([c for c, _ in Q.style_problems(text) if c == 'banned-labels'], text)
+        for text in ('As noted earlier, the margin is thin.', 'See the next section.', 'The exhibit below shows it.', 'Discussed above.',
+                     'The figures are set out below.', 'The next section sets out the industry.'):
+            self.assertTrue([c for c, _ in Q.style_problems(text) if c == 'prose-navigation'], text)
+        for text in ('Earlier filings differ.', 'The final year is FY2036.', 'The following year the margin rose.'):
+            self.assertEqual(Q.style_problems(text), [], text)
+
+    def test_tilde_is_read_anywhere_but_in_a_web_address(self):
+        from investmentideas import quality as Q
+        for text in ('about ~$11B', 'about ~5%', 'the ~ten years', '~ half'):
+            self.assertTrue(Q.REPORT_TILDE.search(text), text)
+        self.assertIsNone(Q.REPORT_TILDE.search('see https://pages.stern.nyu.edu/~adamodar/pc'))

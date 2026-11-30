@@ -154,8 +154,9 @@ class ReportChecksTests(unittest.TestCase):
         self.assertIsNotNone(issue(issues, 'number-words'))
         self.assertIn('operating profit and operating income', issue(issues, 'two-names')['items'])
         habits = ' '.join(issue(issues, 'newsletter-habits')['items'])
-        for word in ('tilde', 'plus notation', 'favourable'):
+        for word in ('plus notation', 'favourable'):
             self.assertIn(word, habits)
+        self.assertEqual(issue(issues, 'tilde-use')['severity'], 'major')       # a tilde in a sentence is its own major finding (rule 12)
         body = self.body('## 1. A claim {#business}\n\n**A claim sentence with enough words.** The evidence says 13% of sales are '
                          'online, an optimistic reading of a favorable mix.')
         issues = quality.report_checks(material(body))
@@ -2157,7 +2158,11 @@ class StyleSyncTests(unittest.TestCase):
         # A run-in label, an unnumbered line and a sub-head stay banned; so does every other conclusion label.
         for text in ('Conclusion: the price needs too much.', 'Summary: the price needs too much.', 'Conclusion', 'Bottom line: x.'):
             self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3) + '\n\n' + text)), 'banned-labels'), text)
-        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3) + '\n\n### Conclusion\n\nText.')), 'banned-labels'))
+        # A plain "### Conclusion" or "### Summary" sub-head is as allowed as the numbered closing section; a modified one is not.
+        for head in ('### Conclusion', '### Summary'):
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(3) + f'\n\n{head}\n\nText.')), 'banned-labels'), head)
+        for head in ('### Final assessment', '### Executive summary', '## 2. Final verdict {#conclusion}'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3) + f'\n\n{head}\n\nText.')), 'banned-labels'), head)
         self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3, '## 2. The read {#conclusion}'))), 'banned-labels'))
         self.assertIsNotNone(issue(self.issues(self.body('## 1. Conclusion {#business}\n\nText here.')), 'banned-labels'))   # the tag must be the closing section's
         # No required-section finding: the stage's required kinds never name it, so an old draft is not a major.
@@ -2336,17 +2341,20 @@ class StyleSyncTests(unittest.TestCase):
                 ('a sub-heading', '### The fee lines\n\nText here.', 'sub-heading'),
                 ('a deeper one', '#### Fees\n\nText here.', 'sub-heading'),
                 ('a run-in heading', '**Fees.** Acme earns fees.', 'run-in'),
-                ('an untagged section', None, 'not an outline section'),
-                ('an unknown tag', None, 'not an outline section')):
-            if text:
-                body = self.body(sections.replace('Text here.', text, 1).rstrip('\n'))
-            else:
-                tag = '' if 'untagged' in label else ' {#fees}'
-                body = self.body(sections.rstrip('\n') + f'\n\n## 4. Fees{tag}\n\nText here.')
+                ):
+            body = self.body(sections.replace('Text here.', text, 1).rstrip('\n'))
             found = issue(self.issues(body), 'extra-headings')
             self.assertIsNotNone(found, label)
             self.assertEqual(found['severity'], 'minor', label)
             self.assertIn(want, ' '.join(found['items']), label)
+        # A numbered section with no kind tag, or one the outline does not know, is outside the outline: a major finding of its own.
+        for label, tag in (('an untagged section', ''), ('an unknown tag', ' {#fees}')):
+            body = self.body(sections.rstrip('\n') + f'\n\n## 4. Fees{tag}\n\nText here.')
+            found = issue(self.issues(body), 'outline-untagged')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'major', label)
+            self.assertIn('Fees', ' '.join(found['items']), label)
+        self.assertIsNone(issue(self.issues(clean), 'outline-untagged'))
         # Page 1's debate heading and the appendices' own sub-heads are not a section's.
         appendix = self.body(sections.rstrip('\n')).replace('- 2020: the company opened', '### Early years\n\n- 2020: the company opened')
         self.assertIsNone(issue(self.issues(appendix), 'extra-headings'))
@@ -2428,24 +2436,379 @@ class StyleSyncTests(unittest.TestCase):
             self.assertEqual(found['severity'], 'major', label)
 
     def test_tilde_and_american_spelling(self):
-        for text in ('The price needs ~$11B of profit.', 'Revenue is ~5% higher.'):
-            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', text))), 'newsletter-habits'), text)
+        for text in ('The price needs ~$11B of profit.', 'Revenue is ~5% higher.', 'The record spans ~ten years.'):
+            found = issue(self.issues(self.body(self.conclusion(3).replace('Text here.', text))), 'tilde-use')
+            self.assertIsNotNone(found, text)
+            self.assertEqual(found['severity'], 'major', text)
         heading = self.body(self.conclusion(3).replace('## 1. The business', '## 1. About ~$11B of profit'))
-        self.assertIsNotNone(issue(self.issues(heading), 'newsletter-habits'))
+        self.assertIsNotNone(issue(self.issues(heading), 'tilde-use'))
         title = GOOD_PAGE_ONE.replace('$36 a share;', '~$36 a share;')
-        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=title)), 'newsletter-habits'))
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=title)), 'tilde-use'))
         box = GOOD_PAGE_ONE.replace('The standard method gives $36 a share, against', 'The standard method gives ~$36 a share, against')
-        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=box)), 'newsletter-habits'))
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=box)), 'tilde-use'))
         tldr = GOOD_PAGE_ONE.replace('The base case is worth $36 a share', 'The base case is worth ~$36 a share')
-        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=tldr)), 'newsletter-habits'))      # allowed in the TL;DR
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=tldr)), 'tilde-use'))      # allowed in the TL;DR
         bullets = GOOD_PAGE_ONE.replace('### The debate', '**Key takeaways:**\n\n- The price needs ~$11B of profit.\n\n### The debate')
-        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=bullets)), 'newsletter-habits'))   # and in a bullet
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=bullets)), 'tilde-use'))   # and in a bullet
         for word in ('amortisation', 'The analysed record', 'a per cent change', 'the judgement', 'to utilise it', 'stabilised'):
             self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', f'The {word} matters.'))),
                                        'newsletter-habits'), word)
         for word in ('analyses', 'percent', 'judgment', 'amortization', 'raised', 'rising', 'revised', 'surprising'):
             self.assertIsNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', f'The {word} matter.'))),
                                     'newsletter-habits'), word)
+
+
+class WriterStageSevenTests(unittest.TestCase):
+    """The report-level checks and the edit guards of writer stage 7: the outline in every kind, page 1, the signposts, the key
+    variable, the notice, references and appendices, bold, tilde, labels, navigation, the report-wide ledger, and an edit that
+    must not add what the free checks refuse."""
+
+    def body(self, sections, page_one=None, appendices=None):
+        tail = appendices if appendices is not None else '## Appendix A. Timeline\n\n- 2020: the company opened its first store.'
+        return (page_one or GOOD_PAGE_ONE) + '\n' + sections + '\n\n' + tail + '\n\n[[financial-appendix]]\n'
+
+    def issues(self, body, **extra):
+        return quality.report_checks(material(body, **extra))
+
+    def items(self, body, identifier, **extra):
+        found = issue(self.issues(body, **extra), identifier)
+        return found['items'] if found else None
+
+    @staticmethod
+    def sections(*pairs):
+        return '\n\n'.join(f'## {n}. {name} {{#{kind}}}\n\nAcme sells goods in stores.' for n, (name, kind) in enumerate(pairs, 1))
+
+    OUTLINE = dict(kinds=W.KIND_NAMES, required=('business', 'record', 'value'))
+
+    # -- 2. the outline and page 1 ----------------------------------------------------------------------------------------
+    def test_every_kind_of_section_is_read_for_order_and_duplicates(self):
+        good = self.body(self.sections(('The business', 'business'), ('The segments', 'segments'), ('The record', 'record'), ('Value', 'value')))
+        found = self.issues(good, **self.OUTLINE)
+        for identifier in ('outline-order', 'outline-duplicate', 'outline-untagged', 'outline-missing'):
+            self.assertIsNone(issue(found, identifier), identifier)
+        late = self.body(self.sections(('The business', 'business'), ('The record', 'record'), ('Value', 'value'), ('The segments', 'segments')))
+        self.assertEqual(issue(self.issues(late, **self.OUTLINE), 'outline-order')['severity'], 'major')      # an optional kind out of its place
+        both = self.body(self.sections(('The business', 'business'), ('The lines', 'lines'), ('The segments', 'segments'), ('The record', 'record'),
+                                       ('Value', 'value')))
+        self.assertIsNone(issue(self.issues(both, **self.OUTLINE), 'outline-order'))
+        swapped = both.replace('{#lines}', '{#tmp}').replace('{#segments}', '{#lines}').replace('{#tmp}', '{#segments}')
+        self.assertIsNotNone(issue(self.issues(swapped, **self.OUTLINE), 'outline-order'))
+        twice = self.body(self.sections(('The business', 'business'), ('The segments', 'segments'), ('The record', 'record'),
+                                        ('The segments again', 'segments'), ('Value', 'value')))
+        found = issue(self.issues(twice, **self.OUTLINE), 'outline-duplicate')
+        self.assertEqual(found['severity'], 'major')
+        self.assertIn('segments', found['items'][0])
+        adjacent = self.body(self.sections(('The business', 'business'), ('The business again', 'business'), ('The record', 'record'), ('Value', 'value')))
+        self.assertIsNotNone(issue(self.issues(adjacent, **self.OUTLINE), 'outline-duplicate'))
+
+    def test_a_numbered_section_outside_the_outline_is_major(self):
+        for label, head in (('no tag', '## 5. Fees'), ('an unknown tag', '## 5. Fees {#fees}'), ('a capital in the tag', '## 5. Fees {#Business}')):
+            body = self.body(self.sections(('The business', 'business'), ('The record', 'record'), ('Value', 'value')) + f'\n\n{head}\n\nText.')
+            found = issue(self.issues(body, **self.OUTLINE), 'outline-untagged')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'major', label)
+        # A tagged section is never read as one.
+        self.assertIsNone(issue(self.issues(self.body(self.sections(('The business', 'business'), ('Value', 'value'))), **self.OUTLINE), 'outline-untagged'))
+
+    def test_an_empty_debate_is_a_blocker(self):
+        debate = GOOD_PAGE_ONE.replace('The value turns on how far the margin rises from the 2025 level. The filings report the record.\n\n', '')
+        body = self.body(self.sections(('The business', 'business')), page_one=debate)
+        found = issue(self.issues(body), 'section-empty')
+        self.assertEqual(found['severity'], 'blocker')
+        self.assertIn('The debate', ' '.join(found['items']))
+        self.assertIsNone(issue(self.issues(self.body(self.sections(('The business', 'business')))), 'section-empty'))
+        # A debate that holds an evidence-table exhibit and no sentence is not empty.
+        exhibit = GOOD_PAGE_ONE.replace('The value turns on how far the margin rises from the 2025 level. The filings report the record.',
+                                        '**Exhibit {summary}. level(fact_one)**')
+        self.assertIsNone(issue(self.issues(self.body(self.sections(('The business', 'business')), page_one=exhibit)), 'section-empty'))
+
+    def test_the_title_leads_with_the_value_and_gives_a_governing_thought(self):
+        def titled(title):
+            return self.items(self.body(self.sections(('The business', 'business')), page_one=GOOD_PAGE_ONE.replace(
+                GOOD_PAGE_ONE.split('\n')[0], title)), 'headline-value')
+        self.assertIsNone(titled('# Acme (ACME): $36 a share; the price needs a margin of at least 30%, and the forecast is 20%'))
+        self.assertIsNone(titled('# $36 a share: the price needs a margin the record does not show'))
+        self.assertIsNone(titled('# Acme: $36 a share, and the saved evidence supports it'))
+        late = titled('# Acme (ACME): the standard method says $36 a share, and the price needs more')
+        self.assertTrue(late and 'does not lead with the value' in late[0], late)
+        bare = titled('# Acme (ACME): $36 a share')
+        self.assertTrue(bare and 'no governing thought' in bare[0], bare)
+        word = titled('# Acme (ACME): $36 a share, mostly')
+        self.assertTrue(word and 'no governing thought' in word[0], word)
+        self.assertTrue(titled('# Acme (ACME): the saved evidence on a margin worth $36 a share'))
+
+    def test_each_bold_sentence_of_the_tldr_is_one_sentence(self):
+        packed = GOOD_PAGE_ONE.replace('**The forecast reaches a margin well\n> short of that floor.**',
+                                       '**The forecast reaches a margin well short of that floor. The record shows less.**')
+        found = self.items(self.body(self.sections(('The business', 'business')), page_one=packed), 'tldr-takeaways')
+        self.assertTrue(found and any('2 sentences' in i for i in found), found)
+        one = self.items(self.body(self.sections(('The business', 'business'))), 'tldr-takeaways')
+        self.assertIsNone(one)
+        # An abbreviation does not end a sentence.
+        abbr = GOOD_PAGE_ONE.replace('**The forecast reaches a margin well\n> short of that floor.**', '**Walmart U.S. reaches a margin well short of that floor.**')
+        self.assertIsNone(self.items(self.body(self.sections(('The business', 'business')), page_one=abbr), 'tldr-takeaways'))
+
+    def test_page_one_holds_exactly_one_summary_paragraph(self):
+        second = GOOD_PAGE_ONE.replace('### The debate', 'The report also reads the filings, the peers and the model in the order the sections give them, so a reader '
+                                       'can follow each figure to its source and judge each claim on the evidence set beside it.\n\n### The debate')
+        found = self.items(self.body(self.sections(('The business', 'business')), page_one=second), 'tldr-takeaways')
+        self.assertTrue(found and any('2 summary paragraphs' in i for i in found), found)
+        takeaways = GOOD_PAGE_ONE.replace('### The debate', '**Key takeaways:**\n\n- The price needs a margin of at least 30%.\n\n### The debate')
+        self.assertIsNone(self.items(self.body(self.sections(('The business', 'business')), page_one=takeaways), 'tldr-takeaways'))
+
+    # -- 3. the signposts ---------------------------------------------------------------------------------------------------
+    def test_the_signposts_stand_in_the_change_section_and_every_pair_clears_the_band(self):
+        def record(*rows, band=0.005):
+            facts = [{'id': 'noise_band', 'value': band}]
+            for year, entity, value in rows:
+                facts.append({'id': f'{entity}{year}', 'metric': 'operating margin', 'entity': entity, 'period': year, 'value': value})
+            return {'facts': facts}
+        exhibit = '\n\n**Exhibit {signposts}. level(noise_band)**'
+        placed = lambda tag: self.body(self.sections(('The business', 'business'), ('Risks', tag)) + exhibit)
+        clear = record(('FY2034', 'Base', 0.05), ('FY2034', 'Optimistic', 0.058), ('FY2034', 'Pessimistic', 0.036), ('FY2034', 'The price', 0.067))
+        self.assertIsNone(issue(self.issues(placed('change'), signposts=clear, placed=['summary', 'signposts'], available=['summary', 'signposts']),
+                                'signposts-misplaced'))
+        found = issue(self.issues(placed('record'), signposts=clear, placed=['summary', 'signposts'], available=['summary', 'signposts']), 'signposts-misplaced')
+        self.assertEqual(found['severity'], 'major')
+        self.assertIn('{#record}', found['items'][0])
+        near = record(('FY2034', 'Base', 0.050), ('FY2034', 'Optimistic', 0.053), ('FY2034', 'Pessimistic', 0.036), ('FY2034', 'The price', 0.067))
+        found = issue(self.issues(placed('change'), signposts=near, placed=['summary', 'signposts'], available=['summary', 'signposts']), 'signposts-noise')
+        self.assertIn('Base and Optimistic', found['items'][0])
+        # Two paths inside the band while the price's path is far from both: the old reading (every path against the base) saw it only for the base.
+        self.assertIsNotNone(found)
+        sparse = record(('FY2034', 'Base', 0.050), ('FY2034', 'Optimistic', 0.058), ('FY2034', 'Pessimistic', 0.0560), ('FY2034', 'The price', 0.067))
+        self.assertIsNotNone(issue(self.issues(placed('change'), signposts=sparse, placed=['summary', 'signposts'], available=['summary', 'signposts']), 'signposts-noise'))
+
+    # -- 4. the key variable --------------------------------------------------------------------------------------------------
+    KV = {'term': 'operating spread', 'definition': 'The operating spread is operating profit divided by revenue, measured the same way throughout.'}
+
+    def kv(self, extra, before=''):
+        return self.body(f'## 1. The business {{#business}}\n\n{before}Acme sells goods in stores.\n\n## 2. The record {{#record}}\n\n'
+                         f'{self.KV["definition"]} {extra}')
+
+    def test_the_key_variable_in_its_plural_and_hyphen_forms(self):
+        for use in ('Acme holds a wide operating spread.', 'Operating spreads differ by company.', 'The operating-spread of the peers is narrow.'):
+            found = issue(self.issues(self.kv('Text.', before=use + ' '), key_variable=self.KV), 'key-variable')
+            self.assertIsNotNone(found, use)
+            self.assertIn('before', found['issue'])
+        self.assertIsNone(issue(self.issues(self.kv('Operating spreads differ by company.'), key_variable=self.KV), 'key-variable'))
+
+    def test_a_second_definition_in_other_words_a_second_measure_and_a_changed_formula(self):
+        for label, extra in (('denotes', 'Operating spread denotes net income divided by revenue.'),
+                             ('refers to', 'The operating spread refers to net income over total assets.'),
+                             ('we take', 'We take the operating spread as net income over total assets.'),
+                             ('another measure', 'Another measure of the operating spread is net income over total assets.'),
+                             ('a second reading', 'A second measure of the spread is the gap to the peers.'),
+                             ('a formula switch', 'The forecast switches the spread from operating profit over revenue to net income over total assets.'),
+                             ('a denominator', 'The operating spread rose when operating profit divided by total assets rose.')):
+            found = issue(self.issues(self.kv(extra), key_variable=self.KV), 'key-variable-twice')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'major', label)
+        for label, extra in (('the same formula', 'The operating spread, operating profit over revenue, was 4.2% in the record.'),
+                             ('the term over time', 'The operating spread over the next ten years rises to 5.0% in the base case.'),
+                             ('another ratio, no term', 'Net income over total assets, the return on assets, was 8.0% in the record.'),
+                             ('the term and a figure', 'Another measure of return is the return on assets, which the report does not use.')):
+            self.assertIsNone(issue(self.issues(self.kv(extra), key_variable=self.KV), 'key-variable-twice'), label)
+
+    # -- 5. the notice --------------------------------------------------------------------------------------------------------
+    def test_a_sentence_may_not_deny_that_ai_wrote_the_report_or_claim_non_public_information(self):
+        for text in ('This report was written by a human analyst without AI from private management meetings.',
+                     'The figures draw on non-public information from the company.', 'The report was written without AI.',
+                     'We spoke with management in private calls.', 'The work rests on insider information.'):
+            found = issue(self.issues(self.body(self.conclusion(text))), 'notice-contradicted')
+            self.assertIsNotNone(found, text)
+            self.assertEqual(found['severity'], 'major', text)
+        for text in ('Microsoft sells search without AI summaries in some markets.', 'Insider ownership is 1.2% of shares.',
+                     'Acme sells private label goods.', 'The filing was written by the chief financial officer.',
+                     'The chief executive said "we spoke to executives" in April 2026.'):
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(text))), 'notice-contradicted'), text)
+
+    def conclusion(self, text):
+        return f'## 1. The business {{#business}}\n\n{text}'
+
+    # -- 6. references and appendices ------------------------------------------------------------------------------------------
+    def test_an_unprefixed_table_and_a_figure_number(self):
+        for text in ('Table 9 lists the debt.', 'Figure 2 shows the margin.', 'Chart 4 shows the margin.', 'Figure {summary} shows the margin.'):
+            body = self.body(self.conclusion(text))
+            self.assertIsNotNone(issue(self.issues(body), 'cross-reference'), text)
+        for text in ('Table 3 lists the debt.', 'Tables 1 and 2 list the debt.', 'See table F1.'):         # real tables, named by number: navigation
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(text))), 'prose-navigation'), text)
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion('The financial appendix lists the debt.'))), 'cross-reference'))
+
+    def test_the_appendices_run_in_order_with_consecutive_letters_before_the_financial_appendix(self):
+        sections = self.sections(('The business', 'business'))
+        two = '## Appendix A. Timeline\n\n- 2020: the company opened.\n\n## Appendix B. Debt\n\nThe debt is $5B.'
+        self.assertIsNone(issue(self.issues(self.body(sections, appendices=two)), 'cross-reference'))
+        for label, tail in (('A then D', two.replace('Appendix B', 'Appendix D')),
+                            ('B before A', '## Appendix B. Debt\n\nThe debt is $5B.\n\n## Appendix A. Timeline\n\n- 2020: the company opened.'),
+                            ('a repeat', two.replace('Appendix B', 'Appendix A')),
+                            ('after the financial appendix', '[[financial-appendix]]\n\n' + two)):
+            found = issue(self.issues(self.body(sections, appendices=tail)), 'cross-reference')
+            self.assertIsNotNone(found, label)
+            self.assertIn('appendi', ' '.join(found['items']), label)
+
+    def test_figures_in_an_appendix_label_are_traced_and_labels_join_the_one_name_check(self):
+        pool = acme_pool((47.9e9, 'usd', {'subject': 'Acme', 'years': {2025}, 'noun': 'revenue', 'origin': 'fact r'}))
+        body = self.body(self.sections(('The business', 'business')))
+        found = issue(self.issues(body, pool=pool, code_labels=[('F1 label', 'Revenue of $999.9B in FY2025')]), 'code-text')
+        self.assertIsNotNone(found)
+        self.assertIn('F1 label', found['items'][0])
+        self.assertIsNone(issue(self.issues(body, pool=pool, code_labels=[('F1 label', 'Revenue of $47.9B in FY2025')]), 'code-text'))
+        self.assertIsNone(issue(self.issues(body, pool=pool, code_labels=[('F1 label', 'Net')]), 'code-text'))
+        prose = self.body('## 1. The business {#business}\n\nOperating profit rose.')
+        names = issue(self.issues(prose, code_labels=[('F1 label', 'Operating income')]), 'code-label-names')
+        self.assertIsNotNone(names)
+        self.assertEqual(names['severity'], 'major')                 # only code can change a label: it is routed to a code fix
+        self.assertIn('code-label-names', R.CODE_ONLY_CHECKS)
+        self.assertEqual(issue(self.issues(prose, code_labels=[('F1 label', 'Operating income')]), 'code-text-names')['severity'], 'minor')
+        same = self.body('## 1. The business {#business}\n\nOperating income rose.')
+        self.assertIsNone(issue(self.issues(same, code_labels=[('F1 label', 'Operating income')]), 'code-label-names'))
+        self.assertIsNone(issue(self.issues(prose, code_labels=[('F1 label', 'Operating profit')]), 'code-label-names'))
+
+    # -- 7. bold, tilde, labels and navigation ---------------------------------------------------------------------------------
+    def test_bold_in_an_appendix_is_refused(self):
+        appendix = '## Appendix A. Timeline\n\n**The company opened its first store in 2020.**'
+        found = issue(self.issues(self.body(self.sections(('The business', 'business')), appendices=appendix)), 'bold-use')
+        self.assertEqual(found['severity'], 'major')
+        self.assertIn('Appendix A', found['items'][0])
+
+    def test_conclusion_labels_with_a_modifier_are_refused_and_the_plain_closing_heading_is_not(self):
+        for text in ('Final assessment: the value holds.', 'Executive summary: the value holds.', 'Overall conclusion: the value holds.',
+                     'Brief summary: the value holds.', 'The final verdict: the value holds.', 'Conclusion: the value holds.'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(text))), 'banned-labels'), text)
+        for text in ('The summary financials show revenue.', 'A conclusion follows from the cases.', 'The final year of the forecast is FY2036.',
+                     'An executive summary of the company appears in its filing.'):
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(text))), 'banned-labels'), text)
+        for head in ('## 2. Conclusion {#conclusion}', '## 2. Summary {#conclusion}', '### Conclusion', '### Summary'):
+            sections = self.conclusion('Text here.') + f'\n\n{head}\n\n' + 'Acme sells goods in stores.'
+            self.assertIsNone(issue(self.issues(self.body(sections)), 'banned-labels'), head)
+
+    def test_a_pointer_to_another_place_is_refused_outside_parentheses_too(self):
+        for text in ('As noted earlier, the margin is thin.', 'The record is thin; see the next section.', 'The sections above show the margin.',
+                     'This was discussed above.', 'The forecast is set out later in this report.', 'As discussed in the previous section, the margin is thin.',
+                     'The exhibit below shows the margin.'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(text))), 'prose-navigation'), text)
+        for text in ('Earlier filings report the same line.', 'The shares trade below the value.', 'The following year the margin rose.',
+                     'The next quarter is guided lower.', 'Costs rose above the level of the record.'):
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(text))), 'prose-navigation'), text)
+
+    def test_sheet_names_are_read_from_the_workbook(self):
+        sheets = ['Cover', 'Summary', 'Inputs', 'WACC', 'DCF', 'Cases', 'Valuation']
+        for text in ('The DCF sheet holds the cash flows.', 'The WACC tab shows the cost of capital.', 'The Valuation sheet holds the value.'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(text)), sheet_names=sheets), 'prose-navigation'), text)
+        for text in ('The balance sheet shows the debt.', 'The Balance sheet shows the debt.', 'The cash flow statement shows the debt.'):
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(text)), sheet_names=sheets), 'prose-navigation'), text)
+
+    # -- 8. the report-wide ledger ---------------------------------------------------------------------------------------------
+    def test_the_ledger_holds_a_company_to_one_claim_about_an_advantage(self):
+        def two(a, b):
+            return self.body(self.sections(('The advantage', 'advantage'), ('Capital', 'capital')).replace('Acme sells goods in stores.', a, 1).replace(
+                'Acme sells goods in stores.', b, 1))
+        found = issue(self.issues(two('Acme holds a durable cost advantage over its rivals.', 'Acme holds no durable cost advantage.')), 'contradiction-claim')
+        self.assertEqual(found['severity'], 'major')
+        self.assertIsNotNone(issue(self.issues(two('Acme has a cost advantage.', 'Acme does not have a cost advantage.')), 'contradiction-claim'))
+        for a, b in (('Acme holds a cost advantage.', 'Acme holds no advantage in pricing.'),
+                     ('Acme has a cost advantage over Bolt Industries.', 'Acme has no cost advantage over Cascade Stores.'),
+                     ('Acme held a cost advantage until 2019.', 'Acme has no cost advantage.'),
+                     ('Acme has a cost advantage.', 'Bolt Industries has no cost advantage.')):
+            self.assertIsNone(issue(self.issues(two(a, b)), 'contradiction-claim'), (a, b))
+
+    def test_the_ledger_finds_two_directions_for_one_line_over_one_span(self):
+        pool = acme_pool()
+        def two(a, b):
+            return self.body(self.sections(('The record', 'record'), ('Capital', 'capital')).replace('Acme sells goods in stores.', a, 1).replace(
+                'Acme sells goods in stores.', b, 1))
+        found = issue(self.issues(two("Acme's revenue rose from 2015 to 2025.", "Acme's revenue fell from 2015 to 2025."), pool=pool), 'contradiction-direction')
+        self.assertEqual(found['severity'], 'major')
+        self.assertIsNotNone(issue(self.issues(two("Acme's revenue rose from 2015 to 2025.", "Acme's revenue did not rise from 2015 to 2025."), pool=pool),
+                                   'contradiction-direction'))
+        for a, b in (("Acme's revenue rose from 2015 to 2025.", "Acme's revenue fell from 2020 to 2025."),
+                     ("Acme's revenue rose from 2015 to 2025.", "Acme's margin fell from 2015 to 2025."),
+                     ("Acme's revenue rose from 2015 to 2025.", "Acme's revenue rose from 2015 to 2025.")):
+            self.assertIsNone(issue(self.issues(two(a, b), pool=pool), 'contradiction-direction'), (a, b))
+
+    def test_the_ledger_finds_two_values_for_one_line_year_and_case(self):
+        pool = acme_pool((47.9e9, 'usd', {'subject': 'Acme', 'years': {2025}, 'noun': 'revenue', 'origin': 'fact r.one'}),
+                         (52.0e9, 'usd', {'subject': 'Acme', 'years': {2025}, 'noun': 'revenue', 'origin': 'workbook Cases revenue'}),
+                         (49.0e9, 'usd', {'subject': 'Acme', 'years': {2024}, 'noun': 'revenue', 'origin': 'fact r.two'}))
+
+        def two(a, b):
+            return self.body(self.sections(('The record', 'record'), ('Capital', 'capital')).replace('Acme sells goods in stores.', a, 1).replace(
+                'Acme sells goods in stores.', b, 1))
+        found = issue(self.issues(two("Acme's revenue was $47.9B in 2025.", "Acme's revenue was $52.0B in 2025."), pool=pool), 'contradiction-value')
+        self.assertEqual(found['severity'], 'major')
+        for a, b in (("Acme's revenue was $47.9B in 2025.", "Acme's revenue was $47.9B in 2025."),
+                     ("Acme's revenue was $47.9B in 2025.", "Acme's revenue was $49.0B in 2024."),
+                     ("Acme's revenue was $47.9B in 2025.", "Acme's revenue would be $52.0B in 2025 if the stores doubled.")):
+            self.assertIsNone(issue(self.issues(two(a, b), pool=pool), 'contradiction-value'), (a, b))
+
+    # -- 1. the edit guards ---------------------------------------------------------------------------------------------------------
+    def test_an_edit_may_not_add_a_finding_the_free_checks_refuse(self):
+        body = self.body(self.sections(('The business', 'business'), ('The record', 'record'), ('Capital', 'capital')),
+                         ).replace('Acme sells goods in stores.', 'Acme sells goods in stores and earns a thin margin on them.', 1)
+        quote = 'Acme sells goods in stores and earns a thin margin on them.'
+        finding = {'F1': {'id': 'F1', 'rule': 'RN2', 'severity': 'major'}}
+        pool = acme_pool()
+        refused = (
+            ('bold sentence', quote, '**' + quote + '**', 'bold-use'),
+            ('Q and A opener', quote, 'Q: Does it? A: ' + quote, 'qa-opener'),
+            ('missing exhibit', quote, quote + ' Exhibit {no_such_exhibit} shows it.', 'cross-reference'),
+            ('Cyrillic look-alikes', quote, quote + ' The shares carry ups\u0456de.', 'banned-words'),
+            ('foreign letters', quote, quote + ' The m\u0430rgin is thin.', 'foreign-letters'),
+            ('unchecked superlative', quote, quote + ' It is the highest margin in its history.', 'superlative-unchecked'),
+            ('year in words', quote, quote + ' It opened in fiscal twenty twenty-five.', 'year-form'),
+            ('a tilde', quote, quote + ' It sells ~5% more.', 'tilde-use'),
+            ('a pointer', quote, quote + ' See the next section.', 'prose-navigation'),
+            ('an AI denial', quote, quote + ' It was written without AI.', 'notice-contradicted'),
+            ('a conclusion label', quote, 'Final assessment: ' + quote, 'banned-labels'))
+        for label, q, r, check in refused:
+            out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': q, 'replacement': r}], finding, pool)
+            self.assertFalse(records[0]['applied'], label)
+            self.assertEqual(out, body, label)
+        # The first six are refused by the whole set of free checks and name the check.
+        for label, q, r, check in refused[:3]:
+            out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': q, 'replacement': r}], finding, pool)
+            self.assertIn(check, records[0]['reason'], label)
+        # A true edit, a deletion and a rewording pass.
+        for replacement in ('Acme sells goods in stores and earns a thin margin.', 'Acme sells goods in stores.'):
+            out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': quote, 'replacement': replacement}], finding, pool)
+            self.assertTrue(records[0]['applied'], (replacement, records[0].get('reason')))
+        # A deletion passes while the section keeps text, and is refused when it would leave the section empty.
+        two = body.replace(quote, quote + ' It also sells services.', 1)
+        out, records = W.apply_edits(two, [{'finding': 'F1', 'quote': ' It also sells services.', 'replacement': ''}], finding, pool)
+        self.assertTrue(records[0]['applied'], records[0].get('reason'))
+        out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': quote, 'replacement': ''}], finding, pool)
+        self.assertIn('section-empty', records[0]['reason'])
+
+    def test_the_guard_counts_what_an_edit_adds_not_what_was_open(self):
+        bold = self.body(self.sections(('The business', 'business'), ('The record', 'record'))).replace(
+            'Acme sells goods in stores.', '**Acme sells goods in stores.** It earns a margin.', 1)
+        finding = {'F1': {'id': 'F1', 'rule': 'RN2', 'severity': 'major'}}
+        # The bold sentence is an open finding: rewriting around it adds none, and a second one adds one.
+        out, records = W.apply_edits(bold, [{'finding': 'F1', 'quote': 'It earns a margin.', 'replacement': 'It earns a thin margin.'}], finding, acme_pool())
+        self.assertTrue(records[0]['applied'], records[0].get('reason'))
+        out, records = W.apply_edits(bold, [{'finding': 'F1', 'quote': 'It earns a margin.', 'replacement': 'It earns **a thin margin on sales here.**'}],
+                                     finding, acme_pool())
+        self.assertFalse(records[0]['applied'])
+        # A guard may be given: a body the guard calls worse is refused with its own words.
+        calls = []
+        def guard(text):
+            calls.append(text)
+            return [{'id': 'tilde-use', 'severity': 'major', 'issue': 'x', 'items': ['~5%']}] if '~' in text else []
+        out, records = W.apply_edits(bold, [{'finding': 'F1', 'quote': 'It earns a margin.', 'replacement': 'It earns a thin margin ~today.'}], finding, acme_pool(), guard=guard)
+        self.assertIn('tilde-use', records[0]['reason'])
+        self.assertEqual(len(calls), 2)        # the body as it stood, then the body as edited
+
+    def test_the_debate_heading_is_protected(self):
+        body = self.body(self.sections(('The business', 'business')))
+        finding = {'F1': {'id': 'F1', 'rule': 'RN2', 'severity': 'major'}}
+        head = '### The debate: how far the margin rises'
+        out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': head, 'replacement': '### The argument: how far the margin rises'}], finding, acme_pool())
+        self.assertFalse(records[0]['applied'])
+        out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': head, 'replacement': '### The debate: how far the margin must rise'}], finding, acme_pool())
+        self.assertTrue(records[0]['applied'], records[0].get('reason'))
+        out, records = W.apply_edits(body, [{'finding': 'F1', 'quote': head + '\n\n', 'replacement': ''}], finding, acme_pool())
+        self.assertFalse(records[0]['applied'])
 
 
 if __name__ == '__main__':
