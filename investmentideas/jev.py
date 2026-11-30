@@ -51,7 +51,9 @@ accounting identities or subtotal checks:
      from ``dossier`` to ``classify_filer(business_text, client=jev_client,
      company=entity_name)``.
    - ``filer_scope`` runs its deterministic filing-and-statement rules first and
-     uses Jev as a second signal.
+     uses Jev as a second signal. The three shapes added on 30 November 2026
+     (SPAC-born registrants, merger successors, Up-C structures) are read from
+     filings and figures only; Jev is not asked about them.
    - ``classify_filer`` returns ``None`` when Jev is unavailable or its
      confidence is below 0.9; in that case ``filer_scope`` keeps its rule
      decision.
