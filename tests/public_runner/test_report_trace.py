@@ -302,3 +302,97 @@ class UnitKindSubjectTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def retailer():
+    """Acme with a fiscal year ending in January (FY2025 ended January 2025), annual revenue and margin for FY2024 and FY2025,
+    a quarterly margin, three segments, and a peer."""
+    out = T.Pool('Acme', 2025, peers=['Bolt Industries'], segments=['Acme Stores', 'Acme Online', 'Acme Club'], fye_month=1)
+    out.add(713.2e9, 'usd', subject='Acme', years={2025}, noun='revenue', origin='fact a.revenue_2025')
+    out.add(681.0e9, 'usd', subject='Acme', years={2024}, noun='revenue', origin='fact a.revenue_2024')
+    out.add(0.042, 'pct', subject='Acme', years={2025}, noun='operating margin', origin='fact a.margin_2025')
+    out.add(0.052, 'pct', subject='Acme', years={2025}, noun='operating margin', origin='fact a.margin_q3', period='quarter to October 2024')
+    out.add(0.112, 'pct', subject='Bolt Industries', years={2025}, noun='operating margin', origin='fact a.bolt_2025')
+    out.add(1.597, 'x', subject='Acme', years={2012, 2025}, noun='revenue', origin='fact a.revenue_multiple', kind='relchange', span=True)
+    return out.finish()
+
+
+class FiscalPeriodTests(unittest.TestCase):
+    """B2 (review 4): a month and a year resolve with the company's own fiscal year end, and a period's length is read."""
+
+    def test_a_month_and_year_resolve_to_the_fiscal_year(self):
+        p = retailer()
+        self.assertEqual(status(p, "Acme's revenue was $713.2B in the year to January 2025."), ['traced'])
+        self.assertEqual(status(p, "Acme's revenue was $681.0B in the year to January 2024."), ['traced'])
+        self.assertEqual(status(p, "Acme's revenue was $713.2B in fiscal 2025."), ['traced'])
+
+    def test_the_wrong_month_year_or_length_is_untraced(self):
+        p = retailer()
+        for text in ("Acme's revenue was $713.2B in the year to January 2024.",         # that is FY2024
+                     "Acme's revenue was $713.2B in the year to January 2026.",
+                     "Acme's revenue was $713.2B in the year to December 2025.",        # not the year end: no fiscal year
+                     "Acme's operating margin was 4.2% in the quarter to October 2024.",  # an annual figure is no quarter's
+                     "Acme's operating margin was 4.2% in the first half of FY2025.",
+                     "Acme's operating margin was 4.2% in the first nine months of FY2025."):
+            self.assertEqual(status(p, text), ['untraced'], text)
+
+    def test_a_quarterly_figure_answers_a_quarter_and_never_a_year(self):
+        p = retailer()
+        self.assertEqual(status(p, "Acme's operating margin was 5.2% in the quarter to October 2024."), ['traced'])
+        self.assertEqual(status(p, "Acme's operating margin was 5.2% in FY2025."), ['untraced'])
+
+
+class NamedSubjectTests(unittest.TestCase):
+    """B3 (review 4): a company the pool cannot resolve, named with or without a possessive, takes none of the company's figures."""
+
+    def test_an_outside_company_is_unresolved_in_every_position(self):
+        p = retailer()
+        for text in ("Home Depot earned an operating margin of 4.2% in FY2025.",
+                     "The operating margin at Home Depot was 4.2% in FY2025.",
+                     "At Zenith Holdings the operating margin was 4.2% in FY2025.",
+                     "For Home Depot, revenue was $713.2B in FY2025.",
+                     "In FY2025 Aldi earned an operating margin of 4.2%.",
+                     "BJ Wholesale Club earned an operating margin of 4.2% in FY2025.",
+                     "Acme's operating margin was 4.2% in FY2025, against 4.2% at Home Depot."):
+            self.assertIn('untraced', status(p, text), text)
+
+    def test_the_company_its_segments_and_its_peers_still_trace(self):
+        p = retailer()
+        self.assertEqual(status(p, "Acme earned an operating margin of 4.2% in FY2025."), ['traced'])
+        self.assertEqual(status(p, "Bolt Industries earned an operating margin of 11.2% in FY2025."), ['traced'])
+        self.assertEqual(status(p, "In FY2025 Acme earned an operating margin of 4.2%."), ['traced'])
+
+
+class NumbersInWordsTests(unittest.TestCase):
+    """M1 (review 4): fractions, multiples and counts written in words are figures like any other."""
+
+    def test_they_are_read_as_figures(self):
+        for text, unit in (('Acme supplies half of segment sales.', 'pct'), ('It earned two-thirds of the profit.', 'pct'),
+                           ('The case is worth an eighth less.', 'pct'), ('Revenue doubled.', 'x'), ('Profit tripled.', 'x'),
+                           ('Acme has four segments.', 'count'), ('Seven in ten.', 'pct')):
+            figs = list(T.figures(text))
+            self.assertEqual([f.units[0] for f in figs], [unit], text)
+            self.assertTrue(figs[0].words, text)
+
+    def test_they_are_traced(self):
+        p = retailer()
+        self.assertEqual(status(p, 'Acme has three segments.'), ['traced'])
+        self.assertEqual(status(p, 'Acme has four segments.'), ['untraced'])
+        self.assertEqual(status(p, "Acme's revenue doubled from FY2012 to FY2025."), ['untraced'])      # the fact is 1.6x
+        self.assertEqual(status(p, 'Acme supplies half of segment sales.'), ['untraced'])
+
+    def test_a_period_is_not_a_fraction(self):
+        for text in ('Revenue rose in the first half of FY2025.', 'In the third quarter revenue rose.', 'The second half was weaker.'):
+            self.assertEqual(list(T.figures(text)), [], text)
+
+
+class ExhibitReferenceTests(unittest.TestCase):
+    """M2 (review 4): a sentence that cites an exhibit takes its figures from that exhibit."""
+
+    def test_the_figure_must_be_the_cited_exhibits(self):
+        p = retailer()
+        rows = T.trace_text(p, "Exhibit {a} shows an operating margin of 4.2% in FY2025.")
+        self.assertTrue(rows[0]['from_exhibit'])
+        rows = T.trace_text(p, "Exhibit {other} shows an operating margin of 4.2% in FY2025.")
+        self.assertFalse(rows[0]['from_exhibit'])
+        self.assertEqual(T.exhibit_keys('As Exhibit {a} and {b} show, and Exhibit {c} adds.'), ['a', 'b', 'c'])

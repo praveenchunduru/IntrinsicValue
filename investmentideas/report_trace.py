@@ -1116,6 +1116,8 @@ class Context:
         if said_sub and not (said_sub & entry.sub):
             return ('is a figure of a ' + ('year' if not entry.sub else '/'.join(sorted(entry.sub))) + ', where the sentence names the ' +
                     ' and '.join(sorted(said_sub)))
+        if figure is not None and entry.sub and not said_sub and not sub_periods(self.sentence):
+            return 'is a figure of a ' + '/'.join(sorted(entry.sub)) + ', where the sentence names no period shorter than a year'
         named_all = subjects
         subjects = subjects - {'S&P 500', 'peer median'} if subjects - {'S&P 500', 'peer median'} else subjects
         if not subjects and figure is not None and _PRONOUN.search(clause_at(self.sentence, figure.start, figure.end)):
