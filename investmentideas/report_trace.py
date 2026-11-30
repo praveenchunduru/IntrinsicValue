@@ -810,6 +810,10 @@ class Context:
             said = self.direction(figure)
             if said is not None and said != entry.sign:
                 return 'moved the other way (' + ('down' if entry.sign < 0 else 'up') + '), where the sentence says ' + ('up' if said > 0 else 'down')
+        if fk in ('change', 'rate') and len(entry.years) == 1 and printed in ('pct', 'pts', 'bp'):
+            left, right = clause_bounds(self.sentence, figure.start, figure.end)
+            if len({y for y, _ in (_stated_years(self.sentence[left:right]) or _stated_years(self.sentence))}) >= 2:
+                return 'is one year\'s figure, where the sentence states a change over several years'
         if printed in ('pts', 'bp'):
             if entry.unit in ('pts', 'bp') or ek in ('pts', 'effect'):
                 return None
@@ -822,10 +826,6 @@ class Context:
         if fk == 'rate' and printed != 'pct':
             fk = 'level'                # "$20B a year" is a level of an annual amount
         growth_level = ek == 'level' and 'growth' in entry.metrics
-        if fk in ('change', 'rate') and len(entry.years) == 1 and printed in ('pct', 'pts', 'bp'):
-            left, right = clause_bounds(self.sentence, figure.start, figure.end)
-            if len({y for y, _ in (_stated_years(self.sentence[left:right]) or _stated_years(self.sentence))}) >= 2:
-                return 'is one year\'s figure, where the sentence states a change over several years'
         if fk == 'rate':
             if ek in ('rate', 'effect') or (growth_level and len(entry.years) <= 1 and len(_stated_years(self.sentence)) <= 1):
                 return None

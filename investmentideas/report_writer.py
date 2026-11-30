@@ -871,6 +871,15 @@ def edit_problem(quote, replacement, finding, pool, body=None):
     if bad:
         return ('replacement prints figures that resolve to no fact of the run with their unit, subject and period '
                 '(a citation does not excuse them): ' + '; '.join(f'{r["figure"]} ({r.get("reason", "")[:90]})' for r in bad[:4]))
+    # A direction against the price, a claim about every case, a source key, a pointer in parentheses, a quotation without a
+    # speaker or a heading that is a claim: none may be added by an edit (the same reading the free checks make).
+    from .quality import _statement_issues
+    def statements(text):
+        return {(i['id'], item) for i in _statement_issues(text, writer_units(text), pool, None) for item in i.get('items') or []}
+    added = statements(after_text) - statements(before_text)
+    if added:
+        issue_id, item = sorted(added)[0]
+        return f'replacement adds a statement the free checks refuse ({issue_id}): ' + item[:140]
     rates_before = [r['figure'] for unit in writer_units(before_text) for r in report_trace.rate_problems(pool, unit[2])]
     rates_after = [r for unit in writer_units(after_text) for r in report_trace.rate_problems(pool, unit[2])]
     for figure in rates_before:
