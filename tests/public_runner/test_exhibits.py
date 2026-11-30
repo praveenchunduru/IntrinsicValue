@@ -446,12 +446,15 @@ class ReviewOneFixes(unittest.TestCase):
         labels = record.args['x_labels']
         self.assertIn('FY2019', labels)
         self.assertIsNone(record.args['series'][0]['values'][labels.index('FY2019')])
-        self.assertIn('no figure for FY2019', record.subtitle)
+        self.assertIn('no revenue figure for FY2019', record.subtitle)      # fix 5: operating profit keeps its own year
+        self.assertNotIn('operating profit figure', record.subtitle)
+        self.assertIsNotNone(record.args['series'][1]['values'][labels.index('FY2019')])
         rev = history['annual']['lines']['revenue']['values']
         growth = next(f for f in record.facts if f['metric'] == 'revenue growth a year')['value']
         self.assertAlmostEqual(growth, (rev['2026'] / rev['2012']) ** (1 / 14) - 1, places=12)
-        ranks = [f for f in record.facts if f['kind'] == 'extreme']
+        ranks = [f for f in record.facts if f['kind'] == 'extreme' and f['metric'] == 'revenue']
         self.assertTrue(ranks and all(f.get('missing') == 'FY2019' for f in ranks))
+        self.assertFalse([f for f in record.facts if f['kind'] == 'extreme' and f['metric'] == 'operating profit' and f.get('missing')])
         title = compose(record, 'extreme', 'highest_revenue_years')
         self.assertFalse(title.ok)
         self.assertIn('no figure for FY2019', title.problems[0])

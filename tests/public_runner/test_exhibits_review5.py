@@ -130,6 +130,27 @@ class EachLineKeepsItsYears(unittest.TestCase):
             self.assertEqual([f['value'] for f in base.facts if f['kind'] == 'change' and f['metric'] == line],
                              [f['value'] for f in record.facts if f['kind'] == 'change' and f['metric'] == line])
 
+    def test_the_same_rule_holds_for_revenue_and_operating_profit_and_for_the_three_margin_lines(self):
+        base = catalog('WMT')
+        def drop(line):
+            def edit(data):
+                data['history']['annual']['lines'][line]['values'].pop('2019', None)
+            return edit
+        record = planted('WMT', drop('operating_income'))['revenue_profit_indexed']
+        cells = {r[0]: r[1:] for r in record.data['rows']}
+        self.assertEqual(cells['FY2019'][1], 'n.a.')
+        self.assertNotEqual(cells['FY2019'][0], 'n.a.')                      # revenue keeps its year
+        self.assertIn('no operating profit figure for FY2019', record.subtitle)
+        self.assertNotIn('no revenue figure', record.subtitle)
+        record = planted('WMT', drop('operating_income'))['margin_structure']
+        cells = {r[0]: r[1:] for r in record.data['rows']}
+        self.assertNotEqual(cells['FY2019'][0], 'n.a.')                      # the gross margin needs no operating income
+        self.assertEqual(cells['FY2019'][1:], ['n.a.', 'n.a.'])
+        self.assertIn('no operating expenses and operating margin figure for FY2019', record.subtitle)
+        self.assertNotIn('gross margin figure', record.subtitle)
+        before = {r[0]: r[1] for r in base['margin_structure'].data['rows']}
+        self.assertEqual({r[0]: r[1] for r in record.data['rows'] if r[0] != 'FY2019'}, {k: v for k, v in before.items() if k != 'FY2019'})
+
 
 # ---------------------------------------------------------------- M1
 FIG = re.compile(r'(negative )?\$?\d[\d,]*(?:\.\d+)?(?:T|B|M|%|x| points?| bp)?(?![\w.])')
