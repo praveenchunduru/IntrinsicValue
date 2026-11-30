@@ -128,8 +128,11 @@ class PanelSlice(unittest.TestCase):
         self.assertEqual(self.value('APA', 'revenue', 2025), 8920 * MILLION)
 
     def test_scope_of_version_one(self):
-        for ticker in ('TMUS', 'T', 'APA', 'GE', 'F', 'DE'):
+        for ticker in ('T', 'APA', 'GE', 'F', 'DE'):
             self.assertTrue(self.results[ticker]['filer_scope']['supported'], ticker)
+        # T-Mobile US was MetroPCS in a 2013 reverse acquisition: a merger successor, refused since 30 November 2026.
+        self.assertEqual(self.results['TMUS']['filer_scope']['category'], 'merger_successor')
+        self.assertFalse(self.results['TMUS']['filer_scope']['supported'])
         self.assertFalse(self.results['NEE']['filer_scope']['supported'])
 
 

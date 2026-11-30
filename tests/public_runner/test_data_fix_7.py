@@ -449,7 +449,8 @@ class UpCUnitsCountedAsConverted(unittest.TestCase):
         for line in (shares, nci):
             warning = line['warnings']['2025'][0]
             self.assertEqual(warning['invariant'], 'unit_claim')
-            self.assertIn('does not say that units', warning['message'])
+            # review 8 M1: the warning says what was searched, not that the filing is silent (the text was never read here).
+            self.assertIn('text was not available to search for a sentence saying units can be exchanged', warning['message'])
             self.assertIn('may be understated', warning['message'])
 
     def sources(self, statement):
