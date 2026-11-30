@@ -137,8 +137,23 @@ def _available_files(folder):
     return names
 
 
-_CRITICAL_ARTIFACTS=('memo.md','assumptions.json','valuation.json','sources.json',
-    'cashflows.csv','sensitivity.csv','source-ledger.json')
+# The files a finished run's review vouches for: the model's always, and those of the outputs the run wrote (the memo's
+# for the memo, the report's for the report). A file the run did not write (report.pdf where no Chrome was found) must
+# still be absent: a bound hash of None is checked as "no such file".
+_MODEL_ARTIFACTS=('assumptions.json','valuation.json','sources.json','cashflows.csv','sensitivity.csv')
+_MEMO_ARTIFACTS=('memo.md','source-ledger.json')
+_REPORT_ARTIFACTS=('report.md','report.html','report.pdf','model.xlsx','report-draft.json')
+_CRITICAL_ARTIFACTS=_MODEL_ARTIFACTS+_MEMO_ARTIFACTS
+
+
+def _critical_artifacts(saved):
+    outputs=saved.get('outputs') if isinstance(saved.get('outputs'),dict) else {'memo': True, 'report': False}
+    names=list(_MODEL_ARTIFACTS)
+    if outputs.get('memo'):
+        names+=_MEMO_ARTIFACTS
+    if outputs.get('report'):
+        names+=_REPORT_ARTIFACTS
+    return names
 
 
 def _browser_artifact_integrity(folder,saved,*,target=None):
@@ -149,15 +164,17 @@ def _browser_artifact_integrity(folder,saved,*,target=None):
     bound=saved.get('completed_artifact_hashes')
     if not isinstance(bound,dict):
         return 'This finished run has no record of its reviewed files. Start the same ticker again for a fresh review.'
-    names=set(_CRITICAL_ARTIFACTS)|({target} if target else set())
+    names=set(_critical_artifacts(saved))|({target} if target else set())
     changed=[]
     base=folder.resolve()
     for name in names:
         expected=bound.get(name)
         path=folder/name
+        if name in bound and expected is None and not path.exists() and not path.is_symlink():
+            continue                       # bound as absent (no PDF printed) and still absent
         if (not isinstance(expected,str) or len(expected)!=64 or path.is_symlink() or
                 not path.resolve().is_relative_to(base) or not path.is_file() or
-                path.stat().st_size>10_000_000):
+                path.stat().st_size>MAX_DOWNLOAD_BYTES):
             changed.append(name)
             continue
         if hashlib.sha256(path.read_bytes()).hexdigest()!=expected:
@@ -224,6 +241,7 @@ def _describe(folder, result):
 
 
 REPORT_PAGE_BYTES = 8_000_000
+MAX_DOWNLOAD_BYTES = 10_000_000
 
 
 def _memo_html(folder):

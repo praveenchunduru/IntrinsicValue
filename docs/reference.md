@@ -133,7 +133,7 @@ to resume.
 
 ## The research report
 
-A full run writes a long-form research report to `house-style/report-style.md` (v0.9) beside
+A full run writes a long-form research report to `house-style/report-style.md` (v0.10) beside
 the valuation: `report.md`, `report.html` (the primary copy), `report.pdf` when Chrome or
 Chromium is installed, and `model.xlsx` (the workbook of `tools/build_workbook.py`, with its
 keys file). `report-sources.json` is the linked source list, `report-ledger.json` the citations
@@ -174,49 +174,58 @@ How the stage runs (`investmentideas/report_stage.py`, `report_writer.py`):
    tables, source lines, tiles, the financial appendix) go to
    `report-computed-text-findings.json` and are never sent to a paid edit.
 
-**Free checks.** Bold near a tenth of the words (5% to 18% a section, 7% to 14% overall) and on
-complete claims only; each section opening with one bold claim; banned words ("initiating
-coverage", ratings, targets, upside or downside, position advice, probabilities on scenarios,
-internal words); relative dates; fractions in words; two names for one line; newsletter habits
-that do not carry over and British spelling; the owner's voice rules, ported from the Control
-Points `voice_check.py` (frame sentences, banned and internal phrases, em dashes, the contrast
-sweep against the archive's ceiling, bullet cadence) and `tell_check.py` (stock phrases, hype and
-AI-vocabulary markers, summary bows, enumerator setups, consultant and analyst-deck diction,
-metaphor-as-analysis, scaffolding and contentless verdict lines, fragment openers, advice
-language, and the deep sweep as review notes); cross-references to exhibits, sections and
-appendices; titles that compose from their facts; evidence cells sourced and found in their
-quote; every figure in the prose traced to a model value, an exhibit fact, an evidence cell or the
-text of the source its paragraph cites; superlatives against the record held; the outline, the
-first page and the financial appendix; empty sections; signposts outside their noise band; the key
-variable defined where first used; and, once printed, page count, words a page and white space.
+**Free checks.** Bold near a tenth of the words (5% to 18% a section, 7% to 14% overall) and only on
+whole claims (a bold label, hedge, lone number or half sentence is refused); each section opening with
+one bold claim; banned words in every line the writer writes, headings, title and evidence-table text
+included ("initiating coverage" in any spelling, ratings, targets, upside, re-ratings, position
+advice, probabilities on scenarios, internal words); em dashes, spaced en dashes and double hyphens;
+relative dates; numbers and fractions in words; two names for one line; newsletter habits and
+British spelling; the owner's voice rules, ported from the Control Points `voice_check.py` and
+`tell_check.py`; references to exhibits (by key only), sections, appendices and the financial
+appendix's tables (F1, F2 ...); titles composed from their facts by `exhibits.compose_title`, each
+resting on a figure the exhibit prints; evidence cells sourced and found in their quote; every
+printed figure tied by `report_trace` to one fact of the run with its unit, its company and its
+period, at the precision printed (an exhibit fact or cell, a workbook line or case, the valuation,
+the peer comparison, or the cited document that prints it in a sentence on the same line; a citation
+alone traces nothing); quoted rates against the model's own rates; superlatives against the extreme,
+since, only and every-year facts of the record; the title leading with the standard method's value
+per share and the answer box giving that value with its range beside it (the owner's decision of
+29 November 2026); the outline and v0.10's first two pages, read from the printed PDF (the debate
+prints on page 1 when it fits and otherwise opens page 2, the disclosure line stays at the foot of
+page 1, and the contents and summary financials are on page 2); empty sections and the timeline appendix; signposts outside their noise band; one
+definition of the key variable, measured one way; and, once printed, page count, words a page and
+white space. Blocking findings (blocker and major) go to the fix call and keep the report from
+passing; the copy the run leaves says "Not final" on page 1 and in its title while any is open.
 
 Rebuild a saved report, its model and PDF for free with `tools/rerender.py RUN OUT --report`;
 `tools/replay.py` writes the report, reuses a saved run's report inputs and takes
 `--report-inputs DIR` for saved documents.
 
-**Cost of the report's calls.** Measured on the offline runs of the five saved companies (prompt
-sizes from the real prompts; the fake writer's and reviewers' outputs replaced by the lengths
-live calls of these models have produced) at the configured models' prices, fitted to the
-provider's own charges on the saved runs of 26 and 27 November 2026 (Claude Opus 5.5: $4 a
-million input tokens, $8 to write the cache, $0.20 to read it, $20 output; GPT-6.2 Sol: $2, $2.50,
-$0.10 and $10):
+**Cost of the report's calls.** Estimates, since no paid call of the report stage has run: prompt
+sizes are the real prompts of the offline runs (the writer's cached prefix is about 400 KB: the
+dossier's reading copy, every exhibit's facts with example claims, the model's cases, the appendix
+tables and the valuation brief), and outputs rest on the report's own length, not on fake responses
+or the memo's: 9,000 to 11,000 words of prose, priced at the top, 1.35 tokens a word, a third more
+for the evidence tables and the DATA block, and an 8,000-token reasoning allowance (about 28,000
+tokens for the writer). Prices are the configured models', fitted to the provider's own charges on
+the saved runs of 26 and 27 November 2026 (Claude Opus 5.5: $4 a million input tokens, $8 to write
+the cache, $0.20 to read it, $20 output; GPT-6.2 Sol: $2, $2.50, $0.10 and $10).
+`report_stage.estimate_run` gives the same figures for each run and saves them in its state.
 
-| Call | Model | Prompt (thousand tokens) | Output | Cost |
-|---|---|---:|---:|---:|
-| Writer | Opus 5.5 | 100 to 110, 95% the cached prefix | about 24,000 tokens with its reasoning | about $1.30 |
-| Fix (free checks) | Opus 5.5 | about 112, the prefix read from the cache | about 3,000 | about $0.13 |
-| First review | GPT-6.2 Sol | about 124, its prefix written | about 6,000 | about $0.36 |
-| Finding check | GPT-6.2 Sol | about 122, prefix read | about 500 | about $0.06 |
-| Each edit round (edits, fix, review, check) | both | prefixes read | | about $0.43 |
+| Call | Model | Output (tokens) | Cost |
+|---|---|---:|---:|
+| Writer (prefix written to the cache) | Opus 5.5 | about 28,000 | about $1.50 |
+| Fix (free checks), prefix read | Opus 5.5 | about 11,000 | about $0.37 |
+| First review, its prefix written | GPT-6.2 Sol | about 14,000 | about $0.54 |
+| Finding check | GPT-6.2 Sol | about 9,500 | about $0.21 |
+| Each edit round (edits, fix, review, check), prefixes read | both | | about $1.24 |
 
-So the report adds about $1.85 to a run before any edit, about $2.30 with one round of edits and
-about $3.15 with the three rounds `--max-revisions 3` allows. It replaces the memo's draft,
-review and revisions, which cost $2.63 and $3.43 on the full Alphabet and Apple runs of 27
-November 2026 (their other stages cost $2.14 and $1.07), so a full run stays near $3 to $5. The budget pre-flight prices the report's
-stages as reservations (uncached input at the cache-write price, the full output limit of 56,000
-tokens for the writer): about $3.40 for the first pass and $10.30 with three rounds on Walmart,
-within the default $20. The cached prefix lasts an hour, so a run that pauses longer pays the
-write again.
+So the report adds about $2.60 to a run before any edit, and about $6.35 with the three rounds
+`--max-revisions 3` allows. These are estimates from the report's length, not invoices; the
+first paid run will measure them. The budget pre-flight prices the report's stages as
+reservations (uncached input at the cache-write price, the full output limit of 56,000 tokens for
+the writer), within the default $20. The cached prefix lasts an hour, so a run that pauses longer
+pays the write again.
 
 ## Editable, auditable output
 

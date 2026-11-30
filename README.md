@@ -3,7 +3,7 @@
 **Open-source equity valuation built to a hedge-fund research standard.**
 
 Enter a ticker. Get a discounted cash flow valuation, a long-form research report with its
-Excel model and every source linked, in under an hour, for about $3 to $5 in model fees.
+Excel model and every source linked, in under an hour, for an estimated $4 to $8 in model fees.
 
 **Not investment advice.** Research and education only. Language models write the report
 and make mistakes. Do your own work before you invest.
@@ -43,7 +43,7 @@ The rules follow best practice from leading investors and valuation experts.
 - **Terminal value:** new investment earns its cost of capital. Growth equals the risk-free rate.
 - **Cases:** the base case is the headline. Bear and bull are unweighted stress cases.
 - **Benchmark:** a stylized S&P 500 values at about 0.80 of its price under the same rules (November 2026).
-- **Report:** written from the company's filings, its peers' filings and the model; every figure is checked by code against the model, the exhibits and the cited sources.
+- **Report:** written from the company's filings, its peers' filings and the model. Code ties each printed figure to one fact of the run, with its unit, company and year; a report with an open blocking finding is marked not final.
 - **Review:** a model from a different lab checks the report against the evidence.
 
 More: [method](docs/underwriting.md) · [commands and outputs](docs/reference.md) · [audit record](docs/audit-status.md)

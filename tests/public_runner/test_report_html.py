@@ -694,7 +694,9 @@ class FlowLayoutTests(unittest.TestCase):
         out = rh.print_copy(page, plan)
         self.assertIn('[data-pb="%d"]{break-inside:auto!important}' % tbl, out)
         self.assertIn('[data-pb="%d"] tbody>tr:nth-child(-n+%d){break-after:avoid}' % (tbl, rh.FLOW_MIN_ROWS - 1), out)
-        self.assertNotIn('break-before:page', out)
+        # No break is forced from the predicted layout; the one fixed break, the contents list opening page 2
+        # (house style v0.10's first pages), is a design rule, not a prediction.
+        self.assertNotRegex(out, r'\[data-pb="\d+"\]\{break-before:page\}')
         nav = re.search(r'<nav[^>]*class="toc".*?</nav>', out).group(0)
         self.assertNotIn('class="pg"', nav)                    # never the plan's prediction: print_pdf reads the pages from the PDF
         ids = [re.match(r'^<h2 id="([^"]+)"', lines[i]).group(1) for i in h2]
@@ -965,7 +967,7 @@ class HeadingKeepTests(unittest.TestCase):
         _, lines, _ = rh._split_main(page)
         h = next(i for i, ln in enumerate(lines) if ln.startswith('<h2 id="financial-appendix"'))
         plan = {'order': list(range(len(lines))), 'floats': [], 'clears': [], 'shrink': {}, 'head_breaks': [h], 'flow_breaks': [h + 1]}
-        self.assertNotIn('break-before:page', rh.print_copy(page, plan))
+        self.assertNotRegex(rh.print_copy(page, plan), r'\[data-pb="\d+"\]\{break-before:page\}')
         self.assertIn('[data-pb="%d"]{break-before:page}' % h, rh.print_copy(page, dict(plan, forced=[h])))
         out = rh.print_copy(page, dict(plan, keeps=[[h, h + 1]], keep_next=[h]))
         self.assertIn('<div class="pb-keep pb-next"><h2 data-pb="%d"' % h, out)
