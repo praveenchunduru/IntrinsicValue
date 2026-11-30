@@ -796,14 +796,19 @@ class Exhibit:
                 values = [fact['value']]     # the table holds the change itself (a column of changes)
             if not all(isinstance(v, (int, float)) for v in values):
                 continue
-            # A change's ends are matched to the prose formats only: a column of billions ("2.1" and "1.7") says nothing of a
-            # $351M change between them, which is a derived figure.
-            found = [(shown.get((kind, _same(v))) if change and values != [fact.get('value')] else lookup(v)) for v in values]
+            # A change's ends are matched to the prose formats first ("$2.1B"): a $351M change between them is a derived figure
+            # and keeps its own scale. Ends held only in a column of billions with no suffix ("2.1") are told in billions.
+            derived = change and values != [fact.get('value')]
+            found = [(shown.get((kind, _same(v))) if derived else lookup(v)) for v in values]
+            in_billions = not derived
+            if derived and kind == 'usdB' and not all(found):
+                found = [shown.get(('tableB', _same(v))) for v in values]
+                in_billions = all(found)
             figure_unit = None
             if kind == 'usdB' and not all(found) and all(abs(float(v)) < 1000 for v in values):
                 found = [shown.get(('per100', _same(v))) for v in values]
             elif kind == 'usdB' and all(found) and all(abs(float(v)) < 1e12 for v in values):
-                figure_unit = None if change and values != [fact['value']] else 'usdB'   # a derived change keeps its own scale
+                figure_unit = 'usdB' if in_billions else None   # a derived change between prose-format ends keeps its own scale
             elif kind == 'usdB':
                 found = [None]
             if not all(found):
