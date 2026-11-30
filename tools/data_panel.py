@@ -710,7 +710,9 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
             if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100:
                 references.append(float(row['val']))
         _check_share_bracket(checks, year, day, value, gaap, result_dei, entry)
-        _check_share_equity_statement(checks, year, day, value, source, face, faces, references)
+        _check_share_equity_statement(checks, year, day, value, source, face, faces, references, [
+            float(row['val']) for row in (((((result_dei or {}).get('EntityCommonStockSharesOutstanding')) or {}).get('units') or {})
+                                          .get('shares') or []) if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100])
         ratios = (1, 1.5, 2, 3, 4, 5, 7, 8, 10, 15, 20, 1000)   # 1000: a reference tagged in thousands
         if references and not any(abs(float(value) / (ref * factor) - 1) <= .15 or abs(float(value) * factor / ref - 1) <= .15
                                   for ref in references for factor in ratios):
@@ -759,8 +761,13 @@ def _check_noncontrolling_complete(checks, year, day, lines, faces):
     face = history._face_for(faces, day) if faces else None
     if face is None:
         return
-    presented = []
+    presented, seen = [], set()
+    source = ((lines.get('noncontrolling_interest') or {}).get('sources') or {}).get(year) or {}
+    covered = set(source.get('lines_covered_by_a_total') or [])     # parts of a total the figure carries (AIG's 8,523 total)
     for line in _face_lines_of(face):
+        if line['concept'] in seen or line['concept'] in covered:
+            continue
+        seen.add(line['concept'])      # one concept presented on two lines (Prologis) is one balance
         if NONCONTROLLING_CLAIM.search(_local(line['concept'])):
             value, members = _read(face, line['concept'], day)
             if value not in (None, 'error') and not members and _dec(value):
@@ -823,9 +830,12 @@ def _equity_statement_count(face, day):
     return None
 
 
-def _check_share_equity_statement(checks, year, day, value, source, face, faces, references):
-    """independent_check: the carried share count against the equity statement's ending count where the statement
-    presents one that is an outstanding count (nearer the cover count and weighted shares than the carried one is), and
+def _check_share_equity_statement(checks, year, day, value, source, face, faces, references, covers=()):
+    """independent_check: the carried share count against the equity statement's ending count where the statement presents
+    one. The statement's count is an outstanding count where it lies within half a percent of the cover count dated within
+    100 days after the date (``covers``) while the carried count is more than one percent from that cover count: then the
+    carried count must follow the statement (Disney's 1,853 million against 1,812 million and a cover of 1,811 million). A
+    statement count on another split's basis, or one that is the issued count (farther from the cover), is no check. Also
     a basis that says 'agree' only where the count is within half a percent of the nearest reference."""
     nearest = min((abs(float(value) / ref - 1) for ref in references if ref), default=None)
     if 'agree' in (source.get('derived') or '') and nearest is not None and nearest > .005:
@@ -833,18 +843,19 @@ def _check_share_equity_statement(checks, year, day, value, source, face, faces,
                                                                 f'{nearest:.1%} away: {source["derived"][:160]}')
     candidates = [other for other in (faces or {}).values() if history.face_has_period(other, day)] if faces else []
     counts = [count for count in (_equity_statement_count(other, day) for other in candidates) if count]
-    if not counts or not references:
+    if not counts or not covers:
         return
     ours = counts[0]
     if any(abs(float(value) * factor / float(ours) - 1) <= .02 or abs(float(value) / factor / float(ours) - 1) <= .02
            for factor in (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100)):
         checks.ok()      # the statement counts shares on another stock split's basis (Intuitive 3-for-1, Netflix 10-for-1)
         return
-    distance = lambda count: min(abs(float(count) / ref - 1) for ref in references if ref)   # noqa: E731
-    if abs(_dec(value) - ours) > ours * Decimal('0.005') and distance(ours) < distance(value):
+    follows = [cover for cover in covers if abs(float(ours) / cover - 1) <= .005 and abs(float(value) / cover - 1) > .01]
+    if follows and abs(_dec(value) - ours) > ours * Decimal('0.005'):
         checks.fail('independent_check', 'shares_outstanding', year,
-                    f'{value:,} against the equity statement\'s ending count {ours:,}, which is nearer the cover count and weighted '
-                    f'shares ({distance(ours):.1%} against {distance(value):.1%}): the count must follow the statement within its rounding')
+                    f'{value:,} against the equity statement\'s ending count {ours:,}, which is within 0.5% of the cover count '
+                    f'{follows[0]:,.0f} while the carried count is {abs(float(value) / follows[0] - 1):.1%} from it: the count must '
+                    'follow the statement within its rounding')
     else:
         checks.ok()
 

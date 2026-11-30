@@ -180,6 +180,20 @@ class RedeemableNoncontrollingInterests(unittest.TestCase):
         data_panel._check_noncontrolling_complete(checks, '2025', D, {'noncontrolling_interest': {'values': {'2025': 4680e6 + 9055e6}}}, faces)
         self.assertEqual(checks.result()['violations'], [])
 
+    def test_the_panel_counts_a_concept_once_and_leaves_out_the_parts_of_a_total(self):
+        # Prologis presents MinorityInterest on two lines; AIG's redeemable total 8,523 covers 8,427 and 96 beside it.
+        parts = [('us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount', LIAB, None, 'Redeemable noncontrolling interest'),
+                 ('ext:RedeemableNoncontrollingInterestHeldByDepartmentOfTreasury', LIAB, None, 'Held by Treasury')]
+        statement = balance(parts, [(parts[0][0], day, 8523e6, None) for day in (D, P)] + [(parts[1][0], day, 8427e6, None) for day in (D, P)] +
+                            [('us-gaap:MinorityInterest', day, 855e6, None) for day in (D, P)],
+                            equity_lines=[('us-gaap:MinorityInterest', EQ, None, 'Noncontrolling interests'),
+                                          ('us-gaap:MinorityInterest', EQ, None, 'Noncontrolling interests, total')])
+        lines = {'noncontrolling_interest': {'values': {'2025': 8523e6 + 855e6},
+                                             'sources': {'2025': {'lines_covered_by_a_total': ['ext:RedeemableNoncontrollingInterestHeldByDepartmentOfTreasury']}}}}
+        checks = data_panel.Checks('X', 'history')
+        data_panel._check_noncontrolling_complete(checks, '2025', D, lines, {K26[0]: statement})
+        self.assertEqual(checks.result()['violations'], [])
+
 
 def csx_faces():
     """CSX 2022: the FY2023 10-K's balance sheet presents 2023 and 2022 (cash 1,958, short-term investments 129); the FY2024
@@ -253,11 +267,11 @@ class BalanceFigureFromABalanceSheetColumn(unittest.TestCase):
         statement = disney()
         checks = data_panel.Checks('X', 'history')
         data_panel._check_share_equity_statement(checks, '2025', D, 1853000000, {'derived': 'x'}, statement, {'a': statement},
-                                                 [1785288846.0, 1825e6])
+                                                 [1785288846.0, 1825e6], [1810939306.0])
         self.assertEqual([item['invariant'] for item in checks.result()['violations']], ['independent_check'])
         checks = data_panel.Checks('X', 'history')
         data_panel._check_share_equity_statement(checks, '2025', D, 1812e6, {'derived': 'x'}, statement, {'a': statement},
-                                                 [1785288846.0, 1825e6])
+                                                 [1785288846.0, 1825e6], [1810939306.0])
         self.assertEqual(checks.result()['violations'], [])
         checks = data_panel.Checks('X', 'history')
         data_panel._check_share_equity_statement(checks, '2025', D, 1812e6, {'derived': 'the cover count and weighted shares agree'},
