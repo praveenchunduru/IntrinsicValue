@@ -1967,10 +1967,12 @@ def run(ctx):
                             '\nProblems:\n' + json.dumps(fixable)[:60000] + '\nBody:\n' + draft['body'],
                             tokens=W.FIX_TOKENS, prefix=prefix)
             edits, tables = W.parse_edits(response)
-            pool = trace_material(material, evidence_records(inputs, draft.get('evidence_tables')))
+            merged = W.merge_tables(draft.get('evidence_tables') or [], tables)         # the response's tables join the draft whatever its edits do
+            records_after = evidence_records(inputs, merged)
+            pool = trace_material(material, records_after)
             body, applied = W.apply_edits(draft['body'], edits or [], {c['id']: c for c in fixable}, pool,
-                                          guard=edit_guard(material, draft, evidence_records(inputs, draft.get('evidence_tables')), pool))
-            record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
+                                          guard=edit_guard(material, dict(draft, evidence_tables=merged), records_after, pool))
+            record['draft'] = dict(draft, body=body, evidence_tables=merged)
             _save(folder / 'reviews' / f'report-fix-{iteration}.json', {'checks': [c['id'] for c in fixable], 'edits': applied})
             checkpoint()
             checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='review')
@@ -2007,10 +2009,12 @@ def run(ctx):
                         'current_excerpt', 'fix', 'source_refs')} for f in prose])[:80000] + '\nBody:\n' + draft['body'],
                         tokens=W.EDIT_TOKENS, prefix=prefix)
         edits, tables = W.parse_edits(response)
-        pool = trace_material(material, evidence_records(inputs, draft.get('evidence_tables')))
+        merged = W.merge_tables(draft.get('evidence_tables') or [], tables)
+        records_after = evidence_records(inputs, merged)
+        pool = trace_material(material, records_after)
         body, applied = W.apply_edits(draft['body'], edits or [], {f['id']: f for f in prose}, pool,
-                                      guard=edit_guard(material, draft, evidence_records(inputs, draft.get('evidence_tables')), pool))
-        record['draft'] = dict(draft, body=body, evidence_tables=W.merge_tables(draft.get('evidence_tables') or [], tables))
+                                      guard=edit_guard(material, dict(draft, evidence_tables=merged), records_after, pool))
+        record['draft'] = dict(draft, body=body, evidence_tables=merged)
         _save(folder / 'reviews' / f'report-edits-{iteration + 1}.json', {'iteration': iteration, 'edits': applied,
               'unanswered': [f['id'] for f in material_findings if not any(e['applied'] and e['finding'] == f['id'] for e in applied)]})
         record['iteration'] = iteration + 1
