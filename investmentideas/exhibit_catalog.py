@@ -1522,7 +1522,7 @@ def peer_return_on_capital_added(inp, ctx):
     if len(data) < 2:
         raise Skip('fewer than two companies have five years of capital')
     facts.append(level('tax rate applied', tax, 'pct', "the base case's cash operating tax rate", inp.name, noun='tax rate applied to every company', subject=None,
-                       tense='present', when=''))
+                       tense='present', when='', places=0))
     facts += [extreme('return on capital added, five years', five, which, 'pct', 'five years', 'companies', noun='return on capital added', when=over_years(5),
                       conditions=["with NOPAT at our base case's tax rate"]) for which in ('highest', 'lowest')]
     head = ['', 'Capital added, five years ($B)', 'Revenue added per $1', 'Return on capital added: five years', 'Three years', 'Three years to a year earlier']
@@ -2263,7 +2263,7 @@ def equity_bridge(inp, ctx):
                      noun='net debt and other claims') if float(claims) >= 0 else
                level('net debt and other claims', -claims, 'usd', 'the bridge to equity', inp.name, tense='present', when=f'at {end}' if end else '',
                      noun='net cash less other claims')),
-              level('diluted shares', s('base', 'diluted_shares'), 'count', 'outstanding plus the dilutive increment', inp.name, tense='present', noun='diluted share count'),
+              level('diluted shares', s('base', 'diluted_shares'), 'count', 'outstanding plus the dilutive increment', inp.name, tense='present', noun='diluted share count', places=1),
               level('share price', inp.price, 'usd_per_share', f'{long_date(inp.price_date)} close', inp.name, tense='present', when=close)]
     return Exhibit('equity_bridge', 'From enterprise value to value per share', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},

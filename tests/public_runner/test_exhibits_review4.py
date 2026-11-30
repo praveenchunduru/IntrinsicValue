@@ -129,12 +129,14 @@ class CrossingsSayWhatThePathDoes(unittest.TestCase):
         apple = r3.build('AAPL', cases=True).by_key['margin_paths']
         base = next(f for f in apple.facts if f['kind'] == 'crossing' and f['year'] is None)
         self.assertGreaterEqual(float(base['path_max']), 0.35)
-        text = texts_of(apple, {'type': 'crossing', 'facts': [base['id']], 'precision': 0})[0]
-        self.assertNotIn('below 35%', text)
+        # The path ends at 35.12%: "stays below 35%" is false, and 35.3% is a decimal the table does not print. Refused.
+        self.assertEqual(texts_of(apple, {'type': 'crossing', 'facts': [base['id']], 'precision': 0}), [])
         walmart = r3.build('WMT', cases=True).by_key['margin_paths']
-        for f in (f for f in walmart.facts if f['kind'] == 'crossing'):
-            for text in texts_of(walmart, {'type': 'crossing', 'facts': [f['id']]}):
-                self.assertNotRegex(text, r'(below|reaches) 5\.9%,')
+        crossings = [f for f in walmart.facts if f['kind'] == 'crossing']
+        for f in crossings:
+            # FY2012 and FY2013 both print 5.9%: no crossing of the record is told, and none at 5.93%.
+            self.assertEqual(texts_of(walmart, {'type': 'crossing', 'facts': [f['id']]}), [], f['id'])
+        self.assertTrue(crossings)
 
     def test_a_fact_without_its_path_or_runner_up_is_refused(self):
         walmart = r3.build('WMT', cases=True).by_key['margin_paths']
@@ -186,8 +188,8 @@ class RecordsAndRanksPrintApart(unittest.TestCase):
     def test_the_reviewers_examples(self):
         wmt = catalog('WMT').by_key['margin_structure']
         f = next(f for f in wmt.facts if f['kind'] == 'since' and f['noun'] == 'gross margin')
-        text = texts_of(wmt, {'type': 'since', 'facts': [f['id']]})[0]
-        self.assertNotIn('24.9%', text)
+        # FY2025 also prints 24.9%: the claim is refused, not rescued with 24.93%.
+        self.assertEqual(texts_of(wmt, {'type': 'since', 'facts': [f['id']]}), [])
 
     def test_a_fact_without_its_neighbours_is_refused(self):
         msft = catalog('MSFT').by_key['peer_multiples']
@@ -550,3 +552,106 @@ class Grammar(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# ---------------------------------------------------------------- the table's own precision
+FIGURE = re.compile(r'(?<![\w.])(\$?)(\d[\d,]*)(?:\.(\d+))?(%|x| points?| pts| bp|B|M|T|K)?(?![\w])')
+
+
+def _kind(match):
+    suffix = (match.group(4) or '').strip()
+    return match.group(1), {'point': 'pts', 'points': 'pts'}.get(suffix, suffix)
+
+
+def figures_in(text):
+    """[(printed, class, decimals, number)] for every figure with a unit in a piece of text (years and bare counts are not figures)."""
+    out = []
+    for m in FIGURE.finditer(text):
+        if not (m.group(1) or m.group(4)) or (re.match(r'(?:FY)?\d{4}$', m.group(2)) and not m.group(3) and not m.group(4)):
+            continue
+        out.append((m.group(0).strip(), _kind(m), len(m.group(3) or ''), float((m.group(2) + '.' + (m.group(3) or '0')).replace(',', ''))))
+    return out
+
+
+def more_decimals_than_the_table(record, fact_ids, text):
+    """Figures in ``text`` that print a value the exhibit's tables and chart labels hold at more decimals than they print it:
+    "24.93%" where the table says 24.9%. The values are the cited facts' own; a cell is the same value only when its raw value is."""
+    cells = [c for c in record.cells if c.get('format') and c.get('text')]
+    by_id = {f['id']: f for f in record.facts}
+    tokens = figures_in(text)
+    bad = []
+    for fid in fact_ids:
+        f = by_id[fid]
+        values = [f.get(k) for k in ('value', 'start', 'end', 'leader_value', 'runner_up_value', 'closest_value', 'beyond_value')]
+        for v in values + list(f.get('neighbour_values') or []):
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            shown = [c for c in cells if abs(c['value'] - v) <= 1e-9 * max(1.0, abs(v))]
+            if not shown:
+                continue
+            for printed, kind, d, _ in tokens:
+                same = [len(re.search(r'(?:\.(\d+))?\D*$', c['text']).group(1) or '') for c in shown if (figures_in(c['text']) or [(0, 0)])[0][1] == kind]
+                if same and d > max(same) and printed in prints(f['unit'], v):
+                    bad.append((printed, f'the table prints {shown[0]["text"]}'))
+    return bad
+
+
+class TheTablesOwnPrecision(unittest.TestCase):
+    """A title prints each figure at the precision its table prints for the series, and never at more: a claim that is false
+    or tied at that precision is refused, and the composer falls back to the next claim the catalog offers."""
+
+    def test_the_check_catches_what_the_owner_named(self):
+        wmt = catalog('WMT').by_key['margin_structure']
+        change = next(f for f in wmt.facts if f['kind'] == 'change' and f['noun'] == 'gross margin')
+        self.assertEqual(more_decimals_than_the_table(wmt, [change['id']], "Walmart's gross margin fell 0.05 points to 24.93%"), [('24.93%', 'the table prints 24.9%')])
+        self.assertEqual(more_decimals_than_the_table(wmt, [change['id']], "Walmart's gross margin held at 24.9%"), [])
+
+    def test_no_candidate_claim_prints_more_decimals_than_its_table(self):
+        count, bad = 0, []
+        for ticker in TICKERS:
+            for record in r3.build(ticker, cases=True).available():
+                for item in exhibits.candidate_claims(record):
+                    count += 1
+                    bad += [(ticker, record.key, why, item['text']) for why in more_decimals_than_the_table(record, item['claim']['facts'], item['text'])]
+        self.assertEqual(bad, [])
+        self.assertGreater(count, 1000)
+
+    def test_a_figure_the_table_prints_in_whole_numbers_is_told_in_whole_numbers(self):
+        aapl = catalog('AAPL').by_key['peer_economics']
+        level = next(f for f in aapl.facts if f['kind'] == 'level' and f.get('measure') == 'level' and f['noun'] == 'ROIC' and f.get('subject') == 'Apple')
+        self.assertEqual(level.get('places'), 0)
+        text = texts_of(aapl, {'type': 'level', 'facts': [level['id']]})[0]
+        self.assertRegex(text, r'\b\d+%')
+        self.assertNotRegex(text, r'\d\.\d%')
+
+    def test_a_tie_at_the_tables_precision_is_refused_not_told_with_more_decimals(self):
+        wmt = r3.build('WMT', cases=True)
+        ms = wmt.by_key['margin_structure']
+        highest = next(f for f in ms.facts if f['kind'] == 'extreme' and f['metric'] == 'operating margin' and f['which'] == 'highest')
+        title = exhibits.compose_title(ms, {'type': 'extreme', 'facts': [highest['id']]})
+        self.assertFalse(title.ok)                                       # FY2012 and FY2013 both print 5.9%
+        self.assertIn('tie at this precision', title.problems[0])
+        for p in (None, 0, 1):
+            for f in (f for f in wmt.by_key['margin_paths'].facts if f['kind'] == 'crossing'):
+                claim = {'type': 'crossing', 'facts': [f['id']]}
+                if p is not None:
+                    claim['precision'] = p
+                for text in texts_of(wmt.by_key['margin_paths'], claim):
+                    self.assertNotRegex(text, r'\d\.\d\d%', text)
+
+    def test_a_change_that_rounds_to_nothing_is_told_as_level(self):
+        wmt = catalog('WMT').by_key['margin_structure']
+        change = next(f for f in wmt.facts if f['kind'] == 'change' and f['noun'] == 'gross margin')
+        self.assertLess(abs(float(change['value'])), 0.0005)
+        texts = texts_of(wmt, {'type': 'change', 'facts': [change['id']]})
+        self.assertTrue(texts)
+        for text in texts:
+            self.assertRegex(text, r'\b(held at|was level at) 24\.9%')
+            self.assertNotRegex(text, r'0\.0\d? points|fell|rose')
+        count = 0
+        for ticker, record in every_record():
+            for f in (f for f in record.facts if f['kind'] == 'change' and f.get('unit') == 'pct'):
+                for text in texts_of(record, {'type': 'change', 'facts': [f['id']]}):
+                    count += 1
+                    self.assertNotRegex(text, r'(?<![\d.])0(?:\.0*)? points?\b', text)
+        self.assertGreater(count, 20)

@@ -253,10 +253,9 @@ class ComparisonsFromValues(unittest.TestCase):
         cat = catalog('WMT')
         erc = cat['expense_ratio_change']
         a, b = fact(erc, id='expense_ratio_change_fy2014'), fact(erc, id='expense_ratio_change_fy2025')
-        text = compose(erc, 'compare', a['id'], b['id']).text
-        self.assertNotIn('as much as', text)
-        self.assertIn('less than' if abs(a['value']) < abs(b['value']) else 'more than', text)
-        self.assertRegex(text, r'0\.\d\d points')            # 27 bp against 33 bp: two decimals of a point
+        title = compose(erc, 'compare', a['id'], b['id'])
+        self.assertFalse(title.ok, title.text)               # 27 bp against 33 bp: both 0.3 points in the table, so no comparison, and no second decimal to tell them apart
+        self.assertIn('tie at this precision', title.problems[0])
         grid = cat['growth_grid']
         lo = [f for f in grid.facts if f['kind'] == 'level' and f['unit'] == 'usd_per_share' and 'with 1 more point' in ' '.join(f['conditions'])][0]
         hi = [f for f in grid.facts if f['kind'] == 'level' and f['unit'] == 'usd_per_share' and 'with 3 more points' in ' '.join(f['conditions'])
@@ -266,16 +265,15 @@ class ComparisonsFromValues(unittest.TestCase):
             self.assertIsNone(relation_problem('level', lo['value'], hi['value'], text), text)
             self.assertFalse(printed_tie('usd_per_share', lo['value'], hi['value'], text), text)
 
-    def test_precision_zero_is_raised_until_the_figures_differ(self):
+    def test_precision_is_never_raised_to_tell_figures_apart(self):
         pe = catalog('KO')['peer_economics']
         oms = [f for f in pe.facts if f['kind'] == 'level' and f['noun'] == 'operating margin' and f['measure'] == 'level']
         close = [(a, b) for a, b in itertools.permutations(oms, 2)
                  if not tie(a['value'], b['value']) and half_up(a['value'], 0, 100) == half_up(b['value'], 0, 100) and a['conditions'] == b['conditions']]
         for a, b in close:
             title = compose(pe, 'compare', a['id'], b['id'], precision=0)
-            self.assertTrue(title.ok, title.problems)
-            self.assertNotIn('level with', title.text)
-            self.assertIsNone(relation_problem('level', a['value'], b['value'], title.text))
+            self.assertFalse(title.ok, title.text)            # 29% against 29%: refused, never 28.6% against 29.4%
+            self.assertIn('tie at this precision', title.problems[0])
 
     def test_equal_values_are_level_and_near_ties_are_refused(self):
         record = copy.deepcopy(catalog('WMT')['peer_economics'].to_dict())
@@ -400,7 +398,7 @@ class LikeWithLike(unittest.TestCase):
             ms = catalog(ticker)['margin_structure']
             gm = [f for f in ms.facts if f['kind'] == 'change' and f['noun'] == 'gross margin'][0]
             ox = [f for f in ms.facts if f['kind'] == 'change' and f['noun'] == 'operating expenses as a share of revenue'][0]
-            self.assertTrue(compose(ms, 'compare', gm['id'], ox['id']).ok)
+            self.assertNotIn('measure different things', ' '.join(compose(ms, 'compare', gm['id'], ox['id']).problems))
 
     def test_two_bases_of_one_line_are_refused(self):
         peers = records('WMT')['peers']
@@ -477,7 +475,8 @@ class GrammarByConstruction(unittest.TestCase):
         self.assertRegex(text, r'^The Treasury rate plus the equity risk premium (rose|fell|was unchanged)')   # d
         self.assertEqual(grammar(text), [], text)
         sp = cat['signposts']
-        text = compose(sp, 'compare', 'noise_band', 'smallest_gap_shown').text
+        self.assertFalse(compose(sp, 'compare', 'noise_band', 'smallest_gap_shown').ok)         # 0.5 points against 0.5 points
+        text = compose(sp, 'compare', 'noise_band', 'smallest_gap_shown', precision=2).text
         self.assertTrue(text.startswith('The noise band of '), text)                             # e
         self.assertEqual(grammar(text), [], text)
         dl = cat['debt_leases']
@@ -631,7 +630,9 @@ class RecordLength(unittest.TestCase):
         ms = cat['margin_structure']
         hi = fact(ms, kind='extreme', which='highest', metric='operating margin')
         self.assertEqual(hi['beyond'], inp.fy(year))
-        text = compose(ms, 'extreme', hi['id']).text
+        self.assertFalse(compose(ms, 'extreme', hi['id']).ok)             # FY2012 and FY2013 both print 5.9%: no record, and no second decimal to rescue it
+        apart = dict(hi, runner_up_value=float(hi['value']) - 0.01)
+        text = exhibits.compose_title([apart], {'type': 'extreme', 'facts': [hi['id']]}).text
         self.assertIn(f"below {inp.fy(year)}'s", text)
         lines = data['history']['annual']['lines']
         shown = [lines['operating_income']['values'][str(y)] / lines['revenue']['values'][str(y)] for y in inp.years]

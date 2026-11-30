@@ -153,8 +153,8 @@
     "lowest_operating_profit_years"
    ]
   },
-  "result": "impossible",
-  "text": "Walmart's operating profit was lowest in FY2023, at $20.43B, of the 15 fiscal years from FY2012 to FY2026"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "revenue_profit_indexed",
@@ -166,8 +166,8 @@
     "lowest_operating_profit_years"
    ]
   },
-  "result": "impossible",
-  "text": "Walmart's operating profit was lowest in FY2023, at $20.43B, of the 15 fiscal years from FY2012 to FY2026"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "revenue_profit_indexed",
@@ -231,8 +231,8 @@
     "highest_operating_margin_years"
    ]
   },
-  "result": "impossible",
-  "text": "From FY2012 to FY2026, Walmart's operating margin was highest in FY2012, at 5.93%"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "margin_structure",
@@ -244,8 +244,8 @@
     "highest_operating_margin_years"
    ]
   },
-  "result": "impossible",
-  "text": "From FY2012 to FY2026, Walmart's operating margin was highest in FY2012, at 5.93%"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "margin_structure",
@@ -258,7 +258,7 @@
    ]
   },
   "result": "impossible",
-  "text": "From FY2012 to FY2026, Walmart's gross margin fell 0.05 points to 24.93%"
+  "text": "Walmart's gross margin held at 24.9% from FY2012 to FY2026"
  },
  {
   "key": "peer_economics",
@@ -393,7 +393,7 @@
    ]
   },
   "result": "impossible",
-  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29.4%"
+  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29%"
  },
  {
   "key": "peer_economics",
@@ -406,7 +406,7 @@
    ]
   },
   "result": "impossible",
-  "text": "Walmart's ROIC of 14.4% ranked 3rd of the 6 companies, each in its latest fiscal year, behind Costco Wholesale's 29.4%"
+  "text": "Walmart's ROIC of 14% ranked 3rd of the 6 companies, each in its latest fiscal year, behind Costco Wholesale's 29%"
  },
  {
   "key": "peer_economics",
@@ -726,8 +726,8 @@
     "highest_reported_operating_margin_years"
    ]
   },
-  "result": "impossible",
-  "text": "The share price requires an operating margin of 7.3% in FY2036 on a path rising in equal steps from our FY2027 forecast, with new capital earning 15% after the forecast at August 2021 rates, above Walmart's highest operating margin from FY2012 to FY2026, 5.93% in FY2012"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "growth_contribution",
@@ -819,8 +819,8 @@
     "highest_operating_margin_years"
    ]
   },
-  "result": "composed",
-  "text": "Walmart's operating margin ranged from 3.34% in FY2023 to 5.93% in FY2012 over the 15 fiscal years from FY2012 to FY2026"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "peer_economics",
@@ -847,7 +847,7 @@
    ]
   },
   "result": "composed",
-  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29.4%"
+  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29%"
  },
  {
   "key": "peer_economics",
@@ -861,7 +861,7 @@
    "variant": 1
   },
   "result": "composed",
-  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29.4%"
+  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29%"
  },
  {
   "key": "peer_economics",
@@ -875,7 +875,7 @@
    ]
   },
   "result": "composed",
-  "text": "Walmart's ROIC of 14.4% in its latest fiscal year was above its average of 12.9% over the 5 fiscal years to its latest fiscal year"
+  "text": "Walmart's ROIC of 14% in its latest fiscal year was above its average of 13% over the 5 fiscal years to its latest fiscal year"
  },
  {
   "key": "peer_margins_ten_years",
@@ -914,7 +914,7 @@
    ]
   },
   "result": "composed",
-  "text": "Our value per share is 27.1% of the November 25, 2026 share price in our base case, on the standard method at November 2026 rates"
+  "text": "Our value per share is 27% of the November 25, 2026 share price in our base case, on the standard method at November 2026 rates"
  },
  {
   "key": "scenarios",

@@ -437,7 +437,7 @@ MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'ef
 # Every phrase is a closed unit: no comma outside a date in a time phrase or a condition (so a sentence never has
 # to close a parenthesis it did not open), no noun ending in a preposition or a comma. ``_check_frame`` holds it.
 FRAME = ('noun', 'measure', 'subject', 'when', 'at', 'span', 'conditions', 'part', 'of', 'on', 'caveat', 'tense', 'suffix', 'delta', 'link',
-         'items', 'singular', 'spread', 'beyond', 'beyond_value')
+         'items', 'singular', 'spread', 'beyond', 'beyond_value', 'places')
 _PERIOD_LABEL = re.compile(r'^(?:FY)?\d{4}$|^(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$|'
                            r'^(?:Q[1-4]|[12]H|H[12]|9M|6M) (?:FY)?\d{4}$|^(?:(?:Q[1-4]|[12]H|H[12]|9M|6M) )?FY\d{2}$')
 _HALF = {'1H': 'the first half of', 'H1': 'the first half of', '2H': 'the second half of', 'H2': 'the second half of',
@@ -508,6 +508,8 @@ def _frame(fact, frame, entity, period, window=None):
             fact[key] = frame[key]
     if frame.get('beyond_value') is not None:
         fact['beyond_value'] = lift(frame['beyond_value'])
+    if frame.get('places') is not None:
+        fact['places'] = int(frame['places'])    # the decimals the exhibit's table prints this figure at, when the table holds it as text
     fact['tense'] = frame.get('tense')
     _check_frame(fact)
     return fact
@@ -679,6 +681,14 @@ def _fid(metric, entity, period):
 
 
 # ---------------------------------------------------------------- the record
+_PLACES_FORM = re.compile(r'^(pct|x|sh_B|usdB)(\d)(?:_signed)?$')
+
+
+def _same(value):
+    """A value as a key that equal figures share (ten significant digits)."""
+    return float(f'{float(value):.10g}')
+
+
 class Exhibit:
     """One exhibit: available (spec, data, facts, cells) or skipped (reason)."""
 
@@ -754,6 +764,27 @@ class Exhibit:
                     out[k] = v
             facts.append(out)
         self.facts = facts
+        self._set_table_places()
+
+    def _set_table_places(self):
+        """A percent or a multiple the exhibit prints with fewer decimals than the house default (a column of 33%, a row of 6x)
+        is told in a title at those decimals: the fact carries ``places``, the most decimals any table cell or chart label of
+        the exhibit prints its value at. A title never prints a figure more precisely than its own table."""
+        shown = {}
+        for cell in self.cells:
+            m = _PLACES_FORM.match(cell.get('format') or '')
+            if m:
+                shown.setdefault(({'sh_B': 'count'}.get(m.group(1), m.group(1)), _same(cell['value'])), set()).add(int(m.group(2)))
+        for fact in self.facts:
+            kind = {'pct': 'pct', 'x': 'x', 'ratio': 'x', 'count': 'count', 'usd': 'usdB'}.get(fact.get('unit'))
+            if kind == 'usdB' and not 1e9 <= abs(float(fact.get('value') or 0)) < 1e12:
+                kind = None
+            if not kind or fact.get('places') is not None or fact.get('delta') or fact.get('spread') or fact.get('kind') in ('term', 'crossing'):
+                continue
+            values = [fact.get(k) for k in (('start', 'end') if fact.get('kind') == 'change' else ('value',))]
+            found = [max(shown[(kind, _same(v))]) for v in values if isinstance(v, (int, float)) and (kind, _same(v)) in shown]
+            if found and len(found) == len(values) and max(found) < _default_places(fact['unit'], fact.get('value') or 0):
+                fact['places'] = max(found)
 
     @property
     def available(self):
@@ -820,12 +851,13 @@ A claim is a dict with no free text:
 ``type`` and ``facts`` are required; no other key is accepted. ``variant`` picks one of the type's phrasings
 (each states the same thing); without it the phrasing is chosen from the exhibit key and the fact ids, so a
 report does not read as one mould but the same claim always gives the same sentence. ``precision`` sets the
-decimals of every figure in the sentence (a change that rounds to zero is shown with more decimals, or as
-unchanged). The result is a ``Title``: ok, text, problems (each a plain sentence), facts, variant.
+decimals of every figure in the sentence; without it each figure is printed at the precision its own table prints
+(one decimal for a percent or a multiple), and never at more: a change that rounds to zero at that precision is told as
+level ("held at 24.9%"), not printed. The result is a ``Title``: ok, text, problems (each a plain sentence), facts, variant.
 
 Relations are decided from the values, never from their prints: "level with", "as much as" and "as fast as" only
-for figures equal within a relative 1e-9; figures that differ but print alike at the precision asked are shown
-with up to two more decimals until they print apart, and a claim on figures that still tie is refused. Every
+for figures equal within a relative 1e-9; figures that differ but print alike at the precision asked are never shown
+with more decimals to tell them apart: the claim is refused. Every
 figure is rounded by the one rule of the tables (``round_half``). A comparison refuses figures on two bases
 (before corporate costs, before one-time items, a total over the years with a figure), two lines of different
 kinds (a margin against a return), a level against a change, a reported figure against a forecast as one period.
@@ -999,20 +1031,21 @@ def _zero(text):
     return not re.sub(r'[^1-9]', '', text)
 
 
-def _size(unit, value, p=None):
-    """The size of a change or effect (no sign), with more decimals while it rounds to zero; None when it is zero."""
+def _size(unit, value, p=None, like=()):
+    """The size of a change or effect (no sign) at the precision of the table; None when it rounds to zero (a change that
+    prints as nothing is not printed: the claim says level, or is refused). A size between per-share figures prints at their
+    decimals (``like``: the figures it is the difference of): $8 between $36 and $44, not $7.88."""
     v = abs(float(value))
     base = (_default_places(unit, v) if p is None else p)
-    for extra in range(0, 3):
-        out = _points(v, base + extra) if unit == 'pct' else figure(unit, v, base + extra)
-        if not _zero(out):
-            return out
-    return None
+    if p is None and like and unit == 'usd_per_share':
+        base = max(_default_places(unit, x) for x in like)
+    out = _points(v, base) if unit == 'pct' else figure(unit, v, base)
+    return None if _zero(out) else out
 
 
 # Comparisons are decided from the values, never from their prints. Two figures are level only when they are
-# equal within this tolerance; figures that differ but print alike are shown with more decimals (up to two more)
-# until they print apart, and a claim on figures that still tie is refused.
+# equal within this tolerance; figures that differ but print alike at the table's precision are never shown with more
+# decimals to tell them apart: the claim is refused, and the composer falls back to the next claim the catalog offers.
 TIE_REL, TIE_ABS = 1e-9, 1e-12
 
 
@@ -1022,18 +1055,18 @@ def _level(a, b):
 
 
 def _ladder(unit, values, p):
-    """The precisions to try for figures set against each other: the one asked (or the common default), then up to two
-    more decimals. An int is the decimals of every figure; ('+', k) is each figure's own default plus k (amounts in
-    dollars keep their own scale, B or M)."""
+    """The one precision at which figures set against each other are printed: the one asked, or the common default, which is
+    what the exhibit's own table prints for the series. A figure is never printed with more decimals than its table to keep
+    a claim alive: a claim that is false or tied with a neighbour at this precision is refused, and the composer falls back
+    to the next claim the catalog offers. A list of one step: an int is the decimals of every figure; ('+', 0) is each
+    figure's own default (amounts in dollars keep their own scale, B or M)."""
     if p is None:
         if unit == 'usd':
-            return [('+', 0), ('+', 1), ('+', 2)]
+            return [('+', 0)]
         base = max(_default_places(unit, v) for v in values)
     else:
         base = p
-    if unit == 'usd_per_share' and base == 0:
-        return [0, 2, 3]              # dollars, then cents
-    return [base, base + 1, base + 2]
+    return [base]
 
 
 def _at_places(unit, value, spec):
@@ -1523,18 +1556,14 @@ def _t_change(fs, p):
         raise ClaimError(f'{f["id"]} names no period, so no change can be claimed on it')
     np_, when, cond, cav = _np(f), f['when'], _cond(f), f.get('caveat')
     end = figure(f['unit'], f['end'], p)
-    size = _size(f['unit'], f['value'], p)
-    if f['unit'] == 'pct' and size:
-        # A change of a few hundredths of a point is told with its decimals, and the end it leads to is printed at them too: "fell
-        # 0.05 points to 24.93%" can be checked against the ends, where "to 24.9%" could not.
-        places = len((re.match(r'\d+(?:\.(\d+))?', size).group(1)) or '')
-        if places > len((re.match(r'\d+(?:\.(\d+))?', end.lstrip('(').lstrip('-')).group(1)) or ''):
-            end = figure('pct', f['end'], places)
+    size = _size(f['unit'], f['value'], p, like=(f['start'], f['end']))
     tail = (', ' + cav) if cav else ''
     if size is None or _level(f['start'], f['end']):
-        if not _nil(f):
-            _too_small(f)
-        return [_s(np_, _verb(f, 'was unchanged at', 'is unchanged at'), end, when, cond) + tail]
+        if _nil(f):
+            return [_s(np_, _verb(f, 'was unchanged at', 'is unchanged at'), end, when, cond) + tail]
+        # A change that rounds to nothing at the table's precision is level, and is not printed: "held at 24.9%".
+        return [_s(np_, _verb(f, 'held at', 'holds at'), end, when, cond) + tail,
+                _s(_lead(when), np_, _verb(f, 'was level at', 'is level at'), end, cond) + tail]
     up = f['direction'] == 'up'
     verb = _verb(f, 'rose', 'rises') if up else _verb(f, 'fell', 'falls')
     span = f.get('span')
@@ -1744,7 +1773,7 @@ def _t_gap(fs, p):
         word = 'its share price' if _against_price(a, b) else 'its ' + ('average' if b['measure'] == 'average' else 'median' if b['measure'] == 'median' else 'level')
         if tie:
             return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
-        gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p)
+        gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p, like=(a['value'], b['value']))
         if gap is None:
             raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
         rel = 'above' if diff > 0 else 'below'
@@ -1764,7 +1793,7 @@ def _t_gap(fs, p):
                 gap = text
                 break
     else:
-        gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p)
+        gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p, like=(a['value'], b['value']))
     other = _other(a, b, d)
     wa, wb = (a['when'], b['when']) if d['when'] else ('', '')
     ca, cb, common = _split_conditions(a, b) if d['conditions'] else ('', '', '')
@@ -2206,6 +2235,10 @@ def compose_title(exhibit, claim):
     if any(f['kind'] == 'term' or 'noun' not in f for f in cited):
         bad('a fact without a claim frame cannot be cited')
         return title
+    if precision is None:
+        # Each figure is printed at the precision its own table prints (the facts carry it), never at more.
+        placed = [f['places'] for f in cited if f.get('places') is not None]
+        precision = min(placed) if placed else None
     try:
         phrasings = [t for t in CLAIM_TYPES[kind](cited, precision) if t]
     except ClaimError as error:

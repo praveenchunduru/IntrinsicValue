@@ -311,12 +311,12 @@ class ComposedTitles(unittest.TestCase):
             (rpi, 'change', [rev], 0, "Walmart's revenue rose $266.7B from FY2012 to FY2026, to $713.2B"),
             (rpi, 'change', [rev], 2, "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"),
             (rpi, 'growth_rate', [cagr], 0, "Walmart's revenue grew 3.4% a year from FY2012 to FY2026"),
-            (ms, 'extreme', [fact(ms, kind='extreme', metric='operating margin', which='highest')['id']], 0,
-             "Walmart's operating margin was highest in FY2012, at 5.93%, of the 15 fiscal years from FY2012 to FY2026"),   # 5.9% ties FY2013, so two decimals
+            (ms, 'extreme', [fact(ms, kind='extreme', metric='operating margin', which='lowest')['id']], 0,
+             "Walmart's operating margin was lowest in FY2023, at 3.3%, of the 15 fiscal years from FY2012 to FY2026"),
             (cat['cost_per_100'], 'level', [fact(cat['cost_per_100'], metric='operating margin', entity='Walmart')['id']], 0,
              "Walmart's operating margin was 4.2% in FY2026"),
             (pe, 'rank', [fact(pe, kind='extreme', metric='roic', which='highest')['id']], 0,
-             "Costco Wholesale had the highest ROIC of the 6 companies in its latest fiscal year, 29.4%, ahead of Amazon's 18.5%"),
+             "Costco Wholesale had the highest ROIC of the 6 companies in its latest fiscal year, 29%, ahead of Amazon's 18%"),
             (cat['cash_uses'], 'share', [fact(cat['cash_uses'], metric='dividends as a share of operating cash flow')['id']], 0,
              "Dividends accounted for 20.7% of Walmart's operating cash flow from FY2012 to FY2026"),
             (cat['scenarios'], 'values', [fact(cat['scenarios'], metric='value per share', entity=e)['id'] for e in ('Pessimistic', 'Base', 'Optimistic')], 0,
@@ -326,6 +326,8 @@ class ComposedTitles(unittest.TestCase):
             title = compose(record, kind, *ids, variant=variant)
             self.assertTrue(title.ok, (kind, ids, title.problems))
             self.assertEqual(title.text, text)
+        # FY2012 and FY2013 both print 5.9%: no record is claimed, and no second decimal is printed to keep it alive.
+        self.assertFalse(compose(ms, 'extreme', fact(ms, kind='extreme', metric='operating margin', which='highest')['id']).ok)
 
     def test_wrong_claims_are_refused_with_the_reason(self):
         cat = walmart()
