@@ -812,6 +812,31 @@ class EndLabelTests(Truth):
             self.assertGreaterEqual(chart.width - t['x'], 40.0, t)
         self.clean(chart)
 
+    def test_reference_leader_starts_with_series_leaders_and_never_crosses(self):
+        import chart_geometry as cg
+        series = [{'name': 'Base case', 'values': [30.0, 35.1], 'role': 'subject'},
+                  {'name': 'Optimistic', 'values': [30.0, 38.0], 'role': 'contrast'},
+                  {'name': 'Pessimistic', 'values': [30.0, 29.0], 'role': 'context'}]
+        spec = {'fmt': '{:.0f}%', 'value_fmt': '{:.1f}%',
+                'refs': [{'value': 36.2, 'label': 'The price, 15% at August 2021 rates 36.2%'},
+                         {'value': 35.3, 'label': 'Highest reported, FY2012: 35.3%'}]}
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['FY2025', 'FY2035'], series, dict(spec, width=width))
+            labs = self.labels(chart, series, spec)
+            self.assertTrue(any(lab['owner'] == 'ref' and lab['joined'] for lab in labs), width)
+            self.assertTrue(any(lab['owner'] == 'series' and lab['joined'] for lab in labs), width)
+            _, lines, _ = cg._attrs(chart)
+            xr = max(max(ln[0], ln[2]) for ln in lines if ln[4] in cg.BACKGROUND and abs(ln[1] - ln[3]) < 0.01)
+            leaders = [ln for ln in lines if ln[4] == rc.GREY and ln[5] < 1.0]
+            self.assertGreaterEqual(len(leaders), 2, width)
+            for ln in leaders:
+                self.assertAlmostEqual(ln[0], xr + 5.0, delta=0.15, msg=(width, ln))
+            for idx, a in enumerate(leaders):
+                for b in leaders[idx + 1:]:
+                    if abs(a[1] - b[1]) > 0.01:
+                        self.assertGreater((a[1] - b[1]) * (a[3] - b[3]), 0.0, (width, a, b))
+            self.clean(chart)
+
 
 class BoundaryTests(unittest.TestCase):
     """Review render-4, MINOR 11: a direct test at each boundary its mutants moved without a test noticing."""
