@@ -273,12 +273,75 @@ def case_tokens(label):
     return frozenset(out)
 
 
+_UP_DIR = r'higher|above|more|up|raised|raise|raises|raising|increased|increase|increases|increasing|rise|rises|rising|rose|jump|jumps|' \
+          r'greater|larger|faster|wider|steeper|extra|added|add|adds|adding'
+_DOWN_DIR = r'lower|below|less|down|lowered|lower|lowers|lowering|decreased|decrease|decreases|decreasing|cut|cuts|cutting|reduced|reduce|' \
+            r'reduces|reducing|fall|falls|falling|fell|drop|drops|dropped|dropping|decline|declines|declined|smaller|slower|narrower|shallower|' \
+            r'shrink|shrinks|trim|trims|trimmed'
+_NUM_WORD = r'(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|half|a)'
+_POINTS_UNIT = r'(?:percentage[\s-]+)?points?'
+_SIGNED_AFTER = re.compile(r'(?<![\w.])(?P<n>' + _NUM_WORD + r')(?:\s*(?:to|and|or|-|\u2013)\s*(?P<n2>' + _NUM_WORD + r'))?[\s-]+' + _POINTS_UNIT +
+                           r'(?:\s+(?:a|per|each)\s+year)?\s+(?P<d>' + _UP_DIR + '|' + _DOWN_DIR + r')\b', re.I)
+_SIGNED_BEFORE = re.compile(r'\b(?P<d>' + _UP_DIR + '|' + _DOWN_DIR + r')(?:\s+[\w\'\u2019-]+){0,4}?\s+by\s+(?:about\s+|roughly\s+)?(?P<n>' + _NUM_WORD +
+                            r')(?:\s*(?:to|and|or|-|\u2013)\s*(?P<n2>' + _NUM_WORD + r'))?[\s-]+' + _POINTS_UNIT + r'|'
+                            r'\b(?P<d2>' + _UP_DIR + '|' + _DOWN_DIR + r')\s+(?:about\s+|roughly\s+)?(?P<n3>' + _NUM_WORD +
+                            r')(?:\s*(?:to|and|or|-|\u2013)\s*(?P<n4>' + _NUM_WORD + r'))?[\s-]+' + _POINTS_UNIT, re.I)
+_SIGNED_NOUN = re.compile(r'(?<![\w.])(?P<n>' + _NUM_WORD + r')[\s-]+points?\s+(?P<d>rise|increase|jump|gain|cut|reduction|fall|drop|decline|decrease|step)\b', re.I)
+_PLAIN_POINTS = re.compile(r'(?<![\w.+-])(?P<n>' + _NUM_WORD + r')(?:\s*(?:to|and|-|\u2013)\s*(?P<n2>' + _NUM_WORD + r'))?[\s-]+' + _POINTS_UNIT +
+                           r'(?:\s+(?:a|per|each)\s+year)?\b', re.I)
+
+
+def _number_of(word):
+    word = word.lower()
+    if word in ('a', 'half'):
+        return 1.0 if word == 'a' else 0.5
+    return float(word) if re.fullmatch(r'\d+(?:\.\d+)?', word) else float(_NUMBER_WORDS.get(word, 0)) or None
+
+
+def signed_point_tokens(text):
+    """The signed shifts a text states in points: "two points higher" and "lower by 2 points" are -2 and +2 as the cases' own
+    labels write them ("+2 points"); "one to three points a year" names both ends (+1 and +3). A shift with no direction word
+    (and no case of the run that is negative) is read as plus."""
+    out = set()
+    text = str(text or '')
+
+    def put(sign, n, n2=None):
+        for word in (n, n2):
+            if word:
+                value = _number_of(word)
+                if value:
+                    out.add(f'{"+" if sign > 0 else "-"}{value:g} points')
+    spans = []
+    for rx in (_SIGNED_AFTER, _SIGNED_BEFORE, _SIGNED_NOUN):
+        for m in rx.finditer(text):
+            g = m.groupdict()
+            d = (g.get('d') or g.get('d2')).lower()
+            n, n2 = (g.get('n') or g.get('n3')), (g.get('n2') or g.get('n4'))
+            up = bool(re.fullmatch(_UP_DIR + '|rise|increase|jump|gain|step', d)) and not re.fullmatch(_DOWN_DIR, d)
+            put(1 if up else -1, n, n2)
+            spans.append((m.start('n') if g.get('n') else m.start('n3'), m.end()))
+    for m in _PLAIN_POINTS.finditer(text):
+        if not any(a <= m.start('n') < b for a, b in spans) and not re.search(r'[+\-\u2212]\s?$', text[:m.start('n')]):
+            put(1, m.group('n'), m.group('n2'))
+    return out
+
+
 def context_tokens(text):
     low = _norm(text)
     out = {f'{float(m.group(1)):g}%' for m in _PCT_TOKEN.finditer(text or '')}
     out |= {f'{m.group(1)[:3].lower()} {m.group(2)}' for m in _MONTH_YEAR.finditer(text or '')}
     out |= {re.sub(r'\s', '', m.group(1)) + ' points' for m in _POINTS_TOKEN.finditer(text or '')}
+    signed = signed_point_tokens(text)
+    out |= signed
+    # A case's label may say "higher" or "lower" where the sentence says a rise, a fall or a signed number of points.
+    direction = input_sign_of_text(text)
+    if any(t.startswith('+') for t in signed) or direction > 0:
+        out.add('higher')
+    if any(t.startswith('-') for t in signed) or direction < 0:
+        out.add('lower')
     out |= {word for word in _CASE_WORDS if re.search(r'(?<![a-z])%ss?(?![a-z])' % re.escape(word), low)}
+    if re.search(r'(?<![a-z])(?:holds?|holding|hold)(?![a-z])', low):
+        out.add('held')                       # "holding the margin at 4.2%" is the case "margin held at 4.2%"
     if re.search(r'\bmost generous\b|\bgenerous terms\b', low):
         out |= {'generous', '15%', 'highest', 'lowest'}
     return out
@@ -312,10 +375,11 @@ def scenario_mentions(text):
 # ---------------------------------------------------------------- the pool
 class Entry:
     __slots__ = ('value', 'unit', 'subject', 'years', 'noun', 'line', 'metrics', 'scenario', 'tokens', 'origin', 'rate', 'span',
-                 'kind', 'sign', 'sub', 'neg')
+                 'kind', 'sign', 'sub', 'neg', 'basis')
 
     def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None, line=None, span=False, kind=None,
-                 period=None):
+                 period=None, basis=''):
+        self.basis = str(basis or '')           # the words that set the figure's basis apart (its conditions: "before one-time items")
         self.sub = sub_periods(period)          # the length of its period when it is not a year ('quarter', 'half', 'nine')
         self.span = span                        # a figure over several years (a compound rate, a change), which a sentence names by both ends
         # What the figure is: 'level', 'pts' (a change in points), 'relchange' (a change in percent or a multiple of a
@@ -343,7 +407,7 @@ class Entry:
         if self.years:
             bits.append('/'.join(f'FY{y}' for y in sorted(self.years)))
         if self.scenario and self.scenario != 'base':
-            bits.append({'bear': 'pessimistic case', 'bull': 'optimistic case'}[self.scenario])
+            bits.append({'bear': 'pessimistic case', 'bull': 'optimistic case', 'alt': 'alternative case'}[self.scenario])
         return ', '.join(str(b) for b in bits)
 
 
@@ -382,6 +446,9 @@ class Pool:
 
     def __init__(self, company, base_fy=None, aliases=(), peers=(), segments=(), fye_month=None):
         self.company, self.base_fy, self.fye_month = company, base_fy, fye_month
+        self.default_case = 'base'              # the case the workbook's "in use" rows and the exhibits' own forecast figures show
+        self.peer_names = set()                 # the canonical names of the run's peers (the panel a sentence may name)
+        self.qualified = {}                     # (subject, unit, value) of the facts stated on a basis -> (its words, its years)
         self.entries, self._index, self._keys = [], {}, {}
         self.subjects = {}                      # normalized alias -> canonical subject
         self.texts, self._doc_figures = {}, {}  # cited documents: id -> text, and its typed figures
@@ -398,6 +465,7 @@ class Pool:
         for name in peers or ():
             if name:
                 self.alias(name)
+                self.peer_names.add(name)
         for alias in ('median', 'the peers', 'rivals', 'competitors', 'peer median', 'median of the peers', 'median rivals'):
             self.subjects.setdefault(alias, 'peer median')
         for alias in ('s&p 500', 'the index', 'stylized s&p 500'):
@@ -463,14 +531,19 @@ class Pool:
 
     # facts
     def add(self, value, unit, *, subject=None, years=(), noun=None, scenario=None, tokens=(), origin='', rate=None,
-            line=None, span=False, kind=None, period=None):
+            line=None, span=False, kind=None, period=None, basis='', inherit=False):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) > 1e16:
             return None
         if unit not in UNITS:
             return None
         canonical, extra = self.subject_of(subject) if subject is not None else (None, frozenset())
         entry = Entry(value, unit, canonical, years, noun, scenario, frozenset(tokens or ()) | extra, origin, rate, line, span, kind,
-                      period)
+                      period, basis)
+        if inherit and entry.scenario is None and entry.years and self.base_fy is not None and min(entry.years) > self.base_fy and \
+                unit not in ('usd_ps', 'count', 'years', 'number') and not entry.tokens and not entry.sub:
+            # Every forecast figure belongs to a case. One that no label names inherits the case of the sheet section or exhibit it
+            # sits in: the workbook's DCF sheet ("in use") and the exhibits show the case the file is saved on, the base case.
+            entry.scenario = self.default_case
         self.entries.append(entry)
         if rate:
             self.rates.setdefault(rate, []).append(entry)
@@ -486,6 +559,13 @@ class Pool:
             if scenarios >= {'bear', 'bull'}:
                 self.entries.append(Entry(len(scenarios | {'base'}), 'count', None, (), 'cases scenarios versions',
                                           None, (), 'the run\'s scenarios', line='cases scenarios versions'))
+        if self.qualified:
+            for e in self.entries:
+                if e.origin.startswith('cell ') and not e.basis:
+                    found = self.qualified.get((e.subject, e.unit, round(e.value * (-1 if e.neg else 1), 9)))
+                    if found:
+                        e.basis = found[0]
+                        e.years = e.years or frozenset(found[1])
         self._index = {}
         for i, e in enumerate(self.entries):
             self._index.setdefault(e.unit, []).append((e.value, i))
@@ -494,6 +574,26 @@ class Pool:
         self._keys = {unit: [v for v, _ in rows] for unit, rows in self._index.items()}
         self._finished = True
         return self
+
+    def plain_counterparts(self, entry, qualifiers):
+        """Entries of the same subject, line, kind, case and period as ``entry`` that carry none of ``qualifiers`` (the line on its
+        plain basis), each as (entry). The key is the line's words, the kinds of margin and line it names, the fiscal years and
+        the case words; two entries with the same key are one line."""
+        key = lambda e: (e.subject, e.unit, e.kind, e.metrics, frozenset(margin_kinds(e.line)), frozenset(line_kinds(e.line)), e.years, e.scenario, e.tokens,
+                         e.sub)
+        if getattr(self, '_plain_size', -1) != len(self.entries):
+            self._plain, self._plain_size = {}, len(self.entries)
+            for e in self.entries:
+                if e.metrics and e.years and not _basis_words(e):
+                    self._plain.setdefault(key(e), []).append(e)
+        return self._plain.get(key(entry), [])
+
+    def case_value(self, case='base'):
+        """The model's value per share of one of the three scenarios (the standard method's own), or None."""
+        for e in self.entries:
+            if e.unit == 'usd_ps' and e.scenario == case and e.origin == f'valuation {case} per_share_value':
+                return e.value
+        return None
 
     def near(self, unit, low, high):
         self.finish()
@@ -793,7 +893,7 @@ _CHANGE_GOV = re.compile(
     r"swings?|moved?|moves|chang(?:e|ed|es|ing)|up|down|by)\s+(?:(?!(?:to|from|at|of|was|were|is|are|in|on|for|and|than|against|with)\b)[\w'\u2019-]+\s+){0,2}"
     r"(?:(?:about|roughly|nearly|almost|only|just|some|around|another|"
     r"an\s+additional|a\s+further|as\s+much\s+as|more\s+than|less\s+than|over|at\s+least)\s+)?(?:US)?\$?\s*$", re.I)
-_CHANGE_AFTER = re.compile(r"^\s*(?:%|percent|points?|pp|bps?|basis\s+points?)?\s*(?:higher|lower|more|less|faster|slower|ahead|"
+_CHANGE_AFTER = re.compile(r"^\s*(?:%|percent|points?|pp|bps?|basis\s+points?)?\s*(?:higher|lower|(?:more|less)(?!\s+(?:US)?\$?\s*\d)|faster|slower|ahead|"
                            r"behind|greater|smaller|wider|narrower|larger|bigger|(?:rise|increase|gain|jump|climb|expansion|fall|drop|decline|"
                            r"decrease|loss|slide|dip|contraction|improvement|deterioration)s?)\b", re.I)
 _DOWN_WORDS = re.compile(r"\b(?:fell|falls?|fallen|falling|dropp?(?:ed|s)|drops?|declin(?:e|ed|es|ing)|decreas(?:e|ed|es|ing)|lost|los(?:e|es|ing)|"
@@ -953,7 +1053,14 @@ QUALIFIERS = (
     ('licensing', re.compile(r"\blicen[cs](?:e|es|ing)\s+(?:revenue|income|fees?)\b|\broyalt(?:y|ies)\b", re.I),
      re.compile(r"licen[cs]|royalt", re.I)),
     ('discontinued operations', re.compile(r"\bdiscontinued\s+operations?\b", re.I), re.compile(r"discontinued", re.I)),
+    ('before one-off items', re.compile(r"\b(?:before|excluding|ex|net\s+of|without|stripping\s+out|adjusting\s+for)\s+(?:the\s+)?(?:any\s+)?"
+                                        r"(?:one[\s-]?(?:off|time)|special|unusual|non[\s-]?recurring|restructuring|exceptional)\s+(?:charges?|items?|costs?|gains?|expenses?)\b|"
+                                        r"\bone[\s-]?(?:off|time)\s+(?:charges?|items?)\s+(?:excluded|removed|stripped|added\s+back)\b", re.I),
+     re.compile(r"one[\s-]?(?:off|time)|special\s+items?|unusual|non[\s-]?recurring|restructuring|exceptional", re.I)),
 )
+# The qualifiers that change the basis of a figure (the same line on another basis is another number): an unqualified sentence may
+# not trace to a fact that exists on such a basis when the run holds the same line unqualified with another value.
+BASIS_QUALIFIERS = ('non-GAAP', 'IFRS', 'constant currency', 'organic', 'discontinued operations', 'before one-off items')
 SECURITY = re.compile(r"\bclass\s+[A-C]\b|\bseries\s+[A-Z]\b|\bpreferred\b|\bpreference\s+(?:shares?|stock)\b|\bdepositary\b|\bdepository\b|"
                       r"\bADRs?\b|\bADSs?\b|\bGDRs?\b|\bwarrants?\b|\bconvertible\s+(?:shares?|stock|notes?)\b|\brestricted\s+(?:shares?|stock)\b", re.I)
 _ROUNDS = re.compile(r"\bround(?:s|ed|ing)?\s+(up|down)\s+(?:to\s+)?(?:about\s+|roughly\s+|approximately\s+)?$", re.I)
@@ -990,6 +1097,212 @@ def formula_problem(entry, sentence, figure):
     if not num & set(a) or (den and not den & set(b)):
         return 'is not the ratio the sentence\'s formula states'
     return None
+
+
+# ---------------------------------------------------------------- lines of the model's bridge, ratios and per-share values
+# The valuation bridge has distinct lines: the present value of the forecast years, the present value after the forecast (the
+# terminal value), enterprise value, the claims between the two values, equity value and the value per share. An amount of one
+# line is never the amount of another, whatever their word sets share ("value").
+BRIDGE_ROLES = (
+    ('claims', re.compile(r"\bnet\s+debt\b|\bother\s+claims\b|\bequity\s+bridge\s+items?\b|\bbridge\s+items?\b|\bclaims\b|"
+                          r"\bequity\s+value\s+less\s+enterprise\s+value\b|\benterprise\s+value\s+less\s+equity\s+value\b|\bnet\s+of\s+the\s+items\s+above\b|"
+                          r"\bnoncontrolling\s+interests?\b", re.I)),
+    ('pv_terminal', re.compile(r"\bpresent\s+value\s+(?:of\s+(?:the\s+)?(?:terminal|value\s+after)|after\s+the\s+forecast|beyond\s+the\s+forecast)|"
+                               r"\bPV\s+of\s+(?:the\s+)?terminal\b|\bpresent\s+value\s+of\s+(?:the\s+)?years\s+after\b", re.I)),
+    # plain "terminal value": the exhibits print the present value under that label, the workbook also holds the value at the end of
+    # the forecast; either is the line a sentence's "terminal value" or "terminal enterprise value" names
+    ('terminal', re.compile(r"\bterminal\s+value\b|\bvalue\s+after\s+the\s+forecast\b", re.I)),
+    ('pv_forecast', re.compile(r"\bpresent\s+value\s+of\s+(?:the\s+)?(?:forecast|explicit|model\s+years|cash\s+flows?|free\s+cash|fcff|ten|first)|"
+                               r"\bforecast\s+cash\s+flows?\b|\bPV\s+of\s+(?:the\s+)?(?:forecast|cash)|\bvalue\s+of\s+the\s+forecast\s+years\b|"
+                               r"\bforecast[\s-]years?['’]?\s+(?:present\s+value|value)\b|\bpresent\s+value\s+of\s+(?:the\s+)?(?:forecast|model)\b", re.I)),
+    ('equity', re.compile(r"\bequity\s+value\b|\bvalue\s+of\s+(?:the\s+|its\s+|our\s+)?equity\b|\bequity['’]s\s+value\b", re.I)),
+    ('ev', re.compile(r"\benterprise\s+value\b|\bEV\b(?!\s*/)|\bfirm\s+value\b|\btotal\s+(?:firm|company)\s+value\b", re.I)),
+)
+_ROLE_NAMES = {'claims': 'the claims between enterprise value and equity value (net debt and other claims)',
+               'pv_terminal': 'the present value after the forecast (the terminal value)', 'terminal': 'the terminal value',
+               'pv_forecast': 'the present value of the forecast years', 'equity': 'equity value', 'ev': 'enterprise value'}
+
+
+def bridge_roles(text):
+    """{role: [position]} of the valuation-bridge lines a text names. A phrase that names the claims or the two present values
+    is not also read as the enterprise or equity value it sits inside ("present value of terminal value")."""
+    found, taken = {}, []
+    for role, pattern in BRIDGE_ROLES:
+        for m in pattern.finditer(text or ''):
+            if any(a <= m.start() < b for a, b in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            found.setdefault(role, []).append(m.start())
+    return found
+
+
+_RATIO_KEYS = (
+    ('cogs', r"cost\s+of\s+(?:revenues?|sales|goods\s+sold)"),
+    ('ocf', r"operating\s+cash(?:\s+flows?)?|cash\s+(?:flows?\s+)?(?:from|provided\s+by|generated\s+by|used\s+in)\s+operat\w+|cash\s+from\s+operations"),
+    ('fcf', r"free\s+cash(?:\s+flows?)?|fcff?"),
+    ('gross_profit', r"gross\s+(?:profit|income)"),
+    ('op_profit', r"operating\s+(?:profit|income|earnings)|(?:income|profit)\s+from\s+operations|ebit(?!da)"),
+    ('ebitda', r"ebitda"),
+    ('net_income', r"net\s+(?:income|profit|earnings)"),
+    ('opex', r"operating\s+expenses?|opex|sg&a|selling,?\s+general(?:\s+and|\s*&)\s+administrative(?:\s+expenses?)?|total\s+expenses?"),
+    ('capex', r"capital\s+expenditures?|capex|capital\s+spending"),
+    ('dividends', r"dividends?"),
+    ('buybacks', r"share\s+repurchases?|buybacks?|repurchases?"),
+    ('assets', r"total\s+assets|assets"),
+    ('equity', r"(?:shareholders?|stockholders?)['’]?\s+equity|book\s+(?:value|equity)"),
+    ('invested_capital', r"invested\s+capital"),
+    ('ev', r"enterprise\s+value"),
+    ('market_cap', r"market\s+(?:cap|capitali[sz]ation|value\s+of\s+(?:the\s+)?equity)"),
+    ('revenue', r"revenues?|(?:net\s+)?sales|turnover"),
+)
+_RATIO_RE = [(k, re.compile(r'\b(?:%s)\b' % p, re.I)) for k, p in _RATIO_KEYS]
+_RATIO_JUNK = re.compile(r"\b(?:growth|grew|increase[sd]?|decrease[sd]?|change[sd]?|declin\w+|gain\w*|improv\w+|expansion|rise[ns]?|rising|fall\w*|"
+                         r"per\s+share|per\s+\$|difference|gap|forecast|projected|price|value\b)", re.I)
+_RATIO_CUT = re.compile(r"\s+(?:in|for|at|during|from|versus|vs\.?|against|compared|and|while|but|when|as|was|were|is|are|which|that|or|than|"
+                        r"to|by|after|before|with|on|under|across|over|between|through|since|this|last|next|the\s+year)\b|[,;:.()\[\]]|$", re.I)
+_RATIO_SPLIT = re.compile(r"\s+(?:as\s+an?\s+(?:share|percent(?:age)?|fraction|proportion|ratio)\s+of|as\s+a\s+%\s+of|over|divided\s+by|per\s+(?:\$\s?100|dollar)\s+of)\s+|"
+                          r"\s*/\s*|\s+to\s+(?=(?:total\s+)?(?:revenue|sales|assets|equity|operating)\b)", re.I)
+_MARGIN_RATIO = (('gross_profit', r"\bgross\s+(?:profit\s+)?margins?\b"), ('op_profit', r"\b(?:operating|ebit)\s+(?:profit\s+)?margins?\b"),
+                 ('net_income', r"\bnet\s+(?:profit\s+)?margins?\b"), ('ebitda', r"\bebitda\s+margins?\b"))
+
+
+def ratio_key(phrase):
+    """The one line a phrase names ("Walmart's total revenue", "operating cash flow", "cost of revenue"), the earliest it names,
+    or None for a phrase that names none or is a growth, a change, a price or a per-share figure."""
+    phrase = str(phrase or '')
+    best = None
+    for key, rx in _RATIO_RE:
+        m = rx.search(phrase)
+        if m and (best is None or m.start() < best[0]):
+            best = (m.start(), key)
+    return best[1] if best else None
+
+
+def entry_ratio(entry):
+    """(numerator, denominator) lines of a percent fact from its own label, either of them None when the label does not say:
+    "capital expenditure as a share of revenue", "Operating expenses / revenue", "share of segment operating profit", a margin
+    (its profit over revenue), "Where $100 of revenue goes"."""
+    if entry.unit != 'pct':
+        return None, None
+    for text in (entry.line, entry.noun):
+        text = str(text or '')
+        parts = _RATIO_SPLIT.split(text, maxsplit=1)
+        if len(parts) == 2:
+            den = _RATIO_CUT.split(parts[1], maxsplit=1)[0]
+            num, den_key = ratio_key(parts[0]), ratio_key(den)
+            if den_key and not _RATIO_JUNK.search(den):
+                return num, den_key
+        m = re.search(r"\bshares?\s+of\s+(?P<den>[^,;.()]{1,60})", text, re.I)
+        if m and not re.search(r"\bshare\s+of\s+(?:the\s+)?(?:market|price|value)", text, re.I):
+            den = _RATIO_CUT.split(m.group('den'), maxsplit=1)[0]
+            den_key = ratio_key(den)
+            if den_key and not _RATIO_JUNK.search(den):
+                return None, den_key
+    text = str(entry.line or '')
+    for key, pattern in _MARGIN_RATIO:
+        if re.search(pattern, text, re.I):
+            return key, 'revenue'
+    m = re.search(r"\$\s?100\s+of\s+(revenues?|sales)\b", f'{entry.line or ""} {entry.noun or ""}', re.I)
+    if m:
+        return ratio_key(entry.line), 'revenue'
+    return None, None
+
+
+_RATIO_VERB = re.compile(r"\s*\b(?:was|were|is|are|took|takes|consumed|consumes|absorbed|absorbs|accounted\s+for|accounts\s+for|represented|represents|"
+                         r"supplied|supplies|made\s+up|makes\s+up|came\s+to|comes\s+to|stood\s+at|ran\s+at|reached|equall?ed|equals|amounted\s+to|"
+                         r"used|uses|ate|eats|swallowed|claimed|claims|cost|costs|totall?ed|grew\s+to|fell\s+to|rose\s+to|averaged|ran|stands|"
+                         r"remained|stayed|held|came|made|makes|spent|spends|paid|pays|returned|returns|generated|generates|contributed|"
+                         r"contributes|delivered|delivers|provided|provides|funded|funds|covered|covers)\b.*$", re.I)
+
+
+def sentence_ratio(sentence, figure, before):
+    """(numerator, denominator) lines the sentence states for one percentage: "X took 20.7% of Y", "X as a share of Y was 20.7%",
+    "the share of Y that X took was 20.7%", each None when the words do not say. ``before`` is the clause before the figure."""
+    after = sentence[figure.end:]
+    m = re.match(r"^\s*(?:%|percent(?:age)?)?\s*(?:of|on)\s+(?P<den>[^,;.()]{1,80})", after, re.I)
+    if m:
+        den = _RATIO_CUT.split(m.group('den'), maxsplit=1)[0]
+        den_key = ratio_key(den) if not _RATIO_JUNK.search(den) else None
+        if den_key:
+            num_text = _RATIO_VERB.sub('', before)
+            # the numerator is the phrase right before the verb; a long lead-in names no numerator ("keeps cash up to 2% of revenue")
+            return (ratio_key(num_text) if len(num_text.split()) <= 6 else None), den_key
+    parts = _RATIO_SPLIT.split(before, maxsplit=1)
+    if len(parts) == 2:
+        den = _RATIO_CUT.split(parts[1], maxsplit=1)[0]
+        den_key = ratio_key(den) if not _RATIO_JUNK.search(den) else None
+        if den_key:
+            return ratio_key(parts[0]), den_key
+    m = re.search(r"\b(?:share|percent(?:age)?|fraction|proportion|portion)\s+of\s+(?P<den>[^,;.()]{1,80})", before, re.I)
+    if m:
+        den = _RATIO_CUT.split(m.group('den'), maxsplit=1)[0]
+        den_key = ratio_key(den) if not _RATIO_JUNK.search(den) else None
+        if den_key:
+            return ratio_key(before[:m.start()]), den_key
+    return None, None
+
+
+# The model's values per share are diluted: the equity value over the diluted share count. A sentence that gives another basis
+# (basic, issued, undiluted, before dilution, before awards or options) for them is wrong.
+_BASIS_NOT_DILUTED = re.compile(
+    r"\bbasic\b|\bun-?diluted\b|\bnon-?diluted\b|\bnot\s+(?:yet\s+)?diluted\b|\bpre-?dilut\w*\b|\bex-?dilution\b|"
+    r"\b(?:before|without|excluding|ignoring|absent|prior\s+to)\s+(?:any\s+|the\s+|all\s+)?(?:(?:employee|equity|stock|share)[\s-]+(?:based\s+)?)?"
+    r"(?:dilution|dilutive|awards?|options?|warrants?|rsus?|restricted\s+stock|share[\s-]+based|stock[\s-]+based|convertibles?)\b|"
+    r"\bpre-?(?:option|award|rsu|warrant|conversion)\b|\bissued\s+(?:share|shares|stock|count)\b|\bshares?\s+(?:issued|in\s+issue)\b|"
+    r"\b(?:outstanding|issued)\s+share\s+count\b|\bshare\s+count\s+(?:before|without|excluding)\b|\bbefore\s+(?:the\s+)?(?:share\s+count\s+)?(?:is\s+)?diluted\b", re.I)
+_BASIS_DILUTED = re.compile(r"(?<!non-)(?<!non\s)(?<!not\s)(?<!un-)\bdiluted\b", re.I)
+
+
+# Rates carry a tax basis (a cost of debt before or after tax) and an inflation basis (nominal or real). The model's rates are
+# nominal; its cost of debt is held before and after tax; its discount rate is the after-tax weighted cost of capital; its
+# cost of equity, Treasury rate, premium and growth rates carry no tax basis.
+_TAX_PRE = re.compile(r"\bpre-?\s?tax\b|\bbefore[\s-]+tax(?:es)?\b|\bgross\s+of\s+tax\b|\btax-?exclusive\b", re.I)
+_TAX_POST = re.compile(r"\bafter[\s-]+tax(?:es)?\b|\bpost-?\s?tax\b|\bnet\s+of\s+tax(?:es)?\b|\btax-?(?:affected|adjusted)\b", re.I)
+_INFL_REAL = re.compile(r"\breal\s+(?:terms|rates?|yields?|cost|discount|treasury|risk[\s-]free|growth|terminal|return)\b|\bin\s+real\s+terms\b|"
+                        r"\binflation[\s-]+(?:adjusted|corrected|indexed)\b|\bTIPS\b|\bnet\s+of\s+inflation\b|\breal\b(?=\s+(?:[\w-]+\s+){0,3}(?:rate|yield|cost|growth|premium)\b)", re.I)
+_INFL_NOMINAL = re.compile(r"\bnominal\b", re.I)
+_RATE_WORDS = re.compile(r"\b(?:rates?|yields?|cost\s+of\s+(?:debt|equity|capital)|WACC|premium|discount|growth|treasur\w+|risk[\s-]free)\b", re.I)
+
+
+_VALUE_UP = (r"raises?|raised|lifts?|lifted|boosts?|boosted|increases?|increased|improves?|improved|adds?\s+to|grows?|grew|rises?|rose|climbs?|climbed|"
+             r"jumps?|jumped|helps?|supports?|pushes?\s+(?:the\s+value\s+)?(?:up|higher)|takes?\s+(?:the\s+value\s+)?up|expands?")
+_VALUE_DOWN = (r"lowers?|lowered|cuts?|reduces?|reduced|trims?|trimmed|drops?|dropped|erodes?|eroded|decreases?|decreased|shrinks?|shrank|falls?|fell|"
+               r"declines?|declined|slips?|slipped|sinks?|sank|hurts?|depresses?|pulls?\s+(?:the\s+value\s+)?down|pushes?\s+(?:the\s+value\s+)?(?:down|lower)|"
+               r"takes?\s+(?:the\s+value\s+)?down|undercuts?|shaves?")
+_VERB_ANY = "(?:" + _VALUE_UP + "|" + _VALUE_DOWN + ")"
+_NOT_VERB_WORD = r"(?!" + _VERB_ANY + r"\b)[\w'\u2019$-]+"
+_VALUE_MOVE = re.compile(r"\b(?P<verb>" + _VERB_ANY + r")\b(?:\s+" + _NOT_VERB_WORD + r"){0,3}?\s+"
+                         r"(?:value|worth|valuation|answer)\b(?:\s+per\s+share)?(?:\s+" + _NOT_VERB_WORD + r"){0,3}?\s+(?:to|at|toward|towards)\s+"
+                         r"(?:about\s+|roughly\s+|around\s+|nearly\s+|only\s+)?$", re.I)
+_VALUE_MOVE2 = re.compile(r"\b(?:value|worth)\b(?:\s+per\s+share)?\s+(?P<verb>" + _VERB_ANY + r")\s+(?:[a-z]+\s+){0,2}?(?:to|at)\s+"
+                          r"(?:about\s+|roughly\s+|around\s+|nearly\s+|only\s+)?$", re.I)
+_INPUT_UP = re.compile(r"\b(?:higher|rising|raising|raised|rise\s+in|increase\s+in|increasing|increased|above)\b", re.I)
+_INPUT_DOWN = re.compile(r"\b(?:lower|falling|lowering|lowered|cut\s+in|fall\s+in|drop\s+in|decrease\s+in|decreasing|decline\s+in|below|cutting)\b", re.I)
+
+
+def value_move_sign(verb):
+    return 1 if re.fullmatch(_VALUE_UP, verb.strip(), re.I) else -1
+
+
+def input_sign_of_text(text):
+    """+1 when a text says an input went up (higher, a rise in, raising, +2 points), -1 when down, 0 when neither or both."""
+    up = bool(_INPUT_UP.search(text)) or any(t.startswith('+') for t in signed_point_tokens(text))
+    down = bool(_INPUT_DOWN.search(text)) or any(t.startswith('-') for t in signed_point_tokens(text))
+    return 1 if up and not down else -1 if down and not up else 0
+
+
+def input_sign_of_tokens(tokens):
+    """The same, from the words of a case's label ("higher", "lower", "+2 points", "-1 points")."""
+    up = 'higher' in tokens or any(str(t).startswith('+') for t in tokens)
+    down = 'lower' in tokens or any(str(t).startswith('-') for t in tokens)
+    return 1 if up and not down else -1 if down and not up else 0
+
+
+def _basis_words(entry):
+    """The basis-changing qualifiers (non-GAAP, IFRS, constant currency, organic, discontinued operations, before one-off items)
+    the fact's own words carry: its label, its noun, its conditions and its origin."""
+    text = f'{entry.line or ""} {entry.noun or ""} {entry.basis} {entry.origin}'.replace('_', ' ')
+    return {name for name, said, held in QUALIFIERS if name in BASIS_QUALIFIERS and held.search(text)}
 
 
 class Context:
@@ -1135,11 +1448,16 @@ class Context:
         if named:
             return named
         local = clause_at(self.sentence, figure.start, figure.end)
-        if re.search(r'\bour value\b|\bthe standard method\b|\bour standard (?:method|value)\b', local + ' ' + self.sentence, re.I):
+        if re.search(r'\bour value\b|\bthe standard method\b|\bour standard (?:method|value)\b|\bon the standard method\b|'
+                     r'\bstandard method\b', local + ' ' + self.sentence, re.I):
             return 'base'
         if self.where == 'Opening (heading)':
             return 'base'
         return None
+
+    def shorthand_case(self, figure):
+        """True when the base case is named by a shorthand ("the standard method", "our value") and by no scenario word."""
+        return not self.scenario_for(figure) and self.value_case_for(figure) == 'base'
 
     def _names(self, entry):
         """The sentence (or the one before) names the entry's own line in words ("a noise band of 0.5%"): two of its
@@ -1203,10 +1521,171 @@ class Context:
         clause = clause_at(self.sentence, figure.start, figure.end)
         head = self.sentence.split(',', 1)[0] if re.match(r'\s*(?:on|under|in|using|measured|excluding|including|for)\b', self.sentence, re.I) else ''
         text = clause + ' ' + head
-        have = entry_text(entry) + ' ' + ' '.join(sorted(entry.tokens))
+        have = entry_text(entry) + ' ' + ' '.join(sorted(entry.tokens)) + ' ' + entry.basis
         for name, said, held in QUALIFIERS:
             if said.search(text) and not held.search(have):
                 return f'is not a {name} figure, which the sentence states'
+        return None
+
+    def _head(self):
+        """The introductory phrase of a sentence that opens with a preposition or a participle ("Before dilution," "Using ...,")."""
+        if re.match(r'\s*(?:on|under|in|using|measured|excluding|including|for|before|after|with|without|at|given|by|ignoring|counting|net)\b',
+                    self.sentence, re.I):
+            return self.sentence.split(',', 1)[0]
+        return ''
+
+    def reverse_qualifier_problem(self, entry, figure):
+        """Why an unqualified sentence may not trace to a fact that exists on a qualified basis (before one-off items, non-GAAP,
+        constant currency, organic, discontinued operations), or None. It applies when the run also holds the same line, subject
+        and year on the plain basis with another value at the printed precision: the sentence then states one basis and means
+        the other."""
+        have = _basis_words(entry)
+        if not have or figure.units[0] == 'usd_ps':
+            return None
+        if any(said.search(self.sentence) for name, said, _ in QUALIFIERS if name in BASIS_QUALIFIERS or name == 'non-GAAP'):
+            return None                    # the sentence states a basis somewhere: the forward check reads which
+        tol = 0.5 * 10 ** -figure.decimals + 1e-9 * max(1.0, abs(figure.number))
+        factor = _factor(figure.units[0]) / figure.scale if figure.units[0] != 'bp' else 1.0
+        for other in self.pool.plain_counterparts(entry, have):
+            if other is entry or other.unit != entry.unit:
+                continue
+            if abs((other.value - entry.value) * factor) > tol:
+                return ('exists only ' + ' and '.join(sorted(have)) + ' for this line, where the run\'s figure on the plain basis is ' +
+                        f'{other.describe()}: the sentence names no basis')
+        return None
+
+    def role_problem(self, entry, figure):
+        """Why an amount of one line of the valuation bridge is not the line the sentence names, or None: the present value of the
+        forecast years, the present value after the forecast, enterprise value, the claims and equity value are distinct lines."""
+        if entry.unit != 'usd' or figure.units[0] != 'usd' or figure.scale < 1e6:
+            return None
+        have = set(bridge_roles(entry.line or ''))
+        if not have:
+            return None
+        said = self.figure_role(figure)
+        if said in ('terminal', 'pv_terminal') and have & {'terminal', 'pv_terminal'}:
+            return None
+        if said and said not in have:
+            return f'is {" and ".join(_ROLE_NAMES[r] for r in sorted(have))}, where the sentence states {_ROLE_NAMES[said]}'
+        return None
+
+    def figure_role(self, figure):
+        """The bridge line a figure's own words name: the one right after it ("$47.4B of net debt"), else the nearest before it in
+        its clause, else the first after it. An enterprise value said to be the terminal one ("the terminal enterprise value", "the
+        enterprise value at the terminal year") is the terminal value."""
+        sentence = self.sentence
+
+        def found(a, b):
+            out = []
+            for role, positions in bridge_roles(sentence[a:b]).items():
+                for pos in positions:
+                    at = a + pos
+                    if role == 'ev' and (re.search(r'\bterminal\s+$|\bfinal[\s-]year\s+$', sentence[max(0, at - 20):at], re.I) or
+                                        re.match(r'^\S+(?:\s+\S+){0,2}?\s+(?:at|in|by)\s+(?:the\s+)?(?:end\s+of\s+(?:the\s+)?(?:forecast|model)|terminal\s+'
+                                                 r'(?:year|date)|year\s+ten|final\s+year)\b', sentence[at:at + 70], re.I)):
+                        role = 'terminal'
+                    out.append((at, role))
+            return sorted(out)
+        after = sentence[figure.end:figure.end + 70]
+        m = re.match(r'^\s*(?:of|in|for|as)\s+(?:the\s+|its\s+|our\s+|an?\s+)?(?:(?:base|model|standard)[\s-]*(?:case\s+)?(?:\'s\s+)?)?', after, re.I)
+        if m:
+            first = [(at, role) for at, role in found(figure.end + m.end(), figure.end + m.end() + 45) if at - (figure.end + m.end()) <= 3]
+            if first:
+                return first[0][1]
+        left, right = clause_bounds(sentence, figure.start, figure.end)
+        before = found(left, figure.start)
+        if before:
+            return before[-1][1]
+        later = found(figure.end, right)
+        return later[0][1] if later else None
+
+    def denominator_problem(self, entry, figure):
+        """Why a share of one line is not the share of another the sentence states ("X took 20.7% of gross profit" against a
+        fact that is X over revenue), or None: both the numerator and the denominator the words state must be the fact's."""
+        if entry.unit != 'pct' or figure.units[0] not in ('pct', 'pts') or figure.printed not in ('pct', None):
+            return None
+        s_num, s_den = sentence_ratio(self.sentence, figure, self.local_before(figure))
+        if not s_den:
+            return None
+        e_num, e_den = entry_ratio(entry)
+        names = {k: v for k, v in (('cogs', 'cost of revenue'), ('ocf', 'operating cash flow'), ('fcf', 'free cash flow'),
+                                   ('gross_profit', 'gross profit'), ('op_profit', 'operating profit'), ('ebitda', 'EBITDA'),
+                                   ('net_income', 'net income'), ('opex', 'operating expenses'), ('capex', 'capital expenditure'),
+                                   ('dividends', 'dividends'), ('buybacks', 'buybacks'), ('assets', 'total assets'), ('equity', 'equity'),
+                                   ('invested_capital', 'invested capital'), ('ev', 'enterprise value'), ('market_cap', 'market capitalization'),
+                                   ('revenue', 'revenue'))}
+        if e_den and e_den != s_den:
+            return f'is a share of {names[e_den]}, where the sentence states a share of {names[s_den]}'
+        if e_num and s_num and e_num != s_num:
+            return f'is {names[e_num]} as a share of {names.get(e_den, "its base")}, where the sentence states {names[s_num]}'
+        return None
+
+    def basis_problem(self, entry, figure):
+        """Why a value per share is not on the share basis the sentence states, or None: the model's values per share are the
+        equity value over the diluted share count, so basic, issued, undiluted, pre-dilution, pre-award and pre-option are wrong."""
+        if not is_value_per_share(entry) or figure.units[0] not in ('usd_ps', 'usd') or figure.scale != 1.0:
+            return None
+        text = clause_at(self.sentence, figure.start, figure.end) + ' ' + self._head()
+        hit = _BASIS_NOT_DILUTED.search(text)
+        if hit and not _BASIS_DILUTED.search(text):
+            return f'is a value per diluted share, where the sentence states another share basis ("{hit.group(0)}")'
+        return None
+
+    def rate_basis_problem(self, entry, figure):
+        """Why a rate is not on the tax or inflation basis the sentence states, or None. The model's cost of debt is held pretax and
+        after tax, its discount rate is after tax, its cost of equity, Treasury rate, premium and growth rates carry no tax basis,
+        and every rate is nominal."""
+        if figure.units[0] not in ('pct', 'pts'):
+            return None
+        label = f'{entry.line or ""} {entry.noun or ""}'
+        is_rate = bool(entry.rate) or bool(re.search(r'\bcost\s+of\s+(?:debt|equity|capital)\b|\bdiscount\s+rate\b|\btreasury\s+(?:rate|yield)\b|'
+                                                     r'\brisk[\s-]free\b|\bequity\s+risk\s+premium\b', label, re.I))
+        if not is_rate:
+            return None
+        text = clause_at(self.sentence, figure.start, figure.end) + ' ' + self._head()
+        pre, post = _TAX_PRE.search(text), _TAX_POST.search(text)
+        kind = entry.rate or next((k for k, rx in _RATE_RE if rx.search(label)), None)
+        if (pre or post) and kind:
+            if kind == 'kd':
+                held = 'pre' if _TAX_PRE.search(label) else 'post' if _TAX_POST.search(label) else None
+                if held and ((pre and held != 'pre') or (post and held != 'post')):
+                    return f'is the {"pretax" if held == "pre" else "after-tax"} cost of debt, where the sentence states the {"pretax" if pre else "after-tax"} one'
+            elif kind == 'wacc':
+                if pre:
+                    return 'is the after-tax discount rate (the cost of capital is built on the after-tax cost of debt), where the sentence states a pretax rate'
+            elif kind in ('coe', 'rf', 'erp', 'g', 'rfe'):
+                return f'is a {RATE_NAMES.get(kind, "rate")}, which carries no tax basis, where the sentence states a {"pretax" if pre else "after-tax"} one'
+        real, nominal = _INFL_REAL.search(text), _INFL_NOMINAL.search(text)
+        if real and not _INFL_REAL.search(label):
+            return 'is a nominal rate (the model\'s rates are nominal), where the sentence states a real one'
+        if nominal and _INFL_REAL.search(label):
+            return 'is a real rate, where the sentence states a nominal one'
+        return None
+
+    def sensitivity_problem(self, entry, figure):
+        """Why a value per share that a sentence says an input raised or lowered moved the other way in the model, or None. The
+        value the figure names is compared with the standard value (or the named case's, or the "from" figure's): "lowers value to
+        $49.74" is wrong when the model puts that value above it. The case's own label (higher, lower, +2 points) must be the input
+        direction the sentence names."""
+        if not is_value_per_share(entry) or figure.units[0] not in ('usd_ps', 'usd') or figure.scale != 1.0:
+            return None
+        local = self.local_before(figure)
+        m = _VALUE_MOVE.search(local) or _VALUE_MOVE2.search(local)
+        if not m:
+            return None
+        claim = value_move_sign(m.group('verb'))
+        left, _ = clause_bounds(self.sentence, figure.start, figure.end)
+        named = [c for c in self.scenarios if c in ('bear', 'bull')]
+        ref = self.pool.case_value(named[0] if len(named) == 1 and 'base' not in self.scenarios else 'base')
+        if ref is not None:
+            tol = 0.5 * 10 ** -figure.decimals + 1e-9
+            delta = figure.number - ref
+            if abs(delta) > tol and (1 if delta > 0 else -1) != claim:
+                return (f'is a value per share of ${figure.number:,.2f}, {"above" if delta > 0 else "below"} the model\'s ${ref:,.2f}, '
+                        f'where the sentence says the input {"raises" if claim > 0 else "lowers"} the value')
+        said, held = input_sign_of_text(self.sentence[left:figure.start]), input_sign_of_tokens(entry.tokens)
+        if said and held and said != held:
+            return f'is the case with the input {"lower" if held < 0 else "higher"}, where the sentence names the input {"higher" if said > 0 else "lower"}'
         return None
 
     def security_problem(self, entry, figure):
@@ -1278,7 +1757,9 @@ class Context:
         if figure is not None:
             if self.figure_negative(figure) and not (entry.neg and not entry.origin.startswith('cell')) and not _NEG_LINE.search(entry_text(entry)):
                 return 'is positive in the model, where the sentence gives the figure a negative sign (a minus, parentheses, a loss, a deficit or a credit balance)'
-            for check in (self.qualifier_problem, self.security_problem, self.rounding_problem):
+            for check in (self.qualifier_problem, self.reverse_qualifier_problem, self.security_problem, self.rounding_problem,
+                          self.role_problem, self.denominator_problem, self.basis_problem, self.rate_basis_problem,
+                          self.sensitivity_problem):
                 why = check(entry, figure)
                 if why:
                     return why
@@ -1334,13 +1815,19 @@ class Context:
         if figure is not None and not price_figure:
             case = self.value_case_for(figure)
             figure_states_value = figure.units[0] == 'usd_ps' and (case is not None or
-                                  re.search(r'\bvalue\b|\bworth\b', clause_at(self.sentence, figure.start, figure.end), re.I))
+                                  re.search(r'\bvalue\b|\bworth\b', clause_at(self.sentence, figure.start, figure.end), re.I)) and \
+                not re.search(r'\b(?:gap|difference|spread|apart|distance|margin\s+between)\b', clause_at(self.sentence, figure.start, figure.end), re.I)
             if figure_states_value and not is_value_per_share(entry):
                 return 'is another per-share line, not the value per share the sentence states'
         if figure is not None and is_value_per_share(entry):
             case = self.value_case_for(figure)
             if case is not None:
-                if entry.scenario != case or entry.tokens:
+                # "The standard method" is the shorthand for the base case, and a case of that method the sentence names in its own
+                # words (a margin held at 4.2%, rates a point higher) is still that case: its words override the shorthand.
+                specific = entry.tokens - {'standard', 'standard method', 'nov 2026', 'november', 'base'}
+                override = bool(entry.tokens) and self.shorthand_case(figure) and bool(specific & self.tokens) and \
+                    len(entry.tokens & self.tokens) >= min(2, len(entry.tokens))
+                if (entry.scenario != case or entry.tokens) and not override:
                     return 'for another case than the one the sentence names'
             elif entry.tokens:
                 if not case_token_match(entry.tokens, self.tokens):
@@ -1349,7 +1836,10 @@ class Context:
                 return 'the sentence names no case for this value per share, and the base case is not this one'
         scenario = self.scenario_for(figure) if figure is not None else None
         history = bool(entry.years) and entry.scenario is None and self.pool.base_fy is not None and max(entry.years) <= self.pool.base_fy
-        if (sensitive or entry.unit in _YEARED_UNITS) and entry.scenario and not (entry.scenario == 'base' and scenario is None):
+        if entry.scenario == 'alt':
+            if scenario in ('bear', 'bull') or (scenario == 'base' and 'base' in self.scenarios):
+                return 'is a figure of an alternative case, where the sentence names the ' + {'bear': 'pessimistic', 'bull': 'optimistic', 'base': 'base'}[scenario] + ' case'
+        elif (sensitive or entry.unit in _YEARED_UNITS) and entry.scenario and not (entry.scenario == 'base' and scenario is None):
             if scenario is None and not self.group:
                 if sensitive:
                     return 'the sentence names no scenario for this forecast figure'
@@ -1458,7 +1948,8 @@ _KIND_METRIC = {'operating_margin': 'margin', 'gross_margin': 'margin', 'net_mar
 
 def margin_kinds(text):
     """Which margins a text names: gross, operating, net, after-tax, EBITDA ("operating margin" is not "gross margin")."""
-    return {re.sub(r'[\s-]', '', m.group(1).lower()) for m in _MARGIN_KIND.finditer(text or '')}
+    kinds = {re.sub(r'[\s-]', '', m.group(1).lower()) for m in _MARGIN_KIND.finditer(text or '')}
+    return {'operating' if k == 'ebit' else k for k in kinds}        # an EBIT margin is the operating margin (rule 10: one name)
 
 
 def line_kinds(text):
@@ -1649,6 +2140,11 @@ def rate_problems(pool, text, around=''):
                 tol = 0.5 * 10 ** -target.decimals + 1e-9
                 values = [e for e in allowed if abs(e.value * 100 - target.number) <= tol]
                 ok = [e for e in values if not (e.tokens and not (e.tokens & context.tokens))]
+                basis = [context.rate_basis_problem(e, target) for e in ok]
+                if ok and all(basis):
+                    out.append({'figure': target.display, 'rate': kind, 'sentence': sentence[:220],
+                                'problem': f'the model\'s {RATE_NAMES[kind]} of {target.display} {basis[0]}'})
+                    continue
                 if not ok:
                     shown = sorted({round(e.value * 100, 2) for e in allowed if not e.tokens})[:6]
                     out.append({'figure': target.display, 'rate': kind, 'sentence': sentence[:220],
@@ -1727,8 +2223,13 @@ _DIR_COUNT = {'ten': 10, 'five': 5, 'fifteen': 15, 'twenty': 20}
 
 _DIR_OTHER = re.compile(r"\b(?:before|after|excluding|ex|net\s+of|less|segments?|peers?|median|index|industry|sector|rivals?|per\s+share|"
                        r"per\s+\$\d+|forecast|projected?|required|requires?|scenario|case|cases)\b", re.I)
+# For a claim about one named segment or peer the same words rule a sentence out, except the words that name the group it belongs to.
+_DIR_OTHER_NAMED = re.compile(r"\b(?:before|after|excluding|ex|net\s+of|less|median|index|industry|sector|rivals?|per\s+share|"
+                              r"per\s+\$\d+|forecast|projected?|required|requires?|scenario|case|cases|than|versus|vs|compared|relative|against|"
+                              r"faster|slower|more\s+than|less\s+than|both|each|all|every)\b", re.I)
 
 
+_SERIES_TAIL = re.compile(r'\s+(?:\d+\s+years?\s+earlier|Latest\s+fiscal\s+year)$', re.I)     # the year a peers row names is its place in the series
 _DIR_FLAT = re.compile(r"\b(?P<neg>(?:did\s+not|didn['’]t|never)\s+)?(?:(?:was|were|is|are|stayed|stay|remained|remain|held|hold|stood|stand)\s+"
                        r"(?:essentially\s+|broadly\s+|roughly\s+|virtually\s+)?(?P<flat>flat|unchanged|stable|steady|constant)|(?P<chg>chang(?:e|ed)))\b", re.I)
 _DIR_CMP = re.compile(r"\b(?:was|were|is|are)\s+(?:\w+\s+){0,2}?(?P<cmp>higher|lower|greater|larger|smaller|bigger|above|below)\b(?P<rest>[^.;]*?\bthan\b[^.;]*)", re.I)
@@ -1757,8 +2258,20 @@ def direction_problems(pool, sentence):
                            False, (found[1], found[0])))        # "higher in FY2026 than in FY2012": from FY2012 up to FY2026
     for phrase, head, rest, claim, negative, explicit in claims:
         lines = metric_words(head)
-        if not lines or named_subjects(pool, head) - {pool.company} or _DIR_OTHER.search(sentence):
-            continue                    # a segment, a peer, the index, a figure before costs or per share: not the company's own series
+        if not lines:
+            continue
+        heads = named_subjects(pool, head)
+        group = {'peer median', 'S&P 500'}
+        target = pool.company
+        if heads - {pool.company}:
+            # One uniquely named segment or peer is a series of its own (both ends are checked); a group, several names or a sentence
+            # that sets it against another is not judged.
+            named = heads - {pool.company} - group
+            if heads & group or len(named) != 1 or _DIR_OTHER_NAMED.search(sentence) or named_subjects(pool, sentence) - heads - {pool.company}:
+                continue
+            target = next(iter(named))
+        elif _DIR_OTHER.search(sentence):
+            continue                    # the index, a figure before costs or per share: not the company's own series
         kinds = {y: k for y, k in years_of(rest, fye)}
         if explicit:
             lo, hi = explicit
@@ -1798,14 +2311,16 @@ def direction_problems(pool, sentence):
                 continue
             if e.unit not in ('usd', 'pct') or e.kind != 'level' or len(e.years) != 1 or e.sub or e.scenario or e.rate or e.span:
                 continue
-            if e.subject not in (None, pool.company) or lines != e.metrics:
+            if e.subject not in ((None, pool.company) if target == pool.company else (target,)) or lines != e.metrics:
                 continue
             if mk and not (mk & margin_kinds(e.line)):
                 continue
-            groups.setdefault((e.line, e.unit), []).append(e)
+            groups.setdefault((_SERIES_TAIL.sub('', str(e.line or '')) if target != pool.company else e.line, e.unit), []).append(e)
         # The series that is the line the sentence names: its own words are the sentence's (plus "total", "net", "operating"),
         # else, for a bare "margins", every margin of the company. A series of a longer name (revenue outside the note) is another line.
         said = content_words(head) | {'total', 'consolidated', 'company', 'overall', 'operating', 'gross', 'revenues'}
+        if target != pool.company:
+            said = said | {'fifteen', 'segment'} | content_words(target)
         strict = {k: v for k, v in groups.items() if content_words(k[0]) <= said and (not mk or mk & margin_kinds(k[0]))}
         if not strict and 'margin' in lines and not mk:
             strict = {k: v for k, v in groups.items() if margin_kinds(k[0]) and content_words(k[0]) <= said | {'margin'}}
@@ -1833,6 +2348,93 @@ def direction_problems(pool, sentence):
     return out
 
 
+
+# ---------------------------------------------------------------- the peer panel, and what an input does to the value
+_PANEL = re.compile(r"\b(?:(?:peer|comparable|comparison|benchmark|rival|competitor|reference|comp)\s+(?:panel|set|group|list|universe|sample|cohort|"
+                    r"companies|retailers|firms|names|table|observations?|multiples?)|(?:panel|set|group|list|universe|sample|cohort)\s+of\s+"
+                    r"(?:peers|comparables?|comparison\s+companies|rivals|competitors)|(?:the|its|our|these|those|saved|report['’]s)\s+(?:peers|comparables|rivals)|"
+                    r"comparable\s+compan(?:y|ies)|peer\s+compan(?:y|ies))\b", re.I)
+_MEMBER = re.compile(r"\b(?:one\s+of|part\s+of|members?\s+of|a\s+member|included\s+(?:in|among)|inclusion\s+(?:in|among)|among|belongs?\s+to|belonging\s+to|"
+                     r"within|inside|makes?\s+up|made\s+up\s+of|comprises?|comprised|consists?\s+of|contains?|holds?|includes?|included|lists?|listed|"
+                     r"supplies|supply|supplied|forms?\s+part|drawn\s+from|comes?\s+from|appears?\s+in|appeared\s+in|sits?\s+in|counted|joins?|joined|"
+                     r"added\s+to|picked|chosen|selected|(?:is|are|was|were)\s+in|in\s+the|excluded?\s+from|excludes?|omitted?\s+from|omits?|left\s+out|"
+                     r"absent\s+from|missing\s+from|outside|not\s+in|dropped\s+from|removed\s+from|panel\s+(?:is|are|has|have)|"
+                     r"(?:is|are|was|were)\s+a\s+(?:peer|comparable|rival|competitor))\b", re.I)
+_MEMBER_NEG = re.compile(r"\b(?:not|never|no|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|excluded?|excludes|omitted?|omits|outside|"
+                         r"left\s+out|absent|missing|dropped|removed|without|except|apart\s+from|other\s+than)\b", re.I)
+
+
+def membership_problems(pool, sentence):
+    """[(phrase, why)] for a sentence that says a company is in (or out of) the peer panel, peer set or comparables, with or
+    without a figure, when the run's peer set says otherwise: a company the run holds no peer figures for named as a member,
+    the company's own segment named as a peer, or a peer of the run named as left out."""
+    out = []
+    if not getattr(pool, 'peer_names', None) or not _PANEL.search(sentence) or not _MEMBER.search(sentence):
+        return out
+    mentions = [m for m in name_mentions(pool, sentence, sentence_initial=False) if m[3] not in ('peer median', 'S&P 500') and m[3] != pool.company]
+    negative = bool(_MEMBER_NEG.search(sentence))
+    peers = sorted(pool.peer_names)
+    held = f'the run\'s peer set holds {", ".join(peers[:8])}'
+    aside = re.compile(r"\b(?:unlike|versus|vs\.?|than|rather\s+than|instead\s+of|but\s+not|such\s+as|like|compared\s+(?:with|to)|against|nearest\s+to|closest\s+to|"
+                       r"similar\s+to|relative\s+to)\s+$", re.I)
+    for start, end, name, canonical in mentions:
+        if aside.search(sentence[max(0, start - 22):start]):
+            continue                           # a name set beside the panel's members is not claimed as one
+        if canonical is None or canonical.startswith(UNRESOLVED):
+            if not negative:
+                out.append((name, f'names {name} as a member of the peer set, and {held}'))
+        elif canonical not in pool.peer_names:
+            if not negative and len(mentions) == 1:
+                out.append((name, f'names {name} as a member of the peer set, and it is no peer ({held})'))
+        elif negative and re.search(r'\b(?:not|never|no|isn|aren|wasn|weren|without|absent|missing|excluded?|omitted?|left\s+out|outside)\b',
+                                    sentence[max(0, start - 60):end + 40], re.I):
+            out.append((name, f'says {name} is outside the peer set, and {held}'))
+    return out
+
+
+_SENS_FAMILIES = (
+    ('discount', 'the discount rate', re.compile(r"\bdiscount\s+rates?\b|\bcost\s+of\s+capital\b|\bWACC\b|\bdiscounting\b", re.I)),
+    ('treasury', 'the Treasury rate', re.compile(r"\bTreasury\s+(?:rate|yield)s?\b|\brisk[\s-]free\s+rates?\b", re.I)),
+    ('growth after', 'growth after the forecast', re.compile(r"\b(?:terminal|perpetual|long[\s-]run)\s+growth\b|\bgrowth\s+after\s+the\s+forecast\b", re.I)),
+)
+
+
+def sensitivity_problems(pool, sentence):
+    """[(phrase, why)] for a sentence with no figure that says a higher or a lower input raises or lowers the value
+    ("higher discount rates raise value"), when the model's own cases for that input (the value per share at rates a point higher,
+    the Treasury rate two points lower, growth after the forecast) move the value the other way. The direction word sits next to
+    the input, and the verb has the value for its object ("raise value", "cuts the value per share")."""
+    out = []
+    if re.search(r'\d', sentence) or not re.search(r'\b(?:value|worth|valuation)\b', sentence, re.I):
+        return out
+    base = pool.case_value('base') if hasattr(pool, 'case_value') else None
+    if base is None:
+        return out
+    verb_rx = re.compile(r'\b(?P<v>' + _VALUE_UP + '|' + _VALUE_DOWN + r')\b(?P<obj>(?:\s+(?:the|our|its|a|an|that|this|base|standard|model|per|share|case)){0,3}\s+'
+                         r'(?:value|worth|valuation)\b)', re.I)
+    for family, name, rx in _SENS_FAMILIES:
+        for m in rx.finditer(sentence):
+            v = verb_rx.search(sentence, m.end())
+            if not v or v.start() - m.end() > 45:
+                continue
+            claim = value_move_sign(v.group('v'))
+            said = input_sign_of_text(sentence[max(0, m.start() - 30):m.start()] + ' ' + sentence[m.end():v.start()])
+            if not said:
+                continue
+            seen = set()
+            for e in pool.entries:
+                if e.unit == 'usd_ps' and e.origin.startswith('case ') and is_value_per_share(e) and family in e.tokens and e.scenario is None:
+                    sign = input_sign_of_tokens(e.tokens)
+                    if sign == said and e.value != base:
+                        seen.add(1 if e.value > base else -1)
+            if len(seen) == 1 and next(iter(seen)) != claim:
+                out.append((sentence[max(0, m.start() - 20):v.end() + 20].strip()[:80],
+                            f'the model\'s own cases put the value {"above" if next(iter(seen)) > 0 else "below"} the standard value when {name} is '
+                            f'{"higher" if said > 0 else "lower"}, where the sentence says it {"raises" if claim > 0 else "lowers"} the value'))
+                break
+    return out
+
+
 def trace_text(pool, text, *, refs=(), around='', where=''):
     """[{'figure', 'sentence', 'status', 'origin' or 'reason', 'where'}] for every figure in ``text``.
 
@@ -1850,10 +2452,11 @@ def trace_text(pool, text, *, refs=(), around='', where=''):
         figs = list(figures(sentence))
 
         def directions():
-            # a direction claim the series contradicts; a sentence whose figure already fails needs no second item
+            # a direction claim the series contradicts, a company named in the peer panel that is not in it, an input said to move
+            # the value the way the model's cases do not; a sentence whose figure already fails needs no second item
             if any(r['status'] == 'untraced' for r in out[start:]):
                 return
-            for phrase, why in direction_problems(pool, sentence):
+            for phrase, why in direction_problems(pool, sentence) + membership_problems(pool, sentence) + sensitivity_problems(pool, sentence):
                 out.append({'figure': phrase, 'sentence': sentence[:240], 'where': where, 'words': False, 'status': 'untraced', 'reason': why})
         if not figs:
             directions()
@@ -2033,7 +2636,8 @@ def add_record(pool, record, base_fy=None):
                     what = 'effect' if u == 'pct' else 'change_abs'      # a fact whose own label says it is an effect or a change
                 pool.add(value, u, subject=subj if subj is not None else None, years=yrs, noun=n, scenario=scenario,
                          tokens=tokens if toks is None else toks, origin=origin, rate=rate_kind(n) if u == 'pct' else None,
-                         line=line, span=bool(over), kind=what, period=period_identity)
+                         line=line, span=bool(over), kind=what, period=period_identity,
+                         basis=' '.join([conditions, str(f.get('basis') or '')]), inherit=True)
         if unit and kind in ('level', 'rank', 'since', 'crossing', 'count'):
             put(f.get('value'), 'pts' if (unit == 'pct' and delta) else unit)
             if kind == 'rank':
@@ -2088,6 +2692,14 @@ def add_record(pool, record, base_fy=None):
                              line=near, years=years, tokens=tokens, scenario=scenario)
     data = getattr(record, 'data', None) or {}
     args = getattr(record, 'args', None) or {}
+    # A cell that shows the value of a fact stated on a basis ("before one-time items") is on that basis, whatever its labels say:
+    # the pool carries each such fact's value, and its finish() gives the cells that print the same value that basis.
+    for f in getattr(record, 'facts', []) or []:
+        said = ' '.join([' '.join(f.get('conditions') or []), str(f.get('basis') or '')])
+        if re.search(r'\bbefore\b|\bexcluding\b|\badjusted\b|\bnon-?gaap\b|\bone[\s-]?(?:off|time)\b', said, re.I) and \
+                isinstance(f.get('value'), (int, float)) and _FACT_UNITS.get(f.get('unit')):
+            pool.qualified[(pool.subject_of(f.get('subject') if 'subject' in f else f.get('entity'))[0], _FACT_UNITS[f['unit']],
+                            round(float(f['value']), 9))] = (said, _fact_years(f, base_fy, pool.fye_month))
     for cell in getattr(record, 'cells', []) or []:
         unit = _format_unit(cell.get('format'))
         if not unit or not cell.get('text'):
@@ -2135,7 +2747,7 @@ def add_record(pool, record, base_fy=None):
                 if not tokens:
                     tokens = frozenset({'#' + str(row)})
         pool.add(cell['value'], unit, subject=subject, years=years, noun=' '.join(labels + [name]), scenario=scenario,
-                 tokens=tokens, origin=f'cell {key}', line=cell_line or name or ' '.join(labels[:1]))
+                 tokens=tokens, origin=f'cell {key}', line=cell_line or name or ' '.join(labels[:1]), inherit=True)
 
 
 def add_workbook(pool, values, keys=None, base_fy=None):
@@ -2145,6 +2757,7 @@ def add_workbook(pool, values, keys=None, base_fy=None):
     input_years = [int(value) for (row, column), value in input_cells.items()
                    if row in year_rows and isinstance(value, float) and 1990 <= value <= 2100]
     forecast_last = max(input_years, default=None)
+    pool.default_case = scenario_of(str(input_cells.get((4, 'E')) or '')) or 'base'      # the case the file is saved on (Inputs E4)
     for sheet in ('Historicals', 'Inputs', 'WACC', 'DCF', 'Cases', 'Peers'):
         cells = (values or {}).get(sheet) or {}
         if not cells:
@@ -2152,6 +2765,7 @@ def add_workbook(pool, values, keys=None, base_fy=None):
         rows = sorted({r for r, _ in cells})
         col_year, col_subject, col_tokens = {}, {}, {}
         section, case_label, case_number = '', None, 0
+        alt_rows = None                    # None outside an alternative case's block; else how many of its own labelled rows came so far
         for r in rows:
             label = cells.get((r, 'B'))
             unit_cell = cells.get((r, 'C'))
@@ -2182,6 +2796,7 @@ def add_workbook(pool, values, keys=None, base_fy=None):
             if unit_cell not in _SHEET_UNITS:
                 if label and not any(isinstance(cells.get((r, c)), float) for c in _COLUMNS):
                     section = label
+                    alt_rows = 0 if re.match(r'^Alternative\b', label, re.I) else None
                 continue
             unit, scale = _SHEET_UNITS[unit_cell]
             text = label
@@ -2204,6 +2819,8 @@ def add_workbook(pool, values, keys=None, base_fy=None):
             ago = re.match(r'^(\d+) years? earlier$', label)
             if sheet == 'Peers' and (ago or label == 'Latest fiscal year') and base_fy:
                 year_of_row = base_fy - (int(ago.group(1)) if ago else 0)
+            elif sheet == 'Peers' and section == 'Latest fiscal year' and base_fy:
+                year_of_row = base_fy                  # the rows under the "Latest fiscal year" heading are that year's
             if sheet == 'Cases':
                 if case_number == 0:
                     continue
@@ -2216,14 +2833,22 @@ def add_workbook(pool, values, keys=None, base_fy=None):
             if sheet != 'Cases' and section and re.search(r'\d|points?|month|median|highest|lowest', section, re.I) and \
                     not re.match(r'^(?:Revenue growth|EBIT margin|Sales per|R&D share|Tax and the rules|The run\'s)', section):
                 tokens = case_tokens(section) or frozenset({'#' + section})
+            elif sheet == 'Inputs' and not head and (alt_rows is not None or re.match(r'^Alternative\b', label, re.I)):
+                # A forecast path of an alternative case (a section headed "Alternative: ..."): its rows are that case's, never the
+                # base, pessimistic or optimistic case's, so a sentence that names one of those cases cannot quote them.
+                scenario = 'alt'
             if unit == 'usd_ps' and label.strip().lower() not in ('value per share', 'market price') and not tokens:
                 tokens = distinct_words(label) or frozenset({'#' + label})     # a per-share line other than the value
             rate = rate_kind(label)
+            # A row with a scalar in column E and fewer than three year columns is a setting (a bound, a search end) and no series:
+            # the copies of its value under a year's column are no fact of that year.
+            series = sum(1 for c in _COLUMNS if c in col_year and isinstance(cells.get((r, c)), float))
+            scalar_row = sheet == 'Inputs' and isinstance(cells.get((r, 'E')), float) and series < 3
             for c in _COLUMNS:
                 v = cells.get((r, c))
                 if not isinstance(v, float):
                     continue
-                years = {col_year[c]} if c in col_year else ({year_of_row} if year_of_row else set())
+                years = {col_year[c]} if (c in col_year and not (scalar_row and c != 'F')) else ({year_of_row} if year_of_row else set())
                 if sheet == 'Cases' and forecast_last and re.search(r'\b(?:year[- ]ten|last forecast year)\b', label, re.I):
                     years = {forecast_last}
                 subj = col_subject.get(c, subject) if sheet == 'Peers' else subject
@@ -2231,9 +2856,13 @@ def add_workbook(pool, values, keys=None, base_fy=None):
                     subj = 'Median, rivals'
                 toks = col_tokens.get(c, tokens) if sheet == 'WACC' else tokens
                 pool.add(v * scale, unit, subject=subj, years=years, noun=noun, scenario=scenario, tokens=toks,
-                         origin=f'workbook {sheet} {label[:50]}', rate=rate if unit == 'pct' else None)
+                         origin=f'workbook {sheet} {label[:50]}', rate=rate if unit == 'pct' else None, inherit=(sheet == 'DCF'))
                 if unit == 'x' and re.search(r'beta', label, re.I):
                     pool.add(v, 'number', subject=subj, noun=noun, tokens=toks, origin=f'workbook {sheet} {label[:50]}')
+            if alt_rows is not None and re.match(r'^Alternative\b', label, re.I):
+                alt_rows += 1
+                if alt_rows >= 2:           # the block ends with its two own rows (the growth path and the margin path)
+                    alt_rows = None
     if keys:
         for name, value in zip(keys.get('cases') or [], keys.get('engine') or []):
             if isinstance(value, (int, float)):
@@ -2310,10 +2939,14 @@ def add_peers(pool, peers_doc, base_fy=None, name_of=None):
                     subject = known                 # the issuer string names a peer the pool already knows
                 else:
                     pool.alias(subject)
+            if subject and not str(subject).startswith(UNRESOLVED):
+                pool.peer_names.add(pool.subject_of(subject)[0] or subject)
         for name, item in (company.get('multiples') or {}).items():
             if isinstance(item, dict):
                 noun = {'price_to_earnings': 'share price over earnings P/E multiple',
-                        'ev_to_operating_income': 'enterprise value over operating profit multiple'}.get(name, name.replace('_', ' '))
+                        'ev_to_operating_income': 'enterprise value over operating profit multiple',
+                        'ev_to_operating_income_before_one_time_items':
+                            'enterprise value over operating profit multiple before one-time items'}.get(name, name.replace('_', ' '))
                 pool.add(item.get('value'), 'x', subject=subject, years={base_fy} if base_fy else (), noun=noun,
                          origin=f'peers {company.get("ticker")} {name}')
                 if name == 'price_to_earnings' or 'ev' in name:
