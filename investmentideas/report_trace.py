@@ -938,8 +938,6 @@ _NEG_LINE = re.compile(r"\bloss(?:es)?\b|\bdeficit\b|\bnegative\b|\boutflow\b|\b
 QUALIFIERS = (
     ('non-GAAP', re.compile(r"\bnon[- ]?GAAP\b|(?<![-\w])adjusted(?![-\w])|\bas\s+adjusted\b|\bpro\s+forma\b|\bunderlying\b", re.I),
      re.compile(r"non[- ]?gaap|(?<![-\w])adjusted|pro\s+forma|underlying", re.I)),
-    ('excluding or before items', re.compile(r"\b(?:excluding|excludes|ex-|excl\.|before\s+(?:special|one-?time|unusual|restructuring|impairment|stock|share-based)\b)", re.I),
-     re.compile(r"excluding|ex-|excl|before\s+(?:special|one|unusual|restructuring|impairment|stock|share)|adjusted|underlying", re.I)),
     ('IFRS', re.compile(r"\bIFRS\b"), re.compile(r"ifrs", re.I)),
     ('constant currency', re.compile(r"\bconstant[- ]currency\b|\bcurrency[- ]neutral\b|\bat\s+constant\s+(?:exchange\s+)?rates?\b", re.I),
      re.compile(r"constant[- ]currency|currency[- ]neutral|constant\s+(?:exchange\s+)?rate", re.I)),
@@ -1708,7 +1706,10 @@ def negated(sentence, figure):
         return False
     between = before[found[-1].end():]
     between = re.sub(r"\b(?:come|came|comes|amount|amounted|amounts|add|added|adds|equal|equals|equalled|equaled|sum|summed)(?:\s+up)?\s+to\b", ' ', between)
-    return len(between.split()) <= 9 and not _NEG_BREAK.search(between) and not re.search(r"[:\u2014]", between)
+    if len(between.split()) > 5 or _NEG_BREAK.search(between) or re.search(r"[:\u2014]", between):
+        return False
+    stop = left + found[-1].end()
+    return not any(f.end <= figure.start and f.start >= stop for f in figures(sentence))      # another figure in between takes the negation
 
 
 _DIR_VERB = re.compile(r"\b(?P<neg>(?:did\s+not|didn['’]t|does\s+not|doesn['’]t|has\s+not|hasn['’]t|have\s+not|haven['’]t|never|"
