@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 
 from investmentideas import exhibits  # noqa: E402
 import test_exhibits_review3 as r3  # noqa: E402
+import test_exhibits_review5 as r5  # noqa: E402
 
 TICKERS = r3.TICKERS
 
@@ -395,6 +396,9 @@ class Minors(unittest.TestCase):
             for name in names:
                 if name in item['text'] and 'lease interest' in item['text']:
                     self.assertNotRegex(item['text'], r'\$0\.0B', item['text'])
+        # Two lease interests of different table precision are never set side by side: neither would print at its table's decimals.
+        for item in exhibits.candidate_claims(ko):
+            self.assertEqual(r5.finer_than_the_table(ko, item['claim']['facts'], item['text']), [], item['text'])
 
 
 if __name__ == '__main__':

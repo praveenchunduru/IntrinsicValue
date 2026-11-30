@@ -2348,20 +2348,16 @@ def _exhibit_data(exhibit):
     return exhibit.get('data') if isinstance(exhibit, dict) else None
 
 
-def table_decimals(exhibit, f):
-    """The decimals the exhibit's table prints a fact's figure at, when a title printed at the house default would read as
-    another figure beside that cell (a cell 23.5x with a title 23x: the reader rounds the cell to 24x), or as zero beside a cell that is not zero ($0.0B
-    beside 0.04); else None.
-
-    A title is never finer than its table, and it is never coarser where coarsening changes the reading: the figure is
-    then printed at the table's decimals. Found from the cells that print this very value."""
+def _table_cells(exhibit, f):
+    """[(printed number, decimals, scale, q0)] of the table cells that print this very value, and the decimals q0 the house
+    default would print it at; [] when the table holds it nowhere or the figure is not one a table cell prints."""
     data = _exhibit_data(exhibit)
     value = f.get('value')
     unit = f.get('unit')
     if not data or f.get('kind') not in ('level', 'extreme') or not isinstance(value, (int, float)) or f.get('places') is not None or f.get('delta') or f.get('spread'):
-        return None
+        return []
     if unit not in ('pct', 'x', 'usd', 'usdB', 'usd_per_share'):
-        return None
+        return []
     v = abs(float(value))
     if unit == 'usd' and v >= 1e9:
         q0 = 1
@@ -2370,7 +2366,7 @@ def table_decimals(exhibit, f):
     else:
         q0 = _default_places(unit, v)
     columns = [str(c) for c in data.get('columns') or []]
-    need = None
+    out = []
     for row in data.get('rows') or []:
         for j, cell in enumerate(row):
             text = (cell.text() if hasattr(cell, 'text') else str(cell)).replace('*', '').strip()
@@ -2387,13 +2383,34 @@ def table_decimals(exhibit, f):
                 scale = 1.0 if suffix == 'x' else None
             else:
                 scale = 1.0 if '$' in text else None
-            if not scale or not num or dec <= q0:
+            if not scale:
                 continue
             if round_half(v, dec, 1 / scale) != decimal.Decimal(str(num)).quantize(decimal.Decimal(1).scaleb(-dec)):
                 continue   # this cell does not print this value
-            if round_half(num, q0) != round_half(v, q0, 1 / scale) or not round_half(v, q0, 1 / scale):   # another figure, or a figure that prints as zero
-                need = dec if need is None else max(need, dec)
+            out.append((num, dec, 1 / scale, q0, v))
+    return out
+
+
+def table_decimals(exhibit, f):
+    """The decimals the exhibit's table prints a fact's figure at, when a title printed at the house default would read as
+    another figure beside that cell (a cell 23.5x with a title 23x: the reader rounds the cell to 24x), or as zero beside a
+    cell that is not zero ($0.0B beside 0.04); else None.
+
+    A title is never finer than its table, and it is never coarser where coarsening changes the reading: the figure is
+    then printed at the table's decimals. Found from the cells that print this very value."""
+    need = None
+    for num, dec, scale, q0, v in _table_cells(exhibit, f):
+        if dec <= q0:
+            continue
+        if round_half(num, q0) != round_half(v, q0, scale) or not round_half(v, q0, scale):   # another figure, or one that prints as zero
+            need = dec if need is None else max(need, dec)
     return need
+
+
+def table_coarsest(exhibit, f):
+    """The fewest decimals the table prints a fact's figure at (None where no cell prints it)."""
+    decs = [dec for _, dec, _, _, _ in _table_cells(exhibit, f)]
+    return min(decs) if decs else None
 
 
 def compose_title(exhibit, claim):
@@ -2441,6 +2458,16 @@ def compose_title(exhibit, claim):
     # Where the house default would print a figure coarser than its cell and the cell, rounded to that, reads as another figure
     # (cell 23.5x, title 23x), the figure is printed at the table's decimals.
     exact = {f['id']: table_decimals(exhibit, f) for f in cited}
+    needed = [n for n in exact.values() if n is not None]
+    if needed and len(cited) > 1:
+        # Figures set side by side are printed at one precision: where another figure's table prints it coarser, the claim
+        # would print that figure finer than its table, so no claim is made on the pair.
+        for f in cited:
+            coarsest = None if exact[f['id']] is not None else table_coarsest(exhibit, f)
+            if coarsest is not None and coarsest < max(needed):
+                bad(f'{f["id"]} is printed at {coarsest} decimals in the table, and the figure beside it needs {max(needed)}; '
+                    f'one sentence cannot print both at their tables\' decimals')
+                return title
     cited = [dict(f, places=exact[f['id']]) if exact[f['id']] is not None else f for f in cited]
     if precision is None:
         # Each figure is printed at the precision its own table prints (the facts carry it), never at more.
