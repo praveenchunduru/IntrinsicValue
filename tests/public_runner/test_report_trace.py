@@ -70,6 +70,125 @@ class ReportTraceCaseTests(unittest.TestCase):
         self.assertLessEqual(accepted_margins / len(wrong_margins), 0.01)
 
 
+def growth_pool():
+    out = T.Pool('Acme', 2025, peers=['Costco'], fye_month=1)
+    out.add(0.040, 'pct', subject='Acme', years={2025, 2035}, noun='revenue', line='revenue growth a year, base case', scenario='base',
+            origin='base growth', span=True)
+    out.add(0.030, 'pct', subject='Acme', years={2025, 2035}, noun='revenue', line='revenue growth a year', scenario='bear',
+            origin='pessimistic growth', span=True)
+    out.add(0.046, 'pct', subject='Acme', years={2025, 2035}, noun='revenue', line='revenue growth a year', scenario='bull',
+            origin='optimistic growth', span=True)
+    out.add(0.030, 'pct', subject='Acme', years={2035}, noun='capex', line='capital expenditure as a share of revenue', origin='capex')
+    out.add(0.170, 'pct', subject='Acme', years={2035}, noun='operating margin', line='operating margin', scenario='base',
+            origin='base margin')
+    out.add(0.052, 'pct', subject='Acme', noun='operating margin', line='operating margin', origin='margin with no year')
+    out.add(0.087, 'pct', subject='Acme', years={2025}, noun='operating margin', line='operating margin', origin='reported margin')
+    return out
+
+
+class FigureTraceHardRequirementTests(unittest.TestCase):
+    """B1: every attribute a sentence names (case, year, line) is a hard requirement on the fact it matches."""
+
+    def test_a_named_case_matches_only_a_fact_typed_with_that_case(self):
+        p = growth_pool()
+        self.assertEqual(status(p, "Acme's revenue grows 3.0% a year from FY2025 to FY2035 in the pessimistic case."), ['traced'])
+        self.assertEqual(status(p, "Acme's revenue grows 4.6% a year from FY2025 to FY2035 in the pessimistic case."), ['untraced'])
+        self.assertEqual(status(p, "Acme's revenue grows 4.0% a year from FY2025 to FY2035 in the pessimistic case."), ['untraced'])
+        self.assertEqual(status(p, "Acme's revenue grows 4.0% a year from FY2025 to FY2035 in the base case."), ['traced'])
+
+    def test_one_scenarios_own_name_is_not_a_group_word(self):
+        self.assertIsNone(T._SCENARIO_GROUP.search('in the pessimistic case'))
+        self.assertIsNone(T._SCENARIO_GROUP.search('the optimistic path of the bear'))
+        self.assertTrue(T._SCENARIO_GROUP.search('across the range of cases'))
+
+    def test_a_named_year_matches_only_a_fact_with_that_year(self):
+        p = growth_pool()
+        self.assertEqual(status(p, "Acme's operating margin was 8.7% in FY2025."), ['traced'])
+        self.assertEqual(status(p, "Acme's operating margin was 8.7% in FY2024."), ['untraced'])
+        # a fact with no year never matches a sentence that names one, but may match one that names none
+        self.assertEqual(status(p, "Acme's operating margin was 5.2% in FY2025."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin was 5.2%."), ['traced'])
+
+    def test_a_heading_that_names_no_year_does_not_match_a_forecast_year(self):
+        p = growth_pool()
+        self.assertEqual(status(p, 'Acme earns a 17.0% margin', 'Section heading'), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin reaches 17.0% in FY2035 in the base case."), ['traced'])
+
+    def test_a_fact_is_matched_on_its_primary_line_not_a_shared_word(self):
+        p = growth_pool()
+        # capital expenditure as a share of revenue is the capex line, not the revenue line
+        self.assertEqual(status(p, "Acme's revenue grew 3.0% in FY2035."), ['untraced'])
+        self.assertEqual(status(p, "Acme's capital expenditure was 3.0% of revenue in FY2035."), ['traced'])
+
+    def test_a_compound_rate_needs_both_ends_named(self):
+        p = growth_pool()
+        self.assertEqual(status(p, "Acme's revenue grew 4.0% a year from FY2025 to FY2035 in the base case."), ['traced'])
+        self.assertEqual(status(p, "Acme's revenue grew 4.0% in FY2035 in the base case."), ['untraced'])
+
+    def test_a_dated_period_is_the_fiscal_year_it_falls_in(self):
+        # a fiscal year ending in January: "6 months to July 31, 2026" is in FY2027
+        self.assertEqual(T.label_years('6 months to July 31, 2026', 2027, 1), {2027})
+        self.assertEqual(T.label_years('6 months to January 31, 2026', 2027, 1), {2026})
+        self.assertEqual(T.label_years('6 months to July 31, 2026', 2027), set())     # no year end known: no fiscal year
+        self.assertEqual(T.label_years('FY2026', 2027, 1), {2026})
+
+    def test_growth_facts_are_typed_by_their_metric(self):
+        class Record:
+            key, name = 'scenarios', 'scenarios'
+            cells, data, args = [], {}, {}
+            facts = [{'kind': 'level', 'id': 'p', 'metric': 'revenue growth a year', 'noun': 'revenue', 'unit': 'pct', 'value': 0.03,
+                      'subject': 'Acme', 'span': ['FY2025', 'FY2035'], 'basis': 'compound, FY2025 to FY2035',
+                      'conditions': ['in our pessimistic case']}]
+        out = T.Pool('Acme', 2025)
+        T.add_record(out, Record(), 2025)
+        entry = next(e for e in out.entries if e.unit == 'pct')
+        self.assertIn('growth', entry.metrics)
+        self.assertEqual(entry.scenario, 'bear')
+        self.assertTrue(entry.span)
+
+
+class PeerSubjectTests(unittest.TestCase):
+    """B2: a peer's facts are never the company's."""
+
+    DOC = {'companies': [
+        {'ticker': 'ACME', 'role': 'subject', 'status': 'included', 'issuer': 'ACME INC',
+         'multiples': {'price_to_earnings': {'value': 20.0, 'numerator': 2.0e9}}},
+        {'ticker': 'COST', 'role': 'peer', 'status': 'included', 'issuer': 'COSTCO WHOLESALE CORP /NEW',
+         'multiples': {'price_to_earnings': {'value': 52.2, 'numerator': 4.8e11}}}]}
+
+    def pool(self, name_of=None):
+        out = T.Pool('Acme', 2025, peers=['Costco'])
+        T.add_peers(out, self.DOC, 2025, name_of=name_of)
+        return out.finish()
+
+    def test_a_peer_figure_is_the_peers_not_the_companys(self):
+        for name_of in (lambda ticker: 'Costco', None):
+            p = self.pool(name_of)
+            self.assertEqual(status(p, "Costco trades at 52x earnings in FY2025."), ['traced'])
+            self.assertEqual(status(p, "Walmart's P/E is 52x."), ['untraced'])
+            self.assertEqual(status(p, "Acme's P/E is 52x."), ['untraced'])
+            self.assertEqual(status(p, "Acme trades at 52x FY2025 earnings."), ['untraced'])
+            self.assertEqual(status(p, "Acme's P/E was 20x in FY2025."), ['traced'])
+
+    def test_no_peer_entry_carries_the_company_as_its_subject(self):
+        p = self.pool(lambda ticker: 'Costco')
+        peer_entries = [e for e in p.entries if e.origin.startswith('peers COST')]
+        self.assertTrue(peer_entries)
+        self.assertTrue(all(e.subject != 'Acme' for e in peer_entries), [e.subject for e in peer_entries])
+
+    def test_an_unresolved_subject_matches_nothing(self):
+        p = T.Pool('Acme', 2025)
+        p.add(0.10, 'pct', subject='Zzyzx Holdings', years={2025}, noun='operating margin', origin='unknown subject')
+        self.assertEqual(status(p.finish(), "Acme's operating margin was 10.0% in FY2025."), ['untraced'])
+        self.assertTrue(p.entries[0].subject.startswith(T.UNRESOLVED))
+
+    def test_sec_suffixes_are_stripped_from_names(self):
+        self.assertEqual(T._norm('COSTCO WHOLESALE CORP /NEW'), T._norm('Costco Wholesale Corp'))
+        self.assertEqual(T._norm('ADOBE INC /DE/'), T._norm('Adobe Inc'))
+        self.assertEqual(T._norm('KROGER CO /OH/'), T._norm('Kroger Co'))
+        self.assertEqual(T._norm('Sam\'s Club U.S.'), 'sam club us')          # a name's own words are kept
+
+
 class ProvenanceClaimTests(unittest.TestCase):
     """A figure code printed from a known source is read against that source alone (apply_claims)."""
 

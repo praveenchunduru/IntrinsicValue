@@ -749,7 +749,7 @@ class Context:
                 return 'the sentence names no line, nor does the one before it'
         if entry.metrics and lines and not (entry.metrics & lines):
             return 'for another line (' + str(entry.noun)[:60] + ')'
-        if entry.metrics and lines and entry.unit in ('pct', 'pts', 'bp', 'x') and not entry.metrics <= lines and not self._names(entry):
+        if entry.metrics and lines and entry.unit in ('pct', 'pts', 'bp') and not entry.metrics <= lines and not self._names(entry):
             return 'for another line (' + str(entry.noun)[:60] + '), of which the sentence names only part'
         if figure is None:
             return None
@@ -1450,7 +1450,12 @@ def add_peers(pool, peers_doc, base_fy=None, name_of=None):
             if own and issuer:
                 pool.alias(issuer, own)             # the SEC's string is a second name for the same peer
             elif subject:
-                pool.alias(subject)
+                words = _norm(subject).split()
+                known = pool.subjects.get(_norm(subject)) or (pool.subjects.get(words[0]) if words else None)
+                if known and known != pool.company:
+                    subject = known                 # the issuer string names a peer the pool already knows
+                else:
+                    pool.alias(subject)
         for name, item in (company.get('multiples') or {}).items():
             if isinstance(item, dict):
                 noun = {'price_to_earnings': 'share price over earnings P/E multiple',
