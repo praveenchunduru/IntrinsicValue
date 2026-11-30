@@ -1259,6 +1259,12 @@ def _cond(f):
     return _join_conditions(f.get('conditions') or ())
 
 
+def _mid(text):
+    """Conditions that sit between a noun and its verb, set off on both sides when they hold a comma of their own:
+    "value per share in our pessimistic case, on the standard method at November 2026 rates, is below its share price"."""
+    return text + ',' if text and ',' in text else text
+
+
 def _past(f):
     return f.get('tense') in (None, 'past')
 
@@ -1281,8 +1287,15 @@ def _be(f, plural=None):
     return ('were' if plural else 'was') if _past(f) else ('are' if plural else 'is')
 
 
+# Present-tense verbs that agree with the line they are about: "Apple's products grow 3.9% a year", "services rise".
+_AGREE = {'grows': 'grow', 'rises': 'rise', 'falls': 'fall', 'holds at': 'hold at', 'is unchanged at': 'are unchanged at',
+          'is unchanged': 'are unchanged', 'is level at': 'are level at'}
+
+
 def _verb(f, past, present):
-    return past if _past(f) else present
+    if _past(f):
+        return past
+    return _AGREE.get(present, present) if present in _AGREE and _plural(f.get('noun')) else present
 
 
 def _s(*parts):
@@ -1501,7 +1514,13 @@ def _t_level(fs, p):
     _need(f, ('level',), ('level',), 'level')
     if f.get('delta'):
         raise ClaimError(f'{f["id"]} is a change of the line, not its level; use "change"')
+    if f.get('unit') == 'index' and float(f['value']) < 0:
+        raise ClaimError(f'{f["id"]} is an index of a loss; an index is not told for a loss, state the loss itself')
     v, np_, be, when, cond = _fv(f, f['value'], p), _np(f), _be(f), f['when'], _cond(f)
+    if float(f['value']) < 0 and f.get('unit') in ('usd', 'usdB', 'usd_per_share', 'pct') and re.search(r'\bprofit\b', f.get('noun') or ''):
+        # A negative profit is a loss, told by its size: "operating loss per $100 of revenue was $3.00", not "profit ... was negative $3.00".
+        np_ = _np(f, re.sub(r'\bprofit\b', 'loss', f['noun'], count=1))
+        v = _fv(f, abs(float(f['value'])), p)
     return [_s(np_, be, v, f.get('suffix'), when, cond),
             _s(_lead(when), np_, be, v, f.get('suffix'), cond) if when else None,
             _s(_lead(cond), np_, be, v, f.get('suffix'), when) if cond else None]
@@ -1569,7 +1588,7 @@ def _share_verb(f, plural=None):
     """A share reads "accounts for 27% of", or "is 27% of" when its frame says so (a value as a share of a price)."""
     if f.get('link') == 'be':
         return _be(f, _plural(f.get('part')) if plural is None else plural)
-    return _verb(f, 'accounted for', 'accounts for')
+    return 'accounted for' if _past(f) else ('account for' if _plural(f.get('part')) else 'accounts for')
 
 
 def _t_share(fs, p):
@@ -1770,10 +1789,10 @@ def _t_compare(fs, p):
     if d.get('special'):
         if _against_price(a, b):
             ref = ' '.join(x for x in ('its share price of', tb, b['when']) if x)
-            return [_s(_np(a), 'of', ta, a['when'], _cond(a), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _cond(a), be, rel, ref)]
+            return [_s(_np(a), 'of', ta, a['when'], _mid(_cond(a)), be, rel, ref), _s('At', ta + ',', _np(a), a['when'], _mid(_cond(a)), be, rel, ref)]
         word = 'average' if b['measure'] == 'average' else ('median' if b['measure'] == 'median' else 'level')
         ref = ' '.join(x for x in (f'its {word} of', _fig(b, tb), b['when'], _cond(b)) if x)
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), be, rel, ref)]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), be, rel, ref)]
     if a.get('measure') == 'share':
         # The second share is "its 2.1%" of the same total, "Costco Wholesale's 2.1%" of another part, "the 2.1% of Costco
         # Wholesale's revenue" of another total; a time phrase both share closes the sentence ("..., each in its latest fiscal year").
@@ -1783,8 +1802,8 @@ def _t_compare(fs, p):
                    head, tb, ('of ' + b['of']) if d['of'] else '', wb, cb, sw if closing else '')]
     ref = _ref(other, _fig(b, tb))
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
-    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, rel, ref, wb, cb, sw, sc),
-            _s('At', _fig(a, ta) + ',', _ratio_np(a), wa, ca, be, rel, ref, wb, cb, sw, sc)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, rel, ref, wb, cb, sw, sc),
+            _s('At', _fig(a, ta) + ',', _ratio_np(a), wa, _mid(ca), be, rel, ref, wb, cb, sw, sc)]
 
 
 def _as_change(f):
@@ -1851,16 +1870,16 @@ def _t_gap(fs, p):
         ta, tb, _ = _pair_texts(a, b, p)
         word = 'its share price' if _against_price(a, b) else 'its ' + ('average' if b['measure'] == 'average' else 'median' if b['measure'] == 'median' else 'level')
         if tie:
-            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
+            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), _be(a), 'level with', word, 'of', _fig(b, tb), b['when'])]
         gap = _size(a['unit'] if not (a.get('delta') or a.get('spread')) else 'pct', diff, p, like=(a['value'], b['value']))
         if gap is None:
             raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
         rel = 'above' if diff > 0 else 'below'
         if not gap_agrees(gap, ta, tb):
             # The gap and the ends are all printed, and do not subtract: say the direction at the ends, without the gap.
-            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), rel, word, 'of', _fig(b, tb), b['when'],
+            return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), _be(a), rel, word, 'of', _fig(b, tb), b['when'],
                        _cond(b) if not _against_price(a, b) else '')]
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _cond(a), _be(a), gap, rel, word, 'of', _fig(b, tb), b['when'],
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), a['when'], _mid(_cond(a)), _be(a), gap, rel, word, 'of', _fig(b, tb), b['when'],
                    _cond(b) if not _against_price(a, b) else '')]
     if a['kind'] != 'level' or a.get('measure') not in ('level', 'requirement', 'average', 'total', 'share'):
         raise ClaimError(f'{a["id"]} is {_MEASURE_NAME.get(a.get("measure"), a["kind"])}; a gap is between two levels')
@@ -1884,7 +1903,7 @@ def _t_gap(fs, p):
     sw, sc = _shared(a, b, d, 'when'), (_shared(a, b, d, 'conditions') if not d['conditions'] else common)
     be = _be(a)
     if tie:
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, 'level with', _ref(other, _fig(b, tb)), wb, cb, sw, sc)]
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, 'level with', _ref(other, _fig(b, tb)), wb, cb, sw, sc)]
     if gap is None:
         raise ClaimError('the two figures differ by less than the precision can show; no gap can be stated')
     rel = 'above' if diff > 0 else 'below'
@@ -1892,9 +1911,9 @@ def _t_gap(fs, p):
     ref = ref[:1].lower() + ref[1:] if ref.startswith(('The ', 'Its ')) else ref
     if ends_only or (a['unit'] not in ('x', 'ratio') and not gap_agrees(gap, ta, tb)):
         # The gap and both ends would be printed and would not subtract: the ends alone say the direction.
-        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, rel, ref, wb, cb, sw, sc)]
-    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, ca, be, gap, rel, ref, wb, cb, sw, sc),
-            _s(_ratio_np(a), wa, ca, be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', _fig(a, ta),
+        return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, rel, ref, wb, cb, sw, sc)]
+    return [_s(_ratio_np(a), 'of', _fig(a, ta), wa, _mid(ca), be, gap, rel, ref, wb, cb, sw, sc),
+            _s(_ratio_np(a), wa, _mid(ca), be, gap, rel, (_what_it(a) if other in ('its', '') else other), wb, cb, sw, sc + ',', 'at', _fig(a, ta),
                'against', _fig(b, tb))]
 
 
@@ -2664,10 +2683,15 @@ class Inputs:
 
         The scope gate decides, from what the company files: an operating company with a finance SIC code (a payments
         processor, an exchange operator) is operating, and its debt, ROIC and enterprise value are read as any operating
-        company's. The SIC code (6000-6411) is the answer only for inputs that hold no gate result."""
+        company's. Without a gate result the history's own issuer kind decides, and the SIC code (6000-6411) only where that is absent too."""
         category = self.scope_category()
         if category is not None:
             return category in ('bank', 'insurer', 'financial_layout')
+        # No gate result held: the history's own reading of the filer (issuer_kind) is the next answer, then the SIC range.
+        for record in (self.records.get('history') or {}, (self.peer(self.ticker) if self.ticker else None) or {}):
+            kind = record.get('issuer_kind')
+            if isinstance(kind, dict) and isinstance(kind.get('financial'), bool):
+                return kind['financial']
         sic = self.sic()
         return sic is not None and 6000 <= sic <= 6411
 
