@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import inspect
+import os
 import json
 import re
 import shutil
@@ -53,7 +54,9 @@ PEERS = {
     "GOOGL": ("MSFT", "META", "AMZN"),
     "AAPL": ("MSFT", "GOOGL", "DELL", "HPQ"),
 }
-RUNS_ROOT = Path("/Users/praveenchunduru/Library/CloudStorage/GoogleDrive-p6blue@gmail.com/My Drive/8. Claude/Projects/Investment ideas/IntrinsicValue-runs")
+# The five saved runs live outside the repository. Point at them with --runs-root or IV_RUNS_ROOT; the default is a
+# folder named IntrinsicValue-runs beside the repository.
+RUNS_ROOT = Path(os.environ.get("IV_RUNS_ROOT") or (REPO.parent / "IntrinsicValue-runs"))
 SCRATCH_ROOT = REPO.parent
 WRITER_MODEL = "offline/evidence-writer"
 REVIEW_MODEL = "offline/report-reviewer"
