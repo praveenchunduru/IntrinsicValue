@@ -4478,15 +4478,58 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
     return result
 
 
+def _component_count(face, day, found, classes, references):
+    """The common stock count on the equity-components axis (CommonStockMember) with the other classes presented by class,
+    less the single treasury count where the independent references say the common count holds the treasury shares.
+
+    Both candidates (with and without the treasury shares) are tested against the cover count and the weighted basic
+    shares; the count is carried only if exactly one lies within SHARE_CHECK of one of them. None otherwise."""
+    index = (face or {}).get('_index')
+    outstanding, treasury = classes.get('outstanding'), found.get('treasury')
+    if index is None or not outstanding or not treasury or isinstance(treasury[1], dict) or not references:
+        return None
+    cells = index.dimensioned.get(('us-gaap:CommonStockSharesOutstanding', (None, day))) or {}
+    common = [Decimal(str(value)) for dims, (value, unit) in cells.items() if unit == 'shares' and len(dims) == 1 and
+              _local(next(iter(dims))[1]) == 'CommonStockMember']
+    if len(common) != 1 or common[0] <= 0:
+        return None
+    others = Decimal(str(outstanding[1]))
+    held = Decimal(str(treasury[1]))
+    candidates = {'common stock count plus the other classes, no treasury shares left out': common[0] + others,
+                  'common stock count less the treasury shares, plus the other classes': common[0] - held + others}
+    near = {label: value for label, value in candidates.items() if value > 0 and
+            (_nearest(value, {name: ref for name, ref in references.items() if name in ('cover', 'weighted_basic')}) or 1) <= SHARE_CHECK}
+    if len(near) != 1:
+        return None
+    label, value = next(iter(near.items()))
+    parts = {'common_stock_member': {'concept': 'us-gaap:CommonStockSharesOutstanding', 'value': _plain(common[0])},
+             'treasury': {'concept': treasury[0], 'value': _plain(held)},
+             **{f'outstanding_{_local(member)}': {'concept': outstanding[0], 'value': _plain(amount)}
+                for member, amount in outstanding[2]['members'].items()}}
+    return {'value': _plain(value), 'status': 'classes', 'parts': parts, 'source': 'face', 'filed': face.get('filed'),
+            'basis': (f'The {label}: {_plain(common[0]):,} on the common stock column, ' +
+                      (f'less {_plain(held):,} treasury shares, ' if 'less' in label else '') +
+                      f'plus {_plain(others):,} presented by class. Of the two candidates only this one lies within '
+                      f'{SHARE_CHECK:.0%} of the cover count or the weighted basic shares ({_ratio_words(value, {k: v for k, v in references.items() if k in ("cover", "weighted_basic")})}).')}
+
+
 def _class_count(face, day, found, classes, references, splits=()):
     """Shares outstanding presented only by class of stock: their sum where the classes are one share each.
 
     The classes are added where every class earns the same per share (one
     earnings-per-share figure, or equal figures by class: Comcast's class A and B,
     Alphabet's A, B and C) and the sum ties to the cover count or the weighted
-    shares; classes that earn different amounts convert at different rates (Visa's
-    A, B and C) and are not added.
+    shares; classes that earn different amounts may convert at different rates
+    (Visa's A, B and C) and are not added: the tags state no conversion ratio.
+
+    A filer that presents one class by class beside its common stock on the equity-components axis and a single treasury
+    count (Regeneron: 136.0m common, 1.8m class A, 28.2m treasury shares of the common stock) has its count read from
+    those parts where exactly one of the candidates (the common stock count with or without the treasury shares, plus the
+    other classes) lies within 3% of the cover count or the weighted basic shares (``_component_count``).
     """
+    component = _component_count(face, day, found, classes, references)
+    if component:
+        return component
     item = classes.get('outstanding') or classes.get('issued')
     name = 'outstanding' if 'outstanding' in classes else 'issued'
     members = item[2]['members']
@@ -4497,7 +4540,8 @@ def _class_count(face, day, found, classes, references, splits=()):
             f'Shares outstanding are presented only by class ({len(members)} classes on {item[2]["axis"]}), and the '
             'classes earn different amounts per share (' + ', '.join(f'{_local(member)} {_plain(value)}' for member, value
                                                                      in sorted(eps.items())) +
-            '): they convert at different rates, so they are not added into one count.')}
+            '): earnings per share differ by class for their dividend rights as well as for a conversion rate, and the '
+            'statements\' tags state no conversion ratio, so the classes are not added into one count.')}
     total = Decimal(str(item[1]))
     basis = f'Sum of the {len(members)} classes of common stock presented by class'
     if total <= 0:
@@ -5451,6 +5495,20 @@ def _check_totals(lines, calendar):
                 _warn(line, year, 'total_vs_parts', message)
                 for part in parts:
                     _warn(lines[part], year, 'total_vs_parts', message)
+    for entry in calendar:
+        # Assets less liabilities is equity including noncontrolling interests, plus any temporary equity (redeemable
+        # claims presented between them): a difference beyond that is a mix of bases or of filings.
+        year = str(entry['fiscal_year'])
+        figures = [(lines.get(name) or {}).get('values', {}).get(year) for name in ('assets', 'liabilities', 'equity_including_noncontrolling')]
+        if None in figures:
+            continue
+        gap = Decimal(str(figures[0])) - Decimal(str(figures[1])) - Decimal(str(figures[2]))
+        if abs(gap) > max(Decimal(1), Decimal('0.005') * Decimal(str(figures[0]))):
+            sources = [(lines[name]['sources'].get(year) or {}).get('accession') for name in ('assets', 'liabilities', 'equity_including_noncontrolling')]
+            message = (f'assets {_plain(Decimal(str(figures[0]))):,} less liabilities {_plain(Decimal(str(figures[1]))):,} is not equity including '
+                       f'noncontrolling interests {_plain(Decimal(str(figures[2]))):,} (difference {_plain(gap):,}; filings {", ".join(str(item) for item in sources)}): '
+                       'temporary equity, or lines read from different filings or bases.')
+            _warn(lines['equity_including_noncontrolling'], year, 'balance_identity', message)
     cash, combined = lines['cash'], lines['cash_and_current_investments']
     for entry in calendar:
         year = str(entry['fiscal_year'])

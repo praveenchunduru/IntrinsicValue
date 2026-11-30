@@ -354,5 +354,78 @@ class PanelShareInvariants(unittest.TestCase):
         self.assertEqual(self.run_panel(111380000, 111e6, reason='the weighted shares are no nearer'), [])
 
 
+CLASS_AXIS = 'us-gaap:StatementClassOfStockAxis'
+
+
+def regeneron(treasury=28.2e6, common=136.0e6, class_a=1.8e6):
+    """Regeneron 2024-12-31: common stock on the equity-components axis 136.0m (issued: treasury shares are presented once,
+    28.2m), class A 1.8m by class; outstanding is 109.6m, the cover count 109.3m."""
+    parenthetical = [('us-gaap:CommonStockSharesOutstanding', EQ, None, 'Common stock, shares outstanding'),
+                     ('us-gaap:TreasuryStockCommonShares', EQ, None, 'Treasury stock, shares')]
+    facts = [('us-gaap:CommonStockSharesOutstanding', D, class_a, {CLASS_AXIS: 'us-gaap:CommonClassAMember'}, None, 'shares', -5),
+             ('us-gaap:CommonStockSharesOutstanding', D, common, {'us-gaap:StatementEquityComponentsAxis': 'us-gaap:CommonStockMember'},
+              None, 'shares', -5),
+             ('us-gaap:TreasuryStockCommonShares', D, treasury, None, None, 'shares', -5)]
+    members = {CLASS_AXIS: {'us-gaap:CommonClassAMember'}}
+    return balance([], facts, extra={'balance_parenthetical': (parenthetical, members, {})})
+
+
+class ShareClassesAndTreasury(unittest.TestCase):
+    """m2 (REGN): treasury presented once beside classes; m1 (TSN): the stated reason does not claim a conversion ratio."""
+
+    REFERENCES = {'cover': {'value': 109324682, 'date': '2025-01-23'}, 'weighted_basic': {'value': 107.9e6, 'accession': 'x'}}
+
+    def test_the_count_is_the_common_stock_less_treasury_plus_the_class_where_only_that_candidate_ties(self):
+        counted = history.outstanding_shares({}, D, None, regeneron(), self.REFERENCES)
+        self.assertEqual(counted['value'], 136.0e6 - 28.2e6 + 1.8e6)
+        self.assertEqual(counted['status'], 'classes')
+        self.assertIn('less 28,200,000 treasury shares', counted['basis'])
+        self.assertIn('Of the two candidates only this one', counted['basis'])
+
+    def test_no_independent_reference_means_no_count(self):
+        counted = history.outstanding_shares({}, D, None, regeneron(), {})
+        self.assertIsNone(counted['value'])
+
+    def test_a_count_where_both_candidates_tie_is_not_carried(self):
+        # Treasury of 0.5m: with and without it lie within 3% of the cover count.
+        counted = history.outstanding_shares({}, D, None, regeneron(treasury=0.5e6, common=108e6), self.REFERENCES)
+        self.assertIsNone(counted['value'])
+
+    def test_classes_that_earn_different_amounts_are_not_added_and_the_reason_claims_no_conversion_ratio(self):
+        parenthetical = [('us-gaap:CommonStockSharesOutstanding', EQ, None, 'Common stock, shares outstanding')]
+        facts = [('us-gaap:CommonStockSharesOutstanding', D, 285e6, {CLASS_AXIS: 'us-gaap:CommonClassAMember'}, None, 'shares', -6),
+                 ('us-gaap:CommonStockSharesOutstanding', D, 70e6, {CLASS_AXIS: 'us-gaap:CommonClassBMember'}, None, 'shares', -6),
+                 ('us-gaap:EarningsPerShareBasic', D, 2.04, {CLASS_AXIS: 'us-gaap:CommonClassAMember'}, '2025-01-01', 'USD/shares', 2),
+                 ('us-gaap:EarningsPerShareBasic', D, 1.84, {CLASS_AXIS: 'us-gaap:CommonClassBMember'}, '2025-01-01', 'USD/shares', 2)]
+        members = {CLASS_AXIS: {'us-gaap:CommonClassAMember', 'us-gaap:CommonClassBMember'}}
+        statement = balance([], facts, extra={'balance_parenthetical': (parenthetical, members, {})})
+        counted = history.outstanding_shares({}, D, None, statement, self.REFERENCES)
+        self.assertEqual(counted['status'], 'gap')
+        self.assertNotIn('convert at different rates', counted['reason'])
+        self.assertIn('state no conversion ratio', counted['reason'])
+
+
+class BalanceIdentity(unittest.TestCase):
+    """Assets less liabilities is equity including noncontrolling interests: a difference warns (lines from different bases)."""
+
+    def lines(self, assets, liabilities, equity):
+        out = {}
+        for name, value in (('assets', assets), ('liabilities', liabilities), ('equity_including_noncontrolling', equity)):
+            out[name] = {'values': {'2025': value}, 'sources': {'2025': {'accession': 'a-' + name}}}
+        out.update(lease_lines(1, (1, 0)))
+        return out
+
+    def test_a_difference_beyond_half_a_percent_warns_once_on_the_equity_line(self):
+        lines = self.lines(100e9, 60e9, 30e9)      # 10bn: a restated liabilities line against an older assets line
+        history._check_totals(lines, [{'fiscal_year': 2025}])
+        self.assertEqual([item['invariant'] for item in lines['equity_including_noncontrolling']['warnings']['2025']], ['balance_identity'])
+        self.assertNotIn('warnings', lines['assets'])
+
+    def test_a_balance_sheet_that_adds_up_does_not_warn(self):
+        lines = self.lines(100e9, 60e9, 40.1e9)
+        history._check_totals(lines, [{'fiscal_year': 2025}])
+        self.assertNotIn('warnings', lines['equity_including_noncontrolling'])
+
+
 if __name__ == '__main__':
     unittest.main()
