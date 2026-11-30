@@ -383,29 +383,40 @@ def _parse_list(lines, i, out):
     return i
 
 
-def number_exhibits(markdown):
+def number_exhibits(markdown, problems=None):
     """Number keyed exhibits in one series and resolve every exhibit reference; returns (text, {key: number}).
 
     A key is resolved in an exhibit title ("**Exhibit {key}.") and in a reference ("Exhibit {key}",
     "Exhibits {a} and {b}", "Exhibits {a}, {b} and {c}", "Exhibits {a} to {c}"); a "{key}" anywhere
     else is left as written (render_body reports it). Unknown keys, keys used for two exhibits,
     keys not in lower case, and a body that mixes numbered and keyed exhibits raise ReportError.
+
+    With ``problems`` (a list) nothing raises: each of those faults is appended to it and the body is numbered as far
+    as it can be (a reference to an unknown key is left as written, "Exhibit {key}"). The report stage renders this
+    way, so a draft that names an exhibit it never placed is a finding for the writer, never a stopped run.
     """
+    def fault(message):
+        if problems is None:
+            raise ReportError(message)
+        problems.append(message)
     bad = sorted(set(k for g in _REFGROUP_LOOSE.findall(markdown) for k in re.findall(r'\{[^}\n]*\}', g) if not re.match(r'^\{[a-z0-9_]+\}$', k)))
     if bad:
-        raise ReportError('exhibit keys must be lower-case letters, digits and underscores: %s' % ', '.join(bad))
+        fault('exhibit keys must be lower-case letters, digits and underscores: %s' % ', '.join(bad))
     keys = re.findall(r'^\*\*Exhibit \{([a-z0-9_]+)\}\.', markdown, re.M)
     dup = sorted(set(k for k in keys if keys.count(k) > 1))
     if dup:
-        raise ReportError('exhibit keys used twice: %s' % ', '.join(dup))
+        fault('exhibit keys used twice: %s' % ', '.join(dup))
     numbered = [int(n) for n in re.findall(r'^\*\*Exhibit (\d+)\.', markdown, re.M)]
     if keys and numbered:
-        raise ReportError('the body mixes numbered exhibits with keyed ones; use one form')
-    mapping = {k: n for n, k in enumerate(keys, 1)}
+        fault('the body mixes numbered exhibits with keyed ones; use one form')
+    mapping = {}
+    for n, k in enumerate(keys, 1):
+        mapping.setdefault(k, n)
     unknown = sorted(set(k for g in _REFGROUP.findall(markdown) for k in _KEYREF.findall(g) if k not in mapping))
     if unknown:
-        raise ReportError('references to unknown exhibit keys: %s' % ', '.join(unknown))
-    text = _REFGROUP.sub(lambda m: _KEYREF.sub(lambda k: str(mapping[k.group(1)]), m.group(0)), markdown)
+        fault('references to unknown exhibit keys: %s' % ', '.join(unknown))
+    text = _REFGROUP.sub(lambda m: _KEYREF.sub(lambda k: str(mapping[k.group(1)]) if k.group(1) in mapping else k.group(0), m.group(0)),
+                         markdown)
     return text, mapping
 
 
@@ -810,7 +821,7 @@ def render_body(markdown, exhibits=None, *, tiles=None, excel=None, appendix=Non
     sources: the list render_report takes, drawn where the body has [[sources-list]]."""
     exhibits = dict(exhibits or {})
     problems, warnings = [], []
-    text, mapping = number_exhibits(markdown)
+    text, mapping = number_exhibits(markdown, None if strict else problems)
     blocks = group_exhibits(parse(text), problems)
     excel_name, excel_href = _excel_link(excel)
     excel_html = ('<a href="%s">%s</a>' % (_esc(excel_href), _esc(excel_name))) if excel else ''
@@ -1202,10 +1213,7 @@ def bold_share(markdown):
     headings; text before the first is "Opening".
     Returns {'sections': [{'section', 'words', 'bold_words', 'share'}], 'words', 'bold_words', 'share'}.
     """
-    try:
-        text, _ = number_exhibits(markdown)
-    except ReportError:
-        text = markdown
+    text, _ = number_exhibits(markdown, [])
     blocks = group_exhibits(parse(text), [])
     secs, cur = [], {'section': 'Opening', 'words': 0, 'bold_words': 0}
 

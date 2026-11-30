@@ -3542,6 +3542,10 @@ _TABLE_REF = re.compile(r'\b[Tt]ables?\s+((?:[A-Z]\d+)(?:\s*(?:,|and|to|or)\s*[A
 def _reference_issues(material, draft, prose):
     """Exhibits, sections, appendices and appendix tables named in the writer's text exist (rule 5)."""
     placed = set(material.get('placed') or [])
+    if material.get('available') is not None:
+        # An exhibit line whose key the catalog and the accepted evidence tables do not hold draws no title, so a
+        # reference to it points at nothing: it is a broken reference as well as an unknown exhibit.
+        placed &= set(material['available'])
     unknown = []
     for m in re.finditer(r'\bExhibits?\s+\{([^}\n]{0,60})\}', draft):
         key = m.group(1)

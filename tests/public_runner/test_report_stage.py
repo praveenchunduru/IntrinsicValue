@@ -1356,6 +1356,7 @@ def ko_writer(folder):
                   'The evidence is set out below.', ''] + placed[1:2] + \
                  ['', '## 2. What would change the view {#change}', '', 'A margin above the forecast would change it. '
                   'The signposts set out the years.', ''] + placed[2:3] + \
+                 ['', '**Exhibit {bad_table}. level(x)**', '', 'Exhibit {bad_table} sets out the reading the writer sourced badly.'] + \
                  [f'\n## {n}. {name} {{#{k}}}\n\nThe section holds its text.'
                   for n, k, name in ((3, 'record', 'The record'), (4, 'industry', 'The industry'), (5, 'value', 'The value'))] + \
                  ['', '[[financial-appendix]]', '']
@@ -1413,7 +1414,12 @@ class KOStageEndToEndTests(unittest.TestCase):
             ids = {c['id'] for c in checks['checks']}
             self.assertIn('evidence-unsourced', ids)          # the writer's bad table
             self.assertIn('outline-missing', ids)             # two sections of the thirteen
-            self.assertTrue(all(t['ok'] for t in checks['titles']), checks['titles'])
+            self.assertTrue(all(t['ok'] for t in checks['titles'] if t['key'] != 'bad_table'), checks['titles'])
+            # The writer placed and cited an evidence table the validator rejected: no title is drawn, the render does not
+            # stop on the dangling reference, and the free checks send the writer back to it.
+            self.assertIn('cross-reference', ids)
+            self.assertIn('exhibit-unknown', ids)
+            self.assertIn('Exhibit {bad_table} sets out', (folder / 'report.html').read_text())
             html = (folder / 'report.html').read_text()
             self.assertIn('Exhibit 1', html)
             self.assertIn('model.xlsx', html)

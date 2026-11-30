@@ -1762,10 +1762,7 @@ def _markdown_copy(markdown, sources, appendix):
             ('\n' + appendix['note'] + '\n' if appendix.get('note') else '')
     md = md.replace('[[financial-appendix]]', block)
     md = md.replace('[[excel]]', '[model.xlsx](model.xlsx)').replace('[[tiles]]', '').replace('[[contents]]', '')
-    try:
-        md, _ = report_html.number_exhibits(md)
-    except report_html.ReportError:
-        pass                                   # the checks report the broken references; the copy keeps the keys
+    md, _ = report_html.number_exhibits(md, [])   # a reference to an unplaced key keeps its key; the checks report it
     return md.rstrip() + '\n\n' + report_html._sources_md(sources) + '\n'
 
 
