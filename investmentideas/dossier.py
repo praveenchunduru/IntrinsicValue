@@ -616,6 +616,9 @@ def _edge_strip(line):
     return _EDGE_PAGE.sub('', line).strip(' |')
 
 
+_URL_LINE = re.compile(r'(?i)^(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,6}(?:/\S*)?$')
+
+
 @lru_cache(maxsize=24)
 def page_layout(text):
     """(page-break line starts, furniture lines) of a cleaned document.
@@ -692,8 +695,9 @@ def page_layout(text):
             line = lines[other][2]
             core = _edge_strip(line)
             if not (3 <= len(core) <= 100) or not (re.search(r'[A-Za-z]{2}', core) or re.fullmatch(r'[A-Z]&[A-Z]', core)) or \
-                    _FIGURE.search(core) or \
-                    core.startswith('(') or (len(core.split()) < 2 and not core.isupper() and other not in nav):
+                    (_FIGURE.search(core) and not _URL_LINE.match(core)) or \
+                    core.startswith('(') or (len(core.split()) < 2 and not core.isupper() and other not in nav and
+                                             not _URL_LINE.match(core)):
                 continue  # one word in lower case is a table label ("Thereafter", "Carrying"), not a header
             positions.setdefault(core, set()).add(other)
             if core in seen:
@@ -4789,6 +4793,9 @@ def page_break_run_on(text, end, core=None, seen=None, next_note=None):
             broke = broke or bool(re.search(r'(?:^\d{1,3}\b|\b\d{1,3}$)', line))
             position = stop
             continue
+        if _URL_LINE.match(line) or not re.search(r'[A-Za-z0-9]', line):
+            position = stop
+            continue
         if not broke:
             return None
         heading = re.match(r'^\((\d{1,2})\)\s*([A-Z][^.]{2,100})$', line)
@@ -5626,7 +5633,8 @@ class _Collector:
                 if (guard or {}).get('notes') else None
             run_on = page_break_run_on(text, full_end, core, at_break, following_note)
             next_lines = [' '.join(line.split()) for line in text[full_end:full_end + 900].split('\n') if line.strip()][:6]
-            if at_break and key in PAGE_BREAK_WARNED_KEYS and not any(_RUN_INTO[key].match(line) for line in next_lines):
+            if at_break and key in PAGE_BREAK_WARNED_KEYS and \
+                    not any(_RUN_INTO[key].match(line) for line in next_lines + at_break):
                 # The table ends at a page break and what follows the break is not one of the tables that rightly come
                 # after it: the heading may be a running header or a tab, and the rows or footnotes may go on.
                 notes = notes + [PAGE_BREAK_WARNING.format(heading=_quote(at_break[0], 70))]
@@ -6246,13 +6254,20 @@ class _Collector:
                     other = registered[(start, end)]
                     # Revenue disaggregated inside the segment note is by design; any other shared note is a doubt
                     # (a commitments heading resolved to its lease note).
-                    doubt = (
-                        f'no note titled for revenue was matched, so the {other.replace("_", " ")} ({label} '
-                        f'"{run[0]["title"][:60]}"), which discloses revenue by segment or product, stands in for it; a note on '
-                        f'contract balances or performance obligations, if the filing has one, was not matched'
-                        if {key, other} == {'revenue_note', 'segment_note'} else
-                        f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): no separate '
-                        f'note on this topic was matched')
+                    if {key, other} == {'revenue_note', 'segment_note'}:
+                        # A note titled for both segments and disaggregated revenue matched revenue_note directly.
+                        if _note_matches('revenue_note', dict(NOTE_KEYS)['revenue_note'], run[0]['title']):
+                            doubt = None
+                        else:
+                            doubt = (
+                                f'no note titled for revenue was matched, so the {other.replace("_", " ")} ({label} '
+                                f'"{run[0]["title"][:60]}"), which discloses revenue by segment or product, stands in '
+                                f'for it; a note on contract balances or performance obligations, if the filing has '
+                                f'one, was not matched')
+                    else:
+                        doubt = (
+                            f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): '
+                            f'no separate note on this topic was matched')
                     self.same_as(owner, key, other, doubt)
                     continue
                 title = f"{label}. " + '; '.join(note['title'] for note in run)

@@ -157,5 +157,100 @@ class ExecutiveSummaryCalloutTests(unittest.TestCase):
         self.assertIn(D.BOUNDARY_START_WARNING, doubts)
 
 
+class FalseWarningTests(unittest.TestCase):
+    """M4: Page-break warnings and revenue-note stand-in warnings only fire when factually true."""
+
+    COMPANY = {'cik': 1234, 'ticker': 'ZZZ', 'issuer': 'Zed Co'}
+    ROW = {'accessionNumber': '0000001234-26-000001', 'form': '10-K', 'filingDate': '2026-02-01', 'reportDate': '2025-12-31',
+           'primaryDocument': 'main.htm'}
+
+    def test_grants_table_after_long_navigation_bar_triggers_no_page_break_warning(self):
+        nav = ['Introduction', 'Board of Directors', 'Corporate Governance', 'The Company',
+               'Compensation-Related Matters', 'Other Matters']
+        pages = []
+        for page_no in range(1, 7):
+            pages += [' '.join([PROSE] * 3), '2026 Proxy Statement and Notice of Annual Meeting', str(page_no)] + nav
+        table = '\n'.join([
+            'Summary Compensation Table', 'Name and Principal Position', 'Year Salary Total',
+            'Jane Roe 2025 500,000 900,000', '(1) Base salary paid during fiscal 2025.',
+        ])
+        after_break = '\n'.join(['2026 Proxy Statement and Notice of Annual Meeting', '81'] + nav + [
+            '2025 Grants of Plan-Based Awards', PROSE,
+        ])
+        text = '\n'.join(pages + [table, after_break])
+        start = text.index('Summary Compensation Table')
+        end = text.index('2026 Proxy Statement and Notice of Annual Meeting\n81')
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'proxy', 'ticker': 'ZZZ', 'form': 'DEF 14A', 'sections': []}
+        found.texts['D1'] = text
+        entry = found.section(doc, 'summary_compensation_table', start, end, 'Summary Compensation Table',
+                              'a heading', check_content=False, check_kind=False)
+        self.assertIsNotNone(entry)
+        self.assertNotIn('warnings', entry, entry.get('warnings'))
+
+    def test_recurring_bare_domain_footer_is_furniture_and_skipped_before_grants_table(self):
+        url = 'investors.example-corp.com'
+        nav = ['CORPORATE', 'GOVERNANCE', 'EXECUTIVE', 'COMPENSATION', 'PROPOSALS', 'APPENDICES', 'TABLE OF CONTENTS']
+        pages = []
+        for page_no in range(1, 6):
+            pages += [' '.join([PROSE] * 3)] + nav + [url, str(page_no)]
+        table = '\n'.join([
+            'Summary Compensation Table', 'Name and Principal Position', 'Year Salary Total',
+            'Jane Roe 2025 500,000 900,000', '(1) Base salary paid during fiscal 2025.',
+        ])
+        after_break = '\n'.join(nav + [url, '59', '●', 'Grants of Plan-Based Awards Table', PROSE])
+        text = '\n'.join(pages + [table, after_break])
+        self.assertIn(url, D.page_layout(text)[1])
+        start = text.index('Summary Compensation Table')
+        end = text.index('\n'.join(nav + [url, '59']))
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'proxy', 'ticker': 'ZZZ', 'form': 'DEF 14A', 'sections': []}
+        found.texts['D1'] = text
+        entry = found.section(doc, 'summary_compensation_table', start, end, 'Summary Compensation Table',
+                              'a heading', check_content=False, check_kind=False)
+        self.assertIsNotNone(entry)
+        self.assertNotIn('warnings', entry, entry.get('warnings'))
+
+    def test_combined_segments_and_disaggregated_revenue_note_carries_no_unmatched_revenue_warning(self):
+        body = ' '.join([PROSE] * 8)
+        rows = [
+            'Notes to Consolidated Financial Statements',
+            'Note 1. Summary of Significant Accounting Policies', body,
+            'Note 2. Leases', body,
+            'Note 3. Debt', body,
+            'Note 4. Segments and Disaggregated Revenue',
+            'Revenue by segment and product category is disaggregated in the table below. ' + body,
+            'Item 9. Changes in and Disagreements with Accountants',
+        ]
+        text = '\n'.join(rows)
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ', 'form': '10-K', 'sections': [], 'url': 'u'}
+        found.texts['D1'] = text
+        found.notes(doc, text, {}, 'annual_report', self.COMPANY, self.ROW, ['segment_note', 'revenue_note'])
+        rev = next(s for s in doc['sections'] if s['key'] == 'revenue_note')
+        self.assertEqual(rev.get('same_as'), 'segment_note')
+        self.assertNotIn('warnings', rev, rev.get('warnings'))
+
+    def test_segment_only_stand_in_revenue_note_still_carries_stand_in_warning(self):
+        body = ' '.join([PROSE] * 8)
+        rows = [
+            'Notes to Consolidated Financial Statements',
+            'Note 1. Summary of Significant Accounting Policies', body,
+            'Note 2. Leases', body,
+            'Note 3. Debt', body,
+            'Note 4. Segment Reporting',
+            'Revenues classified by product line and geographic region are shown below. ' + body,
+            'Item 9. Changes in and Disagreements with Accountants',
+        ]
+        text = '\n'.join(rows)
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ', 'form': '10-K', 'sections': [], 'url': 'u'}
+        found.texts['D1'] = text
+        found.notes(doc, text, {}, 'annual_report', self.COMPANY, self.ROW, ['segment_note', 'revenue_note'])
+        rev = next(s for s in doc['sections'] if s['key'] == 'revenue_note')
+        self.assertEqual(rev.get('same_as'), 'segment_note')
+        self.assertTrue(any('no note titled for revenue was matched' in w for w in rev.get('warnings', [])))
+
+
 if __name__ == '__main__':
     unittest.main()
