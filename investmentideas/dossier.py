@@ -1800,7 +1800,8 @@ NOTE_BONUS = 150
 NOTE_LOOKBACK = 400
 NOTE_KEYS = (('segment_note', r'segment'),
              ('revenue_note', r'^(?:net\s+)?(?:operating\s+)?revenues?$|^revenues?\s+(?:recognition|from\s+contracts.*)$|'
-                              r'^revenues?\s+and\s+|^net\s+sales$|^sales$|^revenue\s+by\s+|^revenues?\b|\bnet\s+(?:product\s+)?(?:sales|revenues?)\b|'
+                              r'^revenues?\s+and\s+|^net\s+sales$|^sales$|^revenue\s+by\s+|^revenues?\b|'
+                              r'^(?:net\s+)?product\s+(?:sales|revenues?)\b|\bnet\s+(?:product\s+)?(?:sales|revenues?)\b|'
                               r'noninterest\s+(?:revenue|income)|revenues?\s+from\s+contracts|revenue\s+recognition|'
                               r'disaggregat\w*(?:\W+\w+){0,4}?\W+(?:revenues?|sales)|(?:revenues?|sales)(?:\W+\w+){0,4}?\W+disaggregat|'
                               # ASC 606's other disclosures, under their own titles ("Contract Balances and Performance Obligations").
@@ -3331,7 +3332,7 @@ _PROXY_BOUNDARY = re.compile(
     r"outstanding equity awards.*|(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested.*|stock vested.*|"
     # Canadian tables: "Outstanding Option-Based and Share-Based Awards", "Incentive Plan Awards – Value ...".
     r"outstanding (?:option|share)[- ]based.{0,60}|incentive plan awards.{0,80}|"
-    r"pension benefits.*|(?:fiscal\s+)?(?:20\d\d\s+)?non-?qualified deferred compensation.*|potential payments.*|"
+    r"pension benefits.*|(?:fiscal\s+)?(?:20\d\d\s+)?non-?qualified deferred compensation(?!\s+earnings\b).*|potential payments.*|"
     r"(?:ceo )?pay ratio.*|pay versus performance.*|director compensation.*|equity compensation plan information|"
     r"delinquent section 16\(a\).{0,60}|section 16\(a\).{0,60}|proposals? (?:requiring|for) (?:your|shareholder|stockholder) (?:vote|approval).{0,40}|"
     # Any committee's report, however the committee is named ("P&O Committee Report").
@@ -3399,7 +3400,7 @@ CDNA_TOPICS = (
     ('long_term_incentive',
      r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|(?:long[- ]term\s+)?performance[- ](?:based\s+)?(?:share|stock|restricted\s+stock|equity)"
      r"(?:\s+(?:units?|awards?))?|performance\s+shares|psus?|psas?|(?:long[- ]term\s+)?equity(?:\s+incentive)?\s+awards?|"
-     r"(?:long[- ]term\s+)?equity(?:\s+incentive)?\s+compensation|ltip?\b(?:\s+equity)?|long[- ]term\s+(?:incentive\s+)?plan",
+     r"(?:long[- ]term\s+)?equity(?:[- ]based|\s+incentive)?\s+compensation|ltip?\b(?:\s+equity)?|long[- ]term\s+(?:incentive\s+)?plan",
      r'(?is)perform|metric|measure|goal|vest', 1500),
 )
 # Other parts of a CD&A; a topic window ends at the first of them.
@@ -3552,6 +3553,8 @@ def _table_cell(lines, index, text):
         return True  # a diagram's box: "Bonus" / "CEO:" / "15% Other NEOs: 40%"
     before, other = [], index - 1
     while other >= 0 and len(before) < 2 and index - other <= 6:
+        if _is_page_break(text, lines[other][0]):
+            break
         line = lines[other][2]
         other -= 1
         if _PAGE_ONLY.match(line) or _TOC_LINK.match(line) or _is_furniture(line, text):
@@ -3566,6 +3569,8 @@ def _header_row_cell(lines, index, text):
     """True when the line at ``index`` follows two short labels in its own style: a cell of a table's header row."""
     before, other = [], index - 1
     while other >= 0 and len(before) < 2 and index - other <= 6:
+        if _is_page_break(text, lines[other][0]):
+            break
         line = lines[other][2]
         other -= 1
         if _PAGE_ONLY.match(line) or _TOC_LINK.match(line) or _is_furniture(line, text):
@@ -3577,6 +3582,8 @@ def _header_row_cell(lines, index, text):
 
 
 def _case_style(line):
+    if not re.search(r'[A-Za-z]{2}', line):
+        return 'numeric'
     return 'upper' if line.isupper() else 'title' if _title_case(line) else 'other'
 
 
@@ -3663,7 +3670,8 @@ def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), g
             continue  # ("Section 16(a) Beneficial Ownership Reporting Compliance" ends the ownership section)
         if _continuation(lines, index, text):
             continue  # a wrapped column header "value and" / "nonqualified deferred compensation earnings3"
-        if re.match(r'(?i)(?:20\d\d\s+)?(?:summary compensation|grants? of plan|outstanding equity|option exercises)', line) and \
+        if re.match(r'(?i)(?:20\d\d\s+)?(?:summary compensation|grants? of plan|outstanding equity|option exercises|'
+                    r'non-?qualified deferred compensation|pension benefits)', line) and \
                 _header_row_cell(lines, index, text):
             continue  # a column header that names a table ("Award Type" / "Negotiated Equity Award Value" /
             # "Summary Compensation Table Value")
@@ -3781,9 +3789,10 @@ def _cdna_end(lines, index, text):
     line = lines[index][2]
     joined, used = line, index
     # A report heading wrapped over two or three lines ("REPORT OF THE" / "COMPENSATION COMMITTEE" / "of the
-    # Board of Directors").
-    while used + 1 < len(lines) and used - index < 2 and len(lines[used + 1][2].split()) <= 5 and len(joined) <= 100 and \
-            not _CDNA_END.match(joined):
+    # Board of Directors"); never pull a preceding bullet item onto a line that already matches _CDNA_END on its own.
+    bulleted = index > 0 and lines[index - 1][2] in ('•', '▶', '▪', '●', '▸', '►', '■')
+    while not bulleted and used + 1 < len(lines) and used - index < 2 and len(lines[used + 1][2].split()) <= 5 and \
+            len(joined) <= 100 and not _CDNA_END.match(joined) and not _CDNA_END.match(lines[used + 1][2]):
         used += 1
         joined = f'{joined} {lines[used][2]}'
     if re.fullmatch(r'(?i)(?:20\d\d\s+)?executive\s+compensation', line):
@@ -4944,7 +4953,7 @@ BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'pay_mix', 'annual_incentive'
 _TOPIC_NAMES = {
     'annual_incentive': r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|aip|stip",
     'long_term_incentive': r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|ltip?|"
-                           r"(?:long[- ]term\s+)?equity\s+(?:incentive\s+)?(?:awards?|compensation)",
+                           r"(?:long[- ]term\s+)?equity(?:[- ]based|\s+incentive)?\s+(?:awards?|compensation)",
     # The CD&A's pay mix topic (``CDNA_TOPICS``) is extracted the same way as the two incentives, so it is read the same way.
     'pay_mix': CDNA_TOPICS[0][1],
 }
@@ -6243,7 +6252,15 @@ class _Collector:
                 words = _words(owner_text[start:end])
                 label = ('Note ' + str(run[0]['number']) if len(run) == 1 else
                          f"Notes {run[0]['number']}-{run[-1]['number']}")
-                if len(notes) >= 8 and words > 0.25 * region_words and words > 3000:
+                pos = next((i for i, note in enumerate(notes) if note is run[-1]), len(notes) - 1)
+                last_num = run[-1]['number']
+                next_num = notes[pos + 1]['number'] if pos + 1 < len(notes) else None
+                contiguous_next = (
+                    (isinstance(last_num, int) and isinstance(next_num, int) and next_num == last_num + 1) or
+                    (isinstance(last_num, str) and isinstance(next_num, str) and len(last_num) == 1 and
+                     len(next_num) == 1 and ord(next_num) == ord(last_num) + 1))
+                share_limit = 0.50 if contiguous_next else 0.25
+                if len(notes) >= 8 and words > share_limit * region_words and words > 3000:
                     self.gap(role, ticker, f'{label} ("{run[0]["title"][:60]}") runs {words:,} words, over a quarter of all '
                                            f'{len(notes)} notes ({region_words:,} words), so its end was not found; it was not '
                                            'passed on', section=key, doc=owner, span=(start, end, words))

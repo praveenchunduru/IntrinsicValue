@@ -252,5 +252,78 @@ class FalseWarningTests(unittest.TestCase):
         self.assertTrue(any('no note titled for revenue was matched' in w for w in rev.get('warnings', [])))
 
 
+class CorePayTableRecoveryTests(unittest.TestCase):
+    """m1: Recover SCTs where page-break cell styles or column [h] earnings headers cut or overran the table."""
+
+    def test_case_style_separates_numeric_cells_from_sentence_case_headings(self):
+        self.assertEqual(D._case_style('$'), 'numeric')
+        self.assertEqual(D._case_style('164,021'), 'numeric')
+        self.assertEqual(D._case_style('Grants of plan-based awards for 2025*'), 'other')
+
+    def test_header_row_cell_does_not_reach_across_a_page_break(self):
+        text = '\n'.join([
+            'Jane Roe', '$', '164,021', '51', 'Table of Contents', 'EXECUTIVE COMPENSATION',
+            'Grants of plan-based awards for 2025*', 'Estimated Future Payouts',
+        ])
+        lines = list(D._heading_lines(text))
+        idx = next(i for i, (_, _, l) in enumerate(lines) if l.startswith('Grants of plan-based'))
+        self.assertFalse(D._header_row_cell(lines, idx, text))
+
+    def test_nonqualified_deferred_compensation_earnings_column_is_not_a_proxy_boundary(self):
+        self.assertFalse(D._PROXY_BOUNDARY.match('Nonqualified Deferred Compensation Earnings($)'))
+        self.assertFalse(D._PROXY_BOUNDARY.match('Non-Qualified Deferred Compensation Earnings'))
+        # The Item 402(i) table title itself still ends the preceding section.
+        self.assertTrue(D._PROXY_BOUNDARY.match('Nonqualified Deferred Compensation'))
+        self.assertTrue(D._PROXY_BOUNDARY.match('2025 Nonqualified Deferred Compensation Table'))
+
+
+class SafeGapRecoveryTests(unittest.TestCase):
+    """m2, m3, m5: CD&A bulleted line before committee report, Product Sales note, interior litigation note,
+    and Equity-Based Compensation LTI heading."""
+
+    COMPANY = {'cik': 1234, 'ticker': 'ZZZ', 'issuer': 'Zed Co'}
+    ROW = {'accessionNumber': '0000001234-26-000001', 'form': '10-K', 'filingDate': '2026-02-01', 'reportDate': '2025-12-31',
+           'primaryDocument': 'main.htm'}
+
+    def test_cdna_end_does_not_join_preceding_bullet_onto_committee_report(self):
+        text = '\n'.join([
+            'Committee oversight', '•', 'Assessment considers program design and payouts',
+            'Compensation Committee report',
+            'We have reviewed and discussed the Compensation Discussion and Analysis with management.',
+        ])
+        lines = list(D._heading_lines(text))
+        bullet_idx = next(i for i, (_, _, l) in enumerate(lines) if l.startswith('Assessment considers'))
+        report_idx = next(i for i, (_, _, l) in enumerate(lines) if l == 'Compensation Committee report')
+        self.assertFalse(D._cdna_end(lines, bullet_idx, text))
+        self.assertTrue(D._cdna_end(lines, report_idx, text))
+
+    def test_product_sales_title_matches_revenue_note(self):
+        pattern = dict(D.NOTE_KEYS)['revenue_note']
+        self.assertTrue(D._note_matches('revenue_note', pattern, 'Product Sales'))
+        self.assertFalse(D._note_matches('revenue_note', pattern, 'Cost of Product Sales'))
+
+    def test_interior_contiguous_note_over_quarter_of_notes_is_kept(self):
+        short_body = ' '.join([PROSE] * 6)
+        long_body = ' '.join([PROSE] * 140)
+        rows = ['Notes to Consolidated Financial Statements']
+        for n in range(1, 9):
+            title = 'Legal Matters' if n == 7 else f'Topic {n}'
+            rows += [f'Note {n}. {title}', long_body if n == 7 else short_body]
+        rows.append('Item 9. Changes in and Disagreements with Accountants')
+        text = '\n'.join(rows)
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ', 'form': '10-K', 'sections': [], 'url': 'u'}
+        found.texts['D1'] = text
+        found.notes(doc, text, {}, 'annual_report', self.COMPANY, self.ROW, ['commitments_note'])
+        secs = [s for s in doc['sections'] if s['key'] == 'commitments_note']
+        self.assertEqual(len(secs), 1)
+        self.assertIn('Legal Matters', secs[0]['title'])
+
+    def test_equity_based_compensation_matches_long_term_incentive(self):
+        lti_core = next(core for key, core, _, _ in D.CDNA_TOPICS if key == 'long_term_incentive')
+        self.assertTrue(D._topic_heading('Equity-Based Compensation', lti_core))
+        self.assertTrue(D._TOPIC_OWN['long_term_incentive'].match('Equity-Based Compensation'))
+
+
 if __name__ == '__main__':
     unittest.main()
