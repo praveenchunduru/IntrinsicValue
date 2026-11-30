@@ -545,7 +545,7 @@ class Figure:
 
 
 _NUM = re.compile(
-    r'(?P<cur>US\$|\$)?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)'
+    r'(?P<cur>US\$|C\$|A\$|CA\$|\$|€|£|¥)?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)'
     r'(?:(?P<dur>-(?:year|month|week|day|quarter)s?)\b|'
     r'(?:\s?(?P<scale>trillion|billion|million|thousand|bn|mn|tn|T|B|M|K)(?![A-Za-z]))?'
     r'(?:(?:\s|-(?=point|pts?\b|pp\b|percent|basis))?(?P<unit>%|percent(?:age\s+points?)?|per\s+cent|points?|pts|pp|bps?|basis\s+points?|x(?![A-Za-z])|×|times|'
@@ -617,6 +617,8 @@ def figures(text):
             units = ('years', 'count')
         elif unit_word in ('month', 'months'):
             units = ('months', 'count')
+        elif cur and cur not in ('$', 'US$'):
+            units = ('foreign',)                       # a currency the run holds no figure in (€, £, ¥, C$)
         elif cur:
             units = ('usd',) if scale_word else ('usd_ps', 'usd')
         elif scale_word:
@@ -864,6 +866,7 @@ class Context:
         self.pool, self.sentence = pool, sentence
         self.figures, self.where = tuple(figures_), where
         self.fye = getattr(pool, 'fye_month', None)
+        self.exhibits = exhibit_keys(sentence)       # the exhibits the sentence cites: its figures are theirs
         self.years = years_of(sentence, self.fye)
         self.subjects = named_subjects(pool, sentence)
         self.previous_subjects = named_subjects(pool, previous) if previous else set()
@@ -1325,7 +1328,8 @@ def resolve(pool, figure, context):
     for entry in found:
         why = context.why_not(entry, figure)
         if why is None:
-            if best is None or _rank(entry) < _rank(best):
+            keys = context.exhibits
+            if best is None or (not from_exhibit(entry, keys), _rank(entry)) < (not from_exhibit(best, keys), _rank(best)):
                 best = entry
         else:
             reasons.append(f'{entry.describe()} ({why})')
@@ -1338,6 +1342,23 @@ def _rank(entry):
     order = ('fact', 'cell', 'workbook', 'valuation', 'case')
     head = entry.origin.split(' ', 1)[0]
     return order.index(head) if head in order else len(order)
+
+
+_EXHIBIT_REF = re.compile(r'Exhibits?\s+\{([a-z0-9_]+)\}(?:\s*(?:,|and|or)\s*\{([a-z0-9_]+)\})*')
+_EXHIBIT_KEY = re.compile(r'\{([a-z0-9_]+)\}')
+
+
+def exhibit_keys(sentence):
+    """The exhibit keys a sentence cites ("Exhibit {segment_shares}")."""
+    keys = []
+    for m in re.finditer(r'Exhibits?\s+((?:\{[a-z0-9_]+\}(?:\s*(?:,|and|or|&)\s*)?)+)', sentence or ''):
+        keys += _EXHIBIT_KEY.findall(m.group(1))
+    return list(dict.fromkeys(keys))
+
+
+def from_exhibit(entry, keys):
+    """True when the entry is a fact or a cell of one of the exhibits ``keys``."""
+    return any(entry.origin.startswith(f'fact {k}.') or entry.origin == f'cell {k}' or entry.origin.startswith(f'cell {k} ') for k in keys)
 
 
 def cited_figure(pool, figure, context, refs):
@@ -1480,6 +1501,8 @@ def trace_text(pool, text, *, refs=(), around='', where=''):
             row = {'figure': figure.display, 'sentence': sentence[:240], 'where': where, 'words': figure.words}
             if entry is not None:
                 row.update(status='traced', origin=entry.describe())
+                if context.exhibits:
+                    row.update(exhibits=list(context.exhibits), from_exhibit=from_exhibit(entry, context.exhibits))
             else:
                 ref = cited_figure(pool, figure, context, refs) if refs else None
                 if ref:

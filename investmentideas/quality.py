@@ -1828,6 +1828,9 @@ WRITER_FORBIDDEN = {'table': 'a pipe table in the prose (data belongs in an evid
                     'source': 'a "Source:" or "Sources:" paragraph (code writes the source lines and the Sources list)',
                     'footnote': 'a footnote (the report has none)', 'html': 'raw HTML or a comment'}
 PLACEHOLDERS = ('[[tiles]]', '[[contents]]', '[[financial-appendix]]')
+# The control and bidirectional characters the renderer removes before it prints (report_html._CONTROL): a figure split by one
+# prints whole, so the checks read the text without them.
+_CONTROL_CHARS = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]')
 _ITALIC_PARA = re.compile(r'^(?:\*[^*\s].*[^*\s]\*|_[^_\s].*[^_\s]_|\*[^*\s]\*)$')
 _SOURCE_PARA = re.compile(r'^\**Sources?\**\s*:', re.I)
 _FOOTNOTE = re.compile(r'^\[\^[^\]]+\]:')
@@ -1850,7 +1853,7 @@ def report_paragraphs(body):
                     what = 'italic'
             out.append((section, what, text))
         para.clear()
-    for raw in (body or '').split('\n'):
+    for raw in _CONTROL_CHARS.sub('', (body or '').replace('\r\n', '\n').replace('\r', '\n')).split('\n'):
         line = raw.rstrip()
         stripped = line.strip()
         if not stripped:
@@ -1874,7 +1877,7 @@ def report_paragraphs(body):
             flush()
             out.append((section, 'table', stripped))
             continue
-        if stripped.startswith('[['):
+        if re.fullmatch(r'\[\[[^\[\]]*\]\]', stripped):
             flush()
             out.append((section, 'placeholder', stripped))
             continue
@@ -2067,6 +2070,9 @@ def superlative_problems(units, record, facts=(), pool=None):
                     if first and last and count > last - first + 1:
                         problems.append(f'the record held covers {last - first + 1} years (FY{first} to FY{last}), not {count}')
             metrics = RT.metric_words(sentence)
+            if not metrics and re.search(r'\b(?:largest|biggest|smallest)\s+(?:single\s+)?(?:segment|business|division)\b|'
+                                         r'\b(?:largest|biggest|smallest)\s+of\s+the\s+\w+\s+segments\b', sentence, re.I):
+                metrics = RT.metric_words('segment sales')           # the size of a segment is its sales
             subjects = RT.named_subjects(pool, sentence) if pool is not None else set()
             years = {y for y, _ in RT.years_of(sentence, getattr(pool, 'fye_month', None))}
             sentence_words = RT.content_words(sentence)
@@ -2460,6 +2466,18 @@ def report_checks(material):
                                         '(the discount rate, the Treasury rate, the premium, growth after the forecast, '
                                         'the cost of equity or debt, the tax rate).', 'Quote the rate the model uses for '
                                         'the case the sentence names.', rates))
+    if pool is not None:
+        mismatched = _exhibit_subject_issues(units, pool, traced)
+        if mismatched:
+            issues.append(_report_issue('exhibit-mismatch', 'major', 'A sentence cites an exhibit for a figure or a line the exhibit does '
+                                        'not carry (rule 9: a reference points at what it shows).',
+                                        'Cite the exhibit that holds the figure, or drop the reference.', mismatched))
+    if pool is not None:
+        wrong = comparison_problems(units, pool)
+        if wrong:
+            issues.append(_report_issue('comparison-wrong', 'major', 'A comparison between two named companies or segments that the '
+                                        'run\'s own figures for that line and year contradict.',
+                                        'Compare the two figures the exhibits hold, in the order they stand.', wrong))
     superlatives = superlative_problems(units + evidence_units, material.get('record'), material.get('facts') or (), pool)
     if superlatives:
         issues.append(_report_issue('superlative-unchecked', 'major', 'A record or superlative the full record held does '
@@ -2508,6 +2526,80 @@ _CASE_ALL = re.compile(r"\b(?:every|each|all)\s+(?:\w+\s+){0,2}?" + _CASE_NOUN +
 _REACHED = re.compile(r"\b(?:price|market)\b[^.;]{0,60}\b(?:requires?|needs?|implies|assumes|asks\s+for|takes)\b[^.;]{0,90}?\b(?P<verb>(?:has|have|had)\s+"
                       r"(?:already\s+|ever\s+|never\s+|not\s+yet\s+)?(?:reached|achieved|earned|delivered|posted|printed|hit|seen|exceeded|surpassed|sustained)|"
                       r"(?:already|never|not\s+yet)\s+(?:reached|achieved|earned|delivered|posted|printed|hit|seen|exceeded|surpassed|sustained))\b", re.I)
+
+
+_COMPARATIVE = re.compile(r"\b(?P<up>higher|larger|bigger|greater|wider|better|faster|stronger|above|ahead\s+of|beats?|beating|exceeds?|"
+                          r"exceeding|outearns?|outgrew|outearned|tops?)\b|\b(?P<down>lower|smaller|weaker|slower|narrower|worse|below|"
+                          r"behind|trails?|trailing|lags?|lagging|under)\b", re.I)
+
+
+def comparison_problems(units, pool):
+    """A comparative between two subjects the pool knows ("Walmart earned a higher operating margin than Target in FY2026")
+    against the two levels the run holds for that line and year. Only a line that names one kind of margin or a plain
+    line with one value for each subject and year is read; anything else is left to the trace and the reviewer."""
+    from . import report_trace as RT
+    out = []
+    for section, kind, text, _ in units:
+        for sentence in RT.split_sentences(text):
+            m = _COMPARATIVE.search(sentence)
+            if not m or not re.search(r'\bthan\b|\bahead\s+of\b|\babove\b|\bbelow\b|\bbehind\b|\bbeats?\b|\bexceeds?\b|\btrails?\b|\bover\b|\bunder\b', sentence, re.I):
+                continue
+            mentions = []
+            low = re.sub(r"['\u2019]s\b", '', sentence)
+            for alias in sorted(pool.subjects, key=len, reverse=True):
+                for hit in re.finditer(r'(?<![A-Za-z0-9])' + re.escape(alias) + r'(?![A-Za-z0-9])', low, re.I):
+                    mentions.append((hit.start(), hit.end(), pool.subjects[alias]))
+            mentions = sorted({(a, b, c) for a, b, c in mentions})
+            before = [c for a, b, c in mentions if b <= m.start()]
+            after = [c for a, b, c in mentions if a >= m.end()]
+            if not before or not after or before[-1] == after[0] or {before[-1], after[0]} & {'peer median', 'S&P 500'}:
+                continue
+            first, second = before[-1], after[0]
+            metrics = RT.metric_words(sentence)
+            years = {y for y, k in RT.years_of(sentence, getattr(pool, 'fye_month', None)) if k == 'fy'} or \
+                ({pool.base_fy} if pool.base_fy else set())
+            if 'margin' not in metrics or len(years) != 1:
+                continue
+            wanted = RT.margin_kinds(sentence)
+            if not wanted:
+                wanted = {'operating'}
+
+            def level(subject):
+                values = {round(e.value, 6) for e in pool.entries if e.subject == subject and e.unit == 'pct' and e.kind == 'level'
+                          and e.scenario is None and e.years == frozenset(years) and 'margin' in e.metrics and not e.tokens
+                          and not e.rate and RT.margin_kinds(e.line) == wanted and len(e.years) == 1 and e.origin.startswith(('fact ', 'cell '))
+                          and RT._norm(e.line) in ('operating margin', 'gross margin', 'net margin', 'after tax operating margin',
+                                                   'ebit margin', 'ebitda margin')}
+                return values.pop() if len(values) == 1 else None
+            a, b = level(first), level(second)
+            if a is None or b is None:
+                continue
+            claims_up = bool(m.group('up'))
+            if round(a * 100, 1) == round(b * 100, 1) or (a > b) != claims_up:
+                out.append(f'{first} {a * 100:.1f}% against {second} {b * 100:.1f}%, where the sentence says {first} is '
+                           f'{"above" if claims_up else "below"}: {sentence[:160]}')
+    return out
+
+
+def _exhibit_subject_issues(units, pool, traced):
+    """Sentences that cite "Exhibit {key}" and state what that exhibit does not hold: a traced figure that is no fact or cell of
+    the cited exhibits, or (with no figure) a line the cited exhibits do not carry."""
+    from . import report_trace as RT
+    out = [f'{row["figure"]}: the sentence cites Exhibit {{{"}, {".join(row["exhibits"])}}}, but the figure is {row["origin"]}: {row["sentence"][:160]}'
+           for row in traced if row.get('exhibits') and not row.get('from_exhibit')]
+    for section, kind, text, _ in units:
+        for sentence in RT.split_sentences(text):
+            keys = RT.exhibit_keys(sentence)
+            if not keys or list(RT.figures(sentence)):
+                continue
+            carried = set()
+            for e in pool.entries:
+                if RT.from_exhibit(e, keys):
+                    carried |= set(e.metrics)
+            wanted = RT.metric_words(RT._EXHIBIT_REF.sub(' ', sentence)) - {'share', 'value', 'price', 'case'}
+            if carried and wanted and not (wanted & carried):
+                out.append(f'the sentence cites Exhibit {{{"}, {".join(keys)}}} for {", ".join(sorted(wanted))}, which it does not carry: {sentence[:160]}')
+    return out
 
 
 def _price_and_ratios(pool, headline):

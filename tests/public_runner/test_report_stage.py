@@ -549,6 +549,74 @@ class PlantedErrorsTests(unittest.TestCase):
         self.assertTrue(self.blocking(self.check(key_variable=kv)) - base)
 
 
+class EveryBlockFormTests(unittest.TestCase):
+    """B1 (review 4): every piece of text the writer contributes passes every check. Each block form the renderer can print
+    (report_html.parse: headings, paragraphs, lists, quotations, pipe tables, and the forms the code's own text takes: italic
+    paragraphs, "Source:" lines, a Sources heading, footnotes, raw HTML, placeholders) carries a planted wrong figure and a
+    planted recommendation, and each plant must raise a new blocker or major item."""
+
+    WRONG = "Acme's operating margin was 9.9% in FY2025."
+    RECOMMENDATION = 'We rate the shares a sell.'
+    FORMS = {
+        'paragraph': '{x}', 'bullet': '- {x}', 'numbered': '1. {x}', 'nested bullet': '- A parent item about stores.\n  - {x}',
+        'list continuation': '- A first line about stores\n  {x}', 'quote': '> {x}', 'quote table': '> | A | B |\n> |---|---|\n> | {x} | y |',
+        'quote list': '> - {x}', 'table': '| Item | Note |\n|---|---|\n| Acme | {x} |', 'table no separator': '| Acme | {x} |',
+        'single-column table': '| {x} |\n|---|', 'italic': '*{x}*', 'italic underscore': '_{x}_', 'bold paragraph': '**{x}**',
+        'source line': 'Source: {x}', 'sources line': 'Sources: {x}', 'bold source line': '**Source:** {x}',
+        'caption': 'Figure 1: {x}', 'note': 'Note: {x}', 'footnote': 'Stores earn the profit.[^1]\n\n[^1]: {x}',
+        'html comment': '<!-- {x} -->', 'html tag': '<p>{x}</p>', 'html div': '<div>{x}</div>',
+        'placeholder lookalike': '[[tiles]] {x}', 'indented': '    {x}', 'tab indented': '\t{x}',
+        'heading 3': '### {x}', 'heading 4': '#### {x}', 'heading 5': '##### {x}', 'heading 6': '###### {x}',
+        'sources heading': '## Sources\n\n{x}', 'notes heading': '## Notes\n\n{x}', 'references heading': '## References\n\n{x}',
+        'appendix heading': '## Appendix C. Extra\n\n{x}', 'control character': '{x}\u200b',
+    }
+
+    def check(self, body):
+        m = material(body, pool=acme_pool(*PlantedErrorsTests.FACTS), facts=PlantedErrorsTests.RECORD_FACTS,
+                     evidence_text=PlantedErrorsTests.TABLE)
+        m['reading'] = m['draft'] + '\nModel: [[excel]].\n\n' + NOTICE
+        return quality.report_checks(m)
+
+    @staticmethod
+    def blocking(issues):
+        return {(i['id'], str(item)) for i in issues if i['severity'] in ('blocker', 'major') for item in i.get('items') or ['-']}
+
+    def planted(self, form, text):
+        base = PlantedErrorsTests.BODY
+        block = self.FORMS[form].replace('{x}', text)
+        return base.replace('## 2. The value per share', block + '\n\n## 2. The value per share', 1)
+
+    def test_the_clean_body_has_nothing_blocking(self):
+        self.assertEqual(self.blocking(self.check(PlantedErrorsTests.BODY)), set())
+
+    def test_every_block_form_is_read_for_a_wrong_figure_and_a_recommendation(self):
+        base = self.blocking(self.check(PlantedErrorsTests.BODY))
+        missed = []
+        for form in self.FORMS:
+            for kind, text in (('wrong figure', self.WRONG), ('recommendation', self.RECOMMENDATION)):
+                found = self.blocking(self.check(self.planted(form, text))) - base
+                if not found:
+                    missed.append(f'{form} / {kind}')
+        self.assertEqual(missed, [])
+
+    def test_the_forms_the_writer_may_not_use_are_refused_outright(self):
+        for form in ('table', 'italic', 'source line', 'sources line', 'footnote', 'html comment', 'sources heading'):
+            issues = self.check(self.planted(form, 'Acme sells goods through stores.'))
+            found = issue(issues, 'block-form')
+            self.assertIsNotNone(found, form)
+            self.assertEqual(found['severity'], 'blocker', form)
+
+    def test_an_edit_may_not_add_a_form_the_writer_may_not_use(self):
+        pool = acme_pool(*PlantedErrorsTests.FACTS)
+        body = PlantedErrorsTests.BODY
+        quote = 'Acme earns its profit in its stores, at an operating margin of 4.2% in FY2025.'
+        for replacement in (quote + '\n\n| Year | Margin |\n|---|---|\n| FY2025 | 4.2% |', quote + '\n\nSources: the annual report.',
+                            quote + '\n\n*Acme sells goods.*'):
+            edited, records = W.apply_edits(body, [{'finding': 'f1', 'quote': quote, 'replacement': replacement}],
+                                            {'f1': {'id': 'f1'}}, pool)
+            self.assertFalse(records[0]['applied'], replacement)
+
+
 class PublishedVoiceTests(unittest.TestCase):
     """House style v0.14 (owner decisions of 29 November 2026): a neutral voice, long-form prose under plain headings, a
     TL;DR and a summary paragraph on page 1, and the free checks that hold the line. Each check true and false."""
