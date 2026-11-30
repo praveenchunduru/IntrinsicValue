@@ -2541,11 +2541,11 @@ def comparison_problems(units, pool):
     out = []
     for section, kind, text, _ in units:
         for sentence in RT.split_sentences(text):
-            m = _COMPARATIVE.search(sentence)
+            low = re.sub(r"['\u2019]s\b", '', sentence)
+            m = _COMPARATIVE.search(low)
             if not m or not re.search(r'\bthan\b|\bahead\s+of\b|\babove\b|\bbelow\b|\bbehind\b|\bbeats?\b|\bexceeds?\b|\btrails?\b|\bover\b|\bunder\b', sentence, re.I):
                 continue
             mentions = []
-            low = re.sub(r"['\u2019]s\b", '', sentence)
             for alias in sorted(pool.subjects, key=len, reverse=True):
                 for hit in re.finditer(r'(?<![A-Za-z0-9])' + re.escape(alias) + r'(?![A-Za-z0-9])', low, re.I):
                     mentions.append((hit.start(), hit.end(), pool.subjects[alias]))
@@ -2972,7 +2972,7 @@ def _voice_issues(material, draft, units, evidence_units):
     # Number density and sentence length, over the body sections (page 1, the summary financials and the appendices are
     # exempt: the TL;DR, the takeaways and the tables carry the figures).
     body = [(section, kind, text) for section, kind, text, _ in units
-            if section != 'Opening' and not section.startswith('Appendix') and kind in ('p', 'item')]
+            if section != 'Opening' and not section.startswith('Appendix') and kind in ('p', 'item', 'italic', 'source', 'table', 'footnote', 'html')]
     sentences = [(section, s) for section, kind, text in body for s in report_sentences(text)]
     counts = [(section, s, _figure_count(s)) for section, s in sentences]
     over = [f'{n} figures ({section}): {s[:150]}' for section, s, n in counts if n > REPORT_FIGURES_PER_SENTENCE]
@@ -2980,7 +2980,7 @@ def _voice_issues(material, draft, units, evidence_units):
     front = draft.split('\n## ', 1)[0]
     front = front[:front.find('[[contents]]')] if '[[contents]]' in front else front
     over += [f'{_figure_count(s)} figures (page 1): {s[:150]}' for section, kind, text in report_paragraphs(front)
-             if kind == 'p' and not text.startswith(('*', '[[', '#')) for s in report_sentences(strip_citations(text))
+             if kind in ('p', 'italic', 'source') and not text.startswith(('**', '[[', '#')) for s in report_sentences(strip_citations(text))
              if _figure_count(s) > REPORT_FIGURES_PER_SENTENCE]
     over += [f'{_figure_count(text)} figures (heading): {text[:150]}' for section, kind, text, _ in units
              if kind == 'heading' and _figure_count(text) > REPORT_FIGURES_PER_SENTENCE]
@@ -3142,7 +3142,7 @@ def _code_text_issues(material, pool):
                                  'nothing.', 'A code fix (the writer cannot answer this).', items))
     # One name for each line (rule 10), across what code writes and the prose: graded as the prose's own check is.
     code = '\n'.join(entry[1] for entry in material.get('code_texts') or [])
-    prose = report_prose(material.get('reading') or '')
+    prose = report_prose(material.get('draft') or material.get('reading') or '')
     names = []
     for a, b in REPORT_SYNONYMS + (('operating profit', 'ebit'), ('operating margin', 'ebit margin')):
         pattern = lambda word: re.compile(r'\b%s\b' % re.escape(word), re.I)

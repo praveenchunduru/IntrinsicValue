@@ -1199,7 +1199,8 @@ class Context:
         clause = clause_at(self.sentence, figure.start, figure.end)
         # A rate, ratio or multiple of no named line (a noise band, a tolerance, a cost of capital) is not the figure of a
         # clause that names its line ("Walmart's operating margin was 0.5%").
-        if entry.unit in ('pct', 'pts', 'bp', 'x') and not entry.metrics and metrics and not self._names(entry):
+        if (entry.unit in ('pct', 'pts', 'bp', 'x') or (entry.unit == 'usd' and not is_change(entry))) and not entry.metrics and metrics \
+                and not self._names(entry):
             return 'for a figure of no line (' + str(entry.noun)[:60] + '), where the clause names one'
         kinds = margin_kinds(clause) or margin_kinds(self.sentence)
         theirs = margin_kinds(entry.line)
