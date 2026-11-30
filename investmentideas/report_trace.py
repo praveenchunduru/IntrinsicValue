@@ -661,6 +661,8 @@ _GROUP_OTHER = re.compile(r"\b(?:industry|sector|market(?!\s+(?:price|value|cap\
 _POSSESSIVE = re.compile(r"((?:[A-Z][\w&.-]*(?:['\u2019]s)?\s+){0,3}[A-Z][\w&.-]*)(?:['\u2019]s|(?<=s)['\u2019])(?=\s+[a-z])")
 _GENERIC_OWNERS = {'management', 'investors', 'analysts', 'shareholders', 'the', 'we', 'our', 'fy', 'sec', 'gaap', 'it', 'its', 'this',
                    'that', 'these', 'those', 'one', 'each', 'every', 'both', 'all', 'no', 'a'}
+_PROFIT_OVER_REVENUE = re.compile(r"\b(?:operating\s+)?(?:profit|income|earnings|ebit)\w*\s+(?:as\s+a\s+(?:share|percent(?:age)?|fraction|proportion)\s+of|over|"
+                                  r"divided\s+by|per\s+dollar\s+of)\s+(?:(?:its|the|total|net|our)\s+)*(?:revenues?|sales|net sales)\b", re.I)
 _OF_REVENUE = re.compile(r"^\s*(?:of|on)\s+(?:(?:its|the|total|net|segment|consolidated|our)\s+)*(?:revenues?|sales|net sales)\b", re.I)
 
 
@@ -847,6 +849,9 @@ class Context:
         metrics = metric_words(clause)
         if figure is not None and re.match(r'\s*(?:of|to)\s+(?:the\s+)?(?:share\s+|market\s+|stock\s+)?price\b', self.sentence[figure.end:figure.end + 40]):
             metrics = metrics | {'value', 'price'}            # "74% of the share price" is the model's value to price
+        if figure is not None and _PROFIT_OVER_REVENUE.search(self.sentence):
+            # "operating profit as a share of revenue" is the operating margin
+            metrics = (metrics - {'revenue', 'share', 'profit'}) | {'margin'}
         if 'revenue' in metrics and figure is not None and _OF_REVENUE.match(self.sentence[figure.end:figure.end + 60]):
             # "operating profit of $13.8B was 28.7% of revenue": revenue is the base, the line is the profit line's margin
             rest = metric_words(self.sentence[:figure.start]) & {'profit', 'expense', 'cash', 'capex', 'tax', 'dividend', 'repurchase', 'eps',
