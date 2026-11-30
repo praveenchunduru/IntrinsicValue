@@ -3701,6 +3701,42 @@ def _line_gap_reason(name, kind, concepts, gaap, currency, entry, issuer, as_of)
     return reason
 
 
+# Lines the face statements' own readers choose the statement for (an equity statement's opening balance, restated, is a
+# presentation of equity); every other instant line is read only from a filing whose balance sheet presents the date.
+STATEMENT_PRESENTED_LINES = frozenset({'equity', 'equity_including_noncontrolling', 'noncontrolling_interest', 'preferred_stock',
+                                       'preferred_stock_liquidation_preference', 'shares_outstanding'})
+
+
+def _balance_concepts(faces):
+    """Every concept some read filing's balance sheet presents as a line."""
+    out = set()
+    for face in faces.values():
+        out |= _face_concepts(face, 'balance') or set()
+    return out
+
+
+def _presented_readings(readings, faces, day):
+    """(readings kept, readings left out, whether no filing read presents the date): a reading of a balance-sheet concept from a filing whose own balance sheet does
+    not present ``day`` as a column is not a balance-sheet figure for the date, though the filing tags it there (the
+    closing cash of a cash flow statement, restated for a discontinued business: Carrier's 3,298m for 2022-12-31 against
+    the 3,520m of the 10-K whose balance sheet presents it). A concept the filing's balance sheet does not present as a
+    line (a note's) is kept, and a filing whose statements were not read."""
+    kept, left = [], []
+    if not any(face_has_period(face, day) for face in faces.values() if 'balance' in (face.get('statements') or {})):
+        # No filing read presents the date as a balance-sheet column (the first years of the history: the earliest
+        # 10-K's balance sheet starts a year later): nothing to prefer, so the readings stand, flagged.
+        return readings, [], True
+    for reading in readings:
+        face = faces.get(reading['accession'])
+        concepts = _face_concepts(face, 'balance') if face and 'balance' in (face.get('statements') or {}) else None
+        if concepts and not face_has_period(face, day) and any(
+                concept in concepts for concept in reading['concept'].split(' + ')):
+            left.append(reading)
+        else:
+            kept.append(reading)
+    return kept, left, False
+
+
 def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer=None, faces=None):
     """Annual lines by fiscal year from the company-facts record (see the module docstring).
 
@@ -3748,6 +3784,15 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
                                                         rejected)),
                               key=lambda item: (item['filed'], item['accession']))
             year = str(entry['fiscal_year'])
+            unpresented, nowhere = [], False
+            if kind == 'instant' and faces and name not in STATEMENT_PRESENTED_LINES:
+                readings, unpresented, nowhere = _presented_readings(readings, faces, entry['end'])
+                if unpresented and not readings:
+                    line['gap_reasons'][year] = (
+                        'The only readings of this balance figure on the date come from filings whose balance sheet does not '
+                        'present it as a column (the figure there is an opening balance in the equity statement or a closing '
+                        'balance in the cash flow statement, on a restated basis): ' + '; '.join(
+                            f'{_plain(item["value"]):,} in {item["accession"]}' for item in unpresented) + '. A balance figure is carried only from a balance sheet that presents the date.')
             if guarded and rejected and (not readings or max(item['filed'] for item in rejected) > readings[-1]['filed']):
                 newest = max(rejected, key=lambda item: item['filed'])
                 tagged = ', '.join(f'{concept} {value:,}' for concept, value in newest['tagged'].items())
@@ -3795,6 +3840,16 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
             latest = readings[-1]
             line['values'][year] = _plain(chosen['value'])
             line['sources'][year] = _source(cik, chosen)
+            if nowhere and chosen['concept'].split(' + ')[0] in _balance_concepts(faces):
+                line['sources'][year]['no_balance_sheet_presents_the_date'] = True
+                _warn(line, year, 'unpresented_balance', (
+                    f'No filing read presents {entry["end"]} as a balance-sheet column, so the figure ({_plain(chosen["value"]):,}, '
+                    f'{chosen["concept"]}, {chosen["accession"]}) could not be checked against a balance sheet; it may be an opening '
+                    'or closing balance from the equity or cash flow statement of a later filing.'))
+            if unpresented:
+                line['sources'][year]['unpresented_readings_left_out'] = [
+                    {'value': _plain(item['value']), 'accession': item['accession'], 'filed': item['filed'],
+                     'reason': 'the filing\'s balance sheet does not present the date as a column'} for item in unpresented]
             if guarded:
                 face = faces.get(chosen['accession'])
                 line['sources'][year]['face_check'] = (
@@ -3855,6 +3910,7 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _apply_jev_annual_checks(lines, calendar, faces, gaps)
     face_checks = _face_balance(lines, calendar, faces, records[0][1], as_of, currency,
                                 ((payload or {}).get('facts') or {}).get('dei') or {}, splits, cik, issuer)
+    _check_totals(lines, calendar)
     annual_breaks = _annual_breaks(lines, calendar, all_readings, splits)
     for name, kind, unit_kind, concepts, rule in ANNUAL_LINES + DERIVED_LINES:
         for entry in calendar:
@@ -3871,8 +3927,11 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
             gaps.append({'line': name, 'fiscal_year': entry['fiscal_year'], 'reason': reason})
     for line in lines.values():
         line.pop('gap_reasons', None)
+    warnings = [{'line': name, 'fiscal_year': int(year), 'invariant': item['invariant'], 'message': item['message']}
+                for name, line in lines.items() for year, items in sorted((line.get('warnings') or {}).items(), key=lambda kv: int(kv[0]))
+                for item in items]
     return {'currency': currency, 'issuer_kind': issuer, 'issuer_kind_by_year': by_year, 'lines': lines,
-            'restatements': restatements,
+            'restatements': restatements, 'invariant_warnings': warnings,
             'splits': [{'first_filed_on_new_basis': filed, 'factor': factor} for filed, factor in splits], 'gaps': gaps,
             'annual_breaks': annual_breaks, 'face_checks': face_checks}
 
@@ -4560,6 +4619,109 @@ def share_checks(count, references, day, statement=None):
     return out
 
 
+# A year-end count lies between the year's opening count and its closing count where the weighted average of the year
+# is its anchor (buybacks and issuance move the count steadily): the weighted basic shares may fall outside that range
+# by this margin of the count (timing within the year, a mid-year acquisition) and the count still stands.
+SHARE_ANCHOR_MARGIN = .015
+# Weighted shares below the range: shares outstanding in law include unvested restricted stock and the year's late
+# issuance, which the weighted count leaves out or averages in, so the margin below is wider than the margin above (the
+# direction a missing class of shares shows in).
+SHARE_ANCHOR_BELOW = .04
+# Without an opening count, the weighted shares and the count may differ by this much (a year of buybacks or issuance).
+SHARE_ANCHOR_LOOSE = .05
+# Weighted diluted shares sit above basic by the dilution; used only where no basic count is tagged.
+SHARE_ANCHOR_DILUTION = .03
+SHARE_ANCHOR_NAMES = ('weighted_basic', 'weighted_basic_and_diluted')
+
+
+def share_anchor_check(count, references, prior=None, splits=(), from_cover=False):
+    """{'outcome', 'anchor', 'ratio', ...}: whether the year's weighted shares bear out the year-end ``count``.
+
+    The weighted basic shares of the income statement count every class the filing counts in earnings per share, and
+    they do not come from the balance sheet: the count must agree with them to what the year's buybacks and issuance can
+    explain, that is, the weighted shares lie between the prior year-end count (``prior``) and this one, within
+    SHARE_ANCHOR_MARGIN of the count, or within SHARE_ANCHOR_LOOSE of it where no prior count is known. 'passed' only
+    against such an anchor; with no weighted shares the cover count is used (it is a registrant's own common shares:
+    a class that is not registered is not in it), unless the count was taken from the cover; with neither the outcome is
+    'not run'. A reading on another split's basis is 'not checked' on that ground.
+    """
+    if not count:
+        return {'outcome': 'not run: no count'}
+    count = float(count)
+    factors = [factor for _, factor in splits or ()]
+    # A weighted count tagged in thousands or millions without scaling (Hershey's 227,740, McDonald's 746) is no anchor.
+    references = {name: ref for name, ref in references.items() if not (ref and ref.get('value') and any(
+        abs(float(ref['value']) / count / scale - 1) <= .1 for scale in (1e-3, 1e-6, 1e3, 1e6)) and name != 'cover')}
+    anchor = next(((name, references[name]) for name in SHARE_ANCHOR_NAMES if (references.get(name) or {}).get('value')), None)
+    slack, below = SHARE_ANCHOR_MARGIN, SHARE_ANCHOR_BELOW
+    loose = SHARE_ANCHOR_LOOSE
+    if anchor is None and (references.get('weighted_diluted') or {}).get('value'):
+        anchor = ('weighted_diluted', references['weighted_diluted'])
+        loose += SHARE_ANCHOR_DILUTION
+        slack += SHARE_ANCHOR_DILUTION
+        below += SHARE_ANCHOR_DILUTION
+    if anchor is None:
+        cover = references.get('cover')
+        if cover and cover.get('value') and not from_cover:
+            anchor, loose, slack = ('cover', cover), SHARE_ANCHOR_LOOSE, SHARE_ANCHOR_MARGIN
+        else:
+            return {'outcome': 'not run: no weighted shares or independent cover count to check against'}
+    name, ref = anchor
+    value = float(ref['value'])
+    ratio = value / count
+    out = {'anchor': name, 'anchor_value': _plain(Decimal(str(ref['value']))), 'ratio_to_count': round(value / count, 4)}
+    prior = float(prior) if prior else None
+    if prior:
+        out['prior_count'] = _plain(Decimal(str(prior)))
+
+    def fits(figure):
+        gap = figure / count - 1
+        if -below <= gap <= slack:
+            return True
+        if prior:
+            return min(prior, count) * (1 - below) <= figure <= max(prior, count) * (1 + slack)
+        return abs(gap) <= loose
+
+    ratio = value / count
+    if fits(value):
+        return dict(out, outcome='passed')
+    for factor in factors:
+        # The anchor read on another stock split's basis than the count (the record restates the weighted shares, the
+        # count is as the year's own filing reported it).
+        if fits(value / factor) or fits(value * factor):
+            return dict(out, outcome='passed', split_basis_factor=factor)
+    return dict(out, outcome='warning: ' + (
+        f'the year\'s {name.replace("_", " ")} shares ({value:,.0f}) are {ratio - 1:+.1%} from the count ({count:,.0f})' +
+        (f', outside the range from the prior year-end count ({prior:,.0f}) to this one' if prior else
+         f', more than {loose:.0%} apart') +
+        ': buybacks and issuance do not explain it, so a class of shares that earns in the EPS may be missing from the count '
+        'or the count is not the year-end count.'))
+
+
+EXCHANGEABLE_CLASS = re.compile(r'Exchangeable|ExchangeableEquivalent', re.I)
+NON_ECONOMIC_CLASS = re.compile(r'Voting|Proxy', re.I)
+
+
+def exchangeable_shares(face, day):
+    """[(concept, value)] of the exchangeable-share classes the balance sheet's parenthetical (or the balance sheet)
+    presents as outstanding on ``day`` (lululemon's ext:ExchangeableStockSharesOutstanding): shares exchangeable for
+    common one for one, which the filing may count with common in its earnings per share. A special voting class, which
+    carries no economic rights, is never one."""
+    found = []
+    index = (face or {}).get('_index')
+    if index is None:
+        return found
+    for kind in ('balance_parenthetical', 'balance', 'equity_parenthetical'):
+        for concept in sorted(_face_concepts(face, kind) or ()):
+            local = _local(concept)
+            if not (EXCHANGEABLE_CLASS.search(local) and re.search(r'Shares?Outstanding$', local)) or NON_ECONOMIC_CLASS.search(local):
+                continue
+            cell = index.plain.get((concept, (None, day)))
+            if cell and cell[1] == 'shares' and cell[0] and cell[0] > 0 and concept not in [c for c, _ in found]:
+                found.append((concept, cell[0]))
+    return found
+
+
 def share_bracket(count, references, splits=()):
     """None where the count lies between the year's weighted shares and the cover count (within 3%), or where both
     are not known; else the reason. Independent of the count's own source: the weighted shares come from the income
@@ -4676,9 +4838,27 @@ def captive_finance_debt(record):
                 members.setdefault(member, Decimal(0))
                 members[member] += Decimal(str(value))
     if not members:
-        return None
+        # Debt lines the balance sheet names for the finance arm's own funding: non-recourse notes, securitization or
+        # asset-backed debt, a finance subsidiary's (CarMax's non-recourse notes payable of CarMax Auto Finance).
+        lines = {}
+        for line in record.get('lines') or []:
+            if ARM_DEBT_LINE.search(_local(line['concept'])) and not line.get('members'):
+                lines[line['concept']] = lines.get(line['concept'], Decimal(0)) + Decimal(str(line['value']))
+        if not lines:
+            return None
+        arm = sum(lines.values(), Decimal(0))
+        whole = Decimal(str(record['value'])) if record.get('value') is not None else None
+        return {'value': _plain(arm), 'lines': {concept: _plain(value) for concept, value in sorted(lines.items())},
+                **({'operating_company_debt': _plain(whole - arm)} if whole is not None else {}),
+                'basis': ('The debt lines the balance sheet names for the finance arm\'s own funding (' + ', '.join(
+                    f'{_local(concept)} {_plain(value):,}' for concept, value in sorted(lines.items())) +
+                    ')' + (f'; the rest, {_plain(whole - arm):,}, is the operating company\'s' if whole is not None else '') + '.')}
     return {'value': _plain(total), 'members': {member: _plain(value) for member, value in sorted(members.items())},
             'basis': 'The debt of the finance arm, from the members the balance sheet presents the debt lines by.'}
+
+
+ARM_DEBT_LINE = re.compile(r'NonRecourse|Securitiz|AssetBacked|ReceivablesBacked|WarehouseFacilit|FinanceSubsidiar|FinancingSubsidiar|'
+                           r'FinancialServices(?:Debt|Notes)|CaptiveFinanc', re.I)
 
 
 def _later_statement(faces, face, day, reader, kinds=('equity', 'balance')):
@@ -4866,8 +5046,10 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
                 captive = captive_finance_debt(record)
                 if captive or (captive_kind and record['value']):
                     source['captive_finance_debt'] = captive or {
-                        'value': None, 'basis': ('Consolidated debt includes the captive finance arm\'s; the balance sheet '
-                                                 'does not present it apart. ' + ((issuer or {}).get('category_basis') or ''))}
+                        'value': None, 'basis': ('Consolidated debt includes the captive finance arm\'s; no debt line or '
+                                                 'member of the balance sheet names the arm\'s debt (none is non-recourse, '
+                                                 'securitization or asset-backed, or a finance subsidiary\'s), so it is not '
+                                                 'separated here. ' + ((issuer or {}).get('category_basis') or ''))}
                 _set(debt, year, record['value'], source)
             else:
                 status = 'gap'
@@ -5096,6 +5278,8 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
         # parenthetical): the latest one presenting the counts on the date, else the date's own.
         share_face = next((other for other in _faces_for(faces, day) if face_share_parts(other, day)), face) if face else None
         counted = outstanding_shares(gaap, day, as_of, share_face, references, splits)
+        if counted and counted.get('value') is not None and face:
+            counted = _with_exchangeable(counted, faces, day, references)
         if counted and counted.get('status') == 'gap':
             _drop(shares, year, counted['reason'])
             status = 'gap'
@@ -5146,7 +5330,145 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
         if year not in shares['values']:
             shares.get('values_split_adjusted', {}).pop(year, None)
         summary['shares_outstanding'][status] += 1
+    _share_anchors(lines['shares_outstanding'], calendar, splits)
     return {line: dict(counts) for line, counts in summary.items()}
+
+
+def _with_exchangeable(counted, faces, day, references):
+    """``counted`` plus the exchangeable shares the balance sheet presents beside common, where the year's weighted basic
+    shares show the filing counts them with common (lululemon's 5,116,000 exchangeable shares, "the economic equivalent of
+    common shares", are in its EPS denominator): the count with them lies nearer the weighted basic shares than the count
+    without, and within SHARE_ANCHOR_LOOSE of them. Without that anchor nothing is added, and the count carries a note."""
+    extras = next((found for other in _faces_for(faces, day) for found in [exchangeable_shares(other, day)] if found), [])
+    if not extras or counted.get('status') in ('cover_count', 'gap'):
+        return counted
+    added = sum((Decimal(str(value)) for _, value in extras), Decimal(0))
+    base = Decimal(str(counted['value']))
+    weighted = next((references[name] for name in SHARE_ANCHOR_NAMES if (references.get(name) or {}).get('value')), None)
+    names = ', '.join(f'{_local(concept)} {_plain(value):,}' for concept, value in extras)
+    if weighted is None:
+        return dict(counted, exchangeable_not_added=(
+            f'The balance sheet presents exchangeable shares ({names}) beside common, and no weighted basic count is tagged '
+            'to show whether the filing counts them with common: they are not added.'))
+    w = Decimal(str(weighted['value']))
+    plain_gap, with_gap = abs(w / base - 1), abs(w / (base + added) - 1)
+    if with_gap < plain_gap and with_gap <= Decimal(str(SHARE_ANCHOR_LOOSE)):
+        parts = dict(counted.get('parts') or {})
+        for concept, value in extras:
+            parts['exchangeable_' + _local(concept)] = {'concept': concept, 'value': _plain(value)}
+        return dict(counted, value=_plain(base + added), status='derived', parts=parts, exchangeable_included=[
+            {'concept': concept, 'value': _plain(value)} for concept, value in extras], basis=(
+            (counted.get('basis') or 'Shares outstanding as presented.') + f' Plus the exchangeable shares the balance sheet presents '
+            f'beside common ({names}): the filing counts them with common in earnings per share (the year\'s weighted basic '
+            f'shares, {_plain(w):,}, are {float(w / (base + added)):.3f} of the count with them and {float(w / base):.3f} of '
+            'the common count alone). A special voting class, which has no economic rights, is not counted.'))
+    return dict(counted, exchangeable_not_added=(
+        f'The balance sheet presents exchangeable shares ({names}) beside common, but the year\'s weighted basic shares '
+        f'({_plain(w):,}) are no nearer the count with them ({float(w / (base + added)):.3f} of it) than without ({float(w / base):.3f}): '
+        'they are not added.'))
+
+
+def _share_anchors(line, calendar, splits):
+    """Check every carried year-end share count against the year's weighted basic shares, with the prior year's count as the
+    range buybacks and issuance can explain (share_anchor_check); the outcome goes on the source (``share_checks.anchor``),
+    the bracket says 'passed' only where the anchor passed, and a count no anchor bears out carries a warning."""
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        value, source = line['values'].get(year), line['sources'].get(year)
+        if value is None or not source or not source.get('share_checks'):
+            continue
+        checks = source['share_checks']
+        references = {name: {'value': item['value']} for name, item in checks.items()
+                      if isinstance(item, dict) and name in ('cover', 'weighted_basic', 'weighted_basic_and_diluted', 'weighted_diluted')
+                      and item.get('value')}
+        prior_value = line['values'].get(str(int(year) - 1))
+        prior_source = line['sources'].get(str(int(year) - 1)) or {}
+        if prior_value and prior_source.get('split_factor_to_latest_basis') != source.get('split_factor_to_latest_basis'):
+            prior_value = None
+        if prior_value and not .6 < float(prior_value) / float(value) < 1 / .6:
+            prior_value = None
+        anchor = share_anchor_check(value, references, prior_value, splits,
+                                    from_cover=bool(source.get('count_date_note')))
+        checks['anchor'] = anchor
+        if anchor['outcome'] == 'passed':
+            checks['bracket'] = 'passed' if checks.get('bracket') == 'passed' else checks.get('bracket')
+        else:
+            if checks.get('bracket') == 'passed':
+                checks['bracket'] = 'range only, not borne out by the weighted shares: ' + anchor['outcome']
+            if anchor['outcome'].startswith('warning'):
+                _warn(line, year, 'share_anchor', anchor['outcome'][len('warning: '):])
+
+
+# A total and the parts the balance sheet adds up to it: for one date the total equals the sum (within rounding).
+TOTALS_OVER_PARTS = (('operating_lease_liability', ('operating_lease_current', 'operating_lease_noncurrent')),
+                     ('finance_lease_liability', ('finance_lease_current', 'finance_lease_noncurrent')))
+PARTS_TOLERANCE = .002
+
+
+def _check_totals(lines, calendar):
+    """A total carried beside its own parts for the same date must equal their sum. Where the parts come from one later
+    filing than the total's (a restatement that moved a discontinued business out: Dollar Tree's 2024-02-03 lease
+    liability, 6,960.6m in its own 10-K, 899.8m + 3,042.3m in the next), the restated basis stands: the total is the sum
+    of the parts, with the replaced reading named. Otherwise the disagreement is a warning on the total and on each part.
+    A line carries cash and current investments at least as large as its plain cash: a smaller figure is a warning."""
+    for total, parts in TOTALS_OVER_PARTS:
+        line = lines[total]
+        for entry in calendar:
+            year = str(entry['fiscal_year'])
+            value = line['values'].get(year)
+            figures = [lines[part]['values'].get(year) for part in parts]
+            if value is None or any(figure is None for figure in figures):
+                continue
+            added = sum((Decimal(str(figure)) for figure in figures), Decimal(0))
+            if added <= 0 or Decimal(str(value)) <= 0:
+                continue   # a part of nil is no figure (a date before the lease standard), and absence is not a disagreement
+            # The parts and the total are rounded as their zeros show (Royal Caribbean's noncurrent 2,900m is to 0.1bn).
+            rounding = sum((Decimal(10) ** _trailing_zeros(Decimal(str(figure))) / 2 for figure in figures + [value]), Decimal(0))
+            if abs(Decimal(str(value)) - added) <= max(Decimal(1), rounding, Decimal(str(PARTS_TOLERANCE)) * abs(Decimal(str(value)))):
+                continue
+            source = line['sources'][year]
+            part_sources = [lines[part]['sources'].get(year) or {} for part in parts]
+            same = len({item.get('accession') for item in part_sources}) == 1 and part_sources[0].get('accession')
+            later = same and source.get('filed') and all((item.get('filed') or '') > source['filed'] for item in part_sources)
+            what = (f'{total} {_plain(Decimal(str(value))):,} ({source.get("accession")}, filed {source.get("filed")}) is not the sum '
+                    f'of its parts {" + ".join(parts)} ({" + ".join(f"{_plain(Decimal(str(f))):,}" for f in figures)} = '
+                    f'{_plain(added):,})')
+            if later:
+                new = dict(part_sources[0], concept=' + '.join(item['concept'] for item in part_sources),
+                           derived_from=[{'concept': item['concept'], 'value': _plain(Decimal(str(f)))}
+                                         for item, f in zip(part_sources, figures)],
+                           basis=(f'The sum of {" and ".join(parts)}, read from {part_sources[0].get("accession")} (filed '
+                                  f'{part_sources[0].get("filed")}), the latest filing presenting the date; the total tagged for the date '
+                                  f'in the earlier filing {source.get("accession")} ({source.get("concept")}, {_plain(Decimal(str(value))):,}) is on '
+                                  'the pre-restatement basis (a discontinued business or a restated scope) and is not carried.'),
+                           restated_basis={'replaced_value': value, 'replaced_concept': source.get('concept'),
+                                           'replaced_accession': source.get('accession'), 'replaced_filed': source.get('filed')})
+                _set(line, year, added, new)
+                _warn(line, year, 'total_vs_parts', what + '; the parts are from a later filing, so the restated basis stands and the total is their sum.',
+                      replaced_value=value, carried_value=_plain(added))
+            else:
+                message = what + '; no later filing restates the parts, so the figure cannot be told from the parts.'
+                _warn(line, year, 'total_vs_parts', message)
+                for part in parts:
+                    _warn(lines[part], year, 'total_vs_parts', message)
+    cash, combined = lines['cash'], lines['cash_and_current_investments']
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        carried = [item for item in (cash.get('warnings') or {}).get(year, []) if item['invariant'] == 'unpresented_balance']
+        if carried and (combined['sources'].get(year) or {}).get('face_check', {}).get('status') == 'unavailable':
+            _warn(combined, year, 'unpresented_balance', carried[0]['message'])
+        plain, both = cash['values'].get(year), combined['values'].get(year)
+        if plain is not None and both is not None and Decimal(str(plain)) > Decimal(str(both)) * Decimal('1.0005') + 1:
+            message = (f'cash {_plain(Decimal(str(plain))):,} ({(cash["sources"].get(year) or {}).get("accession")}) exceeds cash and current '
+                       f'investments {_plain(Decimal(str(both))):,} ({(combined["sources"].get(year) or {}).get("filing") or (combined["sources"].get(year) or {}).get("accession")}) '
+                       'for the same date: the two come from different statements or bases.')
+            _warn(cash, year, 'cash_vs_cash_and_investments', message)
+            _warn(combined, year, 'cash_vs_cash_and_investments', message)
+
+
+def _warn(line, year, invariant, message, **detail):
+    """Record that a carried figure disagrees with an independent check: on the line and year, beside the value."""
+    line.setdefault('warnings', {}).setdefault(year, []).append({'invariant': invariant, 'message': message, **detail})
 
 
 ANNUAL_BREAK_LINES = ('revenue', 'cost_of_revenue', 'gross_profit', 'operating_income', 'pretax_income', 'net_income',
