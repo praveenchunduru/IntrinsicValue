@@ -47,12 +47,13 @@ OUTPUT_FILES = ('report.md', 'report.html', 'report.pdf', 'model.xlsx', 'model.x
 # The line at the foot of page 1 (v0.10: "a small line at the foot of page 1"): what wrote the report and which run.
 DISCLOSURE = ('*{company}, run {run}, {date}. Valuation research written with AI ({writer}) from public documents and the '
               'model, checked by code and reviewed by {reviewer}. Not investment advice.*')
-# The closing notice (house style v0.14): the published brand's disclaimer wording in a neutral voice, and the AI notice. A
-# pipeline-written report is not hand-built. The sites carry no holdings line; single-company research needs one.
-CLOSING_NOTICE = ('*Notice. The views are the author\'s own, not those of any employer. This report rests solely on public '
-                  'information. It was written with AI from public documents and the model, so it can get things wrong: check '
-                  'the source. It is not investment advice. Data as of {date}; price at the {price_date} close. Holdings: no '
-                  'position in {company} is disclosed here.*')
+# The closing notice (house style v0.14, owner decision of 29 November 2026): it says plainly that an AI system wrote the
+# report from public filings, market data and the attached model, as valuation research and not investment advice, and keeps
+# the published brand's disclaimer wording. It claims no author's views and states no holdings. A pipeline-written report
+# is not hand-built.
+CLOSING_NOTICE = ('*Notice. An AI system wrote this report from public filings, market data and the attached model, as '
+                  'valuation research and not investment advice. It rests solely on public information, so it can get things '
+                  'wrong: check the source. Data as of {date}; price at the {price_date} close.*')
 NOT_FINAL = ('*Not final: {count} blocking finding{s} open ({ids}){model}; see report-checks.json.*')
 UNDER_REVIEW = '*Draft under review: the checks and the review of this copy have not finished.*'
 # Prices of the configured models, fitted to the cost the provider reported on 74 and 75 calls of
@@ -755,8 +756,8 @@ def run_label(folder, state):
 
 
 def closing_notice(inputs):
-    """The paragraph that closes the report: the brand's disclaimer wording, the AI notice, the data and price dates."""
-    return CLOSING_NOTICE.format(company=inputs.name, date=exhibits.long_date(inputs.v.raw('valuation_date')),
+    """The paragraph that closes the report: the AI notice, the brand's disclaimer wording, the data and price dates."""
+    return CLOSING_NOTICE.format(date=exhibits.long_date(inputs.v.raw('valuation_date')),
                                  price_date=exhibits.long_date(inputs.price_date))
 
 

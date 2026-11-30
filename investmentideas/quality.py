@@ -1538,8 +1538,11 @@ REPORT_NAVIGATION = re.compile(
     r'\b(?:sections?|cases?|proofs?|versions?|rounds?)\s+\d+(?:\.\d+)?\b|\bv\d+(?:\.\d+)+\b|\btables?\s+[A-Z]\d+\b|'
     r'\b(?:Inputs|Cases|Checks|Historicals|Peers|Model)\s+(?:sheet|tab)\b|\bthis\s+(?:version|draft)\b|'
     r'\b(?:previous|earlier|prior)\s+(?:version|draft)s?\b', re.I)
-REPORT_NOTICE_PHRASES = ('not investment advice', 'public information', 'written with ai', 'check the source', "author's own")
+REPORT_NOTICE_PHRASES = ('an ai system wrote', 'public filings, market data and the attached model', 'valuation research',
+                         'not investment advice', 'public information', 'check the source')
 REPORT_PROTOTYPE_LINE = re.compile(r'\bhand[- ]built\b|\bprototype\b', re.I)
+# Owner decision of 29 November 2026: the notice no longer claims an author's views or states a holding.
+REPORT_NOTICE_REMOVED = re.compile(r"\bviews\s+are\s+the\s+author'?s\s+own\b|\bposition\s+in\s+[^.]{1,60}\s+is\s+disclosed\b", re.I)
 
 # British spellings (rule 12: American spelling). A short, high-precision list.
 REPORT_BRITISH = re.compile(
@@ -2500,15 +2503,19 @@ def _voice_issues(material, draft, units, evidence_units):
     issues += _tldr_issues(draft)
     # Disclosure: the closing notice in the brand's words and the AI-written notice; no "hand-built prototype" line.
     low = reading.lower()
+    ai_phrases = ('an ai system wrote', 'public filings, market data and the attached model', 'valuation research')
     missing = [phrase for phrase in REPORT_NOTICE_PHRASES
-               if phrase not in low and not (phrase == 'written with ai' and material.get('owner_lines_approved'))]
+               if phrase not in low and not (phrase in ai_phrases and material.get('owner_lines_approved'))]
     hand = [m.group(0) for m in REPORT_PROTOTYPE_LINE.finditer(reading)]
+    hand += [m.group(0) for m in REPORT_NOTICE_REMOVED.finditer(reading)]
     if missing or hand:
-        issues.append(_report_issue('ai-notice', 'major', 'The closing notice is missing or wrong: it carries the brand\'s '
-                                    'disclaimer wording and says the report was written with AI; a pipeline-written report is '
-                                    'not hand-built.', 'Python writes the closing notice; restore it, and drop any "hand-built '
-                                    'prototype" line.', [f'missing: {phrase}' for phrase in missing] +
-                                    [f'"{x}" in a pipeline report' for x in hand]))
+        issues.append(_report_issue('ai-notice', 'major', 'The closing notice is missing or wrong: it says an AI system wrote '
+                                    'the report from public filings, market data and the attached model, as valuation research '
+                                    'and not investment advice, and carries the brand\'s disclaimer wording; it claims no '
+                                    'author\'s views and states no holdings; a pipeline-written report is not hand-built.',
+                                    'Python writes the closing notice; restore it, and drop any "hand-built prototype", '
+                                    '"views are the author\'s own" or holdings line.',
+                                    [f'missing: {phrase}' for phrase in missing] + [f'"{x}" in a pipeline report' for x in hand]))
     return issues
 
 

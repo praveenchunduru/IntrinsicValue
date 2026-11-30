@@ -58,10 +58,9 @@ The value turns on how far the margin rises from the 2025 level. The filings rep
 **Exhibit {summary}. level(fact_one)**
 '''
 
-NOTICE = ('*Notice. The views are the author\'s own, not those of any employer. This report rests solely on public '
-          'information. It was written with AI from public documents and the model, so it can get things wrong: check the '
-          'source. It is not investment advice. Data as of November 28, 2026; price at the November 25, 2026 close. '
-          'Holdings: no position in Acme is disclosed here.*')
+NOTICE = ('*Notice. An AI system wrote this report from public filings, market data and the attached model, as valuation '
+          'research and not investment advice. It rests solely on public information, so it can get things wrong: check the '
+          'source. Data as of November 28, 2026; price at the November 25, 2026 close.*')
 
 
 PAGE_ONE_FACTS = ((0.30, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin the share price requires',
@@ -676,17 +675,27 @@ class PublishedVoiceTests(unittest.TestCase):
         hand = self.issues(good, reading=good + '\n\n' + NOTICE + '\n\nA hand-built prototype, made from public documents.')
         self.assertTrue(any('hand-built' in item or 'prototype' in item for item in issue(hand, 'ai-notice')['items']))
         # Without the AI notice the report is not the pipeline's: the owner's own lines, approved, drop that phrase only.
-        no_ai = NOTICE.replace('It was written with AI from public documents and the model, so it can get things wrong: check the source. ',
-                               'Check the source. ')
+        no_ai = NOTICE.replace('An AI system wrote this report from public filings, market data and the attached model, as valuation '
+                               'research and not investment advice. It rests solely on public information, so it can get things '
+                               'wrong: check the source.', 'It rests solely on public information. It is not investment '
+                               'advice. Check the source.')
         self.assertIsNotNone(issue(self.issues(good, reading=good + '\n\n' + no_ai), 'ai-notice'))
         self.assertIsNone(issue(self.issues(good, reading=good + '\n\n' + no_ai, owner_lines_approved=True), 'ai-notice'))
         # The notice the stage writes carries every phrase, in a neutral voice, and the page-1 line is AI-written too.
-        text = R.CLOSING_NOTICE.format(company='Acme', date='November 28, 2026', price_date='November 25, 2026')
+        text = R.CLOSING_NOTICE.format(date='November 28, 2026', price_date='November 25, 2026')
         for phrase in quality.REPORT_NOTICE_PHRASES:
             self.assertIn(phrase, text.lower())
         self.assertEqual(quality.style_problems(text.strip('*')), [])
         self.assertIn('written with AI', R.DISCLOSURE)
         self.assertNotRegex(R.DISCLOSURE + R.CLOSING_NOTICE, r'(?i)hand-built|prototype|\bour\b|\bwe\b')
+        # Owner decision of 29 November 2026: no claim of the author's own views, no holdings line, and a plain AI notice.
+        self.assertNotRegex(text, r"(?i)author|employer|holdings|\bposition\b|disclosed here")
+        self.assertIn('An AI system wrote this report from public filings, market data and the attached model, as valuation '
+                      'research and not investment advice.', text)
+        for old in ("The views are the author's own, not those of any employer. ", 'Holdings: no position in Acme is disclosed here.'):
+            found = issue(self.issues(good, reading=good + '\n\n' + NOTICE + ' ' + old), 'ai-notice')
+            self.assertIsNotNone(found, old)
+            self.assertTrue(any('author' in item or 'position' in item for item in found['items']), old)
         kw = {'meta_line': '*Meta.*', 'disclosure': '*Disclosure line.*'}
         md, _ = W.assemble({'body': GOOD_PAGE_ONE + '\n[[financial-appendix]]\n'}, {}, closing_notice='*Closing notice.*', **kw)
         self.assertLess(md.index('[[financial-appendix]]'), md.index('*Closing notice.*'))
@@ -1114,7 +1123,7 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertEqual(record['peers']['basis'], 'forecast_plan')
             self.assertEqual(record['model']['status'], 'built')
             self.assertEqual((record['model']['master'], record['model']['engine']), ('OK', 'OK'))
-            self.assertGreater(record['model']['report_cases'], 10)
+            self.assertGreater(record['model']['report_cases'], 10, record['model'])
             keys = json.loads((folder / 'model.xlsx.keys.json').read_text())
             self.assertTrue(any(name.startswith('Report case: 15% return') for name in keys['cases']))
             for name in ('report.md', 'report.html', 'model.xlsx', 'report-sources.json', 'report-ledger.json',
@@ -1139,9 +1148,10 @@ class KOStageEndToEndTests(unittest.TestCase):
             md = (folder / 'report.md').read_text()
             self.assertNotRegex(md, r'\[[SD]\d+')
             self.assertNotIn('ai-notice', ids)                    # the stage writes the closing notice
-            self.assertIn("The views are the author's own", md)
-            self.assertIn('written with AI', md)
-            self.assertLess(md.index('The views are the author'), md.index('## Sources'))
+            self.assertNotIn("author's own", md)
+            self.assertNotIn('Holdings:', md)
+            self.assertIn('An AI system wrote this report from public filings, market data and the attached model', md)
+            self.assertLess(md.index('An AI system wrote this report'), md.index('## Sources'))
             self.assertIn('## Financial appendix', md)
             self.assertIn('The cases in the model', md)
             for table in ('Income statement', 'Balance sheet', 'Cash flow', 'cost of capital'):

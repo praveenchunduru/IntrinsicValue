@@ -1489,7 +1489,10 @@ def params_out(b, s):
     for c in cases:
         r = b.case_rows[c['key']]
         typed = _typed_numbers(ws, r, 'FHILMNO')
-        for c_ in [x for x in typed if x in 'FHI']:
+        # A case the report's exhibits show (group 'extra') carries the exhibit catalog's own grid of margin paths, which
+        # reaches past a what-if's ten points (a margin the price needs); its figures are tied to their built values
+        # by case_figures, which reads a slipped decimal as ERROR whatever the level.
+        for c_ in [x for x in typed if x in 'FHI' and c.get('group') != 'extra']:
             terms.append('IF(ABS(%s%d)>%s,1,0)' % (c_, r, ref('b_add')))
         for c_ in [x for x in typed if x in 'LM']:
             terms.append('IF(ABS(%s%d-%s)>%s,1,0)' % (c_, r, ref('mt'), ref('b_tax')))
