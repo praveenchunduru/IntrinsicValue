@@ -1817,13 +1817,38 @@ _CITE = re.compile(r'\s?\[((?:[SD]\d+(?:\s*[§#]\s*[\w.-]+)?)(?:\s*[,;]\s*[SD]\d
 _CITE_ID = re.compile(r'\b([SD]\d+)\b')
 
 
+# Every kind of block the writer's body can print. Nothing the writer wrote is exempt from a check: every kind below but
+# 'exhibit' (its title is a claim code composes and checks) and 'placeholder' (a fixed word code replaces) is the writer's
+# text and is read by every check. The kinds in WRITER_FORBIDDEN are not forms the writer may use at all (B1, review 4):
+# data belongs in an evidence table, the Sources list and the notices are written by code.
+TEXT_KINDS = ('heading', 'p', 'item', 'quote', 'table', 'italic', 'source', 'footnote', 'html')
+PROSE_KINDS = ('p', 'item', 'quote', 'table', 'italic', 'source', 'footnote', 'html')
+WRITER_FORBIDDEN = {'table': 'a pipe table in the prose (data belongs in an evidence table)',
+                    'italic': 'a whole-italic paragraph (code writes the subtitles and notices)',
+                    'source': 'a "Source:" or "Sources:" paragraph (code writes the source lines and the Sources list)',
+                    'footnote': 'a footnote (the report has none)', 'html': 'raw HTML or a comment'}
+PLACEHOLDERS = ('[[tiles]]', '[[contents]]', '[[financial-appendix]]')
+_ITALIC_PARA = re.compile(r'^(?:\*[^*\s].*[^*\s]\*|_[^_\s].*[^_\s]_|\*[^*\s]\*)$')
+_SOURCE_PARA = re.compile(r'^\**Sources?\**\s*:', re.I)
+_FOOTNOTE = re.compile(r'^\[\^[^\]]+\]:')
+
+
 def report_paragraphs(body):
-    """[(section, kind, text)] for each block of the writer's body: kind is heading, exhibit, table, item, quote or p."""
+    """[(section, kind, text)] for each block of the writer's body. kind is heading, exhibit, placeholder, table (one row), item,
+    quote or p, or a form the writer may not use (italic, source, footnote, html: see WRITER_FORBIDDEN). The kind says what a
+    block is; it never exempts a block from a check."""
     out, section, para, kind = [], 'Opening', [], None
 
     def flush():
         if para:
-            out.append((section, kind or 'p', ' '.join(para)))
+            text = ' '.join(para)
+            what = kind or 'p'
+            if what == 'p':
+                if _SOURCE_PARA.match(text):
+                    what = 'source'
+                elif _ITALIC_PARA.match(text) and not text.startswith('**'):
+                    what = 'italic'
+            out.append((section, what, text))
         para.clear()
     for raw in (body or '').split('\n'):
         line = raw.rstrip()
@@ -1845,12 +1870,24 @@ def report_paragraphs(body):
             flush()
             out.append((section, 'exhibit', stripped))
             continue
-        if stripped.startswith('|') or stripped.startswith('[['):
+        if stripped.startswith('|'):
             flush()
-            out.append((section, 'table' if stripped.startswith('|') else 'placeholder', stripped))
+            out.append((section, 'table', stripped))
+            continue
+        if stripped.startswith('[['):
+            flush()
+            out.append((section, 'placeholder', stripped))
+            continue
+        if _FOOTNOTE.match(stripped):
+            flush()
+            out.append((section, 'footnote', stripped))
+            continue
+        if stripped.startswith('<'):
+            flush()
+            out.append((section, 'html', stripped))
             continue
         item = re.match(r'^(?:[-*+]|\d+[.)])\s+(.*)$', stripped)
-        if item:
+        if item and not re.match(r'^\*[^*\s].*\*$', stripped):
             flush()
             out.append((section, 'item', item.group(1)))
             continue
@@ -1873,15 +1910,28 @@ def report_paragraphs(body):
     return out
 
 
+def _table_cells(text):
+    """The words of one pipe-table row, as a line of text (the separator row of dashes holds none)."""
+    cells = [c.strip() for c in text.strip().strip('|').split('|')]
+    if all(re.fullmatch(r':?-{2,}:?', c) or not c for c in cells):
+        return ''
+    return ' '.join(c for c in cells if c)
+
+
+def _unit_text(kind, text):
+    return _table_cells(text) if kind == 'table' else text
+
+
 def report_prose(body, *, with_citations=False):
-    """The writer's sentences: paragraphs, list items and the answer box; no headings, exhibits, tables or sources."""
+    """The writer's sentences: paragraphs, list items, the answer box, and any table row, italic paragraph or source line the
+    writer printed (no block of the writer's is skipped); no headings, exhibit lines or placeholders."""
     keep = []
     for section, kind, text in report_paragraphs(body):
-        if section == 'Sources' or kind not in ('p', 'item', 'quote'):
+        if kind not in PROSE_KINDS:
             continue
-        if re.match(r'^\*[^*].*\*$', text) or re.match(r'^Sources?:\s', text):
-            continue                                     # a meta line or a source line
-        keep.append(text if with_citations else strip_citations(text))
+        text = _unit_text(kind, text)
+        if text:
+            keep.append(text if with_citations else strip_citations(text))
     return '\n'.join(keep)
 
 
@@ -1896,13 +1946,15 @@ def citations(text):
 
 
 def writer_units(body):
-    """[(section, kind, text, refs)] of the writer's own words: the title, every heading, paragraph, list item and the
-    answer box, without citations or bold markers (headings without their number and kind tag)."""
+    """[(section, kind, text, refs)] of the writer's own words: the title, every heading, paragraph, list item, table row and
+    the answer box, and every other block the writer printed, without citations or bold markers (headings without their
+    number and kind tag). No block form is left out."""
     out = []
     for section, kind, text in report_paragraphs(body):
-        if section == 'Sources' or kind not in ('heading', 'p', 'item', 'quote'):
+        if kind not in TEXT_KINDS:
             continue
-        if kind == 'p' and (re.match(r'^\*[^*].*\*$', text) or re.match(r'^Sources?:\s', text)):
+        text = _unit_text(kind, text)
+        if not text:
             continue
         refs = citations(text)
         plain = strip_citations(text).replace('**', '')
@@ -1935,7 +1987,9 @@ _SUPERLATIVES = (
                            r'arguments|case|reason|reasons|evidence|point|points|question|test|reading|risk|risks|objection|'
                            r'answer|explanation|version|terms)\b)', re.I)),
     ('record', re.compile(r'\brecord\s+(?:highs?|lows?|levels?|years?|margins?|profits?)\b|\bon\s+record\b|\ball[- ]time\b|'
-                          r'\bever\s+(?:recorded|reported|earned|posted)\b', re.I)),
+                          r'\bever\s+(?:recorded|reported|earned|posted)\b|\b(?:a|new)\s+record\b(?!\s+(?:of|held|shows?|in\s+the\s+filings))|'
+                          r'\bin\s+(?:the|its|our)\s+(?:full\s+|entire\s+|whole\s+)?(?:record|history)\b|\bof\s+all\s+time\b|'
+                          r'(?<![\w-])ever(?![\w-])(?!\s+(?:since|so))', re.I)),
     ('never', re.compile(r'\b(?:has|have|had|was|were|is)\s+never\b|\bnever\s+(?:once\s+)?(?:cut|fell|fallen|missed|lost|reported|'
                          r'raised|exceeded|earned|dropped|declined|grew|grown|paid|posted|failed|reached|recovered|regained)\b', re.I)),
     ('only', re.compile(r'\bthe\s+only\b|\bthe\s+one\s+(?:company|retailer|peer|rival|chain|business)\b|\balone\s+among\b', re.I)),
@@ -1996,6 +2050,9 @@ def superlative_problems(units, record, facts=(), pool=None):
         unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text)
         for sentence in RT.split_sentences(unquoted):
             found = [(k, m) for k, rx in _SUPERLATIVES for m in rx.finditer(sentence)]
+            if any(k == 'extreme' for k, _ in found):
+                # "the lowest in the record": one claim, read by its superlative word; the phrase only sets its span
+                found = [(k, m) for k, m in found if not (k == 'record' and not re.search(r'high|low|best|worst', m.group(0), re.I))]
             if not found:
                 continue
             problems = []
@@ -2011,9 +2068,20 @@ def superlative_problems(units, record, facts=(), pool=None):
                         problems.append(f'the record held covers {last - first + 1} years (FY{first} to FY{last}), not {count}')
             metrics = RT.metric_words(sentence)
             subjects = RT.named_subjects(pool, sentence) if pool is not None else set()
-            years = {y for y, _ in RT.years_of(sentence)}
-            on_line = [f for f in supporting if not metrics or not RT.metric_words(f.get('noun') or f.get('metric'))
-                       or metrics & RT.metric_words(f.get('noun') or f.get('metric'))]
+            years = {y for y, _ in RT.years_of(sentence, getattr(pool, 'fye_month', None))}
+            sentence_words = RT.content_words(sentence)
+
+            def _on_line(f):
+                # A fact is on the sentence's line when they share a metric word; a fact whose line has no metric word (a
+                # turnover, a ratio) is on it only when its own words are in the sentence.
+                theirs = RT.metric_words(f.get('noun') or f.get('metric'))
+                if not metrics:
+                    return True
+                if theirs:
+                    return bool(metrics & theirs)
+                own = RT.distinct_words(str(f.get('noun') or f.get('metric') or ''))
+                return bool(own) and len(own & sentence_words) >= min(2, len(own))
+            on_line = [f for f in supporting if _on_line(f)]
             for k, m in found:
                 if not metrics and k in ('extreme', 'record', 'never', 'streak', 'first'):
                     problems.append('the superlative names no line the record could check it against')
@@ -2042,7 +2110,7 @@ def superlative_problems(units, record, facts=(), pool=None):
 _GROUP_SCOPE = re.compile(r'\bof (?:any|all|the (?:group|peers|six|five|four|\d+) ?(?:companies|retailers|rivals|peers|segments)?)\b|'
                           r'\bamong\b|\bof (?:its|the) (?:peers|rivals|competitors|group)\b|\bin (?:the|its) (?:industry|group|sector)\b|'
                           r'\b(?:retailers?|rivals?|peers?|competitors?|companies)\b', re.I)
-_TIME_SCOPE = re.compile(r'\bon record\b|\brecord\s+(?:highs?|lows?|levels?|years?)\b|\bsince\b|\bin (?:the )?(?:last |past )?(?:\d+|'
+_TIME_SCOPE = re.compile(r'\bin (?:the|its|our) (?:full |entire |whole )?(?:record|history)\b|\bof all time\b|\ba record\b|\bon record\b|\brecord\s+(?:highs?|lows?|levels?|years?)\b|\bsince\b|\bin (?:the )?(?:last |past )?(?:\d+|'
                          r'two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|twenty) '
                          r'(?:fiscal )?years\b|\bof the (?:decade|record)\b|\bever\b|\bin (?:its|our) (?:history|record)\b|'
                          r'\ball[- ]time\b', re.I)
@@ -2059,16 +2127,33 @@ def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool)
     from . import report_trace as RT
     company = pool.company if pool is not None else None
     word = (m.group(1) if m.groups() and m.group(1) else m.group(0)).lower()
-    direction = 'highest' if (word in _HIGH or re.search(r'high|record', word)) else 'lowest' if (word in _LOW or 'low' in word) else None
+    direction = 'lowest' if (word in _LOW or 'low' in word) else 'highest' if (
+        word in _HIGH or re.search(r'high|record\s+(?:years?|profits?|margins?|levels?)', word)) else None
     if k in ('extreme', 'record'):
         since = re.search(r'\bsince\s+(?:FY\s?)?((?:19|20)\d\d)\b', sentence[m.start():])
         if since:
+            # "Since FY2024" claims the line at its extreme over exactly that span: a fact whose own span starts at or after the
+            # claimed year does not support a longer one, and the holder and the figure the sentence states must be the fact's.
             claimed = int(since.group(1))
+            named_years = years - {claimed}
+            reasons = []
             for f in facts:
                 if f.get('kind') == 'since' and (direction is None or f.get('which') == direction):
-                    held = RT.label_years(f.get('since'), getattr(pool, 'base_fy', None))
-                    if held and min(held) <= claimed:
-                        return None
+                    held = RT.label_years(f.get('since'), getattr(pool, 'base_fy', None), getattr(pool, 'fye_month', None))
+                    if not held or min(held) > claimed:
+                        continue
+                    holder = RT.label_years(f.get('entity'), getattr(pool, 'base_fy', None), getattr(pool, 'fye_month', None))
+                    if named_years and holder and not (holder & named_years):
+                        reasons.append(f'the {direction or "extreme"} since {claimed} on this line belongs to FY{min(holder)}, not to the year the sentence names')
+                        continue
+                    unit = _fact_units(f)
+                    figs_same = [fig for fig in figs if unit and ((unit[0] == 'pct' and 'pct' in fig.units[:1]) or unit[0] in fig.units[:1])]
+                    if figs_same and not any(_figure_is(fig, f.get('value'), f) for fig in figs_same):
+                        reasons.append(f'the {direction or "extreme"} {f.get("noun") or f.get("metric")} since {claimed} is {_shown(f, f.get("value"))}')
+                        continue
+                    return None
+            if reasons:
+                return '; '.join(dict.fromkeys(reasons[:2]))
             return (f'no fact of the record shows this line at its {direction or "extreme"} since {claimed}; the record '
                     f'holds no such "since" fact on this line')
         extremes = [f for f in facts if f.get('kind') in ('extreme', 'rank') and (direction is None or f.get('kind') == 'rank'
@@ -2077,6 +2162,9 @@ def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool)
             return f'no {direction or "highest or lowest"} fact of the record holds this line'
         named_others = {s for s in subjects if s not in ('S&P 500', 'peer median')}
         reasons = []
+        if _TIME_SCOPE.search(sentence) and not _WINDOW.search(sentence) and not years and not figs and not named_others:
+            return (f'the {direction or "extreme"} over time names no year and no figure, so the record holds nothing to check it '
+                    f'against')
         for f in extremes:
             leader = f.get('entity') if f.get('kind') == 'extreme' else f.get('leader')
             value = f.get('value') if f.get('kind') == 'extreme' else f.get('leader_value')
@@ -2203,6 +2291,9 @@ def report_checks(material):
     pool = material.get('pool')
     prose = report_prose(draft)
     units = writer_units(draft)
+    # The writer's own text is the draft: every check reads it, and nothing is skipped as "meta" or "source". What code adds to
+    # the reading copy (the meta line, subtitles, source lines, notices) is read by the code-text check, not here.
+    own = draft or reading
     evidence_units = [(f'evidence table {key}', field, text, []) for key, field, text in material.get('evidence_text') or []]
     issues = []
     # Bold (rule 12, v0.14): the TL;DR and the key takeaways on page 1, as complete claims; the body is plain prose.
@@ -2213,7 +2304,7 @@ def report_checks(material):
                                     '(rule 12): bold is for the TL;DR and the key takeaways, as complete claims.',
                                     'Bold a whole sentence that makes the claim, or remove the bold.', labels))
     in_body = [f'{section}: {m.group(1)[:60]}' for section, kind, text in report_paragraphs(draft)
-               if section != 'Opening' and not section.startswith('Appendix') and kind in ('p', 'item', 'quote')
+               if section != 'Opening' and not section.startswith('Appendix') and kind in PROSE_KINDS
                for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text)]
     if in_body:
         issues.append(_report_issue('bold-use', 'major', 'Bold in the body sections: the body is plain prose (rule 12).',
@@ -2232,11 +2323,27 @@ def report_checks(material):
                                     [f'{words:,} words against {low_words:,} to {high_words:,}']))
     # A question-and-answer opener (rule 5: there is none; version 3.2 tried it and was turned down).
     qa = [f'{section}: {text[:80]}' for section, kind, text in report_paragraphs(draft)
-          if kind in ('p', 'item', 'quote') and section != 'Sources' and
+          if kind in PROSE_KINDS and
           re.match(r'^\W{0,4}(?:Q|Question)\s*[:.]\s|^\W{0,4}(?:A|Answer)\s*:\s', text)]
     if qa:
         issues.append(_report_issue('qa-opener', 'major', 'A "Q:" or "A:" opener: the report has no question-and-answer '
                                     'sections (rule 5).', 'Open with the claim; no question first.', qa))
+    # The block forms the writer may use (B1, review 4): headings, paragraphs, lists, quotations and the exhibit and placeholder
+    # lines. A table in the prose, an italic or "Source:" paragraph, a footnote, raw HTML, a Sources heading or a placeholder
+    # of code's own are refused outright, and every word they hold is still read by every check below.
+    forms = []
+    for section, kind, text in report_paragraphs(draft):
+        if kind in WRITER_FORBIDDEN:
+            forms.append(f'{WRITER_FORBIDDEN[kind]}: {_unit_text(kind, text)[:100] or text[:60]} ({section})')
+        elif kind == 'heading' and re.match(r'^(?:Sources?|Notes?|References|Footnotes?|Bibliography)\b', text, re.I):
+            forms.append(f'a "{text[:40]}" heading (code writes the Sources list): {section}')
+        elif kind == 'placeholder' and text not in PLACEHOLDERS:
+            forms.append(f'a placeholder line of code\'s own: {text[:60]} ({section})')
+    if forms:
+        issues.append(_report_issue('block-form', 'blocker', 'A block form the writer may not use: the body holds headings, '
+                                    'paragraphs, lists, quotations, exhibit lines and the three placeholders only.',
+                                    'Put tabular data in an evidence table, write the claim as a paragraph, and leave the '
+                                    'sources, notices and subtitles to code.', forms))
     # Bans, dashes and the voice fails over everything the writer wrote: title, headings, prose, evidence-table text.
     banned, dashes, voice = [], [], []
     for section, kind, text, _ in units + evidence_units:
@@ -2258,7 +2365,7 @@ def report_checks(material):
         issues.append(_report_issue('em-dash', 'major', 'Em dashes (or a spaced en dash or double hyphen used as one), which '
                                     'the owner bans in every line, headings and tables included.',
                                     'Rewrite with a comma, a colon or two sentences.', dashes))
-    fails, reviews, notes = voice_tells(report_prose(reading))
+    fails, reviews, notes = voice_tells(report_prose(own))
     fails = [f for f in fails if f[0] != 'em-dash']
     voice_items = [f'{rule}: {fragment} ({why})' for rule, fragment, why in fails]
     voice_items += [f'voice-tell: {x}' for x in voice if not any(x.split(' (')[0][:40] in item for item in voice_items)]
@@ -2270,7 +2377,7 @@ def report_checks(material):
         issues.append(_report_issue('voice-review', 'minor', 'Lines for the reviewer\'s judgment under the voice rules '
                                     '(not verdicts).', 'Keep factual negations and literal uses; rewrite the rest.',
                                     [f'{rule}: {fragment} ({why})' for rule, fragment, why in reviews] + notes))
-    reading_prose = report_prose(reading)
+    reading_prose = report_prose(own)
     unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', reading_prose)
     relative = [f'{m.group(0)}: {s[:140]}' for s in _voice_sentences(unquoted) for m in REPORT_RELATIVE_DATES.finditer(s)]
     if relative:
@@ -2280,6 +2387,8 @@ def report_checks(material):
     words = [m.group(0) for m in REPORT_FRACTION_WORDS.finditer(unquoted)]
     words += [m.group(0) for _, _, text, _ in units for m in RT.NUMBER_IN_WORDS.finditer(
         re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text))]
+    words += [f.display for _, _, text, _ in units for f in RT.figures(re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text))
+              if f.words and f.kind == 'fraction' and f.display not in words]
     if words:
         issues.append(_report_issue('number-words', 'major', 'Figures or fractions written in words (rule 10: numbers as '
                                     'numbers, 13% and $36, never "an eighth" or "thirty-six dollars").',
@@ -2289,8 +2398,8 @@ def report_checks(material):
     if names:
         issues.append(_report_issue('two-names', 'minor', 'Two names for one line (rule 10).',
                                     'Use one name for each line throughout.', names))
-    sentences_only = '\n'.join(strip_citations(text) for section, kind, text in report_paragraphs(reading)
-                               if kind == 'p' and section != 'Sources' and not re.match(r'^\*[^*].*\*$|^Sources?:\s|^\*\*TL;DR', text))
+    sentences_only = '\n'.join(strip_citations(text) for section, kind, text in report_paragraphs(own)
+                               if kind in ('p', 'italic', 'source') and not re.match(r'^\*\*TL;DR', text))
     carried = [f'{m.group(0)}: {why}' for pattern, why in REPORT_NOT_CARRIED
                for m in re.finditer(pattern, sentences_only if 'tilde' in why else reading_prose, re.I)]
     british = sorted(set(m.group(0) for m in REPORT_BRITISH.finditer(reading_prose)))
@@ -2570,7 +2679,7 @@ def bold_fragments(draft):
     lone number, the start of a sentence that runs on in roman). The dialect's own labels are exempt."""
     out = []
     for section, kind, text in report_paragraphs(draft):
-        if kind not in ('p', 'item', 'quote'):
+        if kind not in PROSE_KINDS:
             continue
         for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text):
             span = m.group(1).strip()
@@ -2691,7 +2800,7 @@ def _tldr_issues(draft):
     head = page1[:debate.start()] if debate else page1
     abstract = None
     for section, kind, text in report_paragraphs(head):
-        if kind == 'p' and not text.startswith(('*', '[[', '#')) and not text.startswith('Sources'):
+        if kind == 'p' and not text.startswith(('*', '[[', '#')):
             abstract = text
             break
     low, high = REPORT_ABSTRACT_WORDS

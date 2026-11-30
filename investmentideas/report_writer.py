@@ -838,6 +838,11 @@ def edit_problem(quote, replacement, finding, pool, body=None):
     for phrase in VOICE_BANNED:
         if new.lower().count(phrase) > old.lower().count(phrase):
             return 'replacement adds a phrase on the voice file\'s banned list: ' + phrase
+    from .quality import report_paragraphs, WRITER_FORBIDDEN
+    forms = lambda text: [k for _, k, t in report_paragraphs(text) if k in WRITER_FORBIDDEN or
+                          (k == 'heading' and re.match(r'^(?:Sources?|Notes?|References|Footnotes?)\b', t, re.I))]
+    if len(forms(new)) > len(forms(old)):
+        return 'replacement adds a block form the writer may not use (a table, an italic or "Source:" paragraph, a footnote, a Sources heading)'
     was = [c for c, _ in style_problems(old)]
     now = style_problems(new)
     for check in dict.fromkeys(c for c, _ in now):

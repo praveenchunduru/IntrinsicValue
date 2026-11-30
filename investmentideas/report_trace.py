@@ -133,12 +133,38 @@ _FY = re.compile(r'\bFY\s?(\d{4})\b|\bfiscal(?:\s+year)?\s+(\d{4})\b', re.I)
 _CAL = re.compile(r'(?<![\w$.])((?:19|20)\d\d)(?![\w%]|\.\d)')
 
 
-def years_of(text):
-    """{(year, 'fy' or 'cal')} the text names: FY2026, fiscal 2026, and calendar years (2025, January 2026)."""
+_MONTH_YEAR_DATE = re.compile(r'\b(' + _MONTH_RE + r')\s+((?:19|20)\d\d)\b', re.I)
+_ANNUAL_TO = re.compile(r'\b(?:year|twelve\s+months|12\s+months|fiscal\s+year)\s+(?:to|ended|ending|through)\s+$', re.I)
+INVALID_YEAR = 1                  # a period no fiscal year of the filer is: it matches no fact
+
+
+def _month_number(name):
+    key = name.lower().rstrip('.')[:3]
+    return next((i + 1 for i, month in enumerate(MONTHS) if month[:3] == key), None)
+
+
+def years_of(text, fye_month=None):
+    """{(year, 'fy' or 'cal')} the text names: FY2026, fiscal 2026, and calendar years (2025). A month and year
+    ("January 2025", "the quarter to October 2025") is resolved with the filer's fiscal year end (``fye_month``) into the
+    fiscal year that date falls in, and "the year to <a month that is not the year end>" is no fiscal year of the filer;
+    with no year end known it reads as the calendar year, as before."""
     out = set()
-    for m in _FY.finditer(text or ''):
+    text = text or ''
+    if fye_month:
+        def month_year(m):
+            month = _month_number(m.group(1))
+            year = int(m.group(2))
+            if month is None or not 1950 <= year <= 2060:
+                return m.group(0)
+            if month != fye_month and _ANNUAL_TO.search(text[max(0, m.start() - 24):m.start()]):
+                out.add((INVALID_YEAR, 'fy'))                 # "the year to December 2026" for a filer whose year ends in January
+            else:
+                out.add((year + (1 if month > fye_month else 0), 'fy'))
+            return ' ' * len(m.group(0))
+        text = _MONTH_YEAR_DATE.sub(month_year, text)
+    for m in _FY.finditer(text):
         out.add((int(m.group(1) or m.group(2)), 'fy'))
-    stripped = _FY.sub(' ', text or '')
+    stripped = _FY.sub(' ', text)
     for m in _CAL.finditer(stripped):
         year = int(m.group(1))
         if 1950 <= year <= 2060:
@@ -167,9 +193,21 @@ _FORECAST_WORDS = re.compile(r'\b(?:forecast(?:s|ed)?|project(?:s|ed|ion)?|expec
                              r'pessimistic|optimistic|base|price requires|requires|needs|implies|would|will|by FY)\b', re.I)
 
 
-def _stated_years(text):
+def _stated_years(text, fye_month=None):
     """The years a text names as a period: not the year of a full date ("as of November 25, 2026")."""
-    return years_of(_FULL_DATE.sub(' ', text or ''))
+    return years_of(_FULL_DATE.sub(' ', text or ''), fye_month)
+
+
+# The length of a period a sentence names when it is not a year: a quarter, a half or nine months. An annual figure is
+# never the figure of one of these, and a figure of one of these is never the figure of a year.
+_SUB_PERIODS = (('quarter', re.compile(r'\b(?:quarter|Q[1-4]|three\s+months|3\s+months|13\s+weeks)\b', re.I)),
+                ('half', re.compile(r'\b(?:(?:first|second|1st|2nd)\s+half|half[- ]year|H[12]|six\s+months|6\s+months|26\s+weeks)\b', re.I)),
+                ('nine', re.compile(r'\b(?:nine\s+months|9\s+months|year[- ]to[- ]date|YTD)\b', re.I)))
+
+
+def sub_periods(text):
+    """{'quarter', 'half', 'nine'} the text names as the length of a period; empty for a year or no period."""
+    return frozenset(name for name, rx in _SUB_PERIODS if rx.search(text or ''))
 
 
 def label_years(label, base_fy=None, fye_month=None):
@@ -252,9 +290,11 @@ def scenario_mentions(text):
 # ---------------------------------------------------------------- the pool
 class Entry:
     __slots__ = ('value', 'unit', 'subject', 'years', 'noun', 'line', 'metrics', 'scenario', 'tokens', 'origin', 'rate', 'span',
-                 'kind', 'sign')
+                 'kind', 'sign', 'sub')
 
-    def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None, line=None, span=False, kind=None):
+    def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None, line=None, span=False, kind=None,
+                 period=None):
+        self.sub = sub_periods(period)          # the length of its period when it is not a year ('quarter', 'half', 'nine')
         self.span = span                        # a figure over several years (a compound rate, a change), which a sentence names by both ends
         # What the figure is: 'level', 'pts' (a change in points), 'relchange' (a change in percent or a multiple of a
         # span), 'change_abs' (a change in amounts), 'effect' (a bridge effect, a gap, a margin to add: printed as points)
@@ -339,6 +379,15 @@ class Pool:
             self.subjects.setdefault(alias, 'peer median')
         for alias in ('s&p 500', 'the index', 'stylized s&p 500'):
             self.subjects.setdefault(alias, 'S&P 500')
+        # The counts the pool itself knows: how many segments and peers the run holds ("three segments" is a claim like any figure).
+        own_segments = {_norm(n) for n in segments or () if n and _norm(n) and _norm(n) != _norm(company)}
+        if own_segments:
+            self.add(len(own_segments), 'count', noun='segments businesses divisions', line='segments businesses divisions',
+                     origin='the run\'s segment list')
+        own_peers = {_norm(n) for n in peers or () if n and _norm(n)}
+        if own_peers:
+            self.add(len(own_peers), 'count', noun='peers companies rivals competitors retailers',
+                     line='peers companies rivals competitors retailers', origin='the run\'s peer list')
 
     # names
     def alias(self, name, canonical=None):
@@ -391,13 +440,14 @@ class Pool:
 
     # facts
     def add(self, value, unit, *, subject=None, years=(), noun=None, scenario=None, tokens=(), origin='', rate=None,
-            line=None, span=False, kind=None):
+            line=None, span=False, kind=None, period=None):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) > 1e16:
             return None
         if unit not in UNITS:
             return None
         canonical, extra = self.subject_of(subject) if subject is not None else (None, frozenset())
-        entry = Entry(value, unit, canonical, years, noun, scenario, frozenset(tokens or ()) | extra, origin, rate, line, span, kind)
+        entry = Entry(value, unit, canonical, years, noun, scenario, frozenset(tokens or ()) | extra, origin, rate, line, span, kind,
+                      period)
         self.entries.append(entry)
         if rate:
             self.rates.setdefault(rate, []).append(entry)
@@ -407,6 +457,12 @@ class Pool:
     def finish(self):
         if self._finished:
             return self
+        if not getattr(self, '_cases_counted', False):
+            self._cases_counted = True
+            scenarios = {e.scenario for e in self.entries if e.scenario in ('bear', 'base', 'bull')}
+            if scenarios >= {'bear', 'bull'}:
+                self.entries.append(Entry(len(scenarios | {'base'}), 'count', None, (), 'cases scenarios versions',
+                                          None, (), 'the run\'s scenarios', line='cases scenarios versions'))
         self._index = {}
         for i, e in enumerate(self.entries):
             self._index.setdefault(e.unit, []).append((e.value, i))
@@ -476,9 +532,10 @@ def split_sentences(text):
 
 
 class Figure:
-    __slots__ = ('display', 'number', 'decimals', 'units', 'scale', 'start', 'end', 'words', 'kind', 'printed')
+    __slots__ = ('display', 'number', 'decimals', 'units', 'scale', 'start', 'end', 'words', 'kind', 'printed', 'noun')
 
-    def __init__(self, display, number, decimals, units, scale, start, end, words=False, kind='figure', printed=None):
+    def __init__(self, display, number, decimals, units, scale, start, end, words=False, kind='figure', printed=None, noun=None):
+        self.noun = noun                # the thing a spelled count counts ("segments")
         self.display, self.number, self.decimals, self.units, self.scale = display, number, decimals, units, scale
         self.start, self.end, self.words, self.kind = start, end, words, kind
         self.printed = printed          # the unit as printed: 'pct' (%), 'pts' (points), 'bp' (basis points) or None
@@ -588,6 +645,56 @@ def figures(text):
             units, scale = ('count', 'usd'), SCALES[u]
         printed = 'pts' if units[0] == 'pts' else 'pct' if units[0] == 'pct' else 'bp' if units[0] == 'bp' else None
         yield Figure(m.group(0), value, 0, units, scale, m.start(), m.end(), words=True, printed=printed)
+    yield from word_figures(text)
+
+
+# Numbers written in words that are still claims (rule 10 wants them as numbers; until the writer does, they are traced like
+# any figure): fractions ("half", "a third", "two-thirds"), multiples ("doubled", "tripled", "twice") and small counts.
+_FRACTION_NUM = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9}
+_FRACTION_DEN = {'half': 2, 'halves': 2, 'third': 3, 'thirds': 3, 'fourth': 4, 'fourths': 4, 'quarter': 4, 'quarters': 4, 'fifth': 5,
+                 'fifths': 5, 'sixth': 6, 'sixths': 6, 'seventh': 7, 'sevenths': 7, 'eighth': 8, 'eighths': 8, 'ninth': 9,
+                 'ninths': 9, 'tenth': 10, 'tenths': 10}
+_FRACTION = re.compile(
+    r'(?<![\w-])(?P<num>a|an|one|two|three|four|five|six|seven|eight|nine)[- ](?P<den>thirds?|fourths?|quarters?|fifths?|sixths?|'
+    r'sevenths?|eighths?|ninths?|tenths?)(?![\w-])(?!\s+(?:quarter|party|time|year|case|tier|round|wave|leg|consecutive|straight|day|'
+    r'week|month|place|largest|biggest|segment|of\s+(?:the\s+)?(?:fiscal|year|quarter)))', re.I)
+_HALF = re.compile(r'(?<![\w-])(?<!first )(?<!second )(?<!1st )(?<!2nd )(?:half|halves)(?![\w-])(?!\s+(?:a\s+(?:percentage\s+)?point|year|'
+                   r'yearly|of\s+(?:the\s+)?(?:fiscal|year)|the\s+year))(?!-(?:year|point))', re.I)
+_IN_TEN = re.compile(r'\b(?P<num>one|two|three|four|five|six|seven|eight|nine)\s+(?:in|out\s+of)\s+(?P<den>three|four|five|six|eight|ten|twenty)\b', re.I)
+_MULTIPLE = re.compile(r'(?<![\w-])(?:(?P<mult>doubl(?:ed|es|ing)|tripl(?:ed|es|ing)|quadrupl(?:ed|es|ing)|halv(?:ed|es|ing))|'
+                       r'(?P<twice>twice)|(?P<fold>(?:two|three|four|five|six|seven|eight|nine|ten)[- ]?fold))(?![\w-])', re.I)
+_MULT_VALUE = {'doubl': 2.0, 'tripl': 3.0, 'quadrupl': 4.0, 'halv': 0.5}
+_FOLD = {'two': 2.0, 'three': 3.0, 'four': 4.0, 'five': 5.0, 'six': 6.0, 'seven': 7.0, 'eight': 8.0, 'nine': 9.0, 'ten': 10.0}
+_COUNTED = re.compile(r'(?<![\w-])(?P<w>two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:main|major|reportable|operating|'
+                      r'business|distinct|different|other|top|largest|biggest)\s+)?(?P<noun>segments|companies|peers|rivals|competitors|retailers|'
+                      r'cases|scenarios|versions|businesses|divisions|brands|banners|formats)\b', re.I)
+
+
+def word_figures(text):
+    """Figures written in words that are not covered by NUMBER_IN_WORDS: fractions, multiples and small counts."""
+    for m in _FRACTION.finditer(text):
+        den = _FRACTION_DEN[m.group('den').lower()]
+        num = _FRACTION_NUM[m.group('num').lower()]
+        if m.group('den').lower() in ('quarter', 'quarters') and m.group('num').lower() in ('a', 'an', 'one') and \
+                re.match(r'^\s*(?:[a-z]+\s+)?(?:ago|earlier|later|before|after)\b', text[m.end():], re.I):
+            continue                                          # "a quarter ago" is a period
+        yield Figure(m.group(0), 100.0 * num / den, 0, ('pct', 'pts'), 1.0, m.start(), m.end(), words=True, kind='fraction', printed='pct')
+    for m in _HALF.finditer(text):
+        yield Figure(m.group(0), 50.0, 0, ('pct', 'pts'), 1.0, m.start(), m.end(), words=True, kind='fraction', printed='pct')
+    for m in _IN_TEN.finditer(text):
+        yield Figure(m.group(0), 100.0 * _FRACTION_NUM[m.group('num').lower()] / word_value(m.group('den')), 0, ('pct', 'pts'), 1.0,
+                     m.start(), m.end(), words=True, kind='fraction', printed='pct')
+    for m in _MULTIPLE.finditer(text):
+        if m.group('mult'):
+            value = _MULT_VALUE[next(k for k in _MULT_VALUE if m.group('mult').lower().startswith(k))]
+        elif m.group('twice'):
+            value = 2.0
+        else:
+            value = _FOLD[next(k for k in _FOLD if m.group('fold').lower().startswith(k))]
+        yield Figure(m.group(0), value, 1, ('x',), 1.0, m.start(), m.end(), words=True, kind='multiple')
+    for m in _COUNTED.finditer(text):
+        yield Figure(m.group(0), word_value(m.group('w')), 0, ('count',), 1.0, m.start(), m.end(), words=True, kind='counted',
+                     noun=m.group('noun').lower())
 
 
 def _factor(unit):
@@ -666,6 +773,85 @@ _PROFIT_OVER_REVENUE = re.compile(r"\b(?:operating\s+)?(?:profit|income|earnings
 _OF_REVENUE = re.compile(r"^\s*(?:of|on)\s+(?:(?:its|the|total|net|segment|consolidated|our)\s+)*(?:revenues?|sales|net sales)\b", re.I)
 
 
+# ---------------------------------------------------------------- names the pool cannot resolve
+# Any proper-noun phrase in a figure's clause that is no known subject (the company, its segments, its peers, the index) is an
+# unresolved subject: its figures are no fact of the company's. Words that start a capital letter without naming a company
+# (months, a method's cases, a rate, a source, a form's name) are listed; a sentence-initial single word counts only when a
+# verb of reporting follows it.
+_NAME_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9&.'\u2019-]*")
+_NOT_NAMES = {m.lower() for m in MONTHS} | {m[:3] for m in MONTHS} | {
+    'sept', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'fy', 'exhibit', 'exhibits', 'table', 'tables',
+    'section', 'appendix', 'figure', 'note', 'notes', 'class', 'series', 'item', 'part', 'form', 'rule', 'case', 'cases', 'scenario',
+    'base', 'pessimistic', 'optimistic', 'bear', 'bull', 'standard', 'treasury', 'federal', 'reserve', 'fed', 'gaap', 'ifrs', 'sec',
+    'edgar', 'xbrl', 'excel', 'damodaran', 'mauboussin', 'morningstar', 'bloomberg', 'yahoo', 'finance', 'nasdaq', 'nyse', 'russell',
+    's&p', 'dow', 'jones', 'us', 'u.s.', 'u.s', 'american', 'americans', 'americas', 'europe', 'asia', 'china', 'india', 'canada',
+    'mexico', 'africa', 'japan', 'international', 'united', 'states', 'kingdom', 'congress', 'tl;dr', 'ebit', 'ebitda', 'roic',
+    'wacc', 'cagr', 'eps', 'dcf', 'ceo', 'cfo', 'coo', 'chief', 'financial', 'officer', 'executive', 'board', 'directors', 'company',
+    'inc', 'corp', 'co', 'ltd', 'plc', 'the', 'a', 'an', 'its', 'our', 'we', 'it', 'this', 'that', 'these', 'those', 'in', 'on', 'at',
+    'for', 'from', 'to', 'by', 'of', 'with', 'and', 'but', 'or', 'if', 'while', 'as', 'since', 'after', 'before', 'during', 'over',
+    'under', 'against', 'between', 'because', 'both', 'each', 'every', 'all', 'no', 'not', 'only', 'even', 'still', 'yet', 'also',
+    'here', 'there', 'when', 'where', 'which', 'who', 'what', 'how', 'then', 'thus', 'so', 'their', 'his', 'her', 'one', 'two',
+    'three', 'four', 'five', 'half', 'first', 'second', 'third', 'fourth', 'last', 'next', 'other', 'another', 'such', 'some', 'most',
+    'many', 'few', 'more', 'less', 'much', 'any', 'whether', 'however', 'although', 'though', 'once', 'until', 'unless', 'than',
+    'revenue', 'revenues', 'sales', 'profit', 'income', 'margin', 'margins', 'earnings', 'growth', 'cash', 'debt', 'capital', 'cost',
+    'costs', 'value', 'price', 'shares', 'share', 'return', 'returns', 'operating', 'net', 'gross', 'free', 'total', 'average',
+    'median', 'peers', 'peer', 'rivals', 'competitors', 'industry', 'market', 'model', 'forecast', 'year', 'years', 'quarter',
+    'month', 'months', 'investors', 'analysts', 'management', 'shareholders', 'segment', 'segments', 'stores', 'store', 'business'}
+_REPORT_VERBS = re.compile(r'^\s*(?:also\s+|then\s+|again\s+|still\s+)?(?:earned|earns|posted|posts|reported|reports|delivered|delivers|made|makes|had|has|'
+                           r'generated|generates|spent|spends|paid|pays|grew|grows|lost|loses|ran|runs|kept|keeps|booked|books|recorded|'
+                           r'recorded|supplied|supplies|achieved|achieves|saw|sees|trades|traded|trails|trailed|leads|led)\b', re.I)
+
+
+def _strip_possessive(token):
+    return re.sub(r"(?:['\u2019]s|(?<=s)['\u2019])$", '', token)
+
+
+def unknown_names(pool, text, *, sentence_initial=False):
+    """[(start, end, name)] of the proper-noun phrases in ``text`` that the pool cannot resolve to a company, a segment, a peer
+    or the index: capitalized words (with "of" and "&" joining them), outside the words listed as no names."""
+    tokens = [(m.start(), m.end(), m.group(0)) for m in _NAME_TOKEN.finditer(text)]
+    known = [False] * len(tokens)
+    norms = [_norm(_strip_possessive(t)) for _, _, t in tokens]
+    for i in range(len(tokens)):
+        if known[i]:
+            continue
+        for j in range(min(len(tokens), i + 6), i, -1):
+            if ' '.join(norms[i:j]).strip() in pool.subjects:
+                for k in range(i, j):
+                    known[k] = True
+                break
+    def capital(i):
+        t = _strip_possessive(tokens[i][2])
+        return bool(t) and t[0].isupper() and not known[i] and not any(c.isdigit() for c in t) and len(t.strip('.')) >= 2 and \
+            t.lower().strip('.') not in _NOT_NAMES and not (t.isupper() and len(t) <= 5 and t.lower() in _NOT_NAMES)
+    out, i = [], 0
+    while i < len(tokens):
+        if not capital(i):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(tokens):
+            if capital(j) and re.fullmatch(r'\s*', text[tokens[j - 1][1]:tokens[j][0]]):
+                j += 1
+            elif tokens[j][2].lower() in ('of', '&', 'and') and j + 1 < len(tokens) and capital(j + 1) and \
+                    re.fullmatch(r'\s*', text[tokens[j - 1][1]:tokens[j][0]]) and tokens[j][2].lower() != 'and':
+                j += 2
+            else:
+                break
+        name = text[tokens[i][0]:tokens[j - 1][1]]
+        first_word = tokens[i][0] == len(text) - len(text.lstrip())
+        single = j - i == 1
+        if single and first_word and sentence_initial and not _REPORT_VERBS.match(text[tokens[j - 1][1]:]):
+            i = j
+            continue                              # a sentence opens with a capital: a name only when a verb of reporting follows
+        if single and tokens[i][2].isupper() and len(tokens[i][2]) <= 4:
+            i = j
+            continue                              # an acronym alone is no company
+        out.append((tokens[i][0], tokens[j - 1][1], name))
+        i = j
+    return out
+
+
 class Context:
     """What a sentence names: fiscal years, subjects, lines, the case and the words that tell cases apart.
 
@@ -677,7 +863,8 @@ class Context:
     def __init__(self, pool, sentence, around='', previous='', figures_=(), where=''):
         self.pool, self.sentence = pool, sentence
         self.figures, self.where = tuple(figures_), where
-        self.years = years_of(sentence)
+        self.fye = getattr(pool, 'fye_month', None)
+        self.years = years_of(sentence, self.fye)
         self.subjects = named_subjects(pool, sentence)
         self.previous_subjects = named_subjects(pool, previous) if previous else set()
         self.previous_metrics = metric_words(previous) if previous else frozenset()
@@ -694,6 +881,9 @@ class Context:
         self.group = bool(_SCENARIO_GROUP.search(sentence))
         self.company = pool.company
         self.content = content_words(sentence) - content_words(pool.company)
+
+    def _sy(self, text):
+        return _stated_years(text, self.fye)
 
     def local_before(self, figure):
         """The words of the figure's clause before it, back to the previous figure of the clause."""
@@ -740,6 +930,21 @@ class Context:
         found = []
         for rx, name in ((_GROUP_PEER, 'peer median'), (_GROUP_INDEX, 'S&P 500'), (_GROUP_OTHER, UNRESOLVED + 'group')):
             found += [(m.end(), name) for m in rx.finditer(local)]
+        # Any other proper name in the clause, or in the phrase that opens the sentence ("For Home Depot, ...", "At Zenith
+        # Holdings the ..."), or right after the figure ("4.2% at Home Depot"), that no known subject owns.
+        lead_end = self.sentence.find(',')
+        offset = figure.start - len(local)
+        for start, end, name in unknown_names(self.pool, self.sentence[:figure.start], sentence_initial=True):
+            if end > offset:
+                found.append((end - offset, UNRESOLVED + 'outside company'))
+        left_bound = clause_bounds(self.sentence, figure.start, figure.end)[0]
+        if 0 < lead_end < figure.start and left_bound > 0 and not named_subjects(self.pool, self.sentence[left_bound:figure.start]):
+            lead = self.sentence[:lead_end]
+            if re.match(r'^\s*(?:For|At|In|On|Among|With|Within|By|Against)\b', lead) and unknown_names(self.pool, lead):
+                found.append((len(local) + 0, UNRESOLVED + 'outside company'))
+        after = re.match(r'^\s*(?:%|percent|points?|pts|x|times)?\s*(?:at|for|of|by|from|in|on)\s+([A-Z][^,.;()]{0,60})', self.sentence[figure.end:])
+        if after and unknown_names(self.pool, after.group(1)):
+            found.append((len(local) + 1, UNRESOLVED + 'outside company'))
         for m in _POSSESSIVE.finditer(local):
             name = m.group(1)
             words = _norm(name).split()
@@ -814,7 +1019,7 @@ class Context:
                 return 'moved the other way (' + ('down' if entry.sign < 0 else 'up') + '), where the sentence says ' + ('up' if said > 0 else 'down')
         if fk in ('change', 'rate') and len(entry.years) == 1 and printed in ('pct', 'pts', 'bp'):
             left, right = clause_bounds(self.sentence, figure.start, figure.end)
-            if len({y for y, _ in (_stated_years(self.sentence[left:right]) or _stated_years(self.sentence))}) >= 2:
+            if len({y for y, _ in (self._sy(self.sentence[left:right]) or self._sy(self.sentence))}) >= 2:
                 return 'is one year\'s figure, where the sentence states a change over several years'
         if printed in ('pts', 'bp'):
             if entry.unit in ('pts', 'bp') or ek in ('pts', 'effect'):
@@ -829,7 +1034,7 @@ class Context:
             fk = 'level'                # "$20B a year" is a level of an annual amount
         growth_level = ek == 'level' and 'growth' in entry.metrics
         if fk == 'rate':
-            if ek in ('rate', 'effect') or (growth_level and len(entry.years) <= 1 and len(_stated_years(self.sentence)) <= 1):
+            if ek in ('rate', 'effect') or (growth_level and len(entry.years) <= 1 and len(self._sy(self.sentence)) <= 1):
                 return None
             return 'is a ' + ('change over a span' if ek in CHANGE_KINDS else 'level') + ', where the sentence states a rate a year'
         if fk == 'change':
@@ -844,7 +1049,7 @@ class Context:
 
     def for_figure(self, figure):
         clause = clause_at(self.sentence, figure.start, figure.end)
-        years = years_of(clause)
+        years = years_of(clause, self.fye)
         subjects = named_subjects(self.pool, clause) if clause.strip() else set()
         metrics = metric_words(clause)
         if figure is not None and re.match(r'\s*(?:of|to)\s+(?:the\s+)?(?:share\s+|market\s+|stock\s+)?price\b', self.sentence[figure.end:figure.end + 40]):
@@ -852,7 +1057,8 @@ class Context:
         if figure is not None and _PROFIT_OVER_REVENUE.search(self.sentence):
             # "operating profit as a share of revenue" is the operating margin
             metrics = (metrics - {'revenue', 'share', 'profit'}) | {'margin'}
-        if 'revenue' in metrics and figure is not None and _OF_REVENUE.match(self.sentence[figure.end:figure.end + 60]):
+        introduced = figure is not None and re.search(r'\b(?:on|at|with|from|against|over|and)\s*$', self.sentence[max(0, figure.start - 12):figure.start])
+        if 'revenue' in metrics and figure is not None and not introduced and _OF_REVENUE.match(self.sentence[figure.end:figure.end + 60]):
             # "operating profit of $13.8B was 28.7% of revenue": revenue is the base, the line is the profit line's margin
             rest = metric_words(self.sentence[:figure.start]) & {'profit', 'expense', 'cash', 'capex', 'tax', 'dividend', 'repurchase', 'eps',
                                                                   'advertising'}
@@ -882,6 +1088,15 @@ class Context:
         kind_problem = self._kind_problem(entry, figure) if figure is not None else None
         if kind_problem:
             return kind_problem
+        if figure is not None and figure.kind == 'counted':
+            stem = (figure.noun or '')[:5]
+            if stem not in _norm(f'{entry.noun or ""} {entry.line or ""}'):
+                return 'is a count of something else than the ' + (figure.noun or 'things') + ' the sentence counts'
+        if figure is not None and figure.kind == 'multiple':
+            if not (entry.kind == 'relchange' and entry.unit == 'x'):
+                return 'is not a multiple of one year\'s figure over another, which "' + figure.display + '" states'
+            if entry.sign is not None and entry.sign != (-1 if figure.number < 1 else 1):
+                return 'moved the other way'
         if entry.years:
             def hits(pool_years):
                 return any((kind == 'fy' and year in entry.years) or (kind == 'cal' and (year in entry.years or year + 1 in entry.years))
@@ -892,8 +1107,12 @@ class Context:
             elif self.years and not hits(self.years) and not (self.pool.base_fy in entry.years and self.pool.base_fy not in named):
                 return 'for another year'
         elif entry.unit in _YEARED_UNITS and not entry.rate and not is_value_per_share(entry) and \
-                _stated_years(clause_text):
+                self._sy(clause_text):
             return 'has no year, so it cannot be the fact for the year the sentence names'
+        said_sub = sub_periods(clause_text) if figure is not None else frozenset()
+        if said_sub and not (said_sub & entry.sub):
+            return ('is a figure of a ' + ('year' if not entry.sub else '/'.join(sorted(entry.sub))) + ', where the sentence names the ' +
+                    ' and '.join(sorted(said_sub)))
         named_all = subjects
         subjects = subjects - {'S&P 500', 'peer median'} if subjects - {'S&P 500', 'peer median'} else subjects
         if not subjects and figure is not None and _PRONOUN.search(clause_at(self.sentence, figure.start, figure.end)):
@@ -946,10 +1165,10 @@ class Context:
             return 'is the model\'s ' + RATE_NAMES.get(entry.rate, 'rate') + ', which the sentence does not name'
         if figure is not None and entry.unit in ('pct', 'pts', 'bp') and len(entry.years) < 2:
             tail = self.sentence[figure.end:figure.end + 40]
-            if re.match(r'\s*(?:a|per|each|every)\s+year\b|\s*annual(?:ly)?\b', tail, re.I) and len({y for y, _ in _stated_years(clause_text) or _stated_years(self.sentence)}) >= 2:
+            if re.match(r'\s*(?:a|per|each|every)\s+year\b|\s*annual(?:ly)?\b', tail, re.I) and len({y for y, _ in self._sy(clause_text) or self._sy(self.sentence)}) >= 2:
                 return 'is one year\'s figure, where the sentence states a rate a year over several'
         if (entry.span or entry.kind in CHANGE_KINDS + ('rate',)) and len(entry.years) >= 2 and figure is not None:
-            stated = _stated_years(clause_text) or _stated_years(self.sentence)
+            stated = self._sy(clause_text) or self._sy(self.sentence)
             if (stated and not _span_matches(entry.years, stated, self.pool.base_fy, entry.kind)) or \
                     (not stated and not _OVER_YEARS.search(self.sentence)):
                 return 'is a figure over ' + '/'.join(f'FY{y}' for y in sorted(entry.years)) + ', and the sentence does not name those years (both ends)'
@@ -1010,7 +1229,8 @@ _CHANGE_WORDS = re.compile(
     r'lift(?:ed|s|ing)?|cut|widen(?:ed|s|ing)?|narrow(?:ed|s|ing)?|increas(?:e|ed|es|ing)|decreas(?:e|ed|es|ing)|'
     r'declin(?:e|ed|es|ing)|chang(?:e|ed|es|ing)|improv(?:e|ed|es|ing)|expand(?:ed|s|ing)?|shr[aiu]nk|shrinks?|higher|lower|'
     r'points?|swing|swung|moved?|moves|took|gave|drop(?:ped|s)?|climb(?:ed|s)?|slipped|grew|gap|apart|difference|spread|'
-    r'above|below|ahead|behind|than|effect|contribut(?:ed|es|ion)|bridge|step)\b', re.I)
+    r'above|below|ahead|behind|than|effect|contribut(?:ed|es|ion)|bridge|step|doubl(?:ed|es|ing)|tripl(?:ed|es|ing)|'
+    r'quadrupl(?:ed|es|ing)|halv(?:ed|es|ing)|twice|fold|less|more)\b', re.I)
 _MARGIN_KIND = re.compile(r'\b(gross|operating|net|after-tax|after tax|ebitda|ebit|pretax|pre-tax|segment)\s+'
                           r'(?:operating\s+|profit\s+)?margins?\b',
                           re.I)
@@ -1414,7 +1634,7 @@ def add_record(pool, record, base_fy=None):
                     what = 'effect' if u == 'pct' else 'change_abs'      # a fact whose own label says it is an effect or a change
                 pool.add(value, u, subject=subj if subj is not None else None, years=yrs, noun=n, scenario=scenario,
                          tokens=tokens if toks is None else toks, origin=origin, rate=rate_kind(n) if u == 'pct' else None,
-                         line=line, span=bool(over), kind=what)
+                         line=line, span=bool(over), kind=what, period=period_identity)
         if unit and kind in ('level', 'rank', 'since', 'crossing', 'count'):
             put(f.get('value'), 'pts' if (unit == 'pct' and delta) else unit)
             if kind == 'rank':
