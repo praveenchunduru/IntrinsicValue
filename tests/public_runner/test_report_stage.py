@@ -549,6 +549,136 @@ class PlantedErrorsTests(unittest.TestCase):
         self.assertTrue(self.blocking(self.check(key_variable=kv)) - base)
 
 
+class EveryBlockFormTests(unittest.TestCase):
+    """B1 (review 4): every piece of text the writer contributes passes every check. Each block form the renderer can print
+    (report_html.parse: headings, paragraphs, lists, quotations, pipe tables, and the forms the code's own text takes: italic
+    paragraphs, "Source:" lines, a Sources heading, footnotes, raw HTML, placeholders) carries a planted wrong figure and a
+    planted recommendation, and each plant must raise a new blocker or major item."""
+
+    WRONG = "Acme's operating margin was 9.9% in FY2025."
+    RECOMMENDATION = 'We rate the shares a sell.'
+    FORMS = {
+        'paragraph': '{x}', 'bullet': '- {x}', 'numbered': '1. {x}', 'nested bullet': '- A parent item about stores.\n  - {x}',
+        'list continuation': '- A first line about stores\n  {x}', 'quote': '> {x}', 'quote table': '> | A | B |\n> |---|---|\n> | {x} | y |',
+        'quote list': '> - {x}', 'table': '| Item | Note |\n|---|---|\n| Acme | {x} |', 'table no separator': '| Acme | {x} |',
+        'single-column table': '| {x} |\n|---|', 'italic': '*{x}*', 'italic underscore': '_{x}_', 'bold paragraph': '**{x}**',
+        'source line': 'Source: {x}', 'sources line': 'Sources: {x}', 'bold source line': '**Source:** {x}',
+        'caption': 'Figure 1: {x}', 'note': 'Note: {x}', 'footnote': 'Stores earn the profit.[^1]\n\n[^1]: {x}',
+        'html comment': '<!-- {x} -->', 'html tag': '<p>{x}</p>', 'html div': '<div>{x}</div>',
+        'placeholder lookalike': '[[tiles]] {x}', 'indented': '    {x}', 'tab indented': '\t{x}',
+        'heading 3': '### {x}', 'heading 4': '#### {x}', 'heading 5': '##### {x}', 'heading 6': '###### {x}',
+        'sources heading': '## Sources\n\n{x}', 'notes heading': '## Notes\n\n{x}', 'references heading': '## References\n\n{x}',
+        'appendix heading': '## Appendix C. Extra\n\n{x}', 'control character': '{x}\u200b',
+    }
+
+    def check(self, body):
+        m = material(body, pool=acme_pool(*PlantedErrorsTests.FACTS), facts=PlantedErrorsTests.RECORD_FACTS,
+                     evidence_text=PlantedErrorsTests.TABLE)
+        m['reading'] = m['draft'] + '\nModel: [[excel]].\n\n' + NOTICE
+        return quality.report_checks(m)
+
+    @staticmethod
+    def blocking(issues):
+        return {(i['id'], str(item)) for i in issues if i['severity'] in ('blocker', 'major') for item in i.get('items') or ['-']}
+
+    def planted(self, form, text):
+        base = PlantedErrorsTests.BODY
+        block = self.FORMS[form].replace('{x}', text)
+        return base.replace('## 2. The value per share', block + '\n\n## 2. The value per share', 1)
+
+    def test_the_clean_body_has_nothing_blocking(self):
+        self.assertEqual(self.blocking(self.check(PlantedErrorsTests.BODY)), set())
+
+    def test_every_block_form_is_read_for_a_wrong_figure_and_a_recommendation(self):
+        base = self.blocking(self.check(PlantedErrorsTests.BODY))
+        missed = []
+        for form in self.FORMS:
+            for kind, text in (('wrong figure', self.WRONG), ('recommendation', self.RECOMMENDATION)):
+                found = self.blocking(self.check(self.planted(form, text))) - base
+                if not found:
+                    missed.append(f'{form} / {kind}')
+        self.assertEqual(missed, [])
+
+    def test_the_forms_the_writer_may_not_use_are_refused_outright(self):
+        for form in ('table', 'italic', 'source line', 'sources line', 'footnote', 'html comment', 'sources heading'):
+            issues = self.check(self.planted(form, 'Acme sells goods through stores.'))
+            found = issue(issues, 'block-form')
+            self.assertIsNotNone(found, form)
+            self.assertEqual(found['severity'], 'blocker', form)
+
+    def test_an_edit_may_not_add_a_form_the_writer_may_not_use(self):
+        pool = acme_pool(*PlantedErrorsTests.FACTS)
+        body = PlantedErrorsTests.BODY
+        quote = 'Acme earns its profit in its stores, at an operating margin of 4.2% in FY2025.'
+        for replacement in (quote + '\n\n| Year | Margin |\n|---|---|\n| FY2025 | 4.2% |', quote + '\n\nSources: the annual report.',
+                            quote + '\n\n*Acme sells goods.*'):
+            edited, records = W.apply_edits(body, [{'finding': 'f1', 'quote': quote, 'replacement': replacement}],
+                                            {'f1': {'id': 'f1'}}, pool)
+            self.assertFalse(records[0]['applied'], replacement)
+
+
+class RecordsAndComparisonsTests(unittest.TestCase):
+    """B4, M2 and the minors of review 4: a record is checked against the full record held, a "since" against its own span,
+    an exhibit reference against the exhibit, a comparison against the two figures, a segment's size against its sales."""
+
+    FACTS = [{'kind': 'extreme', 'noun': 'operating margin', 'which': 'lowest', 'entity': 'FY2023', 'subject': 'Acme',
+              'value': 0.033, 'unit': 'pct', 'among': 'years'},
+             {'kind': 'since', 'noun': 'operating margin', 'which': 'lowest', 'entity': 'FY2025', 'since': 'FY2024',
+              'value': 0.042, 'unit': 'pct', 'subject': 'Acme'},
+             {'kind': 'extreme', 'noun': 'share of segment sales', 'which': 'highest', 'entity': 'Acme Retail', 'among': 'segments',
+              'value': 0.68, 'unit': 'pct'}]
+
+    def problems(self, sentence):
+        pool = acme_pool((0.042, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'operating margin', 'origin': 'fact m'}))
+        return quality.superlative_problems([('x', 'p', sentence, [])], {'first': 2011, 'last': 2025}, self.FACTS, pool)
+
+    def test_a_record_claim_is_checked_against_the_full_record(self):
+        for sentence in ('The FY2025 operating margin of 4.2% was the lowest in the record.', 'The FY2025 operating margin was the lowest ever.',
+                         'The FY2025 operating margin was the lowest in its history.', 'The FY2025 operating margin was a record low.',
+                         'The FY2025 operating margin was the lowest since FY2012.'):
+            self.assertTrue(self.problems(sentence), sentence)
+        for sentence in ('The FY2023 operating margin of 3.3% was the lowest in the record.',
+                         'The FY2025 operating margin of 4.2% was the lowest since FY2024.'):
+            self.assertEqual(self.problems(sentence), [], sentence)
+        self.assertTrue(self.problems('The operating margin was a record.'))        # no year, no figure: nothing to check it against
+
+    def test_a_segments_size_is_its_sales(self):
+        self.assertEqual(self.problems('Acme Retail is the largest segment.'), [])
+        self.assertTrue(self.problems('Acme Online is the largest segment.'))
+
+    def test_a_comparison_between_two_named_companies_is_read(self):
+        pool = acme_pool((0.042, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'operating margin', 'origin': 'fact m'}),
+                         (0.112, 'pct', {'subject': 'Bolt Industries', 'years': {2025}, 'noun': 'operating margin', 'origin': 'fact b'}))
+        wrong = quality.comparison_problems([('x', 'p', 'Acme earned a higher operating margin than Bolt Industries in FY2025.', [])], pool)
+        right = quality.comparison_problems([('x', 'p', 'Acme earned a lower operating margin than Bolt Industries in FY2025.', [])], pool)
+        both = quality.comparison_problems(
+            [('x', 'p', "Acme's operating margin in FY2025 was below Bolt Industries' and above nothing.", [])], pool)
+        self.assertEqual((len(wrong), right, both), (1, [], []))
+
+    def test_a_sentence_that_cites_an_exhibit_states_what_it_shows(self):
+        pool = acme_pool((0.042, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'operating margin', 'origin': 'fact margin_exhibit.m'}),
+                         (0.30, 'pct', {'subject': 'Acme', 'years': {2025}, 'noun': 'return on invested capital', 'origin': 'fact roic_exhibit.r'}))
+        units = [('x', 'p', "Exhibit {roic_exhibit} shows an operating margin of 4.2% in FY2025.", [])]
+        traced = [dict(row) for _, _, text, _ in units for row in RT.trace_text(pool, text)]
+        self.assertTrue(quality._exhibit_subject_issues(units, pool, traced))
+        units = [('x', 'p', "Exhibit {margin_exhibit} shows an operating margin of 4.2% in FY2025.", [])]
+        traced = [dict(row) for _, _, text, _ in units for row in RT.trace_text(pool, text)]
+        self.assertEqual(quality._exhibit_subject_issues(units, pool, traced), [])
+        units = [('x', 'p', 'Exhibit {roic_exhibit} compares the operating margin of the peers.', [])]
+        self.assertTrue(quality._exhibit_subject_issues(units, pool, []))
+
+    def test_a_currency_the_run_holds_nothing_in_is_untraced(self):
+        pool = acme_pool((333.5e9, 'usd', {'subject': 'Acme', 'noun': 'enterprise value', 'origin': 'ev'}))
+        self.assertEqual([r['status'] for r in RT.trace_text(pool, "Acme's enterprise value is $333.5B.")], ['traced'])
+        self.assertEqual([r['status'] for r in RT.trace_text(pool, "Acme's enterprise value is \u20ac333.5B.")], ['untraced'])
+
+    def test_a_segment_profit_and_sales_share_in_one_sentence_both_trace(self):
+        pool = acme_pool((0.77, 'pct', {'subject': 'Acme Retail', 'years': {2025}, 'noun': 'share of segment operating profit', 'origin': 'fact p'}),
+                         (0.68, 'pct', {'subject': 'Acme Retail', 'years': {2025}, 'noun': 'share of segment sales', 'origin': 'fact s'}))
+        rows = RT.trace_text(pool, 'Acme Retail earned 77% of segment operating profit in FY2025 on 68% of segment sales.')
+        self.assertEqual([r['status'] for r in rows], ['traced', 'traced'])
+
+
 class PublishedVoiceTests(unittest.TestCase):
     """House style v0.14 (owner decisions of 29 November 2026): a neutral voice, long-form prose under plain headings, a
     TL;DR and a summary paragraph on page 1, and the free checks that hold the line. Each check true and false."""

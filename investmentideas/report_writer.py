@@ -134,7 +134,13 @@ RULES = (
     'capital, share repurchases). The exhibits carry the data: a sentence holds one fact and at most three figures, the body '
     'averages at most 0.6 figures a sentence, and the prose interprets each exhibit once instead of repeating it. Dates are '
     'absolute ("the quarter to October 2026"), never "last quarter", "today" or "now"; in a sentence a short date ("Nov 19") '
-    'is fine. Each figure carries its own unit and kind: a change in a margin is in points ("fell 1.8 points from FY2012 to '
+    'is fine. Python reads a month and year with the company\'s own fiscal year end ("the year to January 2026" is Walmart\'s '
+    'FY2026), so give a year as its fiscal year or as the month the company\'s year ends in, and give a quarter or a half its '
+    'own length ("the quarter to October 2026", "the first half of FY2027"): a figure of a year is never the figure of a '
+    'quarter or a half, and a figure the model holds only for a year is not dated by a month that is not its year end. '
+    'Write fractions, multiples and counts of money as numbers ("12.5%", "2.0x", never "an eighth", "half", "doubled"); name a '
+    'company, a segment or a peer in full and give a figure only to the subject the sentence names, never to a company the '
+    'run holds no figures for. A sentence that cites "Exhibit {key}" states only what that exhibit shows. Each figure carries its own unit and kind: a change in a margin is in points ("fell 1.8 points from FY2012 to '
     'FY2026"), a percent change says what it is a percent of and over which years, a rate a year says "a year" and names both ends '
     'of its span; a sentence about the peers, the industry or another company uses only that subject\'s figures; a share price is '
     'the price, never a case value. A record or superlative ("the best since", "never", "only") is checked against the full record held, and a '
@@ -203,6 +209,10 @@ Then:
   of one of your evidence tables. Refer to an exhibit only as "Exhibit {key}" (never by a number), and refer to it in
   one paragraph only; Python numbers them. Refer to a table of the financial appendix as "the financial appendix" in
   words, never by its number or code.
+- The body holds headings, paragraphs, short lists, quotations ("> "), exhibit lines and the placeholders [[tiles]],
+  [[contents]] and [[financial-appendix]] only. Python refuses any other block: a pipe table in the prose (data goes in
+  an evidence table), an italic paragraph, a "Source:" line, a "Sources" or "Notes" heading, a footnote or HTML. Python
+  writes subtitles, source lines, notices and the Sources list.
 - Citations: put [S12] (a run source) or [D3] (a dossier document; [D3#mdna] for one section) directly after the claim
   they support. Python removes them from the reading copy and keeps them in the ledger; every source you cite is
   listed and linked. Cite every fact that comes from a filing or an outside document; a citation does not excuse a
@@ -291,7 +301,8 @@ REPORT_RULE_SEVERITY = {rule: severity for rule, severity, _ in REPORT_RUBRIC_RU
 FIGURE_RULES = frozenset({'RB1', 'RB3', 'RB4', 'RM3', 'RM4', 'RM6', 'RM9', 'RM10', 'RM11'})
 FIGURE_CHECK_IDS = frozenset({'number-untraced', 'value-untraced', 'rate-misquoted', 'superlative-unchecked',
                               'signposts-noise', 'number-words', 'first-page', 'key-variable', 'key-variable-twice',
-                              'headline-value', 'value-direction', 'case-claim', 'record-claim'})
+                              'headline-value', 'value-direction', 'case-claim', 'record-claim', 'comparison-wrong',
+                              'exhibit-mismatch'})
 
 
 def _rules(level):
@@ -825,7 +836,13 @@ def edit_problem(quote, replacement, finding, pool, body=None):
     if dropped:
         return 'replacement drops citations the finding does not name: ' + ', '.join(sorted(dropped))
     old, new = strip_citations(quote), strip_citations(replacement)
-    if len(REPORT_DASHES.findall(new)) > len(REPORT_DASHES.findall(old)):
+    from .quality import report_paragraphs as _blocks, WRITER_FORBIDDEN as _FORBIDDEN
+    forbidden = lambda text: [k for _, k, t in _blocks(text) if k in _FORBIDDEN or
+                              (k == 'heading' and re.match(r'^(?:Sources?|Notes?|References|Footnotes?)\b', t, re.I))]
+    if len(forbidden(new)) > len(forbidden(old)):
+        return 'replacement adds a block form the writer may not use (a table, an italic or "Source:" paragraph, a footnote, a Sources heading)'
+    separators = lambda text: re.sub(r'^\s*\|?[\s:|-]+\|[\s:|-]*$', '', text, flags=re.M)      # a table's row of dashes is no em dash
+    if len(REPORT_DASHES.findall(separators(new))) > len(REPORT_DASHES.findall(separators(old))):
         return 'replacement adds an em dash (or a spaced en dash or double hyphen used as one)'
     for pattern, why in REPORT_BANNED:
         if len(re.findall(pattern, new, re.I)) > len(re.findall(pattern, old, re.I)):
