@@ -809,8 +809,11 @@ ITEM_KEYS = {'10-K': {'business': '1', 'risk_factors': '1A', 'mdna': '7', 'marke
              '20-F': {'business': '4', 'risk_factors': '3', 'mdna': '5', 'market_risk': '11',
                       'financial_statements': '18', 'directors_compensation': '6', 'major_shareholders': '7'},
              '10-Q': {'mdna': '2'}}
+# A stop between an item's number and its letter: "Item 1.A.", "Item 7.A Quantitative ...". The letter must be followed
+# by a stop or a space, so "Item 1. Business" keeps its title.
+_SUB_STOP = r'(?:\s*\.\s*(?=[A-Ka-k]\.)|\.(?=[A-Ka-k]\s))?'
 _ITEM_HEAD = re.compile(
-    r'(?i)^(?:part\s+(?P<part>iv|i{1,3})\b[\s,.:;\-–—]*)?items?\s*(?P<num>\d{1,2})\s*(?P<sfx>[a-k])?\b'
+    r'(?i)^(?:part\s+(?P<part>iv|i{1,3})\b[\s,.:;\-–—]*)?items?\s*(?P<num>\d{1,2})' + _SUB_STOP + r'\s*(?P<sfx>[a-k])?\b'
     r'(?P<more>(?:\s*(?:,|and|&|through)\s*\d{1,2}[a-k]?\b)*)\s*[.:;\-–—]*\s*(?P<rest>.*)$')
 _STRAY_PREFIX = re.compile(r'^[a-z]{1,3}(?=ITEMS?\b)')
 _ITEM_LABEL = re.compile(r'^(?:(?i:part)\s+(?i:iv|i{1,3})\b[\s,.:;\-–—]*)?(?:Items?|ITEMS?)(?:\s+|\.\s*)\d')
@@ -832,8 +835,11 @@ def _expected_words(form, item):
 
 
 _CANONICAL_TITLES = {'1': r'(?i)business\b', '1A': r'(?i)risk\s+factors\b',
-                     '7': r"(?i)management.{0,2}s\s+discussion\s+(?:and|&)\s+analysis(?:\s+of\s+financial\s+condition\s+and\s+"
-                          r"results\s+of\s+operations)?\b",
+                     # Either order of the two halves: "... of financial condition and results of operations" or
+                     # "... of results of operations and financial condition".
+                     '7': r"(?i)management.{0,2}s\s+discussion\s+(?:and|&)\s+analysis(?:\s+of\s+(?:financial\s+condition\s+"
+                          r"(?:and|&)\s+results\s+of\s+operations|results\s+of\s+operations\s+(?:and|&)\s+financial\s+"
+                          r"condition))?\b",
                      '7A': r'(?i)quantitative\s+and\s+qualitative\s+disclosures?\s+about\s+market\s+risk\b'}
 
 
@@ -1002,7 +1008,7 @@ def item_headings(text, form):
             for heading in chain]
 
 
-_CONTENTS_ITEM = re.compile(r'(?i)\bitems?\s*(\d{1,2})\s*([a-k])?\b(?P<more>(?:\s*\.?\s*(?:,|and|&|through)\s*(?:items?\s*)?\d{1,2}[a-k]?\b)*)')
+_CONTENTS_ITEM = re.compile(r'(?i)\bitems?\s*(\d{1,2})' + _SUB_STOP + r'\s*([a-k])?\b(?P<more>(?:\s*\.?\s*(?:,|and|&|through)\s*(?:items?\s*)?\d{1,2}[a-k]?\b)*)')
 _CONTENTS_PART = re.compile(r'(?i)\bpart\s+(iv|i{1,3})\b')
 
 
@@ -1600,10 +1606,17 @@ def _contents_entries(lines):
     "Item 1" or "Note 5" alone ends with its own number, not a page number.
     """
     entries = set()
+    # A running page footer ("2025 Annual Report" / "41") is set over a page number on many pages; it is no entry.
+    over_page = {}
+    for index, (_, _, line) in enumerate(lines[:-1]):
+        if len(line) <= 120 and _PAGE_ONLY.match(lines[index + 1][2]):
+            over_page[' '.join(line.lower().split())] = over_page.get(' '.join(line.lower().split()), 0) + 1
     for index, (_, _, line) in enumerate(lines):
         if len(line) > 200:
             continue
         following = lines[index + 1][2] if index + 1 < len(lines) else ''
+        if _PAGE_ONLY.match(following) and over_page.get(' '.join(line.lower().split()), 0) >= 4:
+            continue
         if _PAGE_ONLY.match(following) and _entry_title(line):
             entries.add(index)
         elif _ITEM_CELL.match(following) and index + 2 < len(lines) and _PAGE_ONLY.match(lines[index + 2][2]) and \
@@ -3184,7 +3197,9 @@ _PROXY_BOUNDARY = re.compile(
     r"outstanding (?:option|share)[- ]based.{0,60}|incentive plan awards.{0,80}|"
     r"pension benefits.*|(?:fiscal\s+)?(?:20\d\d\s+)?non-?qualified deferred compensation.*|potential payments.*|"
     r"(?:ceo )?pay ratio.*|pay versus performance.*|director compensation.*|equity compensation plan information|"
-    r"delinquent section 16\(a\) reports|section 16\(a\).{0,60}|"
+    r"delinquent section 16\(a\).{0,60}|section 16\(a\).{0,60}|proposals? (?:requiring|for) (?:your|shareholder|stockholder) (?:vote|approval).{0,40}|"
+    # Any committee's report, however the committee is named ("P&O Committee Report").
+    r"(?:[\w&,’']+\s){1,3}committee\s+report|"
     r"(?:certain )?(?:relationships and )?related[- ](?:person|party|parties) transactions?.{0,60}|"
     r"transactions with related (?:persons|parties).{0,40}|related[- ]part(?:y|ies).{0,60}|"
     r"audit committee report|report of the audit committee|(?:audit\s+)?fees? (?:of|paid to|billed by) .{0,80}|"
@@ -3206,6 +3221,8 @@ _CDNA_HEAD = re.compile(r"(?i)^(?:item\s+\d+\s*[:.\-–—]?\s*)?(?:20\d\d\s+)?c
 # compensation tables.
 _CDNA_END = re.compile(r"(?i)^(?:section\s+\d+\s*[:.\-–—]\s*|(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?(?:"
                        r"(?:[\w&,’' ]{0,60}\s)?compensation(?:[\w&,’' \-]{0,70}?)?\s+committee\s+report|"
+                       # Any committee's report closes the CD&A ("P&O Committee Report").
+                       r"(?:[\w&,’']+\s){1,3}committee\s+report|"
                        r"report of the (?:[\w&,’'\-]+ ){0,7}committee(?:\s+of\s+the\s+board(?:\s+of\s+directors)?)?(?:\s+on\s+.{3,60})?|"
                        r"report of the board.{0,60}compensation.{0,20}|trustees[’']?\s+compensation\s+report|"
                        r"(?:20\d\d\s+)?summary compensation(?: table)?.{0,90}|"
@@ -3351,7 +3368,19 @@ def _prose_follows(lines, index):
     """Prose begins right after ``index``: past at most one short sub-heading, the next line opens a sentence of
     five or more words (a bullet, figure or table cell does not), and with the line after it, read as one
     paragraph so a sentence wrapped over lines counts, holds a sentence ending at a stop or colon."""
-    following = [other for _, _, other in lines[index + 1:index + 4]]
+    following = [other for _, _, other in lines[index + 1:index + 6]]
+    # A layout that breaks each line after its first word ("Overview" / "of Compensation Program" / "The" /
+    # "Compensation Committee of the Board ..."): a fragment of one or two words joins the line after it.
+    merged = []
+    for other in following:
+        if merged and len(merged[-1].split()) <= 2 and not re.search(r'[.:;]$', merged[-1]) and \
+                not _FIGURE.search(merged[-1]) and len(other.split()) >= 2:
+            merged[-1] = merged[-1] + ' ' + other
+        else:
+            merged.append(other)
+    split_layout = len(merged) < len(following) and sum(len(other.split()) == 1 for other in following) >= 2 and \
+        any(re.match(r'[a-z]', other) for other in following)
+    following = merged[:3] if split_layout else following[:3]
     if following and len(following[0].split()) <= 6 and _title_case(following[0]) and not _FIGURE.search(following[0]):
         following = following[1:]  # e.g. "Long-Term Equity Compensation" / "Long-Term Equity" / prose
     if following:
@@ -3533,7 +3562,18 @@ def _section_lead_in(text, lines, start, stop):
     position = bisect.bisect_left([line[0] for line in lines], stop)
     if position < 2 or position >= len(lines) or lines[position][0] != stop:
         return stop
+    # Page furniture between the introduction and the table's title is skipped (a footer, a page number).
+    while position >= 3 and (_PAGE_ONLY.match(lines[position - 1][2]) or _is_furniture(lines[position - 1][2], text) or
+                             _TOC_LINK.match(lines[position - 1][2])) and lines[position - 1][0] > start:
+        position -= 1
     intro, heading = lines[position - 1], lines[position - 2]
+    if intro[0] > start and re.match(r'(?i)the\s+following\s+table', intro[2]) and _has_prose_sentence(intro[2]) and \
+            len(intro[2].split()) <= 120 and not (_heading_like(heading[2], 60) and heading[0] > start and
+                                                  len(heading[2].split()) <= 6 and not _FIGURE.search(heading[2]) and
+                                                  not re.search(r'(?i)summary\s+compensation', heading[2]) and
+                                                  not _is_furniture(heading[2], text) and
+                                                  re.search(r'(?i)grant|award|incentive|plan-based', heading[2])):
+        return intro[0]  # the next table's own introduction, with no heading over it
     if intro[0] <= start or heading[0] <= start:
         return stop
     announces = re.search(r'(?i)\bthe\s+following\s+table|\btable\s+below|\bgrant|plan-based', intro[2]) or \
@@ -3694,6 +3734,70 @@ def _cdna_span(text, lines, contents):
     return start, end, stop, line
 
 
+def _split_heading_patterns():
+    return (_SCT_HEAD, _CDNA_HEAD, _OWNERSHIP_HEAD, _CDNA_END, _PROXY_BOUNDARY, _GRANTS_HEAD)
+
+
+def join_split_headings(lines, text=None):
+    """``lines`` with a heading set over two or three short lines joined into one entry (first line's start, last
+    line's end): "Summary" / "Compensation Table", "Compensation Discussion" / "and Analysis", "SECURITY" / "OWNERSHIP
+    OF CERTAIN BENEFICIAL OWNERS AND MANAGEMENT", "SECTION" / "16(a) BENEFICIAL OWNERSHIP REPORTING COMPLIANCE".
+
+    A join is made only when the joined text is a proxy heading the first line alone is not, the first part has at
+    most four words with no stop, and every part is a short line with no sentence stop."""
+    patterns = _split_heading_patterns()
+    text_of = text
+
+    def short(line, words):
+        return len(line) <= 90 and len(line.split()) <= words and not re.search(r'[.;:,]$', line) and \
+            not re.search(r'\$|\d{3}', line)
+
+    out, index = [], 0
+    while index < len(lines):
+        start, end, line = lines[index]
+        joined = None
+        if short(line, 4) and line[:1].isupper() and not any(pattern.match(line) for pattern in patterns) and \
+                not (text_of is not None and _is_furniture(line, text_of)):
+            for size in (2, 3):
+                if index + size > len(lines):
+                    break
+                parts = [entry[2] for entry in lines[index:index + size]]
+                if not all(short(part, 12) for part in parts[1:]) or \
+                        (size == 3 and not short(parts[1], 4)):
+                    break
+                if text_of is not None and any(_is_furniture(part, text_of) for part in parts[1:]):
+                    break  # a running header split over lines is no heading
+                text = ' '.join(parts)
+                if any(pattern.match(parts[1]) for pattern in patterns) and \
+                        not re.fullmatch(r'(?i)security|securities|stock|share|beneficial|principal|section|summary|'
+                                         r'compensation|executive|grants?|outstanding|report', line):
+                    break  # the second line is the heading itself; the first is a tab or banner over it
+                if any(pattern.match(text) for pattern in patterns):
+                    joined = (start, lines[index + size - 1][1], text), size
+                    break
+        if joined:
+            # A stack of one-word fragments is a table's column header ("Nonqualified" / "Deferred" / "Compensation" /
+            # "Plan" / "($) (2)"), no heading.
+            before = lines[index - 1][2] if index else ''
+            if _PAGE_ONLY.match(before) and index >= 2:
+                before = lines[index - 2][2]  # a numbered tab of a navigation bar ("THE MEETING" / "5" / "INFORMATION")
+            after = lines[index + joined[1]][2] if index + joined[1] < len(lines) else ''
+            if (len(before.split()) <= 3 and len(after.split()) <= 2 and not re.search(r'[.:]$', before) and
+                 not _PAGE_ONLY.match(before)) or (len(before.split()) <= 3 and before.isupper() and
+                                                   not re.search(r'[.:]$', before)) or \
+                    re.match(r'^\(?\$\)?|^\(\d{1,2}\)$', after) or _TOC_LINK.match(after) or \
+                    re.fullmatch(r'(?i)(?:table of )?contents', after):
+                # (A title over its own contents list is the contents page; the body's title follows.)
+                joined = None
+        if joined:
+            out.append(joined[0])
+            index += joined[1]
+        else:
+            out.append((start, end, line))
+            index += 1
+    return out
+
+
 def proxy_sections(text):
     """(found, director_since rows, reasons, CD&A span) for a DEF 14A.
 
@@ -3712,7 +3816,7 @@ def proxy_sections(text):
     officers') average or median tenure, else the first "tenure" heading
     followed by a number of years.
     """
-    lines = list(_heading_lines(text))
+    lines = join_split_headings(list(_heading_lines(text)), text)
     # Contents pages (dense entries), not every "label: number" line ("Average Tenure (years): 11").
     contents = _contents_block(lines, _contents_entries(lines))
     # A cell of a data table or a grid is never a section or topic heading (a summary compensation
@@ -4460,6 +4564,99 @@ def section_problems(text, key, start, end, context=None):
         if words < 60 or not _AWARD.search(body) or not (re.search(r'(?i)\bvest', body) or len(_MEASURE.findall(body)) >= 2) \
                 or not _WEIGHT.search(body):
             problems.append('it does not hold the award vehicles with their measures or vesting')
+    if not context.get('skip_run_into'):
+        problems.extend(run_into_problems(text, key, start, end, context))
+    return problems
+
+
+def page_break_run_on(text, end, core=None):
+    """The line that carries a section on past a page break at ``end``, or None.
+
+    Past the page's furniture (a page number, a footer with its page number, the next page's running header, a
+    contents link), the next line is a heading when the section ended rightly. A footnote, a sentence in lower case
+    or a paragraph of prose there is the section's own text."""
+    position, broke = end, False
+    for _ in range(10):
+        while position < len(text) and text[position] in ' \t\n':
+            position += 1
+        if position >= len(text):
+            return None
+        stop = text.find('\n', position)
+        stop = len(text) if stop < 0 else stop
+        raw = text[position:stop]
+        line = ' '.join(raw.split())
+        if _PAGE_ONLY.match(line) or _TOC_LINK.match(line):
+            broke, position = True, stop
+            continue
+        if _is_furniture(line, text):
+            broke = broke or bool(re.search(r'(?:^\d{1,3}\b|\b\d{1,3}$)', line))
+            position = stop
+            continue
+        if not broke:
+            return None
+        if re.match(r'^\(?\d{1,2}\)\s*\S', line) or \
+                (line[:1].islower() and (len(line.split()) >= 8 or re.search(r'[.,;]$', line))) or \
+                (len(line.split()) >= 12 and not _heading_like(line, 160)):
+            return line
+        nxt_stop = text.find('\n', stop + 1)
+        following = ' '.join(text[stop:nxt_stop if nxt_stop >= 0 else len(text)].split())
+        if _heading_like(line, 120) and re.match(r'^\(?\d{1,2}\)\s*\S', following):
+            return following  # the next page's running header over the table's next footnote
+        if core and _heading_like(line, 120) and re.search('(?i)\\b(?:' + core + ')', line):
+            return line  # the next page opens with a sub-heading of the same topic
+        return None
+    return None
+
+
+# A later item's heading inside an item section, and a later proxy section's heading inside a proxy section: the
+# section ran on into what follows.
+_ITEM_OF_KEY = {('10-K', 'business'): '1', ('10-K', 'risk_factors'): '1A', ('10-K', 'mdna'): '7', ('10-K', 'market_risk'): '7A',
+                ('10-Q', 'mdna'): '2', ('10-Q', 'market_risk'): '3'}
+_RUN_INTO = {
+    'summary_compensation_table': re.compile(
+        r"(?i)^(?:(?:fiscal\s+)?(?:20\d\d\s+)?grants? of plan[- ]based awards|outstanding equity awards|"
+        r"(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested|potential payments|(?:ceo\s+)?pay ratio|"
+        r"pay versus performance|director compensation|compensation discussion (?:and|&) analysis)\b.{0,80}$"),
+    'beneficial_ownership': re.compile(
+        r"(?i)^(?:delinquent section 16\(a\)|section 16\(a\) beneficial ownership|proposals? (?:requiring|for) your vote|"
+        r"(?:certain )?(?:relationships and )?related[- ](?:person|party) transactions?|equity compensation plan information|"
+        r"(?:[\w&,’']+\s){1,3}committee\s+report|(?:20\d\d\s+)?summary compensation table)\b.{0,80}$"),
+}
+_MDNA_TAIL = re.compile(r"(?i)^(?:summary of )?critical accounting (?:policies|estimates)\b.{0,40}$|"
+                        r"^(?:information regarding |cautionary (?:note|statement)s? (?:regarding|concerning|about) )?"
+                        r"forward[- ]looking (?:statements|information)\b.{0,40}$")
+
+
+def run_into_problems(text, key, start, end, context=None):
+    """The heading of what follows that a section holds (it ran on into it), as problems ([] when none)."""
+    context = context or {}
+    problems = []
+    form = '10-Q' if str(context.get('form', '')).startswith('10-Q') else '10-K' if str(context.get('form', '')).startswith('10-K') else None
+    own = _ITEM_OF_KEY.get((form, key))
+    lines = join_split_headings([(s, e, l) for s, e, l in _heading_lines(text[start:end])])
+    if own and not context.get('exhibit') and context.get('role') in ('annual_report', 'quarterly_report'):
+        for index, (s, _, line) in enumerate(lines):
+            if s < 200 or len(line) > 200:
+                continue
+            parsed = _item_heading(line, form, [other for _, _, other in lines[index + 1:index + 3]])
+            if parsed and parsed[1] != own and parsed[1] not in parsed[2] and not parsed[3] and \
+                    not _followed_by_page(lines, index) and _CANONICAL_TITLES.get(parsed[1]) and \
+                    re.match(_CANONICAL_TITLES[parsed[1]], _ITEM_HEAD.match(_STRAY_PREFIX.sub('', line)).group('rest').strip()):
+                problems.append(f'it holds another item\'s heading ({_quote(line, 70)}), so it runs on past its own end')
+                break
+    if key == 'market_risk' and context.get('part'):
+        for s, _, line in lines:
+            if s >= 200 and _MDNA_TAIL.match(line):
+                problems.append(f'it runs on into the MD&A\'s {_quote(line, 60)}')
+                break
+    pattern = _RUN_INTO.get(key)
+    if pattern is not None:
+        for index, (s, _, line) in enumerate(lines):
+            if s < 150 or not _heading_like(line, 120) or _is_furniture(line, text) or re.search(r'[.,;]?[”"’]$', line):
+                continue
+            if pattern.match(line) and (key == 'summary_compensation_table' or _prose_follows(lines, index)):
+                problems.append(f'it holds the next section\'s heading ({_quote(line, 70)}), so it runs on past its own end')
+                break
     return problems
 
 
@@ -5067,6 +5264,19 @@ class _Collector:
                 end, full_end = min(end, trimmed), trimmed
         verdict, notes = check_section(key, text[start:full_end], doc.get('_profile')) if check_kind else ('ok', [])
         words = _words(text[start:full_end])
+        if verdict != 'reject' and (guard or {}).get('family') not in ('whole', 'statement') and key != 'board_tenure' and \
+                not (extra or {}).get('part'):
+            # A section that stops at a page break while its own text goes on after it is cut short.
+            core = next((topic[1] for topic in CDNA_TOPICS if topic[0] == key), None)
+            run_on = page_break_run_on(text, full_end, core)
+            if run_on:
+                verdict, notes = 'reject', [f'it stops at a page break, but its text goes on after it ({_quote(run_on, 70)})']
+            following_lines = [' '.join(line.split()) for line in text[full_end:full_end + 400].split('\n') if line.strip()][:2]
+            if len(following_lines) == 2 and len(following_lines[0]) <= 120 and \
+                    re.match(r'^\$?\s*\(?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$|^\$\s*\d', following_lines[1]):
+                # What it stops at is a table row's label over its figures, not a heading.
+                verdict, notes = 'reject', [f'it stops at a table row ({_quote(following_lines[0], 60)} over '
+                                            f'{_quote(following_lines[1], 20)}), not at the next heading']
         if verdict == 'reject':
             self.gap(doc['role'], doc['ticker'], f'the text found for this section ({located_by}; "{title[:80]}", {words} words) '
                                                  f'was not passed on: {"; ".join(notes)}', section=key, doc=doc,
@@ -5979,17 +6189,18 @@ class _Collector:
                     raise
                 self.gap('proxy', ticker, f"the DEF 14A filed {row['filingDate']} could not be read ({_reason(error)})")
                 continue
-            if amendment and 'summary compensation' not in text.lower():
+            holds_table = bool(re.search(r'(?i)summary\s+compensation', text))  # a line break may split the title
+            if amendment and not holds_table:
                 self.gap('proxy', ticker, f"no DEF 14A proxy statement is in the recent filing history, and the 10-K/A filed "
                                           f"{row['filingDate']} holds no summary compensation table (it does not carry Part III)",
                          doc=doc)
                 return
             special = _special_meeting_only(text)
-            if ('summary compensation' not in text.lower() or special) and attempt == 0 and len(rows) > 1:
+            if (not holds_table or special) and attempt == 0 and len(rows) > 1:
                 self.documents.pop()
                 del self.texts[doc['doc_id']]
                 self.gap('proxy', ticker, f"the DEF 14A filed {row['filingDate']} " +
-                         ('holds no summary compensation table' if 'summary compensation' not in text.lower() else
+                         ('holds no summary compensation table' if not holds_table else
                           'is for a special meeting only') +
                          ' (not an annual-meeting proxy); the one before it was read')
                 continue
@@ -6000,6 +6211,12 @@ class _Collector:
                     return
                 return
             self.proxy_document(doc, text, ticker)
+            if attempt > 0:
+                # An older proxy read in place of the latest: every section it gives says so.
+                note = (f"from the DEF 14A filed {row['filingDate']}, not the latest one (filed {rows[0]['filingDate']}), "
+                        'so it may be a year old')
+                for section in doc['sections']:
+                    section.setdefault('warnings', []).append(note)
             return
 
     def part_iii(self, company, annual_row, stale):

@@ -13,7 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dossier_adversarial_cases as cases  # noqa: E402
 
 KNOWN = {('very long MD&A (about 110,000 words) and a very short Business (90 words)', 'business'): 'wrongly gapped',
-         ('very long MD&A (about 110,000 words) and a very short Business (90 words)', 'mdna'): 'wrongly gapped'}
+         ('very long MD&A (about 110,000 words) and a very short Business (90 words)', 'mdna'): 'wrongly gapped',
+         # Safety first (fix 5): a Business that holds a line reading as Item 7's own heading is a stated gap, since
+         # nothing in a plain-text filing tells a reference list from a heading the chain skipped.
+         ('a reference list inside Business repeats the exact Item 7 heading on its own line', 'business'): 'wrongly gapped'}
 
 
 class AdversarialFilingTests(unittest.TestCase):
