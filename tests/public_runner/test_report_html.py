@@ -612,7 +612,10 @@ class PrintCssTests(unittest.TestCase):
         p = self.print_block()
         self.assertIn('.exhibit{break-inside:avoid', p)
         self.assertIn('.exhibit.long{break-inside:auto}', p)
-        self.assertIn('break-after:avoid;break-inside:avoid}', p)          # a heading is never split, nor left above a break
+        for tag in ('h2', 'h3'):                                          # neither a section heading nor a sub-heading may split or stand alone
+            rule = re.search(r'(?<![a-z0-9-])%s\{[^}]*\}' % tag, p).group(0)
+            self.assertIn('break-after:avoid', rule, tag)
+            self.assertIn('break-inside:avoid', rule, tag)
         self.assertIn('thead{display:table-header-group', p)
         self.assertIn('@bottom-center{content:counter(page)', p)
         self.assertIn('font-variant-ligatures:none', p)
@@ -1151,8 +1154,14 @@ class RenderFourTests(unittest.TestCase):
 
     # MINOR 4: control characters
     def test_bidi_and_control_characters_are_removed(self):
-        page = str(render(BODY.replace('And they grow.', 'Revenue\u202e 12.5% and \u2066x\u2069 \x01y.')))
+        page = str(render(BODY.replace('And they grow.', 'Revenue\u202e 12.5% and \u2066x\u2069 \x01y.'),
+                          tiles=[('$10\u202e', 'Share\u202e', 'Note\u202e')],
+                          title='Report\u202e title',
+                          kicker='Kicker\u202e',
+                          appendix={'title': 'Financial\u202e appendix',
+                                    'tables': [{'title': 'Table\u202e 1', 'head': ['Line\u202e', 'FY26'], 'rows': [['Cell\u202e', '1\u202e']]}]}))
         self.assertIn('Revenue 12.5% and x y.', page)
+        self.assertNotIn('\u202e', page)
         chart = rc.line_chart(['a', 'b'], [{'name': 'Revenue\u202e\x01', 'values': [1, 2]}])
         import xml.etree.ElementTree as ET
         ET.fromstring(str(chart))                          # well-formed XML
