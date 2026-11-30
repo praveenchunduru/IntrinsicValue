@@ -2587,6 +2587,11 @@ class Cases:
             if not math.isclose(ours, theirs, rel_tol=1e-9, abs_tol=1e-9):
                 raise ExhibitError(f'the explicit plan gives {ours:.6f} for {name}, the run {theirs:.6f}')
 
+    def capped(self, rf):
+        """Whether a stated terminal growth of the plan exceeds the risk-free rate ``rf`` and so is capped at it in a case at those rates."""
+        return any(s.get('terminal_growth') is not None and float(s['terminal_growth']) > rf + self.engine.GROWTH_CAP_TOLERANCE
+                   for s in self.plan['scenarios'].values())
+
     @staticmethod
     def _value(param):
         return param['value'] if isinstance(param, dict) else float(param)
@@ -2605,6 +2610,10 @@ class Cases:
             rate = plan['discount_rate']
             rf, erp = self._value(spec['rates']['risk_free_rate']), self._value(spec['rates']['equity_risk_premium'])
             old = rate['risk_free_rate']['value']
+            # The engine's own rate-regime rule: a stated terminal growth above the new risk-free rate is capped at it.
+            for each in plan['scenarios'].values():     # the engine values every scenario at the new rates
+                if each.get('terminal_growth') is not None and float(each['terminal_growth']) > rf + self.engine.GROWTH_CAP_TOLERANCE:
+                    each['terminal_growth'] = rf
             rate['risk_free_rate'] = dict(rate['risk_free_rate'], value=rf)
             rate['equity_risk_premium'] = dict(rate['equity_risk_premium'], value=erp)
             rate['pretax_cost_of_debt'] = dict(rate['pretax_cost_of_debt'], value=rate['pretax_cost_of_debt']['value'] + rf - old)
@@ -2621,6 +2630,9 @@ class Cases:
                 added = self._value(margins['added'])
                 steps = [1.0] * n if margins['shape'] == 'level' else [t / float(max(n - 1, 1)) for t in range(n)]
                 scenario['ebit_margins'] = [m + added * w for m, w in zip(base, steps)]
+            if float(scenario['ebit_margins'][-1]) <= 0:
+                # The premise of a going-concern case fails on these inputs: the exhibit is skipped, not failed.
+                raise Skip('the margin of the case is not positive in its last forecast year, so there is no going-concern terminal value to state')
         if spec.get('growth_added') is not None:
             scenario['growth_rates'] = [g + self._value(spec['growth_added']) for g in scenario['growth_rates']]
         return plan

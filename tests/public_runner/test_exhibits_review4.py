@@ -278,5 +278,39 @@ def tie_close(a, b):
     return abs(a - b) < 1e-9
 
 
+# ---------------------------------------------------------------- M1
+class GapsInTheInputsSkipOrCap(unittest.TestCase):
+    """M1: a premise that fails on the inputs skips an exhibit; a stated terminal growth is capped by the engine's own rate rule."""
+
+    def test_a_stated_terminal_growth_above_a_historical_rate_is_capped_not_failed(self):
+        import copy
+        from investmentideas import valuation
+        data = r3.records('KO')
+        for scenario in data['assumptions']['scenarios'].values():
+            scenario['terminal_growth'] = 0.025
+            scenario['terminal_growth_basis'] = 'Mature beverage volume plus inflation below the current Treasury rate'
+        data['valuation'] = valuation.evaluate(copy.deepcopy(data['assumptions']))
+        cat = exhibits.catalog(exhibits.Inputs(**data), cases=True)
+        self.assertEqual([(r.key, r.reason) for r in cat.records if r.status == 'failed'], [])
+        capped = {c for r in cat.available() for f in r.facts for c in f.get('conditions') or () if 'capped at the risk-free rate' in c}
+        self.assertTrue(any('August 2021' in c for c in capped), capped)
+        plain = {c for r in cat.available() for f in r.facts for c in f.get('conditions') or () if 'November 2026 rates' in c}
+        self.assertTrue(plain and not any('capped' in c for c in plain), plain)
+
+    def test_a_base_year_loss_skips_the_exhibits_that_need_a_positive_margin(self):
+        for ticker in ('WMT', 'KO', 'AAPL'):
+            data = r3.records(ticker)
+            lines = data['history']['annual']['lines']
+            for year in [str(x['fiscal_year']) for x in data['history']['fiscal_years']][-3:]:
+                lines['operating_income']['values'][year] = -0.05 * lines['revenue']['values'][year]
+            if 'forecast_continuity' in data['valuation']:
+                data['valuation']['forecast_continuity']['reported_operating_margin'] = -0.05
+            cat = exhibits.catalog(exhibits.Inputs(**data), cases=True)
+            self.assertEqual([(r.key, r.reason) for r in cat.records if r.status == 'failed'], [], ticker)
+            grid = cat.by_key['growth_grid']
+            self.assertEqual(grid.status, 'skipped', ticker)
+            self.assertIn('not positive', grid.reason)
+
+
 if __name__ == '__main__':
     unittest.main()

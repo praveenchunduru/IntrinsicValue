@@ -151,11 +151,16 @@ def method_phrase(ctx, method):
     return f'with new capital earning {pct_text(method)} after the forecast'
 
 
+CAP_PHRASE = 'with stated terminal growth capped at the risk-free rate'
+
+
 def rates_phrase(ctx, key):
     rates = ctx.rates[key]
+    # A stated terminal growth above the risk-free rate of these rates is capped at it, as the valuation's own rate rows cap it.
+    cap = ' ' + CAP_PHRASE if key != 'plan' and ctx.cases is not None and ctx.cases.capped(rates['rf']) else ''
     if key == 'median':
-        return 'at the median rates of the last ten years' if rates['label'].endswith('ten years') else f'at the median rates of the {rates["label"].split("last ")[-1]}'
-    return f'at {rates["label"]}'
+        return ('at the median rates of the last ten years' if rates['label'].endswith('ten years') else f'at the median rates of the {rates["label"].split("last ")[-1]}') + cap
+    return f'at {rates["label"]}' + cap
 
 
 def case_conditions(ctx, method=None, rates='plan', scenario=None):
