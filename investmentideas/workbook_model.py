@@ -100,17 +100,31 @@ def build_inputs(b):
 
     s.sec('From the reported history')
     s.one('base_rev', 'Revenue, base year', '$m', None, H.link('rev', 'S'), F_M, column='F')
-    s.one('base_oi', 'Operating income, base year', '$m', None, H.link('opinc', 'S'), F_M, column='F')
-    s.one('base_opm', 'Operating margin, base year', '%', None, '=F%d/F%d' % (k['base_oi'], k['base_rev']), F_PCT, column='F',
-          italic=True)
-    s.one('best', 'Highest operating margin, fifteen fiscal years', '%', None, H.link('best_margin'), F_PCT, column='F')
+    # No consolidated operating income line: History has no base-year figure to link, so nothing here divides it.
+    if not getattr(b, 'oi_none', False):
+        s.one('base_oi', 'Operating income, base year', '$m', None, H.link('opinc', 'S'), F_M, column='F')
+        s.one('base_opm', 'Operating margin, base year', '%', None, '=F%d/F%d' % (k['base_oi'], k['base_rev']), F_PCT, column='F',
+              italic=True)
+    if getattr(b, 'hist_margin', True):
+        best_note = ('Segment operating earnings over revenue; the filing reports no consolidated operating income'
+                     if getattr(b, 'oi_none', False) else None)
+        s.one('best', 'Highest operating margin, fifteen fiscal years', '%', None, H.link('best_margin'), F_PCT, column='F',
+              note=best_note)
     s.one('base_gm', 'Gross margin, base year', '%', None, H.link('gm', 'S'), F_PCT, column='F')
     s.one('base_ox', 'Operating expenses over revenue, base year', '%', None, H.link('opexr', 'S'), F_PCT, column='F')
-    s.one('hist_peak5', 'Highest operating margin, last five fiscal years', '%', None, H.link('peak5', 'S'), F_PCT, column='F')
-    s.one('hist_med', 'Median return on invested capital, last five years', '%', None, H.link('roic_med', 'S'), F_PCT, column='F')
+    if getattr(b, 'hist_peak5_ok', True):
+        s.one('hist_peak5', 'Highest operating margin, last five fiscal years', '%', None, H.link('peak5', 'S'), F_PCT, column='F',
+              note=('Segment operating earnings over revenue; the filing reports no consolidated operating income'
+                    if getattr(b, 'oi_none', False) else None))
+    if getattr(b, 'roic_med_ok', True):
+        s.one('hist_med', 'Median return on invested capital, last five years', '%', None, H.link('roic_med', 'S'), F_PCT, column='F')
     cpr = plan.get('cost_path_reference') or {}
     trr = plan.get('terminal_return_reference') or {}
-    if cpr.get('max_operating_margin') is not None:
+    if cpr.get('max_operating_margin') is not None and 'hist_peak5' not in k:
+        # The run states a peak, History has no operating margin to set it against: Checks says so.
+        s.one('peak_run', 'Reported peak operating margin the run uses', '%', 'HA', cpr['max_operating_margin'], F_PCT,
+              note='History has no operating margin for this filer; Checks does not compare it')
+    elif cpr.get('max_operating_margin') is not None:
         ttm = (cpr.get('latest_run_rate') or {}).get('operating_margin')
         if ttm is not None:
             s.one('ttm', 'Operating margin, latest twelve months', '%', 'HA', ttm, F_PCT,
