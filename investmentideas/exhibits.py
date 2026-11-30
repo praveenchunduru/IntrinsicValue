@@ -2350,7 +2350,8 @@ def _exhibit_data(exhibit):
 
 def table_decimals(exhibit, f):
     """The decimals the exhibit's table prints a fact's figure at, when a title printed at the house default would read as
-    another figure beside that cell (a cell 23.5x with a title 23x: the reader rounds the cell to 24x); else None.
+    another figure beside that cell (a cell 23.5x with a title 23x: the reader rounds the cell to 24x), or as zero beside a cell that is not zero ($0.0B
+    beside 0.04); else None.
 
     A title is never finer than its table, and it is never coarser where coarsening changes the reading: the figure is
     then printed at the table's decimals. Found from the cells that print this very value."""
@@ -2359,7 +2360,7 @@ def table_decimals(exhibit, f):
     unit = f.get('unit')
     if not data or f.get('kind') not in ('level', 'extreme') or not isinstance(value, (int, float)) or f.get('places') is not None or f.get('delta') or f.get('spread'):
         return None
-    if unit not in ('pct', 'x', 'usd', 'usd_per_share'):
+    if unit not in ('pct', 'x', 'usd', 'usdB', 'usd_per_share'):
         return None
     v = abs(float(value))
     if unit == 'usd' and v >= 1e9:
@@ -2378,7 +2379,7 @@ def table_decimals(exhibit, f):
                 continue
             num, dec, suffix = float(m.group(1).replace(',', '')), len(m.group(2) or ''), m.group(3) or ''
             head = columns[j] if j < len(columns) else ''
-            if unit == 'usd':
+            if unit in ('usd', 'usdB'):
                 scale = 1e9 if (suffix == 'B' or '$B' in head or '$B' in (columns[0] if columns else '')) else (1e6 if suffix == 'M' else None)
             elif unit == 'pct':
                 scale = 0.01 if suffix == '%' else None
@@ -2390,7 +2391,7 @@ def table_decimals(exhibit, f):
                 continue
             if round_half(v, dec, 1 / scale) != decimal.Decimal(str(num)).quantize(decimal.Decimal(1).scaleb(-dec)):
                 continue   # this cell does not print this value
-            if round_half(num, q0) != round_half(v, q0, 1 / scale):
+            if round_half(num, q0) != round_half(v, q0, 1 / scale) or not round_half(v, q0, 1 / scale):   # another figure, or a figure that prints as zero
                 need = dec if need is None else max(need, dec)
     return need
 

@@ -389,6 +389,12 @@ class Minors(unittest.TestCase):
         cells = [str(r[column]).strip('*') for r in ko.data['rows'][:-1]]
         self.assertTrue([c for c in cells if re.fullmatch(r'0\.0[1-9]\d?', c)], cells)
         self.assertFalse([c for c in cells if re.fullmatch(r'0\.0+', c)], cells)
+        inputs = exhibits.Inputs(**data)
+        names = [inputs.peer_name(t) for t in planted]
+        for item in exhibits.candidate_claims(ko):
+            for name in names:
+                if name in item['text'] and 'lease interest' in item['text']:
+                    self.assertNotRegex(item['text'], r'\$0\.0B', item['text'])
 
 
 if __name__ == '__main__':
