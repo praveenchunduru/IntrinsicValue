@@ -1659,7 +1659,10 @@ class WriterStageTwoBTests(unittest.TestCase):
         import io
         import tokenize
         from investmentideas import exhibit_catalog
-        bad = re.compile(r"\b(?:our|we|us)\b|equal[- ]steps?|noise[- ]bands?|same points|most generous|price.s paths?", re.I)
+        # The pronouns are matched by case, as the report's own first-person check does: "US" and "U.S." are the country.
+        pronoun = re.compile(r"\b(?:[Oo]ur|[Ww]e|[Uu]s)\b")
+        coined = re.compile(r"equal[- ]steps?|noise[- ]bands?|same points|most generous|price.s paths?", re.I)
+        bad = type('Either', (), {'search': staticmethod(lambda text: pronoun.search(text) or coined.search(text))})
         kinds = {tokenize.STRING} | ({tokenize.FSTRING_MIDDLE} if hasattr(tokenize, 'FSTRING_MIDDLE') else set())
         for module in (exhibit_catalog, R):
             source = inspect.getsource(module)
