@@ -1677,12 +1677,12 @@ def _nopat_note(rows):
     if interest and all(not row.get('operating_lease_interest') for row in interest):
         lease = (' EBITA is operating income plus amortization of acquired intangibles.' + amortization +
                  ' The interest in operating lease cost is not added: no weighted-average operating lease discount rate is '
-                 'tagged, so it is taken as zero.')
+                 'tagged, so nothing is added for it.')
     else:
         missing = [row['fiscal_year_end'] for row in interest if not row.get('operating_lease_interest')]
         lease = (' EBITA is operating income plus amortization of acquired intangibles plus the interest in operating '
                  'lease cost, the average operating lease liability times its weighted-average discount rate' +
-                 (f'; no rate is tagged for the fiscal years ending {", ".join(missing)}, where it is taken as zero'
+                 (f'; no rate is tagged for the fiscal years ending {", ".join(missing)}, where nothing is added for it'
                   if missing else '') + '.' + amortization)
     return tax + lease
 
