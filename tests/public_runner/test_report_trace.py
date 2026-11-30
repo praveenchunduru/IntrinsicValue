@@ -230,5 +230,75 @@ class ProvenanceClaimTests(unittest.TestCase):
         self.assertEqual(len(T.apply_claims(text, [self.claim('95%', 0.59, every=True)])[1]), 2)
 
 
+def classed_pool():
+    """A company with a level, a change in points, a change in percent, a rate a year, a peer median and a price."""
+    out = T.Pool('Acme', 2026, peers=('Bolt Corp',))
+    out.add(0.042, 'pct', subject='Acme', years={2026}, noun='operating margin', origin='fact m.level')
+    out.add(0.059, 'pct', subject='Acme', years={2012}, noun='operating margin', origin='fact m.level2012')
+    out.add(-0.0175, 'pts', subject='Acme', years={2012, 2026}, noun='operating margin', origin='fact m.pts', span=True, kind='pts')
+    out.add(-0.295, 'pct', subject='Acme', years={2012, 2026}, noun='operating margin', origin='fact m.rel', span=True, kind='relchange')
+    out.add(0.034, 'pct', subject='Acme', years={2012, 2026}, noun='revenue growth a year', origin='fact r.rate', span=True, kind='rate')
+    out.add(0.04, 'pct', subject='Acme', years={2026, 2036}, scenario='base', noun='revenue growth a year', origin='fact r.fcst', span=True, kind='rate')
+    out.add(0.049, 'pct', subject='peer median', years={2026}, noun='operating margin', origin='workbook Peers median')
+    out.add(131.94, 'usd_ps', subject='Acme', noun='share price', origin='valuation market price')
+    out.add(36.0, 'usd_ps', subject='Acme', noun='value per share', scenario='base', origin='case base')
+    return out
+
+
+class UnitKindSubjectTests(unittest.TestCase):
+    """Review 3 (B1, B2, M1): a unit and a kind are hard requirements; a sentence about a group matches only that group."""
+
+    def test_percent_and_points_are_not_interchangeable(self):
+        p = classed_pool()
+        self.assertEqual(status(p, "Acme's operating margin fell 1.8 points from FY2012 to FY2026."), ['traced'])
+        self.assertEqual(status(p, "Acme's operating margin fell 1.8% from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin fell 29.5% from FY2012 to FY2026."), ['traced'])
+        self.assertEqual(status(p, "Acme's operating margin fell 29.5 points from FY2012 to FY2026."), ['untraced'])
+
+    def test_a_change_goes_the_way_the_fact_went(self):
+        p = classed_pool()
+        self.assertEqual(status(p, "Acme's operating margin rose 1.8 points from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin had a 1.8-point rise from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin had a 1.8-point fall from FY2012 to FY2026."), ['traced'])
+        self.assertEqual(status(p, "Acme's operating margin rose 29.5% from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, 'In the base case, revenue grows 4.0% a year to FY2036.'), ['traced'])
+
+    def test_a_change_matches_only_a_change_over_the_same_two_years(self):
+        p = classed_pool()
+        self.assertEqual(status(p, "Acme's operating margin changed by 4.2% from FY2012 to FY2026."), ['untraced'])    # a level
+        self.assertEqual(status(p, "Acme's operating margin changed by 5.9 points from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin fell 1.8 points from FY2020 to FY2026."), ['untraced'])    # other years
+        self.assertEqual(status(p, "Acme's operating margin was 4.2% in FY2026."), ['traced'])
+
+    def test_a_rate_a_year_names_its_span_and_may_leave_out_the_base_year(self):
+        p = classed_pool()
+        self.assertEqual(status(p, 'Acme grew revenue 3.4% a year from FY2012 to FY2026.'), ['traced'])
+        self.assertEqual(status(p, 'Acme grew revenue 3.4% from FY2012 to FY2026.'), ['untraced'])     # no "a year": a total
+        self.assertEqual(status(p, 'In the base case, revenue grows 4.0% a year to FY2036.'), ['traced'])
+        self.assertEqual(status(p, 'In the base case, revenue grows 4.0% a year.'), ['untraced'])
+
+    def test_a_group_or_an_outside_company_matches_only_its_own_figures(self):
+        p = classed_pool()
+        self.assertEqual(status(p, "The peers' median operating margin was 4.9% in FY2026."), ['traced'])
+        self.assertEqual(status(p, "The peers' median operating margin was 4.2% in FY2026."), ['untraced'])
+        self.assertEqual(status(p, 'Rivals earned an operating margin of 4.2% in FY2026.'), ['untraced'])
+        self.assertEqual(status(p, "The industry's operating margin was 4.2% in FY2026."), ['untraced'])
+        self.assertEqual(status(p, "BJ's Wholesale's operating margin was 4.2% in FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Zenith Holdings' operating margin was 4.2% in FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin of 4.2% in FY2026 compares with the peer median of 4.9%."), ['traced', 'traced'])
+
+    def test_a_share_price_in_its_own_clause_is_the_price(self):
+        p = classed_pool()
+        self.assertEqual(status(p, 'The base case is worth $36 a share, against a share price of $131.94.'), ['traced', 'traced'])
+        self.assertEqual(status(p, 'The standard method gives $36 a share in the base case, against a share price of $131.94.'),
+                         ['traced', 'traced'])
+        self.assertEqual(status(p, 'The base case is worth $131.94 a share.'), ['untraced'])
+
+    def test_discount_verbs_name_the_rate(self):
+        p = classed_pool()
+        p.add(0.106, 'pct', subject='Acme', noun='discount rate', origin='valuation base initial_rate', rate='wacc', scenario='base')
+        self.assertEqual(status(p, 'The forecast discounts FY2027 cash flow at 10.6%.'), ['traced'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -134,7 +134,10 @@ RULES = (
     'capital, share repurchases). The exhibits carry the data: a sentence holds one fact and at most three figures, the body '
     'averages at most 0.6 figures a sentence, and the prose interprets each exhibit once instead of repeating it. Dates are '
     'absolute ("the quarter to October 2026"), never "last quarter", "today" or "now"; in a sentence a short date ("Nov 19") '
-    'is fine. A record or superlative ("the best since", "never", "only") is checked against the full record held, and a '
+    'is fine. Each figure carries its own unit and kind: a change in a margin is in points ("fell 1.8 points from FY2012 to '
+    'FY2026"), a percent change says what it is a percent of and over which years, a rate a year says "a year" and names both ends '
+    'of its span; a sentence about the peers, the industry or another company uses only that subject\'s figures; a share price is '
+    'the price, never a case value. A record or superlative ("the best since", "never", "only") is checked against the full record held, and a '
     'claim about the model\'s own cases ("no version comes near the price") against every case in the model. One name for '
     'each line. No internal words. '
     '11. No source keys in the reading copy: write who is speaking in words where it matters ("the finance chief told '
@@ -146,8 +149,9 @@ RULES = (
     'sentence, plain connectors, one claim a sentence (none over 40 words). No first person ("I", "my", "we", "our", "us", "let\'s"), no '
     'label for a conclusion ("the read", "my read", "bottom line", "assessment", "verdict", "key insight", "takeaway", "net", '
     '"key point", "what this means", "all told"): state the conclusion in the prose. No recommendation wording of any kind '
-    '("Recommendation:", "a short", "an attractive opportunity", the shares called cheap, expensive, overvalued or '
-    'undervalued, a return buyers can expect), no author line, byline or holdings line, and no question-and-answer '
+    '("Recommendation:", "a short", "an attractive opportunity", the shares called cheap, expensive, rich, fully or fairly priced, '
+    'overvalued or undervalued, an action for a holder or a buyer such as buy, sell, hold, trim, exit, take profits or wait for an '
+    'entry, a "fair value", a return buyers can expect): state the value and the price as numbers and stop there. No author line, byline or holdings line, and no question-and-answer '
     'opener. Facts are stated flat; where a judgment is the report\'s own it is said as a plain '
     'statement of what the evidence supports. No coined method terms ("most generous terms", "equal steps", "same points", '
     '"noise band", "fee route", "the price\'s path", "signposts\' measure", "return convention", "give-back", and their hyphenated '
@@ -250,7 +254,10 @@ def appendix_block(tables):
 REPORT_RUBRIC_RULES = (
     ('RB1', 'blocker', 'a fact not in its cited source, or contradicted by the dossier or the model'),
     ('RB2', 'blocker', 'a trading-layer term: a rating, a price target, upside or downside, position advice, or a '
-                       'probability on a scenario; or the words "initiating coverage"'),
+                       'probability on a scenario; or the words "initiating coverage"; or, in any wording, a recommendation or a '
+                       'judgment of the shares or their price (cheap, expensive, rich, fully or fairly priced, priced for perfection, '
+                       'a bargain, a fair value, a premium or discount called good or bad), an action for a holder or a buyer (buy, '
+                       'sell, hold, own, add, trim, exit, take profits, wait for an entry), or a return a buyer can expect'),
     ('RB3', 'blocker', 'a value that differs from the model, or a value printed that is not a model case'),
     ('RB4', 'blocker', 'a section that is empty or stops mid-sentence'),
     ('RM1', 'major', 'more than one view: the thesis restated as different claims, or a section that argues against the '
@@ -284,7 +291,7 @@ REPORT_RULE_SEVERITY = {rule: severity for rule, severity, _ in REPORT_RUBRIC_RU
 FIGURE_RULES = frozenset({'RB1', 'RB3', 'RB4', 'RM3', 'RM4', 'RM6', 'RM9', 'RM10', 'RM11'})
 FIGURE_CHECK_IDS = frozenset({'number-untraced', 'value-untraced', 'rate-misquoted', 'superlative-unchecked',
                               'signposts-noise', 'number-words', 'first-page', 'key-variable', 'key-variable-twice',
-                              'headline-value'})
+                              'headline-value', 'value-direction', 'case-claim', 'record-claim'})
 
 
 def _rules(level):
@@ -306,7 +313,15 @@ REVIEW_INSTRUCTIONS = (
     'the gap from one version of the method; (5) the strongest fact against the view in its own paragraph with its '
     'arithmetic; (6) every judgment the value rests on argued from base rates and stated limits; (7) signposts that '
     'separate the paths; (8) what the forecast assumes against what results from it; (9) headings and titles that claim '
-    'no more than their data; (10) superlatives against the full record held; (11) one cold read per section: say what each paragraph is for, and quote any you cannot; (12) the voice: neutral, plain, long-form prose under descriptive headings. Exhibit subtitles, tables, source lines, '
+    'no more than their data; (10) superlatives against the full record held; (11) one cold read per section: say what each paragraph is for, and quote any you cannot; (12) the voice: neutral, plain, long-form prose under descriptive headings; '
+    '(13) any recommendation or any judgment of the shares or their price, in any wording, however mild or oblique (a price-relative '
+    'judgment such as cheap, expensive, rich, fully or fairly priced, priced for perfection, a bargain, a fair value, upside, '
+    'downside; an action such as buy, sell, hold, own, add, trim, exit, take profits, wait, an entry point; a return a buyer can '
+    'expect; any sentence that tells a holder or a buyer what to do or how the price should be read): report each as RB2, quoting '
+    'it, and never excuse one because the sentence carries a figure or a citation; (14) every sentence that says which way the '
+    'value sits against the share price, or whether the record has reached what the price requires, or what every case of the '
+    'model does: recompute it from the model\'s own value-to-price ratios and cases; (15) a source key, a pointer in parentheses, a '
+    'quotation with no named speaker, role and venue, or a heading that states a claim. Exhibit subtitles, tables, source lines, '
     'the tiles, the meta line and the financial appendix are written by code: report a defect there like any other, '
     'quoting it, and it is routed to the code. Report every material defect and at most five minor ones; there is no '
     'quota. Quote one contiguous passage of the CURRENT report verbatim for each finding (for an omission, the heading '
@@ -856,6 +871,15 @@ def edit_problem(quote, replacement, finding, pool, body=None):
     if bad:
         return ('replacement prints figures that resolve to no fact of the run with their unit, subject and period '
                 '(a citation does not excuse them): ' + '; '.join(f'{r["figure"]} ({r.get("reason", "")[:90]})' for r in bad[:4]))
+    # A direction against the price, a claim about every case, a source key, a pointer in parentheses, a quotation without a
+    # speaker or a heading that is a claim: none may be added by an edit (the same reading the free checks make).
+    from .quality import _statement_issues
+    def statements(text):
+        return {(i['id'], item) for i in _statement_issues(text, writer_units(text), pool, None) for item in i.get('items') or []}
+    added = statements(after_text) - statements(before_text)
+    if added:
+        issue_id, item = sorted(added)[0]
+        return f'replacement adds a statement the free checks refuse ({issue_id}): ' + item[:140]
     rates_before = [r['figure'] for unit in writer_units(before_text) for r in report_trace.rate_problems(pool, unit[2])]
     rates_after = [r for unit in writer_units(after_text) for r in report_trace.rate_problems(pool, unit[2])]
     for figure in rates_before:
