@@ -62,7 +62,7 @@ PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_
           'openai/gpt-6.2-sol': {'input': 2.0, 'cache_read': 0.1, 'cache_write': 2.5, 'output': 10.0}}
 BYTES_PER_TOKEN = 3.6
 # Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
-CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'render-problems', 'ai-foot'})
+CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'code-label-names', 'render-problems', 'ai-foot'})
 # The report's own length (WHAT_THE_REPORT_IS: 4,800 to 6,200 words of prose) sets the writer's output: tokens a word
 # of English prose (1.35 on the saved runs' prompts), with the evidence tables and the DATA block on top (0.35 of the
 # body on the offline Walmart conversion), and the writer's reasoning allowance.

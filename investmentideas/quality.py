@@ -3859,6 +3859,18 @@ def _code_text_issues(material, pool):
     if names:
         out.append(_report_issue('code-text-names', 'minor', 'Text that code writes names a line two ways (rule 10).',
                                  'A code fix: one name for each line in the exhibits and the appendix.', names))
+    # A label inside an exhibit or an appendix table that names a line by the other of two names, where the report's own sentences name it
+    # by the first: the reader meets the line under two names (rule 10), and only code can change a label.
+    label_text = _CODE_LABEL_SYNONYM.sub(' ', '\n'.join(text for _, text in material.get('code_labels') or []))
+    split = []
+    for a, b in REPORT_SYNONYMS + (('operating profit', 'ebit'), ('operating margin', 'ebit margin')):
+        pattern = lambda word: re.compile(r'\b%s\b' % re.escape(word), re.I)
+        if pattern(b).search(label_text) and pattern(a).search(prose) and not pattern(b).search(prose):
+            split.append(f'a label says "{b}" where the report says "{a}"')
+    if split:
+        out.append(_report_issue('code-label-names', 'major', 'A label that code writes inside an exhibit or the appendix names a line by another name '
+                                 'than the report does (rule 10: one name for each line).',
+                                 'A code fix: the label takes the report\'s name for the line.', split))
     return out
 
 

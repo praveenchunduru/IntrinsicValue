@@ -2650,9 +2650,14 @@ class WriterStageSevenTests(unittest.TestCase):
         self.assertIsNone(issue(self.issues(body, pool=pool, code_labels=[('F1 label', 'Revenue of $47.9B in FY2025')]), 'code-text'))
         self.assertIsNone(issue(self.issues(body, pool=pool, code_labels=[('F1 label', 'Net')]), 'code-text'))
         prose = self.body('## 1. The business {#business}\n\nOperating profit rose.')
-        names = issue(self.issues(prose, code_labels=[('F1 label', 'Operating income')]), 'code-text-names')
+        names = issue(self.issues(prose, code_labels=[('F1 label', 'Operating income')]), 'code-label-names')
         self.assertIsNotNone(names)
-        self.assertEqual(names['severity'], 'minor')
+        self.assertEqual(names['severity'], 'major')                 # only code can change a label: it is routed to a code fix
+        self.assertIn('code-label-names', R.CODE_ONLY_CHECKS)
+        self.assertEqual(issue(self.issues(prose, code_labels=[('F1 label', 'Operating income')]), 'code-text-names')['severity'], 'minor')
+        same = self.body('## 1. The business {#business}\n\nOperating income rose.')
+        self.assertIsNone(issue(self.issues(same, code_labels=[('F1 label', 'Operating income')]), 'code-label-names'))
+        self.assertIsNone(issue(self.issues(prose, code_labels=[('F1 label', 'Operating profit')]), 'code-label-names'))
 
     # -- 7. bold, tilde, labels and navigation ---------------------------------------------------------------------------------
     def test_bold_in_an_appendix_is_refused(self):
