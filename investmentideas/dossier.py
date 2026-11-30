@@ -122,8 +122,8 @@ ANNUAL_KEYS = ('business', 'risk_factors', 'mdna', 'market_risk', 'segment_note'
 PROXY_KEYS = ('compensation_discussion', 'summary_compensation_table', 'pay_mix', 'annual_incentive', 'long_term_incentive',
               'beneficial_ownership', 'board_tenure')
 # Documents are read within sec_http.MAX_SOURCE_BYTES (20 MB). The largest
-# collected on 2026-11-28 was Microsoft's fiscal 2026 10-K at 8.6 MB; proxy
-# filings are larger in total (Walmart's 2026 DEF 14A filing, 49.6 MB) only
+# collected on 2026-11-28 was a technology company's fiscal 2026 10-K at 8.6 MB; proxy
+# filings are larger in total (a retailer's 2026 DEF 14A filing, 49.6 MB) only
 # because of the images filed beside their 6 MB HTML.
 TEXT_TYPES = frozenset({'text/html', 'application/xhtml+xml', 'application/xml', 'text/xml', 'text/plain',
                         'application/json'})
@@ -180,7 +180,7 @@ def sec_fetch(url, limit=MAX_SOURCE_BYTES):
                 continue
             raise DossierFetchError(f'HTTP {error.code} from {parsed.hostname}') from None
         except (URLError, TimeoutError, OSError, HTTPException):
-            # A body cut short (``http.client.IncompleteRead``, Morgan Stanley's 6.6 MB 10-K on 2026-11-29) is a
+            # A body cut short (``http.client.IncompleteRead``, a 6.6 MB 10-K on 2026-11-29) is a
             # network failure like any other: retried once, then a gap, never an exception out of the collector.
             if attempt == 0:
                 time.sleep(3)
@@ -381,7 +381,7 @@ def _table_line(raw):
 def plain_text_to_text(document):
     """A plain-text filing as one line per paragraph: hard-wrapped prose is rejoined at blank lines.
 
-    North European Oil Royalty Trust's fiscal 2015 10-K (``tenk15.txt``) wraps at
+    A royalty trust's fiscal 2015 10-K (``tenk15.txt``) wraps at
     75 characters, so each wrapped line was a "paragraph" and a heading
     candidate ("results in an effective royalty rate ..."). Tables (column
     gaps, rules), list items and short lines keep their own lines.
@@ -445,8 +445,8 @@ def clean_document(document, structure=False):
     """(cleaned text, cleaned_by) of a decoded filing: the offset basis of every section.
 
     HTML goes through ``research.html_to_text``. When three in ten of its long
-    lines stop mid-sentence before a line in lower case (North European Oil
-    Royalty Trust's 2020 10-K wraps with ``<br>``), those lines are rejoined.
+    lines stop mid-sentence before a line in lower case (one trust's
+    2020 10-K wraps with ``<br>``), those lines are rejoined.
     Plain text is reflowed by ``plain_text_to_text``.
 
     With ``structure``, returns (cleaned text, cleaned_by, FilingStructure or None): the filing's own structure
@@ -473,8 +473,8 @@ def clean_document(document, structure=False):
     return (text, cleaned_by, found) if structure else (text, cleaned_by)
 
 
-# Hyphens set as U+2010 or the non-breaking U+2011 (General Electric's "2025 Grants of Plan‑Based Awards Table",
-# Mondelez's "Long‑Term", 229 and 84 lines of their proxies) read as "-", one character for one, so every pattern
+# Hyphens set as U+2010 or the non-breaking U+2011 (one proxy's "2025 Grants of Plan‑Based Awards Table",
+# another's "Long‑Term", 229 and 84 lines of their proxies) read as "-", one character for one, so every pattern
 # written with "-" matches them and no offset moves.
 _HYPHENS = str.maketrans({'‐': '-', '‑': '-'})
 
@@ -549,7 +549,7 @@ def older_history_files(submissions, targets, window_days=200, filing_lag_days=4
     """Names of the older submission files whose filing dates can hold an annual report for a target period.
 
     Each ``filings.files`` entry states ``filingFrom`` and ``filingTo``; an
-    annual report for period P is filed within about a year after P. JPMorgan's
+    annual report for period P is filed within about a year after P. A large bank's
     history has 72 such files (25 MB); two are needed for its five- and
     ten-year reports. A file without dates is always read.
     """
@@ -594,7 +594,7 @@ def filer_profile(submissions):
 # ---------------------------------------------------------------------------
 # Page layout: page numbers, contents links, running headers and footers
 
-# Page numbers: "45", "- 15 -", "F-12", Progressive's annual-report appendix pages "App.-A-77".
+# Page numbers: "45", "- 15 -", "F-12", an insurer's annual-report appendix pages "App.-A-77".
 _PAGE_ONLY = re.compile(r'(?i)^(?:page\s+)?\d{1,3}(?:\s*[-–]\s*\d{1,3})?$|^[-–—]\s*\d{1,3}\s*[-–—]$|'
                         r'^(?:app\.?\s?-\s?)?[A-Z]{1,2}\s?-\s?\d{1,3}$|^(?-i:[ivxl]{1,6})$')
 _PAGE_NUMBER = re.compile(r'(?i)^(?:page\s+)?(?P<n>\d{1,3})$|^[-–—]\s*(?P<d>\d{1,3})\s*[-–—]$|'
@@ -606,7 +606,7 @@ _EDGE_PAGE = re.compile(r'^(?:page\s+)?\d{1,3}\s*[|]?\s+(?=\S)|(?:\s+|\s*\|\s*)(
 
 
 def _edge_strip(line):
-    """A running header or footer without the page number at either end (or a bullet before it: American Express's
+    """A running header or footer without the page number at either end (or a bullet before it: a card issuer's
     "• 72 2026 PROXY STATEMENT")."""
     line = re.sub(r'(?<=\d)[\s\u2002\u2003]*[•·▪■◦]+$', '', re.sub(r'^[•·▪■◦\s\u2002\u2003]+(?=\d)', '', line))
     return _EDGE_PAGE.sub('', line).strip(' |')
@@ -622,8 +622,8 @@ def page_layout(text):
     three lines of a page break (or in a navigation bar running on from one),
     beside at least three different breaks and found there at least four times
     in five, with its edge page number removed and no figure in it: running
-    headers and footers, never a table row or label (Costco's "Merchandise
-    costs 191,440 ..." and Berkshire's "Premiums written" stay).
+    headers and footers, never a table row or label (a retailer's "Merchandise
+    costs 191,440 ..." and an insurer's "Premiums written" stay).
     """
     lines = list(_heading_lines(text))
     numbers, words, total = [], [], 0
@@ -647,12 +647,12 @@ def page_layout(text):
                 if 1 <= step <= 4 and 40 <= gap <= 6000:
                     breaks.add(index)
                     break
-    # Footers that carry their page number on the line ("Walmart Inc. | 2026 Form 10-K | 45"): the same
+    # Footers that carry their page number on the line ("<Registrant> Inc. | 2026 Form 10-K | 45"): the same
     # words at least three times, ten characters or more, with numbers that mostly rise by one to three
-    # (Costco's table rows "Other 316" and "Other 322" are not footers).
+    # (a retailer's table rows "Other 316" and "Other 322" are not footers).
     tails = {}
     for index, (_, _, line) in enumerate(lines):
-        # The number at the end, or at the start (Goldman Sachs: "88 Goldman Sachs | Proxy Statement for the 2026
+        # The number at the end, or at the start (a bank's proxy: "88 <Registrant> | Proxy Statement for the 2026
         # Annual Meeting of Shareholders").
         match = re.search(r'(?:\s+|\s*\|\s*)(\d{1,3})$', line) or re.match(r'^(\d{1,3})(?:\s+|\s*\|\s*)(?=[A-Za-z])', line)
         if match and len(line) <= 100 and re.search(r'[A-Za-z]{3}', line):
@@ -666,8 +666,8 @@ def page_layout(text):
     for index in sorted(breaks):
         seen = set()
         window = set(range(max(0, index - 3), min(len(lines), index + 4)))
-        # A navigation bar beside the page number runs on past three lines (Coca-Cola's proxy: "Our
-        # Company" / "Voting Roadmap" / ... / "Annexes"; Alphabet's sixteen tabs "Proxy Statement" / "Summary &" /
+        # A navigation bar beside the page number runs on past three lines (one proxy: "Our
+        # Company" / "Voting Roadmap" / ... / "Annexes"; another proxy's sixteen tabs "Proxy Statement" / "Summary &" /
         # ... / "Q&A" / "Appendix"): follow short title-case lines without figures.
         nav = set()
         for step in (-1, 1):
@@ -696,19 +696,19 @@ def page_layout(text):
                 continue
             seen.add(core)
             near[core] += 1
-    # Only a line that lives at page breaks: a table's column header or a row label ("Total", "GEICO",
+    # Only a line that lives at page breaks: a table's column header or a row label ("Total", "Insurance",
     # "December 31, 2025") also sits under some page breaks, but far more often elsewhere.
     totals = Counter(_edge_strip(line) for _, _, line in lines if len(line) <= 120)
     # A running header or footer recurs at most of the page breaks between its first and last appearance
     # (a page break is a cluster of break lines within six lines); a subheading that happens to sit beside
-    # a few of them does not (Costco's "Commodity Price Risk", "OVERVIEW").
+    # a few of them does not (a retailer's "Commodity Price Risk", "OVERVIEW").
     clusters = []
     for index in sorted(breaks):
         if not clusters or index - clusters[-1] > 6:
             clusters.append(index)
     furniture = set()
     for core, count in near.items():
-        # Four in five of its lines sit beside a page break (counted by line: Booking's proxy prints
+        # Four in five of its lines sit beside a page break (counted by line: one proxy prints
         # "EXECUTIVE COMPENSATION" above and below some page numbers).
         if count < 3 or len(set(positions[core])) < 0.8 * totals[core]:
             continue
@@ -729,7 +729,7 @@ def page_layout(text):
 def _nav_line(line):
     if len(line) <= 80 and line.isupper() and re.search(r'[A-Z]{3}', line) and not re.search(r'[$%.;!?]', line) and \
             len(line.split()) <= 12:
-        return True  # Deere's tabs: "PROXY SUMMARY" / "PROPOSAL 1: ELECTION OF DIRECTORS" / ... / "APPENDICES"
+        return True  # one proxy's tabs: "PROXY SUMMARY" / "PROPOSAL 1: ELECTION OF DIRECTORS" / ... / "APPENDICES"
     return len(line) <= 40 and not re.search(r'[\d$%,.;:!?()]', line) and (_title_case(line) or line.isupper() or
                                                                          re.fullmatch(r'[A-Z][a-z]+\s*&?', line)) and \
         bool(re.search(r'[A-Za-z]{3}|^[A-Z]&[A-Z]$', line))
@@ -843,10 +843,10 @@ def _item_heading(line, form, following=()):
     A cross-reference ("Item 7 of this report") is rejected: the words after
     the item number must begin its title, or be empty (title on the next
     line), or say it is reserved or not applicable, or be a short name in
-    title case with the title on one of the next two lines (Bank of America:
-    "Item 7. Bank of America Corporation and Subsidiaries"). A line ending
+    title case with the title on one of the next two lines (a bank's 10-K:
+    "Item 7. <Registrant> Corporation and Subsidiaries"). A line ending
     with a page number is a contents entry. A stray lower-case prefix glued to
-    "ITEM" (Tootsie Roll's 2020 "ffITEM 7.") is ignored.
+    "ITEM" (a 2020 "ffITEM 7.") is ignored.
     """
     if len(line) > 600:
         return None
@@ -855,7 +855,7 @@ def _item_heading(line, form, following=()):
     if not match:
         return None
     # The label as a filing sets an item heading: "Item" or "ITEM" with its capital, set apart from the number by a
-    # space or a stop. A table's column header "Other" / "items4" (Novartis, footnote 4) is no Item 4.
+    # space or a stop. A table's column header "Other" / "items4" (footnote 4) is no Item 4.
     if not _ITEM_LABEL.match(line):
         return None
     item = match.group('num') + (match.group('sfx') or '').upper()
@@ -882,14 +882,14 @@ def _item_heading(line, form, following=()):
                              for nxt in following[:2])
     if not title_like:
         return None
-    # A sentence that opens with an item reference is prose (Target: "Part I, Item 1, Business of this Form
+    # A sentence that opens with an item reference is prose (a retailer's 10-K: "Part I, Item 1, Business of this Form
     # 10-K and Note 2 to the Financial Statements provides additional product category sales information."), wherever
     # the reference to this document falls in it.
     if re.search(r'(?i)\b(?:of|in)\s+this\s+(?:form|report|annual\s+report|quarterly\s+report|document)\b', stripped) or \
             re.match(r'^[“"]', stripped):
         return None
     # The title run on into a sentence is a reference: the canonical title followed by a word in lower case that does
-    # not carry the title on (Exxon Mobil's 2015 10-K: "Item 1A. Risk Factors for a more complete discussion ...";
+    # not carry the title on (a 2015 10-K: "Item 1A. Risk Factors for a more complete discussion ...";
     # "Item 1A. Risk Factors describes the principal risks ..."; "Item 7 ... contains forward-looking statements").
     title = _CANONICAL_TITLES.get(item) if form != '10-Q' else None
     if title:
@@ -906,7 +906,7 @@ def _item_heading(line, form, following=()):
 
 
 def _run_in_item(line, form):
-    """(part, item, also, toc) of an item heading run in before its first sentence on a long line (GE Vernova:
+    """(part, item, also, toc) of an item heading run in before its first sentence on a long line (a 10-K:
     "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK. ..."), or None: the label, the item's own
     title, a stop, then a sentence."""
     if len(line) < 200 or not _ITEM_LABEL.match(line):
@@ -974,7 +974,7 @@ def _with_weights(candidates, length):
     collapsed = []
     for candidate in candidates:
         if collapsed and collapsed[-1]['key'] == candidate['key']:
-            # A bare running label ("PART I" / "Item 1" atop Microsoft's pages, the first over its forward-looking
+            # A bare running label ("PART I" / "Item 1" atop a 10-K's pages, the first over its forward-looking
             # note) gives way to the item's titled heading just after it ("ITEM 1. BUSINESS").
             first = collapsed[-1]
             if first.get('titled') is False and candidate.get('titled') and candidate['start'] - first['start'] < 5000:
@@ -1135,7 +1135,7 @@ def _reconcile_item(text, form, item, chained, anchored):
     if anchored is not None:
         start, line_end, line, end, verified, also = anchored
         if chained is not None and chained[0]['start'] < start and start - chained[0]['start'] <= 6000:
-            # The same item's heading a little before the anchor, with no other item's heading between (Con Edison's
+            # The same item's heading a little before the anchor, with no other item's heading between (a utility's
             # "Item 1: Business" over the item's own contents list, the contents link pointing past the list): the
             # item opens at that heading.
             between = [candidate for candidate in item_heading_candidates(text, form)
@@ -1192,15 +1192,15 @@ def item_stop(text, form, heading, end, sequence=None):
     """``end`` of an item moved back to the first heading of material that is not the item's.
 
     An item runs to the next item heading in the body, in or out of item order
-    (American Express's 10-Q sets "ITEM 1. FINANCIAL STATEMENTS" after its
+    (a card issuer's 10-Q sets "ITEM 1. FINANCIAL STATEMENTS" after its
     Item 2). Before that it ends only at material of another kind placed ahead
     of the next item heading (``_FOREIGN_HEAD``: a management or auditor's
     report, the notes heading, a statement over its table, the signatures, the
     exhibit index, a cross-reference index), and only when the item's own
-    narrative does not resume after it (``_narrative_resumes``): Emerson's
+    narrative does not resume after it (``_narrative_resumes``): a manufacturer's
     Item 7 opens with its "Report of Management" and "Management's Report on
     Internal Control" and then runs on to its results, segments and cash flow;
-    AT&T sets its management and auditor's reports after Item 7A's text and
+    One filer sets its management and auditor's reports after Item 7A's text and
     before its "ITEM 8" heading. A subheading of the item's own (a glossary,
     supplemental information) never ends it. Page headers (furniture) and
     contents pages never end it.
@@ -1253,8 +1253,8 @@ def _narrative_resumes(lines, index, stop, text):
     """True when a heading of the item's own narrative (``_NARRATIVE_HEAD``: results, segments, liquidity, critical
     accounting, market risk) follows the line at ``index`` before ``stop`` and before any statement or notes heading.
 
-    Emerson: "Management's Report on Internal Control Over Financial Reporting", then "OVERVIEW", "Results of
-    Operations", "Business Segments". CNH: "Supplemental Information", then "Liquidity and Capital Resources".
+    One 10-K: "Management's Report on Internal Control Over Financial Reporting", then "OVERVIEW", "Results of
+    Operations", "Business Segments". Another: "Supplemental Information", then "Liquidity and Capital Resources".
     """
     for other in range(index + 1, len(lines)):
         start, _, line = lines[other]
@@ -1279,7 +1279,7 @@ def item_heading_candidates(text, form):
     """Every body item heading of the document, in document order (copies: callers may annotate them).
 
     A section ends at any of these that follows it, in or out of item order:
-    American Express's 10-Q puts "ITEM 1. FINANCIAL STATEMENTS" after its
+    A card issuer's 10-Q puts "ITEM 1. FINANCIAL STATEMENTS" after its
     Item 2 MD&A, so the ordered chain drops that heading and the MD&A ran on
     through the statements and every note.
     """
@@ -1299,13 +1299,13 @@ def _item_heading_candidates(text, form):
             continue  # a cell of a data table, a contents table or a grid of labels is never an item heading
         if len(line) <= 60 and _PART_LINE.match(line):
             if index not in block:
-                # A part line on the contents page sets no part for the body (Moderna's contents end at "PART II.",
+                # A part line on the contents page sets no part for the body (one 10-Q's contents end at "PART II.",
                 # and its body's "Item 1. Financial Statements" is Part I's).
                 current_part = _PART_LINE.match(line).group(1).upper()
             continue
         if re.fullmatch(r'(?:Items?|ITEMS?)\.?', line) and index + 1 < len(lines) and \
                 re.match(r'\d{1,2}[A-Ca-c]?\b', lines[index + 1][2]):
-            # The label set apart from its number (George Risk: "Item" / "1 Business").
+            # The label set apart from its number (one filing: "Item" / "1 Business").
             line, end = f'{line} {lines[index + 1][2]}', lines[index + 1][1]
         parsed = _item_heading(line, form, [other for _, _, other in lines[index + 1:index + 3]])
         if parsed is None:
@@ -1314,9 +1314,9 @@ def _item_heading_candidates(text, form):
             continue
         inline_part, item, also, toc = parsed
         rest = _ITEM_HEAD.match(_STRAY_PREFIX.sub('', line)).group('rest').strip()
-        # A heading over a list of contents entries is the contents (Wells Fargo's 10-Q: "Item 2. ...
+        # A heading over a list of contents entries is the contents (a bank's 10-Q: "Item 2. ...
         # (Financial Review)" / "Summary Financial Data" / "2" / ...), unless the list is its own and names
-        # no other item (Home Depot: "Item 8. Financial Statements ..." / "TABLE OF CONTENTS" / "Report of
+        # no other item (a retailer's 10-K: "Item 8. Financial Statements ..." / "TABLE OF CONTENTS" / "Report of
         # Independent Registered Public Accounting Firm" / "37" / ...).
         if toc:
             continue
@@ -1338,8 +1338,8 @@ def _item_heading_candidates(text, form):
 
 def _own_contents(lines, index, block):
     """True when the heading at ``index`` heads its own contents list: no page number follows it, and the run of
-    contents lines after it names no item or part (Home Depot's Item 8 over its statements, PepsiCo's Item 7 over
-    its MD&A sections; Wells Fargo's 10-Q front contents run on to Items 3 and 4)."""
+    contents lines after it names no item or part (one 10-K's Item 8 over its statements, another's Item 7 over
+    its MD&A sections; a bank's 10-Q front contents run on to Items 3 and 4)."""
     if index + 1 < len(lines) and _PAGE_ONLY.match(lines[index + 1][2]):
         return False
     gap, other = 0, index + 1
@@ -1363,7 +1363,7 @@ _INDEX_PAGES = re.compile(r'(?i)^(?:pages?\s+[A-Z]?-?\d{1,3}(?:\s*(?:[-–—,]|
 
 
 def _cross_reference_rows(lines):
-    """Indexes of the lines of a Form 10-K cross-reference index (Intel: "Item 1A. Risk Factors" / "Pages 37-51").
+    """Indexes of the lines of a Form 10-K cross-reference index (a topical 10-K: "Item 1A. Risk Factors" / "Pages 37-51").
 
     The index follows its title; it runs while item rows and page references
     alternate and ends at the first line of prose. Its rows are where the
@@ -1390,14 +1390,14 @@ _NOISE_LINE = re.compile(r'(?i)^(?:table of contents|index|contents|\d{1,3}\.?|p
                          r'(?:\w[\w.,&’\'/ -]{0,60}\s+)?(?:\|\s*)?(?:20\d\d\s+)?form 10-[kq]\s*(?:\|\s*)?\d{0,3})$')
 
 
-# An icon-font glyph or bullet alone on a line (Merck's navigation icons "÷", "ç").
+# An icon-font glyph or bullet alone on a line (navigation icons "÷", "ç").
 _ICON_LINE = re.compile(r'^(?:[^\w\s%$()]{1,3}|[^\s\d%$()])$')
 
 
 def _trim(text, start, end):
     """Move ``end`` back over trailing page furniture (page numbers, contents links, part headings, running footers),
     and over the next page's running header: up to four short lines after the section's last page break, none of them
-    a sentence or a figure (Schwab: "THE CHARLES SCHWAB CORPORATION" / "Management’s Discussion and Analysis ..." /
+    a sentence or a figure (a brokerage 10-K: "THE <REGISTRANT> CORPORATION" / "Management’s Discussion and Analysis ..." /
     "(Tabular Amounts in Millions ...)")."""
     end = _trim_furniture(text, start, end)
     breaks = page_layout(text)[0]
@@ -1434,8 +1434,8 @@ def _trim_furniture(text, start, end):
 
 
 def _drop_title_echo(text, start, end, title):
-    """Move ``end`` back over a page header that names the next section ("UNRESOLVED STAFF COMMENTS" before Duke
-    Energy's "ITEM 1B. UNRESOLVED STAFF COMMENTS"; "FINANCIAL STATEMENTS STOCKHOLDERS' EQUITY" before its Note 20)."""
+    """Move ``end`` back over a page header that names the next section ("UNRESOLVED STAFF COMMENTS" before
+    "ITEM 1B. UNRESOLVED STAFF COMMENTS"; "FINANCIAL STATEMENTS STOCKHOLDERS' EQUITY" before its Note 20)."""
     wanted = _title_key(re.sub(r'(?i)^(?:items?\s*\d{1,2}[a-k]?|note\s*\d{1,2}|\(?\d{1,2}\)?)[\s.:\-–—]*', '', title or ''))
     if len(wanted) < 6:
         return end
@@ -1454,7 +1454,7 @@ _EDGAR_HEADER = re.compile(r'(?i)^(?:EX-\d{1,3}(?:\.\d{1,3})?(?:\s+\d{1,4}\s+\S+
 
 def _lead_trim(text, start, end):
     """Move ``start`` past the EDGAR document header an exhibit opens with ("EX-99.1" / "2" / "a991.htm"), and past a
-    slide deck's colour palette set as text (Goldman Sachs's EX-99.2: "114:151:197 255:255:255 0:0:0 Brand Colors ...")."""
+    slide deck's colour palette set as text (an EX-99.2: "114:151:197 255:255:255 0:0:0 Brand Colors ...")."""
     first = text[start:text.find('\n', start, end) if text.find('\n', start, end) >= 0 else end].strip()
     if re.match(r'(?i)^(?:EX-\d{1,3}|<\w+>)', first):
         for _ in range(4):
@@ -1484,8 +1484,8 @@ def bounded_end(text, start, end, max_words):
     """The last paragraph (line) end within ``max_words`` words of ``start``; at least one paragraph.
 
     A cut that falls inside a table (cell lines: short, with figures) finishes the table when it ends within a quarter
-    more words, and else moves back before the table when that keeps half the words: Lowe's and Allstate's five-year
-    overviews lost their total rows, Mondelez's long-term incentive stopped at the header of its PSU results table.
+    more words, and else moves back before the table when that keeps half the words: two companies' five-year
+    overviews lost their total rows, a third company's long-term incentive stopped at the header of its PSU results table.
     """
     if max_words is None:
         return end
@@ -1511,7 +1511,7 @@ def _cell(line):
 
 
 def _row(line):
-    """A cell, or a row label of a table (Mondelez's "3-Year Organic Net Revenue Growth" over its figures)."""
+    """A cell, or a row label of a table ("3-Year Organic Net Revenue Growth" over its figures)."""
     line = ' '.join(line.split())
     return _cell(line) or (bool(line) and len(line.split()) <= 8 and not re.search(r'[.;!?:]$', line))
 
@@ -1521,7 +1521,7 @@ def _table_aware_cut(text, start, end, position, cut, rows, max_words):
     after = text[position:text.find('\n', position) if text.find('\n', position) >= 0 else end]
     before = [text[low:high] for low, high, _ in rows[-2:]]
     if not (_row(after) and before and all(_row(line) for line in before) and any(_cell(line) for line in before)):
-        return cut  # (a row label just before the cut counts: Allstate's "Net income applicable to common shareholders")
+        return cut  # (a row label just before the cut counts: "Net income applicable to common shareholders")
     # Forward: the table ends at the first line that is no cell, within a quarter more words.
     count, scan = rows[-1][2] + _words(text[rows[-1][0]:rows[-1][1]]), position
     while scan < end and count <= max_words * 1.25:
@@ -1543,12 +1543,12 @@ def _table_aware_cut(text, start, end, position, cut, rows, max_words):
 def _sentence_end(text, start, end, lookback=12):
     """Move a bounded cut back to a line that ends a sentence when the cut line stops mid-sentence (wrapped text).
 
-    U.S. Bancorp's 2015 annual report wraps its paragraphs; a cut there ended
+    A 2015 bank annual report wraps its paragraphs; a cut there ended
     "Average noninterest-bearing deposits for 2015 were".
     """
     last = text[max(start, text.rfind('\n', start, end) + 1):end].strip()
     if not last or not re.search(r'[a-z,;]$', last) or len(last.split()) <= 6:
-        return end  # a short line is a heading, left to _drop_dangling_heading (Lowe's "Return on Invested Capital")
+        return end  # a short line is a heading, left to _drop_dangling_heading (a retailer's "Return on Invested Capital")
     position = end
     for _ in range(lookback):
         line_start = max(start, text.rfind('\n', start, position) + 1)
@@ -1570,7 +1570,7 @@ def _drop_trailing_heading(text, start, end):
     capitals = bool(letters) and sum(char.isupper() for char in letters) >= 0.8 * len(letters)
     if line_start <= start or not line or len(line.split()) > (10 if capitals else 6) or _FIGURE.search(line) or \
             re.search(r'[.:;,!?)]$', line) or not (_title_case(line) or line.isupper()):
-        return end  # (AT&T's pay mix ended with "HOW NEOs WERE PAID FOR PERFORMANCE IN 2025")
+        return end  # (one pay mix ended with "HOW NEOs WERE PAID FOR PERFORMANCE IN 2025")
     return _trim(text, start, line_start - 1)
 
 
@@ -1608,7 +1608,7 @@ def _contents_entries(lines):
             entries.add(index)
         elif _ITEM_CELL.match(following) and index + 2 < len(lines) and _PAGE_ONLY.match(lines[index + 2][2]) and \
                 _entry_title(line):
-            entries.add(index)  # Morgan Stanley's contents: "Business" / "I 1" / "5" (title, part and item, page)
+            entries.add(index)  # a bank's contents: "Business" / "I 1" / "5" (title, part and item, page)
         elif not _LABEL_ONLY.match(line):
             match = re.search(r'\s(\d{1,3})(?:\s*[-–]\s*\d{1,3})?$', line)
             if match and _entry_title(line[:match.start()]):
@@ -1630,7 +1630,7 @@ def _contents_block(lines, entries, radius=8):
     each side, or when three follow it and the first within two lines (the
     title of a contents list), or when it is an entry with three others
     near it. The first body heading after a contents page has entries only
-    before it, and a lone heading followed by its page number (Walmart's
+    before it, and a lone heading followed by its page number (a retailer's
     "ITEM 6. RESERVED" / "32" at a page end) has no others, so both stay out.
     """
     ordered = sorted(entries)
@@ -1656,7 +1656,7 @@ def _page_values(lines):
 def toc_like(text):
     """True when a span reads as a table of contents: titles paired with rising page numbers, little prose.
 
-    J.P. Morgan's and Wells Fargo's 10-Qs carry no Item 2 heading in the body,
+    Two banks' 10-Qs carry no Item 2 heading in the body,
     so the chosen "MD&A" was the contents entry: "Item 2. ... / Consolidated
     Financial Highlights / 3 / Introduction / 4 / ...". The page numbers must
     mostly rise, so a table of ages or a column of counts is not a contents page.
@@ -1681,8 +1681,8 @@ _SEPARATOR = '.:;\\-–—−‒―'
 _NOTE_HEAD = re.compile(r'(?i)^note\s*(?P<num>\d{1,2})(?P<sfx>[a-z])?\b\s*[' + _SEPARATOR + r')]*\s*(?P<title>.{0,200})$')
 _BARE_NOTE_HEAD = re.compile(r'^(?P<num>\d{1,2})(?P<sfx>)\s*(?:[.:]|[\-–—−‒―])\s*(?P<title>[A-Z][^\n]{2,150})$')
 _PAREN_NOTE_HEAD = re.compile(r'^\((?P<num>\d{1,2})(?P<sfx>[a-z]?)\)\s*(?P<title>[A-Z][^\n]{2,150})?$')
-# Lettered notes (Con Edison: "Note A - Summary of Significant Accounting Policies and Other Matters") and section-numbered
-# ones (SAP: "(A.1) Revenue", "(B.1) Number of Employees").
+# Lettered notes (a utility's "Note A - Summary of Significant Accounting Policies and Other Matters") and section-numbered
+# ones ("(A.1) Revenue", "(B.1) Number of Employees").
 _LETTER_NOTE_HEAD = re.compile(r'^(?i:note)\s+(?P<num>[A-Z])(?P<sfx>)\s*[' + _SEPARATOR + r')]+\s*(?P<title>[A-Z][^\n]{2,200})$')
 _SECTION_NOTE_HEAD = re.compile(r'^\((?P<num>[A-H])\.(?P<sfx>\d{1,2})\)\s*(?P<title>[A-Z][^\n]{2,150})$')
 _NOTE_KINDS = (('note', _NOTE_HEAD), ('bare', _BARE_NOTE_HEAD), ('paren', _PAREN_NOTE_HEAD), ('letter', _LETTER_NOTE_HEAD),
@@ -1717,7 +1717,7 @@ def _note_label(match):
     return f'{value}.{suffix}' if suffix.isdigit() else value
 _RUN_IN_NOTE = re.compile(r'^(?i:note)\s*(?P<num>\d{1,2})(?P<sfx>)\.\s+(?P<title>[A-Z][A-Z0-9’\'&,()\- ]{2,150}?)\.\s+(?=[A-Z])')
 # Where the notes end: the auditor's or management's report, Item 9 or 9A, the signatures, the exhibits,
-# a glossary or Intel's "Key Terms", a Form 10-K cross-reference index, supplementary data.
+# a glossary or a "Key Terms" list, a Form 10-K cross-reference index, supplementary data.
 _NOTES_END = re.compile(r"(?i)^(?:report of independent registered public accounting firm.*|"
                         r"management.{0,3}(?:annual )?report on internal control.*|report of management.*|"
                         r"management.{0,2}s report to (?:our )?(?:share|stock)holders|management.{0,3}s\s+reports?(?:\s+.{0,60})?|"
@@ -1758,7 +1758,7 @@ NOTE_KEYS = (('segment_note', r'segment'),
 _NOTE_EXCLUDE = {
     'revenue_note': re.compile(r'(?i)unearned|deferred|cost\s+of\s+(?:revenue|sales)|income\s+tax|\btax(?:es|ation)?\b|'
                                r'interest\s+income\s+and\s+interest\s+expense|accounting\s+polic'),
-    # A bank's loan book is no lease note (Huntington's "5. LOANS AND LEASES", Bank of America's "Outstanding Loans and
+    # A bank's loan book is no lease note (one bank's "5. LOANS AND LEASES", another's "Outstanding Loans and
     # Leases and Allowance for Credit Losses").
     'leases_note': re.compile(r'(?i)held\s+for\s+lease|loans?\s+and\s+leases|lease\s+financing\s+receivables|'
                               r'finance\s+receivables|allowance\s+for\s+(?:loan|credit)'),
@@ -1788,7 +1788,7 @@ def _note_title(match, lines, index):
     used = index
     if not title and index + 1 < len(lines) and len(lines[index + 1][2]) <= 150:
         title, end, used = lines[index + 1][2], lines[index + 1][1], index + 1
-    # J.P. Morgan's Note 28 title wraps over three lines: "Off–balance sheet lending-related" /
+    # A bank's note title wraps over three lines: "Off–balance sheet lending-related" /
     # "financial instruments, guarantees, and" / "other commitments".
     for _ in range(2):
         if not title or used + 1 >= len(lines):
@@ -1869,7 +1869,7 @@ def find_notes(text, start, end):
     lines = [line for line in _heading_lines(text) if start <= line[0] < end]
     entries = _contents_entries(lines)
     block = _contents_block(lines, entries)
-    # The notes heading over the notes, not a mention of them in the exhibit list after them (General Electric's
+    # The notes heading over the notes, not a mention of them in the exhibit list after them (one 10-K's
     # Item 15 lists "Notes to consolidated financial statements"; its notes have no heading of their own).
     heading = next((line_start for index, (line_start, _, line) in enumerate(lines)
                     if index not in block and index not in entries and _NOTES_HEADING.match(line) and
@@ -1889,7 +1889,7 @@ def find_notes(text, start, end):
             if not match and not run_in:
                 continue
             if run_in:
-                # A note titled in its first sentence (General Electric: "NOTE 2. DISCONTINUED OPERATIONS. Our former ...").
+                # A note titled in its first sentence (one 10-K: "NOTE 2. DISCONTINUED OPERATIONS. Our former ...").
                 match, title, title_end = run_in, run_in.group('title').strip(), line_start + run_in.end('title')
             else:
                 title, title_end = _note_title(match, lines, index)
@@ -1904,7 +1904,7 @@ def find_notes(text, start, end):
                                 'title': title, 'key': (number, suffix), 'order': (number, suffix), 'kind': kind,
                                 'label': _note_label(match)})
             break
-    # A run of note headings with no text between them is an index of the notes (Novartis lists "3. Operating segment"
+    # A run of note headings with no text between them is an index of the notes (one 20-F lists "3. Operating segment"
     # and its other notes one per line under its statements), never the notes.
     for kind, pool in found.items():
         bare = [index for index in range(len(pool) - 1)
@@ -1949,7 +1949,7 @@ def find_notes(text, start, end):
 def _note_matches(key, pattern, title):
     title = ' '.join(title.lower().split())
     exclude = _NOTE_EXCLUDE.get(key)
-    # A note headed by revenue is the revenue note whatever else it covers (Snowflake: "Revenue, Accounts
+    # A note headed by revenue is the revenue note whatever else it covers (a software 10-K: "Revenue, Accounts
     # Receivable, Deferred Revenue, and Remaining Performance Obligations"); the exclusions catch notes
     # about something else that mention revenue (deferred revenue, cost of revenue, taxes).
     if key == 'revenue_note' and re.match(r'(?:net\s+)?revenues?\b(?!\s+(?:and\s+)?(?:taxes|tax))', title):
@@ -1962,11 +1962,11 @@ def _commitments_rank(title):
 
     "Other Contingencies and Commitments" and "Commitments and Contingencies" rank first, "Guarantees" or
     a bare "Commitments" next, and a title whose own topic is something else ("Lease Commitments",
-    "Purchase Commitments" under another head) last: Chevron's Note 5 "Lease Commitments" was taken as the
+    "Purchase Commitments" under another head) last: an energy filer's Note 5 "Lease Commitments" was taken as the
     commitments note and its Note 24 was never read.
     """
     title = ' '.join(title.lower().split())
-    if re.search(r'contingen', title):  # AT&T's "21. CONTINGENT LIABILITIES"
+    if re.search(r'contingen', title):  # e.g. "21. CONTINGENT LIABILITIES"
         return 3
     if re.search(r'^(?:other\s+)?(?:commitments?|guarantees?)\b|\bguarantees\b|(?:and|&)\s+(?:other\s+)?commitments', title):
         return 2
@@ -1991,7 +1991,7 @@ def classify_note_topics(notes, text):
         if matching:
             chosen[key] = matching if key in MULTI_NOTE_KEYS else matching[:1]
     if 'revenue_note' not in chosen:
-        # A note the filing itself points to for disaggregated revenue (Merck's policies note: "See Note 18
+        # A note the filing itself points to for disaggregated revenue (a policies note: "See Note 18
         # for disaggregated revenue disclosures").
         numbers = {str(note['number']): note for note in notes}
         for note in notes:
@@ -2000,7 +2000,7 @@ def classify_note_topics(notes, text):
                 chosen['revenue_note'] = [numbers[match.group(1)]]
                 break
     if 'revenue_note' not in chosen:
-        # Revenue by product or service inside the segment note (Microsoft), else the
+        # Revenue by product or service inside the segment note (a technology 10-K), else the
         # note that says most about disaggregated revenue: never the policies note, and
         # never the income-tax note (ASU 2023-09 disaggregates the rate reconciliation).
         segment = chosen.get('segment_note', [None])[0]
@@ -2049,12 +2049,12 @@ def note_runs(notes, chosen):
 _MDNA_TITLE = re.compile(r"(?i)^(?:(?:item\s*)?\d{1,2}[a-c]?\.?\s*[.:\-–—]?\s*)?(?:management|trustees).{0,2}s?\s+discussion\s+(?:and|&)\s+analysis"
                          r"(?:\s+of\s+(?:the\s+)?(?:consolidated\s+)?(?:financial\s+condition\s+and\s+results\s+of\s+operations|"
                          r"results\s+of\s+operations\s+and\s+financial\s+condition))?(?:\s*\(continued\))?$|"
-                         # IBM's annual report titles its MD&A "Management Discussion".
+                         # One annual report titles its MD&A "Management Discussion".
                          r"^management\s+discussion$")
-# An MD&A title under a registrant's banner or a qualifier, in a combined filing (American Electric Power: "AMERICAN
-# ELECTRIC POWER COMPANY, INC. AND SUBSIDIARY COMPANIES MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION
-# AND" / "RESULTS OF OPERATIONS"; Southern Company: "COMBINED MANAGEMENT'S DISCUSSION AND ANALYSIS"), "&" for "and"
-# (KeyCorp: "Management's Discussion & Analysis of Financial Condition & Results of Operations").
+# An MD&A title under a registrant's banner or a qualifier, in a combined filing (a utility: "<REGISTRANT>
+# COMPANY, INC. AND SUBSIDIARY COMPANIES MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION
+# AND" / "RESULTS OF OPERATIONS"; another utility: "COMBINED MANAGEMENT'S DISCUSSION AND ANALYSIS"), "&" for "and"
+# (a bank: "Management's Discussion & Analysis of Financial Condition & Results of Operations").
 _MDNA_BANNER = re.compile(r"^(?!(?:See|Refer|In|The|Our|This|For|As|Also|Read|Under)\b)(?:[A-Z][\w.,&'’\-]*\s+){1,14}?(?i:management.{0,2}s\s+discussion\s+(?:and|&)\s+analysis"
                           r"(?:\s+of\s+(?:the\s+)?(?:consolidated\s+)?financial\s+condition\s+(?:and|&)\s+results\s+of\s+"
                           r"operations)?(?:\s*\(continued\))?)$|"
@@ -2083,7 +2083,7 @@ _LETTER_HEAD = re.compile(r"(?i)^(?:dear\s+(?:fellow\s+)?(?:share(?:holder|owner
 _OVERVIEW_HEAD = re.compile(r"(?i)^(?:executive\s+|business\s+|company\s+|general\s+|financial\s+)?(?:overview|summary)"
                             r"(?:\s*(?:and|&)\s*(?:outlook|highlights|executive summary|strategy))?"
                             r"(?:\s+of\s+(?:the\s+)?(?:company|business|results|our business|fiscal\s+\d{4}.*|\d{4}.*|"
-                            # Pfizer's "OVERVIEW OF OUR PERFORMANCE, OPERATING ENVIRONMENT, STRATEGY AND OUTLOOK".
+                            # One report's "OVERVIEW OF OUR PERFORMANCE, OPERATING ENVIRONMENT, STRATEGY AND OUTLOOK".
                             r"our\s+(?:performance|operations|results)\b.{0,80}))?[:.]?$|"
                             r"^executive summary[:.]?$|^introduction[:.]?$|^(?:our|the) business[:.]?$|^business overview[:.]?$")
 _RESULTS_HEAD = re.compile(r"(?i)^(?:(?:consolidated|company|financial|operating|overall)\s+)?"
@@ -2092,10 +2092,10 @@ _RESULTS_HEAD = re.compile(r"(?i)^(?:(?:consolidated|company|financial|operating
                            r"operating results|performance).{0,40}$|^(?:fiscal\s+)?\d{4} compared (?:to|with) .{0,40}$")
 # Where a top-level section (an MD&A, a "Financial Review") ends: the statements, the auditor's or
 # management's report, the notes, "Controls and Procedures" or an item heading. Not "Selected Financial
-# Data" or "Financial Highlights", which U.S. Bancorp's MD&A carries as its Table 1. A statement heading
-# ends it only over the statement itself (``_statement_follows``): Chevron's MD&A has its own subsection
+# Data" or "Financial Highlights", which a bank's MD&A carries as its Table 1. A statement heading
+# ends it only over the statement itself (``_statement_follows``): an energy company's MD&A has its own subsection
 # "Consolidated Statement of Income", a discussion.
-# Deere titles its statements "STATEMENTS OF CONSOLIDATED INCOME".
+# One 10-K titles its statements "STATEMENTS OF CONSOLIDATED INCOME".
 _STATEMENT_HEAD = re.compile(r"(?i)^(?:(?:condensed\s+)?(?:consolidated\s+statements?\s+of|statements?\s+of\s+consolidated)\s+"
                              r"(?:income|operations|earnings|financial position|financial condition|"
                              r"comprehensive (?:income|loss|earnings)|cash flows|"
@@ -2107,8 +2107,8 @@ _MDNA_END = re.compile(r"(?i)^(?:(?:condensed\s+)?consolidated\s+(?:statements?\
                        r"management.{0,3}(?:annual )?report.*|reports? of management.*|"
                        r"management.{0,2}s responsibility for (?:the )?(?:consolidated )?financial (?:statements|reporting).{0,40})$")
 # Ends a top-level section whatever its kind: the signatures, the exhibits, a glossary, a cross-reference
-# index, and what an annual report to shareholders carries after its MD&A (Progressive: "Supplemental
-# Information", "Performance Graph", "Directors"; Chevron: "Quarterly Results").
+# index, and what an annual report to shareholders carries after its MD&A (an insurer: "Supplemental
+# Information", "Performance Graph", "Directors"; an energy filer: "Quarterly Results").
 _TOP_END = re.compile(r"(?i)^(?:controls\s+and\s+procedures|disclosure\s+controls\s+and\s+procedures|"
                       r"financial\s+statements(?:\s+and\s+supplementa(?:ry|l)\s+(?:data|details))?|item\s*\d{1,2}[a-d]?\b.{0,140}|"
                       r"part\s+(?:i{1,3}|iv)\b.{0,60}|glossary.{0,60}|key\s+terms|signatures?|exhibits?(?:\s+index)?|"
@@ -2116,7 +2116,7 @@ _TOP_END = re.compile(r"(?i)^(?:controls\s+and\s+procedures|disclosure\s+control
                       r"supplemental\s+information(?:\s+on\s+.{3,80})?(?:\s*\(unaudited\))?|performance\s+graph|"
                       r"(?:board\s+of\s+)?directors\s+and\s+(?:corporate\s+|executive\s+)?officers|corporate\s+officers.{0,40}|"
                       r"(?:shareholder|stockholder|investor)\s+information|"
-                      # Mesabi Trust's letter after its MD&A: "TO THE HOLDERS OF" / "CERTIFICATES OF BENEFICIAL INTEREST IN".
+                      # A royalty trust's letter after its MD&A: "TO THE HOLDERS OF" / "CERTIFICATES OF BENEFICIAL INTEREST IN".
                       r"to\s+(?:the\s+)?(?:holders|unitholders|certificate\s*holders)\b.{0,80}|"
                       r"(?:selected\s+)?quarterly\s+(?:financial\s+)?(?:results|data|information)(?:\s*\(unaudited\))?)$")
 
@@ -2139,8 +2139,8 @@ def _ends_top_section(lines, index, text=None, high=None):
     A statement over its table, the notes, an item or part heading, the signatures, the exhibits and a
     cross-reference index always do. The other ending headings (a management or auditor's report, supplemental
     information, quarterly results, a glossary, controls and procedures) can also sit inside an MD&A: they end it
-    only when its narrative does not resume after them before ``high`` (CNH's MD&A carries "Supplemental
-    Information" and then "Liquidity and Capital Resources"; Progressive's ten-year "Supplemental Information"
+    only when its narrative does not resume after them before ``high`` (one MD&A carries "Supplemental
+    Information" and then "Liquidity and Capital Resources"; another's ten-year "Supplemental Information"
     follows its MD&A).
     """
     line = lines[index][2]
@@ -2205,11 +2205,11 @@ def overview_span(text, start, end, max_words):
         if line_start > limit:
             break
         if index in block:
-            continue  # Bank of America's MD&A opens with its own contents: "Executive Summary" / "27" / ...
+            continue  # A bank's MD&A opens with its own contents: "Executive Summary" / "27" / ...
         if line_start > start and len(line) <= 80 and _first_sentence_line(line) and _OVERVIEW_HEAD.match(line):
             begin, located = line_start, f'MD&A "{line}" heading'
             if re.match(r'(?i)introduction\b', line):
-                # An introduction to the document itself gives way to the overview heading just after it (Pfizer's
+                # An introduction to the document itself gives way to the overview heading just after it (a drugmaker's
                 # Financial Review: "INTRODUCTION" / "Our Financial Review is provided to assist readers ...", then
                 # "OVERVIEW OF OUR PERFORMANCE, OPERATING ENVIRONMENT, STRATEGY AND OUTLOOK").
                 structure = filing_structure.structure_of(text)
@@ -2230,23 +2230,23 @@ def overview_span(text, start, end, max_words):
     repeats = Counter(' '.join(line.split()).lower() for _, _, line in lines if len(line) <= 120)
     for index, (line_start, _, line) in enumerate(lines):
         if _is_furniture(line, text) or _PAGE_ONLY.match(line):
-            continue  # Chevron's running MD&A title sits between the last prose line and "Results of Operations"
+            continue  # A running MD&A title sits between the last prose line and "Results of Operations"
         if line_start <= begin or len(line) > 120:
             previous = line
             continue
-        # A heading wrapped over two lines (TSMC: "Critical Accounting Policies," / "Judgments and Key Sources
+        # A heading wrapped over two lines (a 20-F: "Critical Accounting Policies," / "Judgments and Key Sources
         # of Estimation and Uncertainty").
         heading = line
         if re.search(r'[,–—-]$|\b(?:and|of|the|for|to|in)$', line) and index + 1 < len(lines) and len(lines[index + 1][2]) <= 100:
             heading = f'{line} {lines[index + 1][2]}'
-        # Not a running "(Continued)" header (Berkshire), nor a list item (U.S. Bancorp's "Liquidity risk,
+        # Not a running "(Continued)" header, nor a list item (a bank's "Liquidity risk,
         # including funding projections under various stressed scenarios;").
-        # A results heading repeated in the MD&A heads a part of each segment (Intel's 2020 "Financial
+        # A results heading repeated in the MD&A heads a part of each segment (a 2020 "Financial
         # Performance" under every business), not the end of the overview.
         results = _RESULTS_HEAD.match(heading) and _heading_like(heading, 160) and \
             not re.search(r'(?i)\(continued\)', heading) and repeats.get(' '.join(line.split()).lower(), 0) < 2
         # An overview headed in capitals with no results heading after it ends at the next heading in capitals
-        # over prose (U.S. Bancorp's 2015 "OVERVIEW", then "STATEMENT OF INCOME ANALYSIS").
+        # over prose (a 2015 bank report's "OVERVIEW", then "STATEMENT OF INCOME ANALYSIS").
         sibling = capitals and line.isupper() and _heading_like(line, 80) and not _FIGURE.search(line) and \
             len(line.split()) >= 2 and _prose_follows(lines, index)
         sibling = sibling and not _PART_LINE.match(line) and not _item_heading(line, '10-K')
@@ -2285,7 +2285,7 @@ _POINTER_PHRASE = re.compile(
     r"\b(?:see|refer\s+to)\s+(?:also\s+)?(?-i:[A-Z][\w’'&/-]+)|\b(?:entitled|captioned)\s+[“\"‘]?(?-i:[A-Z])|"
     r"\bunder\s+the\s+(?:heading|caption)\s+[“\"‘]?(?-i:[A-Z])")
 _INCORPORATED = _POINTER_PHRASE
-# The annual report to shareholders (exhibit 13), however a 10-K names it: Progressive's Item 8 says the
+# The annual report to shareholders (exhibit 13), however a 10-K names it: one Item 8 says the
 # statements "are incorporated by reference from our Annual Report" (capital A, not "on Form 10-K").
 _EXHIBIT_13 = re.compile(r'(?is)exhibit\s*13|annual\s+report\s+to\s+(?:share(?:holder|owner)s|stockholders)|'
                          r'(?:20\d\d|19\d\d|fiscal\s+\d{4})\s+annual\s+report(?!\s+on\s+form)|'
@@ -2300,7 +2300,7 @@ _PAGES = re.compile(r'(?i)pages?\s+([A-Z]?-?\d{1,3})\s*(?:[-–—]|to|through)\
 _MDNA_MENTION = re.compile(r"(?i)management.{0,2}s\s+discussion\s+(?:and|&)\s+analysis|\bMD&A\b")
 
 
-# A stop after an enumerator or abbreviation does not end a sentence: Progressive's pointer quotes
+# A stop after an enumerator or abbreviation does not end a sentence: one pointer quotes
 # section “IV. Results of Operations – Investments”.
 _NO_BREAK = re.compile(r'(?:^|[\s“"(‘])(?:[IVX]{1,4}|[A-Z]|No|Nos|Inc|Corp|Co|Ltd|U\.S|St|Mr|Ms|Dr|vs|i\.e|e\.g)\.$')
 
@@ -2320,7 +2320,7 @@ def _sentences(text):
 
 def _quoted_titles(text):
     """Quoted section titles, each as a path: the whole title as one heading, then (when it has dashes) the
-    nested reading, "Financial Review – Risk Management" as Financial Review > Risk Management. Progressive's
+    nested reading, "Financial Review – Risk Management" as Financial Review > Risk Management. One filer's
     heading "IV. RESULTS OF OPERATIONS – INVESTMENTS" is one line."""
     titles = []
     for match in _QUOTED.finditer(text):
@@ -2342,7 +2342,7 @@ _UNQUOTED_SECTION = re.compile(r"(?:\bthe|\bunder|\bin)\s+(?P<title>(?:[A-Z][\w�
 _DASH_SECTION = re.compile(r"(?:Analysis|Operations|MD&A|Review)\s*[—–]\s*(?P<title>[A-Z][\w’'&/-]*"
                            r"(?:\s+(?:[A-Z][\w’'&/-]*|and|of|the|for|on|in|to)){0,10})")
 _SMALL_WORDS = frozenset({'and', 'of', 'the', 'for', 'on', 'in', 'to'})
-# Schwab: "see Risk Management in Part II – Item 7".
+# A brokerage 10-K: "see Risk Management in Part II – Item 7".
 _SEE_SECTION = re.compile(r"\b[Ss]ee\s+(?:the\s+)?(?P<title>[A-Z][\w’'&/-]*(?:\s+(?:[A-Z][\w’'&/-]*|and|of|the|for)){0,7})"
                           r"\s+in\s+(?:Part|Item)\b")
 
@@ -2372,7 +2372,7 @@ def pointer_reference(body):
         titles = [[match.group('title').strip()] for match in _NAMED_SECTION.finditer(joined)]
     flat = ' '.join(joined.split())
     found = [match.group('title') for match in _UNQUOTED_SECTION.finditer(flat)]
-    # Chevron: "... contained in Management’s Discussion and Analysis of Financial Condition and Results of
+    # One 10-K: "... contained in Management’s Discussion and Analysis of Financial Condition and Results of
     # Operations — Financial and Derivative Instruments and in Note 10 ...".
     found += [re.split(r'\s+and\s+(?:in|under)\s+|\s+in\s+(?:Note|Item|Part)\b', match.group('title'))[0]
               for match in _DASH_SECTION.finditer(flat)]
@@ -2387,8 +2387,8 @@ def pointer_reference(body):
     # Market Risk section", "See Management's Discussion - Energy Marketing and Trading and Market Risk Sensitivity"):
     # each run of capitalized words, and each shorter run inside it, is a candidate. A candidate counts only where the
     # document has a heading of that title (``follow``): the cross-reference and the heading are the two signals.
-    # The pointing sentences' phrases first, then (a short item) the rest of its text: Eli Lilly names its section in a
-    # sentence that carries no pointer phrase; Pfizer's 2015 item repeats its own title in capitals over the pointer.
+    # The pointing sentences' phrases first, then (a short item) the rest of its text: one report names its section in a
+    # sentence that carries no pointer phrase; another's 2015 item repeats its own title in capitals over the pointer.
     phrases = _capital_phrases(flat) + (_capital_phrases(' '.join(body.split())) if _words(body) <= 150 else [])
     loose = []
     for title in phrases:
@@ -2443,7 +2443,7 @@ def opening_pointer(text, heading_end, end):
     """(pointer, end of the pointer) when an item's opening paragraph only points elsewhere and the text after it is
     another section, or None.
 
-    Southern Company's Item 7A reads "See MANAGEMENT'S DISCUSSION AND ANALYSIS – FINANCIAL CONDITION AND LIQUIDITY –
+    A utility's Item 7A reads "See MANAGEMENT'S DISCUSSION AND ANALYSIS – FINANCIAL CONDITION AND LIQUIDITY –
     "Market Price Risk" in Item 7 herein ..." and the combined MD&A follows under its own title before Item 8, so the
     item's span held the whole MD&A. The opening is a pointer (``pointer_reference``) and the next heading is an
     MD&A title or an item heading: the item is that pointer.
@@ -2473,7 +2473,7 @@ def listed_item_text(text, heading_end, end, key):
     """(start, heading end, end, heading) of an item whose own text is a list of its sections with page numbers, or
     None: the item is where the listed sections are.
 
-    Southern Company's Item 7 holds only "Combined Management's Discussion and Analysis ..." / "Overview" / "II-3" /
+    A utility's Item 7 holds only "Combined Management's Discussion and Analysis ..." / "Overview" / "II-3" /
     "Results of Operations" / "II-8" / ... and a short preface; the MD&A it lists follows the Item 7A pointer under
     "COMBINED MANAGEMENT'S DISCUSSION AND ANALYSIS". The list and a heading of its first title (or, for an MD&A, an
     MD&A title) are the two signals; the text runs to the next item heading after that heading.
@@ -2518,7 +2518,7 @@ def _title_key(value):
 
 def _norm_title(value):
     value = value.lower().replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"').replace('&', 'and')
-    value = value.replace('\u2011', '-').replace('\u2010', '-')  # non-breaking hyphens (Booking's "Plan‑Based")
+    value = value.replace('\u2011', '-').replace('\u2010', '-')  # non-breaking hyphens ("Plan‑Based")
     value = re.sub(r'\((?:continued|cont\.?|cont’d|cont\'d|unaudited)\)', '', value)
     return ' '.join(value.split()).strip(' .:;,"\'')
 
@@ -2531,7 +2531,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
     title also matches ``_MDNA_TITLE`` when ``mdna``), outside any contents
     page; of several, the first whose span holds the section (150 words for
     a top-level section, 40 for a subsection, and not a contents page):
-    later ones are its running page headers (Chevron prints its MD&A title
+    later ones are its running page headers (one 10-K prints its MD&A title
     atop some thirty pages), never a start. A top-level section (an MD&A, or
     the outer title of a nested path) ends at the next statement (a heading
     over the statement table itself), auditor's report or management's report
@@ -2560,7 +2560,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
             return _title_key(line) == wanted or (mdna and depth == 0 and _mdna_title(line))
 
         def extends(line, wanted=wanted):
-            # A heading that adds up to three words to the title named (Chevron's pointer names "Financial
+            # A heading that adds up to three words to the title named (a pointer names "Financial
             # and Derivative Instruments"; its heading is "Financial and Derivative Instrument Market Risk").
             key = _title_key(line)
             return key.startswith(wanted + ' ') and len(key.split()) - len(wanted.split()) <= 3
@@ -2576,7 +2576,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
         for index in starts:
             line_start, line_end, line = lines[index]
             if not matches(line) and matches(_wrapped_heading(lines, index)):
-                # A title wrapped over two lines (Exxon Mobil's 2015 "MANAGEMENT’S DISCUSSION AND ANALYSIS OF" /
+                # A title wrapped over two lines (a 2015 "MANAGEMENT’S DISCUSSION AND ANALYSIS OF" /
                 # "FINANCIAL CONDITION AND RESULTS OF OPERATIONS").
                 line, line_end = _wrapped_heading(lines, index), lines[index + 1][1]
             if exclude and exclude[0] <= line_start < exclude[1]:
@@ -2584,7 +2584,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
             if re.search(r'\s\d{1,3}$', line) and _norm_title(_PAGE_TAIL.sub('', line)) != _norm_title(line):
                 continue
             if index + 1 < len(lines) and _PAGE_ONLY.match(lines[index + 1][2]):
-                continue  # a contents entry: Wells Fargo's two-column contents "Financial Review" / "34" / "Overview" / "148"
+                continue  # a contents entry: a bank's two-column contents "Financial Review" / "34" / "Overview" / "148"
             stop = span_high
             styled = structure is not None and structure.heading_style(line_start, line_end)
             for other_index, (other_start, other_end, other) in enumerate(lines[index + 1:], index + 1):
@@ -2596,7 +2596,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
                 if not top and styled and _same_style(structure, (line_start, line_end), (other_start, other_end)) and \
                         _heading_like(other, 160) and not structure.never_heading(other_start) and \
                         not _child_title(line, other):
-                    # The next heading set in the section's own style is its next sibling (Procter & Gamble's "OTHER
+                    # The next heading set in the section's own style is its next sibling (one 10-K's "OTHER
                     # INFORMATION", then "Measures Not Defined By U.S. GAAP").
                     stop = other_start
                     break
@@ -2616,7 +2616,7 @@ def locate_titled_section(text, path, *, mdna=False, low=0, high=None, exclude=N
                     stop = other_start  # a sibling of the same kind: "Market Risk Management", "Liquidity Risk Management"
                     break
                 if not top and (_norm_title(other) in listed or _SIBLING.match(other)) and not _child_title(line, other):
-                    # A heading that carries the section's own title is a part of it (Goldman Sachs's "Risk
+                    # A heading that carries the section's own title is a part of it (a bank's "Risk
                     # Management" over "Overview and Structure of Risk Management" and "Market Risk Management").
                     stop = other_start
                     break
@@ -2652,12 +2652,12 @@ def _child_title(title, other):
 
 def _wrapped_heading(lines, index):
     """The heading at ``index`` joined to the next line when it breaks after "of", "and", "&", "the" or a comma, or
-    when both lines are set in capitals (Mesabi Trust: "TRUSTEES’ DISCUSSION AND ANALYSIS OF FINANCIAL" / "CONDITION AND
+    when both lines are set in capitals (a royalty trust: "TRUSTEES’ DISCUSSION AND ANALYSIS OF FINANCIAL" / "CONDITION AND
     RESULTS OF OPERATIONS")."""
     line = lines[index][2]
     if index + 1 < len(lines) and len(lines[index + 1][2]) <= 120 and (
             re.search(r'(?i)(?:\b(?:of|and|the|for|to|in)|&|,)$', line) or
-            re.fullmatch(r"(?i)(?:management|trustees)[’']s", line) or  # Verizon 2015: "Management’s" / "Discussion and ..." 
+            re.fullmatch(r"(?i)(?:management|trustees)[’']s", line) or  # a 2015 annual report: "Management’s" / "Discussion and ..." 
             (line.isupper() and lines[index + 1][2].isupper() and len(line) >= 20 and not re.search(r'[.:;]$', line))):
         return f'{line} {lines[index + 1][2]}'
     return line
@@ -2675,7 +2675,7 @@ def _index_row(text, heading_end, end):
 _TOPIC_TITLES = {
     'business': re.compile(r"(?i)^(?:(?:company|business|corporate)\s+)?overview$|^(?:our\s+)?business(?:\s+overview)?$|"
                            r"^(?:our\s+)?company$|^about\s+(?:us|the\s+company)$|"
-                           # General Electric's "About GE Aerospace".
+                           # A heading such as "About <Registrant>".
                            r"^about\s+(?!this\b|the\s+(?:annual|meeting|proxy)\b)[\w&.’'\- ]{2,40}$"),
     'risk_factors': re.compile(r'(?i)^risk\s+factors$'),
     'mdna': _MDNA_TITLE,
@@ -2695,7 +2695,7 @@ def topical_sections(text, keys, parts=None):
     ``parts``, when a dict, receives {key: [(start, end, heading)]}: further parts the cross-reference index gives
     under the item and the contents list sets elsewhere.
 
-    Intel's 10-K has no item headings in its body: "Our format is designed to
+    A topical 10-K has no item headings in its body: "Our format is designed to
     improve readability", with a Form 10-K cross-reference index at the end
     ("Item 1A. Risk Factors" / "Pages 37-51"). Its own contents list gives the
     order of its topics: "Overview 3", "Our Strategy 3", "Our Business 6",
@@ -2741,13 +2741,13 @@ def topical_sections(text, keys, parts=None):
         if not re.search(r'[A-Za-z]{3}', title):
             continue
         group = index not in entries
-        # A title wrapped over two lines, the page number after the second (Citigroup: "MANAGEMENT’S DISCUSSION AND
+        # A title wrapped over two lines, the page number after the second (a bank: "MANAGEMENT’S DISCUSSION AND
         # ANALYSIS" / "OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS" / "8").
         if group and index + 1 in run and index + 1 in entries and _continues_title(title, lines[index + 1][2]):
             title, group = f'{title} {_PAGE_TAIL.sub("", lines[index + 1][2]).strip()}', False
             skip.add(index + 1)
         listed.append((title, group))
-    # A contents list that sets its parts in capitals and their sections in title case (Citigroup): the parts are
+    # A contents list that sets its parts in capitals and their sections in title case (a bank): the parts are
     # the groups.
     if any(title.isupper() for title, _ in listed) and sum(not title.isupper() for title, _ in listed) >= 3:
         listed = [(title, group or title.isupper()) for title, group in listed]
@@ -2764,7 +2764,7 @@ def topical_sections(text, keys, parts=None):
                         (_title_key(lines[index][2]) == wanted or
                          (index + 1 < len(lines) and _continues_title(lines[index][2], lines[index + 1][2]) and
                           _title_key(f'{lines[index][2]} {lines[index + 1][2]}') == wanted))) or
-                       # A run-in heading (General Electric: "ABOUT GE AEROSPACE. General Electric Company operates ...").
+                       # A run-in heading ("ABOUT <REGISTRANT>. <Registrant> Company operates ...").
                        _title_key(_run_in_head(lines[index][2]) or '') in (wanted, bare))), None)
         if found is not None:
             located.append((_run_in_head(lines[found][2]) or title, group, found))
@@ -2792,7 +2792,7 @@ def topical_sections(text, keys, parts=None):
         heading = title if _run_in_head(lines[index][2]) else lines[index][2]
         result[key] = (start, _trim(text, start, stop), heading, titles)
         # Captions the cross-reference index gives under the item that the contents list sets elsewhere: each is a
-        # further part (Intel's Item 7 names "Critical accounting estimates", pages 34-36, which follow its
+        # further part (a topical 10-K's Item 7 names "Critical accounting estimates", pages 34-36, which follow its
         # Properties and market-risk topics).
         item = ITEM_KEYS['10-K'].get(key)
         extra = []
@@ -2829,7 +2829,7 @@ def _page_ranges(value):
 
 def cross_reference_pages(text):
     """{item: [(sub-row letter or '', caption, [(low, high)])]} from the filing's Form 10-K or 20-F cross-reference
-    table: each item's rows and the pages they name (Honeywell: "15 - 29,40 - 48" / "ITEM 7"; Shell: "Item 5." /
+    table: each item's rows and the pages they name (a topical 10-K: "15 - 29,40 - 48" / "ITEM 7"; a 20-F: "Item 5." /
     "A." / "Operating results" / "23-30, 36-41, 45-88, 276-288"). Read from the table's own rows when the filing's
     structure is known, else from the text's lines."""
     structure = filing_structure.structure_of(text)
@@ -2873,7 +2873,7 @@ def _pages_label(ranges):
 
 def page_spans(text):
     """{page number: (start, end)} of a cleaned document from its page-number footers (a number alone, or with the
-    report's name: "2 Honeywell International Inc.", "Shell Form 20-F 2025" under "22"): page n runs from the line after
+    report's name: "2 <Registrant> Inc.", "<Registrant> Form 20-F 2025" under "22"): page n runs from the line after
     the footer of the page before to its own footer. Pages with letter prefixes ("F-12", "II-3") are not numbered here."""
     lines = list(_heading_lines(text))
     starts = [line[0] for line in lines]
@@ -2927,7 +2927,7 @@ def page_parts(text, ranges, max_parts=12, listed=frozenset(), foreign=frozenset
 
     A running header is no heading unless the filing lists its title (``listed``: contents titles, cross-reference
     captions); a heading another item's row names (``foreign``) opens that item, so the part starts at the next listed
-    heading on the page (Honeywell's page 40 opens with its market-risk topic, Item 7A, and then "LIQUIDITY AND CAPITAL
+    heading on the page (a topical 10-K's page 40 opens with its market-risk topic, Item 7A, and then "LIQUIDITY AND CAPITAL
     RESOURCES", Item 7)."""
     spans = page_spans(text)
     if not spans or not ranges:
@@ -2947,7 +2947,7 @@ def page_parts(text, ranges, max_parts=12, listed=frozenset(), foreign=frozenset
         first = bisect.bisect_left(starts, spans[low][0])
         heading, skipping = None, False
         structure = filing_structure.structure_of(text)
-        # The item's own caption set as a heading on the first page opens the part (Shell's page 23: "Risk factors and
+        # The item's own caption set as a heading on the first page opens the part (a 20-F's page 23: "Risk factors and
         # risk management" over "Risk factors").
         named = next((index for index in range(first, len(lines)) if lines[index][0] < spans[low][1] and
                       _title_key(lines[index][2]) in own and _heading_like(lines[index][2], 140)), None)
@@ -3045,7 +3045,7 @@ def _enumerated(line):
 
 
 def _next_enumerated(heading, line):
-    """True when ``line`` is a later heading of the same enumeration as ``heading`` (Progressive's "IV." then "V.")."""
+    """True when ``line`` is a later heading of the same enumeration as ``heading`` ("IV." then "V.")."""
     mine, other = _enumerated(heading), _enumerated(line)
     if not mine or not other or not _heading_like(line, 120):
         return False
@@ -3058,8 +3058,8 @@ _BANNER = re.compile(r'(?i)\b(?:corporation|company|companies|inc\.?|incorporate
 
 def _page_top_heading(lines, index, text):
     """A heading at the top of a page: a short line in title case or capitals with no figure, right after a page
-    break or a running header, over prose or a table. Progressive's annual report starts each of its closing
-    sections ("Net Premiums Written by State") on a new page under "The Progressive Corporation and Subsidiaries"."""
+    break or a running header, over prose or a table. One annual report starts each of its closing
+    sections ("Net Premiums Written by State") on a new page under "The <Registrant> Corporation and Subsidiaries"."""
     line = lines[index][2]
     if index == 0 or not _heading_like(line, 80) or _FIGURE.search(line) or not (_title_case(line) or line.isupper()) or \
             _is_furniture(line, text) or len(line.split()) < 2:
@@ -3097,7 +3097,7 @@ def contents_item_line(text, form, item):
 def span_from_contents(text, form, item):
     """(start, heading end, end, heading) of an item located through its own contents entries, or None.
 
-    J.P. Morgan's 10-Q has no MD&A heading in the body: its contents list
+    A bank's 10-Q has no MD&A heading in the body: its contents list
     "Item 2. Management's Discussion and Analysis ..." over the MD&A's own
     sections ("Consolidated Financial Highlights 3 ... Forward-Looking
     Statements 91"). The item runs from the body heading of the first listed
@@ -3126,7 +3126,7 @@ def span_from_contents(text, form, item):
                 last_index = index
     if not titles or len(titles) < 2:
         return None
-    # Wells Fargo lists its glossary (page 125, after the statements) under Item 2: drop a trailing
+    # One 10-Q lists its glossary (page 125, after the statements) under Item 2: drop a trailing
     # entry whose page jumps more than 30 past the one before.
     while len(titles) > 2 and titles[-1][1] and titles[-2][1] and titles[-1][1] - titles[-2][1] > 30:
         titles.pop()
@@ -3180,7 +3180,7 @@ _PROXY_BOUNDARY = re.compile(
     r"report of the (?:\w+ ){0,5}committee|report of the board.{0,80}|(?:20\d\d\s+)?summary compensation(?: table)?.{0,90}|"
     r"(?:fiscal\s+)?(?:20\d\d\s+)?grants? of plan[- ]based awards.*|"
     r"outstanding equity awards.*|(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested.*|stock vested.*|"
-    # Canadian tables (Shopify): "Outstanding Option-Based and Share-Based Awards", "Incentive Plan Awards – Value ...".
+    # Canadian tables: "Outstanding Option-Based and Share-Based Awards", "Incentive Plan Awards – Value ...".
     r"outstanding (?:option|share)[- ]based.{0,60}|incentive plan awards.{0,80}|"
     r"pension benefits.*|(?:fiscal\s+)?(?:20\d\d\s+)?non-?qualified deferred compensation.*|potential payments.*|"
     r"(?:ceo )?pay ratio.*|pay versus performance.*|director compensation.*|equity compensation plan information|"
@@ -3199,9 +3199,9 @@ _PROXY_BOUNDARY = re.compile(
     r"^proposal\s+(?:no\.?\s*)?\d+\b.{0,120}$|^(?:how|when|where|who|what|why|can|may|do|does|will|is|are)\b.{3,120}\?$")
 _CDNA_HEAD = re.compile(r"(?i)^(?:item\s+\d+\s*[:.\-–—]?\s*)?(?:20\d\d\s+)?compensation discussion (?:and|&) analysis(?:\s*\(\s*cd&a\s*\))?"
                         r"(?:\s*[\-–—:]\s*.{0,60})?$")
-# Where the CD&A ends: the compensation committee's report (American Express's "Section 7: Report of the Compensation
-# and Benefits Committee", Lowe's "VI. Compensation Committee Report", Costco's "REPORT OF THE COMPENSATION COMMITTEE OF
-# THE BOARD OF DIRECTORS", J.P. Morgan's "Compensation & Management Development Committee report", Morgan Stanley's
+# Where the CD&A ends: the compensation committee's report (a card issuer's "Section 7: Report of the Compensation
+# and Benefits Committee", a retailer's "VI. Compensation Committee Report", another's "REPORT OF THE COMPENSATION COMMITTEE OF
+# THE BOARD OF DIRECTORS", a bank's "Compensation & Management Development Committee report", another bank's
 # "Compensation, Management Development and Succession Committee Report"), the summary compensation table or the
 # compensation tables.
 _CDNA_END = re.compile(r"(?i)^(?:section\s+\d+\s*[:.\-–—]\s*|(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?(?:"
@@ -3214,7 +3214,7 @@ _SCT_HEAD = re.compile(r"(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*|\([a-h0-9
                        r"(?:(?:20\d\d|fiscal\s+(?:year\s+)?20\d\d)\s+)?summary\s+compensation(?:\s+table)?"
                        r"(?:\s+(?:20\d\d|fiscal\s+(?:year\s+)?20\d\d))?"
                        r"(?:\s+and\s+related\s+narrative)?(?:\s*[—–:\-]\s*.{0,60})?(?:\s*\(.{0,30}\))?(?:\s+(?:for|in)\s+.{0,90})?[:.*]?$")
-# Inside the summary compensation table, a heading that names it is its own (IBM: "2025 Summary compensation table
+# Inside the summary compensation table, a heading that names it is its own ("2025 Summary compensation table
 # narrative — all other compensation (Column (i))").
 _SCT_OWN = re.compile(r'(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?(?:20\d\d\s+)?summary\s+compensation\s+table\b')
 _GRANTS_HEAD = re.compile(r'(?im)^(?:fiscal\s+)?(?:20\d\d\s+)?grants?\s+of\s+plan[- ]based\s+awards')
@@ -3223,7 +3223,7 @@ _TOPIC_TAIL = (r"(?:\s+(?:plans?|programs?|awards?|compensation|payouts?|design|
                r"performance|grants?|granted|decisions|structure|overview|framework|amounts|vesting|elements|components|mix|"
                r"weightings?|achievement|funding))*(?:\s+(?:and|&)\s+[\w’'-]+(?:\s+[\w’'-]+){0,3})?"
                r"(?:\s*[:\-–—]\s*.{1,80})?(?:\s*\((?:\d|[a-z]{1,8}|continued)\))?"
-               # A parenthetical name: Chevron's "annual incentive plan (Chevron Incentive Plan, or “CIP”)".
+               # A parenthetical name: "annual incentive plan (<Registrant> Incentive Plan, or “CIP”)".
                r"(?:\s*\([^()]{2,60}\)(?:\(\d\))?)?")
 # Topics inside the Compensation Discussion and Analysis: key, heading core, substance, maximum words.
 CDNA_TOPICS = (
@@ -3236,7 +3236,7 @@ CDNA_TOPICS = (
      r'(?is)%|percent', 1200),
     ('annual_incentive',
      r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|cash\s+incentives?|"
-     # Verizon's "2025 Short-Term Plan performance measures and weightings"; Mondelez's "AIP".
+     # "2025 Short-Term Plan performance measures and weightings"; "AIP".
      r"short[- ]term\s+(?:incentive\s+)?plan|aip\b|"
      r"(?:management|executive)\s+incentive|incentive\s+(?:bonus|cash)|(?:annual\s+)?bonus(?:es)?|stip\b|sti\b|"
      r"performance[- ]based\s+(?:annual\s+)?(?:cash|bonus)",
@@ -3251,7 +3251,7 @@ CDNA_TOPICS = (
 _CDNA_OTHER = re.compile(r"(?i)^(?:section\s+\d+\b.{0,80}|(?:other\s+)?(?:compensation\s+)?(?:policies|practices)(?:\s+and\s+\w+){0,2}|"
                          r"(?:other\s+)?compensation policies.{0,60}|perquisites.{0,40}|(?:no\s+)?extraordinary perquisites|"
                          r"post[- ]employment.{0,60}|(?:comprehensive\s+)?clawback.{0,40}|(?:robust\s+)?(?:executive\s+)?stock ownership.{0,40}|"
-                         # CNH's "Benefits" (car, relocation) after its long-term incentive.
+                         # A "Benefits" (car, relocation) after its long-term incentive.
                          r"(?:(?:other|executive|employee|retirement|health|welfare)\s+)?benefits(?:\s+and\s+perquisites)?(?:\s*\(\d\))?|"
                          r"share ownership guidelines.{0,40}|other compensation.{0,40}|other benefits.{0,40}|"
                          r"(?:\d{4}\s+)?compensation (?:of|for) (?:the|our) .{0,60}|"
@@ -3272,7 +3272,7 @@ _OWNERSHIP_HEAD = re.compile(
     r"(?i)^(?:item\s+12\s*[:.\-–—]\s*)?(?:(?:(?!(?:executive|directors?|officers?|employees?|our|non-?employee)\b)[\w&.’'-]+\s+)?"
     r"(?:common\s+)?(?:security|securities|stock|share|equity)\s+ownership"
     r"(?:\s+(?:of|by)\s+.{0,80}|\s+information|\s+table)?|"
-    # Emerson's "Ownership of Directors and Executive Officers"; Equinix's "Equinix stock ownership".
+    # "Ownership of Directors and Executive Officers"; "<Registrant> stock ownership".
     r"ownership\s+of\s+(?:our\s+)?(?:directors|executive\s+officers|management|greater\s+than|more\s+than|certain|principal).{0,80}|"
     r"beneficial ownership(?:\s+of\s+.{0,80}|\s+table)?|principal (?:share|stock)(?:holder|owner)s|"
     r"(?:holders|owners) of (?:more than )?(?:5%|five percent).{0,60}|holdings of .{3,60}|"
@@ -3283,7 +3283,7 @@ _OFFICERS_HEAD = re.compile(r'(?i)^(?:(?:our\s+)?directors?(?:,|\s+and)?\s+(?:di
                             r'management)$')
 _FIVE_HEAD = re.compile(r"(?i)^(?:principal|major|significant|certain)\s+(?:share|stock)(?:holder|owner)s|^holdings of (?:major|principal|significant)|"
                         r"(?:5%|five percent)|more than (?:5|five)")
-# A heading inside an ownership section: Duke Energy's "Supplemental Table — Including Ownership of Units
+# A heading inside an ownership section: a utility's "Supplemental Table — Including Ownership of Units
 # Representing Common Stock" and the section title repeated atop its next page.
 _OWNERSHIP_WORDS = re.compile(r'(?i).{0,80}\b(?:ownership|beneficial(?:ly)?|(?:principal|major|significant|certain|5%)\s+'
                               r'(?:share|stock)?(?:owners|holders)|holdings|stock-based|shares\s+(?:owned|held))\b')
@@ -3309,7 +3309,7 @@ def _title_case(line):
     return bool(words) and all(word[0].isupper() for word in words)
 
 
-# A qualifier before a topic's core words: Goldman Sachs's "Equity-Based Long-Term Incentive: Retention RSUs".
+# A qualifier before a topic's core words: a bank's "Equity-Based Long-Term Incentive: Retention RSUs".
 _TOPIC_PREFIX = r"(?:(?:equity|cash|performance|stock|share)[- ]based\s+|neo\s+)?"
 _RUN_IN = re.compile(r"^(?P<title>[A-Z][\w’'&/\- ]{2,60}?)\.\s+(?=[A-Z“\"(])")
 
@@ -3333,8 +3333,8 @@ def _topic_heading(line, core):
     """A CD&A heading for a topic: its core words first, after a year or a short label ("2025 Core Compensation:")."""
     match = re.match('(?i)^' + _TOPIC_YEAR + r"(?:[\w’' ]{1,40}:\s*)?" + _TOPIC_PREFIX + '(?:' + core + ')', line)
     if not match and (_title_case(line) or line.isupper()) and len(line.split()) <= 12:
-        # A program name or qualifier before the core words (Procter & Gamble's "STAR Annual Bonus", Welltower's
-        # "Legacy Annual Incentives", Pfizer's "2025 ANNUAL LONG-TERM INCENTIVE AWARD PROGRAM").
+        # A program name or qualifier before the core words ("STAR Annual Bonus",
+        # "Legacy Annual Incentives", "2025 ANNUAL LONG-TERM INCENTIVE AWARD PROGRAM").
         match = re.match('(?i)^' + _TOPIC_YEAR + r"(?:(?!(?:the|our|and|of|for|in|how|why|what|no|other|director)\b)"
                          r"[\w’'&\-]+\s+){1,3}" + '(?:' + core + ')', line)
     if not match:
@@ -3350,30 +3350,30 @@ def _heading_like(line, max_len=140):
 def _prose_follows(lines, index):
     """Prose begins right after ``index``: past at most one short sub-heading, the next line opens a sentence of
     five or more words (a bullet, figure or table cell does not), and with the line after it, read as one
-    paragraph so a sentence wrapped over lines counts (Prologis), holds a sentence ending at a stop or colon."""
+    paragraph so a sentence wrapped over lines counts, holds a sentence ending at a stop or colon."""
     following = [other for _, _, other in lines[index + 1:index + 4]]
     if following and len(following[0].split()) <= 6 and _title_case(following[0]) and not _FIGURE.search(following[0]):
-        following = following[1:]  # Wells Fargo: "Long-Term Equity Compensation" / "Long-Term Equity" / prose
+        following = following[1:]  # e.g. "Long-Term Equity Compensation" / "Long-Term Equity" / prose
     if following:
-        # A bulleted paragraph is prose too (Allstate: "•The annual cash incentive awards are performance-based ...").
+        # A bulleted paragraph is prose too ("•The annual cash incentive awards are performance-based ...").
         following = [following[0].lstrip('•▪●∎■◦¡\u2009 ')] + following[1:]
     if not following or len(following[0].split()) < 5 or not re.match(r'[A-Z“"‘(]', following[0]):
         return False
     if re.match(r'^(?:\(\d{1,2}\)|\d{1,2}\)|\(?[a-z]\)\s|\*)', following[0]):
-        return False  # a table's footnote ("(1)Percentage total voting power ...", Alphabet), not a section's prose
+        return False  # a table's footnote ("(1)Percentage total voting power ..."), not a section's prose
     return _has_prose_sentence(' '.join(following[:2]).replace(':', '.'))
 
 
 def _table_cell(lines, index, text):
     """A heading-like line that is a table or diagram cell: the two lines after it are each three words or
-    fewer (Microsoft's "FY27 Cash Incentive Metrics" over "Weight" / "Financial"), or the two before it,
-    page furniture aside, are short labels in its own style (Coca-Cola's "ANNUAL INCENTIVE AMOUNT" after
+    fewer ("FY27 Cash Incentive Metrics" over "Weight" / "Financial"), or the two before it,
+    page furniture aside, are short labels in its own style ("ANNUAL INCENTIVE AMOUNT" after
     "BUSINESS PERFORMANCE FACTOR" and "INDIVIDUAL PERFORMANCE AMOUNT")."""
     after = [line for _, _, line in lines[index + 1:index + 3]]
     if len(after) == 2 and all(len(line.split()) <= 3 for line in after):
         return True
     if after and re.fullmatch(r'[A-Z][\w ]{0,20}:', after[0]):
-        return True  # a diagram's box: Citigroup's "Bonus" / "CEO:" / "15% Other NEOs: 40%"
+        return True  # a diagram's box: "Bonus" / "CEO:" / "15% Other NEOs: 40%"
     before, other = [], index - 1
     while other >= 0 and len(before) < 2 and index - other <= 6:
         line = lines[other][2]
@@ -3407,8 +3407,8 @@ def _case_style(line):
 def _section_heading(lines, index, max_len=100, text=None):
     """A heading line (title case or capitals, short) followed by a prose sentence within its next two lines.
 
-    Chevron sets its headings in lower case ("business conduct and ethics code"), IBM in sentence case ("Responsible
-    business at IBM"): a short line so set, after a finished sentence or the page's furniture, over prose, is one too."""
+    One filer sets its headings in lower case ("business conduct and ethics code"), another in sentence case ("Responsible
+    business at <Registrant>"): a short line so set, after a finished sentence or the page's furniture, over prose, is one too."""
     line = lines[index][2]
     if not _heading_like(line, max_len) or _FIGURE.search(line) or _TOC_LINK.match(line) or _PAGE_ONLY.match(line):
         return False
@@ -3428,7 +3428,7 @@ def _continuation(lines, index, text=None):
     """True when the line at ``index`` continues the one before: a wrapped table header or title, never a heading.
 
     The line before ends with a joining word or a comma ("value and" over "nonqualified deferred compensation
-    earnings3" in Verizon's summary compensation table), or this line opens in lower case after a short fragment
+    earnings3" in a summary compensation table), or this line opens in lower case after a short fragment
     that ends no sentence ("Change" / "in" / "pension").
     """
     if index == 0:
@@ -3436,7 +3436,7 @@ def _continuation(lines, index, text=None):
     before, line = lines[index - 1][2], lines[index][2]
     if re.search(r'(?i)(?:\b(?:and|or|of|in|the|for|to|on|with|by|from|a|an)|[&,])$', before) and len(before.split()) <= 12:
         return True
-    # Chevron sets its headings in lower case under its lower-case running header ("executive compensation" /
+    # One filer sets its headings in lower case under its lower-case running header ("executive compensation" /
     # "grants of plan-based awards in" / "fiscal year 2025"): after page furniture a line starts afresh.
     if _TOC_LINK.match(before) or _PAGE_ONLY.match(before) or (text is not None and _is_furniture(before, text)):
         return False
@@ -3446,13 +3446,13 @@ def _continuation(lines, index, text=None):
 def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), generic=False):
     """Start of the first proxy section heading after ``position`` (or the end of the text).
 
-    ``generic`` also ends at any heading followed by prose (Home Depot's
+    ``generic`` also ends at any heading followed by prose (a retailer's
     ownership table ran into "ABOUT THE 2026 ANNUAL MEETING").
     """
     before = {' '.join(line.split()).lower() for start, _, line in lines if position - 20000 <= start <= position}
 
     def label_before(index):
-        # A short label over the next section's heading at a page top belongs to that section (J.P. Morgan:
+        # A short label over the next section's heading at a page top belongs to that section (one proxy:
         # "Table of Contents" / "Audit matters" / "PROPOSAL 3:").
         label = lines[index - 1][2] if index >= 2 else ''
         above = lines[index - 2][2] if index >= 2 else ''
@@ -3460,7 +3460,7 @@ def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), g
                 not _FIGURE.search(label) and (_TOC_LINK.match(above) or _PAGE_ONLY.match(above) or _is_furniture(above, text)):
             return lines[index - 1][0]
         # A heading block over the boundary: up to two short lines in title case or capitals after the section's last
-        # sentence (Adobe: "Management" / "Proposals" over "Proposal 1: Election of Directors").
+        # sentence (one proxy: "Management" / "Proposals" over "Proposal 1: Election of Directors").
         top = index
         while top - 1 >= 0 and index - top < 2 and lines[top - 1][0] > position:
             above_line = lines[top - 1][2]
@@ -3478,58 +3478,58 @@ def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), g
         if start > position and index not in contents and len(line) > 140 and _run_in_boundary(lines, index):
             return start
         # A proxy section's heading over prose is one even inside a page's tab bar that reads as contents
-        # (Microsoft: "INFORMATION" / "ABOUT THE" / "MEETING" / "Delinquent Section 16(a) Reports").
+        # (one proxy: "INFORMATION" / "ABOUT THE" / "MEETING" / "Delinquent Section 16(a) Reports").
         listed = index in contents and not (_PROXY_BOUNDARY.match(line) and _prose_follows(lines, index))
         if start <= position or listed or not _heading_like(line) or _TOC_LINK.match(line) or \
                 _is_page_break(text, start):
-            continue  # Simon Property's footer "2026 Proxy Statement 39" is no heading
+            continue  # a footer "2026 Proxy Statement 39" is no heading
         if exclude and exclude.match(line) and not re.match(r'(?i)(?:delinquent\s+)?section\s+16\(a\)', line):
-            continue  # (Allstate's "Section 16(a) Beneficial Ownership Reporting Compliance" ends the ownership section)
+            continue  # ("Section 16(a) Beneficial Ownership Reporting Compliance" ends the ownership section)
         if _continuation(lines, index, text):
-            continue  # Verizon's wrapped column header "value and" / "nonqualified deferred compensation earnings3"
+            continue  # a wrapped column header "value and" / "nonqualified deferred compensation earnings3"
         if re.match(r'(?i)(?:20\d\d\s+)?(?:summary compensation|grants? of plan|outstanding equity|option exercises)', line) and \
                 _header_row_cell(lines, index, text):
-            continue  # a column header that names a table (Intel: "Award Type" / "Negotiated Equity Award Value" /
+            continue  # a column header that names a table ("Award Type" / "Negotiated Equity Award Value" /
             # "Summary Compensation Table Value")
         if index > 0 and re.fullmatch(r'\(\d{1,2}\)|\d{1,2}[.)]|\(?[a-z]\)|\*{1,3}', lines[index - 1][2]) and \
                 not _is_page_break(text, lines[index - 1][0]):
-            continue  # a footnote's title under its marker (U.S. Bancorp: "4." / "Depositary Shares" / its note)
+            continue  # a footnote's title under its marker ("4." / "Depositary Shares" / its note)
         if _is_furniture(line, text):
             # A page header ends the section only where it first appears: the header of a later section
-            # (J.P. Morgan's "PROPOSAL 3:"), never this section's own (Prologis's "EXECUTIVE COMPENSATION").
+            # ("PROPOSAL 3:"), never this section's own ("EXECUTIVE COMPENSATION").
             if ' '.join(line.split()).lower() in before or not _PROXY_BOUNDARY.match(line):
                 continue
             return label_before(index)
         if _PROXY_BOUNDARY.match(line) and exclude is not None and ' '.join(line.split()).lower() in before and \
                 any(exclude.match(other) for _, _, other in lines[index + 1:index + 3]):
-            continue  # a running header over this section's own continued title (Mondelez: "EXECUTIVE COMPENSATION
+            continue  # a running header over this section's own continued title ("EXECUTIVE COMPENSATION
             # TABLES" / "2025 Summary Compensation Table" / its footnote 7 on the next page)
         nxt = lines[index + 1][2] if index + 1 < len(lines) else ''
         if _GRANTS_HEAD.match(line) and (
                 not re.search(r'(?i)estimated\s+(?:future|possible)\s+payouts|grant\s+date|threshold|all\s+other\s+(?:stock|option)|'
                               r'the\s+following\s+table', text[lines[index][1]:lines[index][1] + 2500]) or
                 (len(nxt.split()) >= 12 and _has_prose_sentence(nxt) and not re.search(r'(?i)grant|award|table|plan', nxt))):
-            # A page header naming the grants table over the summary table's last notes (Goldman Sachs: "2025 GRANTS
+            # A page header naming the grants table over the summary table's last notes ("2025 GRANTS
             # OF PLAN-BASED AWARDS" / "The firm maintains an aircraft program ...").
             continue
         if re.match(r'(?i)(?:general|other|additional)\s+information\b', line) and not (line.isupper() or _title_case(line)):
-            continue  # IBM's "General information" note inside its summary compensation table's narrative
+            continue  # a "General information" note inside its summary compensation table's narrative
         if _PROXY_BOUNDARY.match(line) or (generic and _section_heading(lines, index, text=text)):
             return label_before(index)
     return len(text)
 
 
 def _run_in_boundary(lines, index):
-    """True when the paragraph at ``index`` opens with a proxy section's run-in heading (General Electric: "DELINQUENT
+    """True when the paragraph at ``index`` opens with a proxy section's run-in heading ("DELINQUENT
     SECTION 16(a) REPORTS. The company believes ...")."""
     head = _run_in_head(lines[index][2], figures=True)
     return bool(head and _PROXY_BOUNDARY.match(head))
 
 
 def _section_lead_in(text, lines, start, stop):
-    """``stop`` moved back over the heading and introduction that lead into the table at ``stop``: Verizon's
+    """``stop`` moved back over the heading and introduction that lead into the table at ``stop``: one proxy's
     "Plan-based awards" / "The following table provides information ..." over "Grants of plan-based awards";
-    General Electric's "Incentive Compensation" / "We use a mix of short-term ..." over its grants table."""
+    another's "Incentive Compensation" / "We use a mix of short-term ..." over its grants table."""
     position = bisect.bisect_left([line[0] for line in lines], stop)
     if position < 2 or position >= len(lines) or lines[position][0] != stop:
         return stop
@@ -3548,8 +3548,8 @@ def _section_lead_in(text, lines, start, stop):
 
 
 def _lists_other_sections(lines, index, contents):
-    """True when the contents list a CD&A heading at ``index`` stands over names another proxy section (Deere's and
-    Equinix's lists run on to the committee report and the compensation tables), so it is not the CD&A's own list."""
+    """True when the contents list a CD&A heading at ``index`` stands over names another proxy section (some
+    proxies' lists run on to the committee report and the compensation tables), so it is not the CD&A's own list."""
     gap, other, found = 0, index + 1, 0
     while other < len(lines) and gap <= 2 and other - index <= 80:
         line = _PAGE_TAIL.sub('', lines[other][2]).strip()
@@ -3565,9 +3565,9 @@ def _lists_other_sections(lines, index, contents):
 
 def _sct_heads_table(lines, index, text):
     """True when the summary compensation table heading at ``index`` heads the table itself: its "principal position"
-    column within 1,500 characters, or an introduction that names the table and the column within 4,000 (Goldman
-    Sachs: "2025 SUMMARY COMPENSATION TABLE" / "Executive Compensation" / "The 2025 Summary Compensation Table below
-    sets forth ..."). American Express's chart "Summary Compensation Table*" / "Total Direct Compensation" heads none."""
+    column within 1,500 characters, or an introduction that names the table and the column within 4,000 (a bank's proxy:
+    "2025 SUMMARY COMPENSATION TABLE" / "Executive Compensation" / "The 2025 Summary Compensation Table below
+    sets forth ..."). A card issuer's chart "Summary Compensation Table*" / "Total Direct Compensation" heads none."""
     end = lines[index][1]
     if _sct_columns(text[end:end + 1500]):
         return True
@@ -3587,20 +3587,20 @@ def _sct_columns(window):
 
 
 def _cdna_end(lines, index, text):
-    """True when the line at ``index`` (or it joined to a one-word next line: Citigroup's "The Compensation,
+    """True when the line at ``index`` (or it joined to a one-word next line: "The Compensation,
     Performance Management and Culture Committee" / "Report") is where the CD&A ends, and heads its own text: the
-    committee's report over its prose, the summary compensation table over the table. Booking prints "Talent and
+    committee's report over its prose, the summary compensation table over the table. One proxy prints "Talent and
     Compensation Committee Report" in a page's header block over the CD&A's last pages ("Pre-arranged Trading Plans")."""
     line = lines[index][2]
     joined, used = line, index
-    # A report heading wrapped over two or three lines (Snowflake: "REPORT OF THE" / "COMPENSATION COMMITTEE" / "of the
+    # A report heading wrapped over two or three lines ("REPORT OF THE" / "COMPENSATION COMMITTEE" / "of the
     # Board of Directors").
     while used + 1 < len(lines) and used - index < 2 and len(lines[used + 1][2].split()) <= 5 and len(joined) <= 100 and \
             not _CDNA_END.match(joined):
         used += 1
         joined = f'{joined} {lines[used][2]}'
     if re.fullmatch(r'(?i)(?:20\d\d\s+)?executive\s+compensation', line):
-        # The tables' own heading over their introduction (Procter & Gamble: "Executive Compensation" / "The following
+        # The tables' own heading over their introduction ("Executive Compensation" / "The following
         # tables, footnotes, and narratives provide information ..."), never the part title over the CD&A.
         following = next((other for _, _, other in lines[index + 1:index + 4] if len(other.split()) >= 6), '')
         return bool(re.match(r'(?i)(?:the\s+)?(?:following|tables?\s+(?:below|that\s+follow))\b.{0,40}\btables?\b', following))
@@ -3624,19 +3624,19 @@ def _cdna_span(text, lines, contents):
     Every CD&A heading outside the contents is grouped by the end heading it
     reaches (compensation committee report, summary compensation table). In a
     group, running page headers ("COMPENSATION DISCUSSION AND ANALYSIS" atop
-    each of Prologis's 27 pages) chain back to the first heading of the run:
+    each of 27 pages) chain back to the first heading of the run:
     occurrences within ``CDNA_PAGE_GAP_WORDS`` of each other belong together. A
     contents entry of the title just before the run (the CD&A's own contents)
     opens it. The group with most words wins; a page header never ends it.
     """
     # A CD&A title followed by its page number is a contents entry; one over the CD&A's own list of
-    # sections (Wells Fargo: "Compensation Discussion and Analysis" / "Introduction 46" / ...) opens it.
+    # sections ("Compensation Discussion and Analysis" / "Introduction 46" / ...) opens it.
     entries = _contents_entries(lines)
-    # A CD&A titled by its first sentence (General Electric: "Compensation" / "This Compensation Discussion & Analysis
+    # A CD&A titled by its first sentence ("Compensation" / "This Compensation Discussion & Analysis
     # section provides ...").
     structure = filing_structure.structure_of(text)
     # A data or grid cell is never the CD&A's heading or end; a contents table is left to the own-contents rule below (the
-    # CD&A may open over its own list: American Express's "Compensation Discussion and Analysis (Sections 1 to 7)").
+    # CD&A may open over its own list: a card issuer's "Compensation Discussion and Analysis (Sections 1 to 7)").
     cells = (lambda start: structure.never_heading(start) and structure.cell_kind(start) != 'contents') \
         if structure is not None else (lambda start: False)
     heads = [(index, start, end, line) for index, (start, end, line) in enumerate(lines)
@@ -3646,10 +3646,10 @@ def _cdna_span(text, lines, contents):
                  re.match(r'(?i)(?:this|the\s+following)\s+compensation\s+discussion\s+(?:and|&)\s+analysis\b',
                           lines[index + 1][2])))]
     # A heading over a contents list that runs on to other proxy sections is that list's title, not the CD&A's start
-    # (Deere's "compensation discussion and analysis" over its list of the whole executive compensation part).
+    # (a proxy's "compensation discussion and analysis" over its list of the whole executive compensation part).
     body = [head for head in heads if head[0] not in entries and
             not (head[0] in contents and _lists_other_sections(lines, head[0], contents))]
-    # A summary compensation table heading ends the CD&A only over the table itself: American Express's CD&A
+    # A summary compensation table heading ends the CD&A only over the table itself: a card issuer's CD&A
     # carries its own chart "Summary Compensation Table*" / "Total Direct Compensation" 2,600 characters before
     # the table's "Name and Principal Position" column.
     ends = [start for index, (start, end, line) in enumerate(lines)
@@ -3666,7 +3666,7 @@ def _cdna_span(text, lines, contents):
                 chosen.append(head)
                 continue
             # An earlier head further away is the CD&A's own opening when it is a heading over prose and no
-            # other proxy section lies between (Chevron: "compensation discussion and analysis" / "executive
+            # other proxy section lies between ("compensation discussion and analysis" / "executive
             # summary" / prose, 2,500 words before its "... / in detail"); else the run ends here.
             between = [line for index, (start, _, line) in enumerate(lines)
                        if head[1] < start < chosen[-1][1] and index not in contents and _PROXY_BOUNDARY.match(line) and
@@ -3679,7 +3679,7 @@ def _cdna_span(text, lines, contents):
                 continue
             break
         first = chosen[-1]
-        # Only the CD&A's own contents: Apple's "Compensation" contents also list the committee's letter,
+        # Only the CD&A's own contents: a proxy's "Compensation" contents also list the committee's letter,
         # its report and the tables, so its CD&A entry is not where the CD&A begins.
         own_contents = [head for head in heads if head[0] in entries and 0 < first[1] - head[1] <= 2500 and
                         not _lists_other_sections(lines, head[0], contents)]
@@ -3713,14 +3713,14 @@ def proxy_sections(text):
     followed by a number of years.
     """
     lines = list(_heading_lines(text))
-    # Contents pages (dense entries), not every "label: number" line (Realty Income's "Average Tenure (years): 11").
+    # Contents pages (dense entries), not every "label: number" line ("Average Tenure (years): 11").
     contents = _contents_block(lines, _contents_entries(lines))
-    # A cell of a data table or a grid is never a section or topic heading (Procter & Gamble's summary compensation
+    # A cell of a data table or a grid is never a section or topic heading (a summary compensation
     # table column "Bonus1" is no annual-incentive section).
     structure = filing_structure.structure_of(text)
     found, reasons = {}, {}
     cdna = _cdna_span(text, lines, contents)
-    # Pages set as one line each (Exxon Mobil's 2026 proxy: "EXECUTIVE COMPENSATION COMPENSATION DISCUSSION AND
+    # Pages set as one line each (a 2026 proxy: "EXECUTIVE COMPENSATION COMPENSATION DISCUSSION AND
     # ANALYSIS Executive Summary ..." in a line of thousands of characters) have no heading lines to split.
     wide = next((line for _, _, line in lines if len(line) > 1500 and
                  re.search(r'(?i)compensation discussion (?:and|&) analysis|summary compensation table', line)), None)
@@ -3738,7 +3738,7 @@ def proxy_sections(text):
     for index, (start, end, line) in enumerate(lines):
         if index in contents or (structure is not None and structure.never_heading(start)):
             continue
-        # A run-in heading (Public Storage: "Summary Compensation Table. The following table sets forth ...").
+        # A run-in heading ("Summary Compensation Table. The following table sets forth ...").
         run_in = re.match(r'(?i)^((?:20\d\d\s+)?summary\s+compensation\s+table)\.\s+(?=[A-Z])', line) if len(line) > 60 else None
         if run_in:
             end = start + len(run_in.group(1))
@@ -3746,7 +3746,7 @@ def proxy_sections(text):
             continue
         window = text[end:end + 6000]
         flat = ' '.join(window[:3000].lower().split())
-        # Salary, or a trust's trustee fees (Mesabi Trust: "Fees Earned ($)").
+        # Salary, or a trust's trustee fees ("Fees Earned ($)").
         score = (_sct_columns(window[:1500]),
                  bool(_GRANTS_HEAD.search(text, end, end + 25000)), _sct_columns(window[:3000]),
                  bool(re.search(r'(?is)(?:salary|fees\s+earned).{0,3000}?(?:stock|share)\s+awards', window)),
@@ -3755,7 +3755,7 @@ def proxy_sections(text):
             best = (score, start, end, line)
     if best:
         _, start, end, line = best
-        # An earlier heading of the same table over its introduction opens it (Goldman Sachs: "2025 SUMMARY
+        # An earlier heading of the same table over its introduction opens it ("2025 SUMMARY
         # COMPENSATION TABLE" / "Executive Compensation" / "The 2025 Summary Compensation Table below sets forth ...",
         # 2,000 characters before the table's own title).
         position = next(index for index, entry in enumerate(lines) if entry[0] == start)
@@ -3776,7 +3776,7 @@ def proxy_sections(text):
         inside = [(index, start, end, line) for index, (start, end, line) in enumerate(lines)
                   if cdna[0] < start < cdna[2] and index not in contents and _heading_like(line) and not _is_furniture(line, text)
                   and not (structure is not None and structure.never_heading(start))]
-        # Run-in headings: a short title in title case that opens its paragraph (Emerson: "Annual Cash Incentive. In
+        # Run-in headings: a short title in title case that opens its paragraph ("Annual Cash Incentive. In
         # determining 2025 ..."); the title stands as the heading line and the paragraph as the prose after it.
         run_in = set()
         for index, (start, end, line) in enumerate(lines):
@@ -3787,14 +3787,14 @@ def proxy_sections(text):
         inside.sort(key=lambda entry: entry[1])
         topic_starts = sorted(start for _, start, _, line in inside
                               if any(_topic_heading(line, core) for _, core, _, _ in CDNA_TOPICS))
-        # A table or diagram cell that reads like another part is none: AT&T's free-cash-flow adjustments row
-        # "Severance & Restructure" over "$897", Airbnb's scorecard row "Business Performance" under its column
+        # A table or diagram cell that reads like another part is none: a free-cash-flow adjustments row
+        # "Severance & Restructure" over "$897", a scorecard row "Business Performance" under its column
         # headers "Weighting" / "Weighted" / "Achievement".
         other_parts = [(start, line) for index, start, _, line in inside if _heading_like(line, 100) and _CDNA_OTHER.match(line)
                        and _has_prose_sentence(text[start + len(line):start + len(line) + 500]) and
                        (_prose_follows(lines, index) or _title_case(line) or line.isupper()) and
                        not _table_cell(lines, index, text) and not _continuation(lines, index, text)]
-        # A heading that names a topic anywhere ("APPROVAL OF LTI EQUITY AWARD VALUES", Deere) ends the other topics.
+        # A heading that names a topic anywhere ("APPROVAL OF LTI EQUITY AWARD VALUES") ends the other topics.
         mentions = {key: sorted(start for index, start, _, line in inside if len(line) <= 90 and
                                 (_title_case(line) or line.isupper()) and re.search('(?i)\\b(?:' + core + ')', line) and
                                 _prose_follows(lines, index))
@@ -3811,11 +3811,11 @@ def proxy_sections(text):
             candidates, scored = [], []
             own_starts = {start for _, start, _, line in inside if _topic_heading(line, core)}
             # The latest year any heading of this topic names: a heading for earlier years only is an older grant's
-            # (Intel: "2023 PSUs and 2024 PSUs" beside "2025 PSU Awards").
+            # ("2023 PSUs and 2024 PSUs" beside "2025 PSU Awards").
             topic_years = [int(year) for _, _, _, line in inside if _topic_heading(line, core)
                            for year in re.findall(r'\b(20\d\d)\b', line)]
             topic_latest = max(topic_years) if topic_years else None
-            # A part that names this topic is inside it (U.S. Bancorp: "How we determine our NEOs' annual cash
+            # A part that names this topic is inside it ("How we determine our NEOs' annual cash
             # incentive awards" under "Annual cash incentive awards").
             stops = [other for other, other_line in other_parts if not re.search('(?i)' + core, other_line)]
             for index, start, end, line in inside:
@@ -3825,7 +3825,7 @@ def proxy_sections(text):
                 foreign = [other for other_key, starts_ in mentions.items() if other_key != key and key != 'pay_mix' and
                            other_key != 'pay_mix' for other in starts_]
                 own_end = min([cdna[2]] + [other for other in topic_starts + stops + foreign if other > end])
-                # Prose under the heading, or under one subheading of its own (Allstate's "Annual Cash Incentive
+                # Prose under the heading, or under one subheading of its own ("Annual Cash Incentive
                 # Awards" over "Step 1: How Performance Goals Are Established" and its paragraph); a run-in heading
                 # opens its own paragraph.
                 prose = start in run_in or _prose_follows(lines, index) or (
@@ -3839,16 +3839,16 @@ def proxy_sections(text):
                 window = text[end:min(own_end, end + 12000)]
                 density = len(need.findall(window)) * 100 / max(_words(window), 40)
                 # Points: a heading naming goals, metrics or design (5; results or payouts, 1); prose after
-                # it, so a heading and not a table cell (J.P. Morgan's "PSUs", Realty Income's table rows);
+                # it, so a heading and not a table cell ("PSUs", a table's rows);
                 # its own text before the next topic or CD&A part; the density of its substance; less 2 for
-                # an older grant's year (Wells Fargo's "2023 PSA Payout" beside its "2026 PSA Program").
+                # an older grant's year ("2023 PSA Payout" beside its "2026 PSA Program").
                 # A table or diagram cell earns neither the design-word nor the prose points, and one with
                 # under 80 words of its own is never chosen. Ties
                 # go to the denser, then the later heading (executive summaries come first).
                 strong, weak = bool(_TOPIC_STRONG.search(line)), bool(_TOPIC_WEAK.search(line))
                 cell = start not in run_in and (_table_cell(lines, index, text) or _continuation(lines, index, text))
                 if cell and index + 1 < len(lines) and re.fullmatch(r'[A-Z][\w ]{0,20}:', lines[index + 1][2]):
-                    continue  # a box of a pay-elements diagram (Citigroup: "Bonus" / "CEO:" / "15% Other NEOs: 40%")
+                    continue  # a box of a pay-elements diagram ("Bonus" / "CEO:" / "15% Other NEOs: 40%")
                 if cell:
                     strong = weak = prose = False
                 heading_years = [int(year) for year in re.findall(r'\b(20\d\d)\b', line)]
@@ -3862,11 +3862,11 @@ def proxy_sections(text):
                           (2 if density >= 2 else 1 if density >= 0.8 else 0) - (2 if stale else 0))
                 # The executive summary (the first fifth of the CD&A) restates every topic in tables.
                 points -= 1 if start < cdna[0] + (cdna[2] - cdna[0]) // 5 else 0
-                # A heading set once for each officer is one officer's paragraph, not the plan (Allstate's "Annual
+                # A heading set once for each officer is one officer's paragraph, not the plan ("Annual
                 # Incentive (Cash)" and "LTI Award (Equity)" under each named executive).
                 points -= 3 if repeated[' '.join(line.lower().split())] >= 3 else 0
                 # The pay mix is the heading that names the mix; a heading about changes to the program is not it
-                # (Mondelez: "2025 Compensation Program Design Changes" beside "TOTAL TARGET COMPENSATION MIX").
+                # ("2025 Compensation Program Design Changes" beside "TOTAL TARGET COMPENSATION MIX").
                 if key == 'pay_mix':
                     points += 2 if re.search(r'(?i)\bmix\b', line) else 0
                 points -= 2 if re.search(r'(?i)\b(?:changes?|updates?|enhancements?)\b', line) else 0
@@ -3893,7 +3893,7 @@ def proxy_sections(text):
                 best = None
             elif best:
                 topic_stops[key] = stops
-                # A section heading over the chosen one opens it (Realty Income: "Short-Term Incentive
+                # A section heading over the chosen one opens it ("Short-Term Incentive
                 # Program (STIP)" and its prose, then "2025 STIP PERFORMANCE GOALS").
                 parents = [candidate for candidate in candidates if candidate[0] < best[1] and candidate[3] and
                            _words(text[candidate[0]:best[1]]) <= 1000 and
@@ -3932,7 +3932,7 @@ def proxy_sections(text):
         reasons['board_tenure'] = ('no statement of board tenure (average or median tenure of the board or its nominees, '
                                    'or a "tenure" heading with years) was found')
     since = []
-    # Equinix's nominee panels: "CHARLES MEYERS, AGE 60" / "(Executive Chairman)" / "Since: 2015".
+    # A nominee panel: "<NAME>, AGE 60" / "(Executive Chairman)" / "Since: 2015".
     alone = [match for match in re.finditer(r'(?im)^since[:\s]+((?:19|20)\d{2})$', text)
              if re.search(r'(?i)\bage\s+\d{2}\b|director|nominee', text[max(0, match.start() - 160):match.start()])]
     for match in sorted(list(_DIRECTOR_SINCE.finditer(text)) + alone, key=lambda match: match.start()):
@@ -3953,8 +3953,8 @@ def _ownership_span(text, lines, contents):
         ownership = _OWNERSHIP_HEAD.match(line)
         officers = _OFFICERS_HEAD.match(line) and re.search(r'(?i)beneficial', text[end:end + 800])
         if ownership and _FIVE_HEAD.search(line) and not _table_follows(lines, index, text):
-            # A heading about 5% holders over prose alone is none of the tables (Goldman Sachs: "5% Shareholders",
-            # a related-party paragraph on BlackRock, State Street and Vanguard).
+            # A heading about 5% holders over prose alone is none of the tables ("5% Shareholders",
+            # a related-party paragraph on large asset managers).
             continue
         if ownership or officers:
             heads.append((start, end, line))
@@ -3966,7 +3966,7 @@ def _ownership_span(text, lines, contents):
         if not before:
             continue
         start, end, line = before[-1]
-        # The table's last group row: Alphabet's table follows an introduction naming the group.
+        # The table's last group row: a table follows an introduction naming the group.
         last = max(other.end() for other in groups if group.start() <= other.start() < group.start() + 15000)
         # More-than-5% holders: their own heading, or an introduction sentence, within 25,000 characters.
         nearby = [head for head in five_heads if start - 25000 < head[0] < last + 25000]
@@ -3975,20 +3975,20 @@ def _ownership_span(text, lines, contents):
         five = [head[0] for head in nearby] or sentences
         prior = [position for position in five if position < start]
         if prior:
-            # The 5% table comes first (Walmart, Microsoft, Texas Instruments): open at its heading, the one
-            # nearest the directors' table (Texas Instruments mentions 5% holders twice before it).
+            # The 5% table comes first (as in many proxies): open at its heading, the one
+            # nearest the directors' table (one proxy mentions 5% holders twice before it).
             for position in sorted(prior, reverse=True):
                 opening = [head for head in heads if head[0] <= position and position - head[0] < 8000]
                 if opening:
                     start, end, line = opening[-1]
                     break
         # The 5% holders' table may follow the group row, but only before the next section begins
-        # (J.P. Morgan's proxy mentions 5% holders again after its audit proposal).
+        # (one proxy mentions 5% holders again after its audit proposal).
         first_stop = _boundary_after(text, lines, last, _OWNERSHIP_WORDS, contents, generic=True)
         tail = max([last] + [position for position in five if last < position < first_stop])
         if tail == last and not _names_five_percent(text[start:first_stop]):
             # The holders above 5% introduced by a sentence just after a short section that does not end the ownership
-            # part (Lilly: the directors' table, "Insider Trading Policy", then "The following table sets forth ... more
+            # part (one proxy: the directors' table, "Insider Trading Policy", then "The following table sets forth ... more
             # than 5% ..." and its table): the span runs on to that table, unless a proxy section heading comes first.
             later = [position for position in five if first_stop < position < first_stop + 6000]
             if later and not any(first_stop <= head[0] <= later[0] for head in heads) and \
@@ -3996,7 +3996,7 @@ def _ownership_span(text, lines, contents):
                             index not in contents for index in range(len(lines))):
                 tail = later[0]
         stop = _trim(text, start, _boundary_after(text, lines, tail, _OWNERSHIP_WORDS, contents, generic=True))
-        # The section's own heading just above, over its introduction (Citigroup: "Stock" / "Ownership" / "Citi has
+        # The section's own heading just above, over its introduction ("Stock" / "Ownership" / "<Registrant> has
         # long encouraged stock ownership ..." over "Beneficial Ownership Table").
         position = next((index for index, entry in enumerate(lines) if entry[0] == start), None)
         if position is not None:
@@ -4017,7 +4017,7 @@ def _ownership_span(text, lines, contents):
         if _names_five_percent(text[start:stop]):
             return span
         # The holders above 5% under their own heading a little further on, past another short section
-        # (Merck: "Stock Ownership of Directors and Officers", "Insider Trading Policy", "Hedging and
+        # ("Stock Ownership of Directors and Officers", "Insider Trading Policy", "Hedging and
         # Pledging", then "Stock Ownership of Certain Beneficial Owners"): a second part.
         for other_start, other_end, other_line in heads:
             if not (stop <= other_start <= stop + 15000 or start - 15000 <= other_start < start - 200):
@@ -4036,7 +4036,7 @@ def _ownership_span(text, lines, contents):
 
 
 def _figure_list_follows(lines, index):
-    """True when a list of figures follows a heading (Honeywell's "2025 LONG-TERM INCENTIVE COMPENSATION DECISIONS" over
+    """True when a list of figures follows a heading ("2025 LONG-TERM INCENTIVE COMPENSATION DECISIONS" over
     "50% Performance Stock Units" / ...): its content, as prose would be."""
     following = [line for _, _, line in lines[index + 1:index + 4]]
     return len(following) >= 2 and sum(1 for line in following if re.search(r'\d\s*%|\$\s?\d', line) and len(line.split()) <= 14) >= 2
@@ -4044,7 +4044,7 @@ def _figure_list_follows(lines, index):
 
 def _next_same_style(text, lines, structure, start, end, limit, key=None):
     """Start of the next heading after a topic's heading set in the same style (bold and size), or ``limit``: the
-    topic's next sibling in the CD&A (Procter & Gamble's "Long-Term Incentives", then "Special Equity Awards")."""
+    topic's next sibling in the CD&A ("Long-Term Incentives", then "Special Equity Awards")."""
     if not structure.heading_style(start, end):
         return limit
     position = bisect.bisect_left([line[0] for line in lines], end)
@@ -4055,11 +4055,11 @@ def _next_same_style(text, lines, structure, start, end, limit, key=None):
         if other_start - end < 200 or not _heading_like(other, 120) or structure.never_heading(other_start) or \
                 _is_furniture(other, text) or _continuation(lines, index, text):
             continue
-        # A heading that names the topic itself is a part of it (Pfizer's "ANNUAL INCENTIVE OBJECTIVES AND RESULTS" under
-        # its annual incentive; Procter & Gamble's "FY 2025-26 STAR Annual Bonus").
+        # A heading that names the topic itself is a part of it ("ANNUAL INCENTIVE OBJECTIVES AND RESULTS" under
+        # its annual incentive; "FY 2025-26 STAR Annual Bonus").
         if key is not None and any(re.search('(?i)\\b(?:' + core + ')', other) for topic, core, _, _ in CDNA_TOPICS if topic == key) and \
                 not re.match(r'(?i)(?:special|one[- ]time|sign[- ]on|retention|off[- ]cycle|new[- ]hire|transition|founders?)\b', other):
-            continue  # (a one-time award beside the program is a part of its own: Procter & Gamble's "Special Equity Awards")
+            continue  # (a one-time award beside the program is a part of its own: "Special Equity Awards")
         if _words(text[end:other_start]) < 150:
             continue
         if _same_style(structure, (start, end), (other_start, other_end)) and structure.heading_style(other_start, other_end) and \
@@ -4081,7 +4081,7 @@ def _table_follows(lines, index, text):
 
 def _names_five_percent(text):
     """True when ``text`` gives a holder above 5% (a percentage of five or more next to a holder's row), not only the
-    phrase: Goldman Sachs's related-party heading "5% Shareholders" names no holder's stake."""
+    phrase: a related-party heading "5% Shareholders" names no holder's stake."""
     for match in re.finditer(r'(?<![\d.])(\d{1,2}(?:\.\d{1,2})?)\s*(?:%|percent)', text):
         before, after = text[max(0, match.start() - 24):match.start()], text[match.end():match.end() + 24]
         if re.search(r'(?i)(?:than|over|exceeding|above|of)\s*$', before) or \
@@ -4134,7 +4134,7 @@ _TENURE_FIGURE = re.compile(r'(?i)(?<![<>\d.\-–])(?:~|approximately\s+|about\s
                             r'\b(?P<value>\d{1,2}(?:\.\d{1,2})?|' + '|'.join(_NUMBER_WORDS) + r')\b(?![\-–]\d)'
                             r'(?P<unit>\s*(?:years?|yrs?)\b\.?)?(?!\s*(?:old|of\s+age|or\s+(?:less|fewer|more)))')
 _TENURE_AVERAGE = re.compile(r'(?i)\b(?:averag(?:e|es|ing)|median|mean|avg)\b')
-# A target or limit, not a figure the board has: Microsoft's "seeks to maintain an average tenure of 10 years or less".
+# A target or limit, not a figure the board has: "seeks to maintain an average tenure of 10 years or less".
 _TENURE_POLICY = re.compile(r'(?i)\b(?:maintain|targets?|goals?|limits?|seeks?|aims?|not\s+(?:to\s+)?exceed|policy)\b')
 _TENURE_AGE = re.compile(r'(?i)\bage\b|years?\s+old')
 
@@ -4149,19 +4149,19 @@ def tenure_statement(text, lines, contents=frozenset()):
 
     Two shapes, both naming an average, median or mean tenure and a figure of years:
 
-    * a sentence: "Average tenure of independent director nominees is eight years" (Allstate, in words), "The average
-      tenure of our director nominees is 10.1 years" (Home Depot); it runs from its paragraph's start to the end of
+    * a sentence: "Average tenure of independent director nominees is eight years" (in words), "The average
+      tenure of our director nominees is 10.1 years"; it runs from its paragraph's start to the end of
       that sentence;
-    * a label block, the figure on its own line before or after the label: "5.7" / "years" / "average tenure"
-      (Verizon), "Avg. Tenure:(1)" / "5.9 yrs" (Deere), "7" / "Average tenure in years of our director nominees"
-      (IBM), the figures of a key-statistics box stacked above their labels (Morgan Stanley, Chevron, Lowe's); it
+    * a label block, the figure on its own line before or after the label: "5.7" / "years" / "average tenure",
+      "Avg. Tenure:(1)" / "5.9 yrs", "7" / "Average tenure in years of our director nominees",
+      and the figures of a key-statistics box stacked above their labels; it
       runs from the figure (or the label when the label comes first) to the label.
 
-    The figure is never an age: a value over 30 (the age beside it, Verizon's "63.4 years old"), "years old" and
+    The figure is never an age: a value over 30 (the age beside it, "63.4 years old"), "years old" and
     "age" figures are skipped. A target ("seeks to maintain an average tenure of 10 years or less"), the tenure of
     employees or executive officers, and one director's biography ("Director since 2020 (5 years of tenure)") are no
     statement of the board's tenure. Failing both, a heading naming tenure over a figure of years within three short
-    lines (General Electric's "TENURE" / "5.1 years average tenure"; UnitedHealth's "Independent Director Tenure
+    lines ("TENURE" / "5.1 years average tenure"; "Independent Director Tenure
     Decline" / "From 14.3 years in 2021" / "To 5.6 years in 2026").
     """
     candidates = []
@@ -4173,7 +4173,7 @@ def tenure_statement(text, lines, contents=frozenset()):
         found_in_prose = False
         if len(line.split()) >= 12:
             # Prose: the first sentence naming an average or median tenure with a figure of years. Sentences are
-            # cut from the document's own text (the heading lines are spacing-normalized: Exxon Mobil's bullets
+            # cut from the document's own text (the heading lines are spacing-normalized: one filing's bullets
             # carry thin spaces).
             raw = text[start:end]
             for position, sentence in _sentence_spans(raw):
@@ -4181,8 +4181,8 @@ def tenure_statement(text, lines, contents=frozenset()):
                         _TENURE_POLICY.search(sentence) or _TENURE_OTHER.search(sentence):
                     continue
                 if not _TENURE_BOARD.search(sentence):
-                    continue  # the subject is in the sentence itself (Prologis: "This group has an average tenure of 19 years";
-                    # Bank of America: "Among S&P 500 companies, the average CEO tenure is 7.5 years")
+                    continue  # the subject is in the sentence itself ("This group has an average tenure of 19 years";
+                    # or "Among S&P 500 companies, the average CEO tenure is 7.5 years")
 
                 figures = [match for match in _TENURE_FIGURE.finditer(sentence) if match.group('unit') and
                            _tenure_value(match) is not None and 0 < _tenure_value(match) <= 30]
@@ -4224,7 +4224,7 @@ def tenure_statement(text, lines, contents=frozenset()):
             if figure is not None:
                 break
         if figure is None and len(line.split()) <= 6:
-            # A key-statistics block: figures stacked above their labels in the same order (3M: "60.7" / "3.7" / "0.9" /
+            # A key-statistics block: figures stacked above their labels in the same order ("60.7" / "3.7" / "0.9" /
             # "90%" over "Average years" / "Average tenure" / "Average board positions"): the label's place in its run
             # names its figure.
             low = index
@@ -4300,7 +4300,7 @@ ITEM_SECTION_KEYS = frozenset({'business', 'risk_factors', 'mdna', 'market_risk'
 TABLE_SECTION_KEYS = frozenset({'summary_compensation_table', 'beneficial_ownership', 'board_tenure', 'major_shareholders'})
 _SCALED = re.compile(r'(?i)smaller\s+reporting\s+compan|scaled\s+disclosure|not\s+required|not\s+applicable|omitted')
 # The part itself is omitted ("Letter to Stockholders is intentionally omitted from Exhibit 13"), not something
-# inside it (AT&T's opening sentence: the names of its subsidiaries "generally have been omitted").
+# inside it (one 10-K's opening sentence: the names of its subsidiaries "generally have been omitted").
 _OMITTED = re.compile(r'(?i)\bintentionally\s+(?:omitted|left\s+blank)|'
                       r'\b(?:this|the)\s+(?:item|section|part|letter|information|disclosure)\b[^.]{0,60}?\b(?:is|are|has\s+been|'
                       r'have\s+been)\s+omitted\b|\bomitted\s+(?:pursuant\s+to|in\s+reliance|as\s+permitted)\b')
@@ -4331,13 +4331,13 @@ def check_section(key, text, profile=None):
     if key in ITEM_SECTION_KEYS and words <= 400 and pointer_reference(text):
         rejects.append('it only points to text elsewhere')
     if _OMITTED.search(' '.join(text.split()[:40])):
-        rejects.append('the filing states this part is omitted')  # Seaboard's 2015 exhibit 13 letter
+        rejects.append('the filing states this part is omitted')  # a 2015 exhibit 13 letter
     if expected and not re.search(expected, text):
         (rejects if required else warns).append('none of the terms such a section uses appears in it')
     if warn_below and reject_below <= words < warn_below and not (key == 'risk_factors' and _SCALED.search(text)):
         warns.append(f'short for its kind ({words} words)')
     if key == 'risk_factors' and words < 100 and _SCALED.search(text):
-        # A notice that the filer omits the item is no risk-factors section (North European Oil Royalty Trust's
+        # A notice that the filer omits the item is no risk-factors section (a royalty trust's
         # 28 words "not required for smaller reporting companies").
         rejects.append(f'the filer states it omits or scales this disclosure: "{" ".join(text.split()[:40])[:240]}"')
     elif key == 'risk_factors' and words < (warn_below or 0) and _SCALED.search(text):
@@ -4361,8 +4361,8 @@ def check_section(key, text, profile=None):
 # Each section kind's share of its document's words, from the regression panel (tools/dossier_panel.py bands, 57
 # companies, 2026-11-29): the lowest and highest share of a section at its recorded boundary (a section in parts
 # counted whole), widened by half on each side, or by two thirds below and double above where fewer than five
-# sections were measured. A section outside the band for its document kind is not that section: Emerson's MD&A cut at
-# a report inside Item 7 held 3.3% of its 10-K, CNH's cut at "Supplemental Information" 1.5%, Verizon's 55-word summary
+# sections were measured. A section outside the band for its document kind is not that section: one MD&A cut at
+# a report inside Item 7 held 3.3% of its 10-K, another's cut at "Supplemental Information" 1.5%, a 55-word summary
 # compensation table 0.05% of its proxy. A section in parts is measured as a whole by the panel, not part by part.
 SHARE_BANDS = {
     ('beneficial_ownership', 'DEF 14A'): (0.0041, 0.167),
@@ -4378,8 +4378,8 @@ SHARE_BANDS = {
     ('risk_factors', 'EX-13'): (0.0429, 0.6605),
     ('summary_compensation_table', 'DEF 14A'): (0.0044, 0.1016),
 }
-# The bands hold for whole filings; an excerpt is not measured (the panel's smallest whole filings are Mesabi Trust's
-# 10-K, 6,790 words, and North European Oil Royalty Trust's proxy, 6,663).
+# The bands hold for whole filings; an excerpt is not measured (the panel's smallest whole filings are a royalty trust's
+# 10-K, 6,790 words, and another trust's proxy, 6,663).
 BAND_MIN_WORDS = 5000
 _MEASURE = re.compile(r'(?i)\b(?:revenues?|sales|earnings|eps|(?:net|operating|pre-?tax)\s+income|income|ebit(?:da|a)?|margins?|'
                       r'cash\s+flows?|fcf|returns?\s+on|ro(?:e|ic|a|ce|tce)|tsr|shareholder\s+returns?|profits?|growth|bookings|'
@@ -4404,7 +4404,7 @@ def section_problems(text, key, start, end, context=None):
     """What a section lacks that every correct section of its kind holds, whatever the filing's layout ([] when none).
 
     * an item section (Item 1, 1A, 7): its share of the document's words within ``SHARE_BANDS``;
-    * a summary compensation table: the named officers' rows with their numbers (six amounts or more; Verizon's
+    * a summary compensation table: the named officers' rows with their numbers (six amounts or more; one proxy's
       section of 55 words of column headers holds none);
     * beneficial ownership: a table of holders with percentages (three percentages or "*" cells, and share counts);
     * board tenure: a stated average or median tenure with its figure of years, never an age and never one
@@ -4436,7 +4436,7 @@ def section_problems(text, key, start, end, context=None):
     elif key == 'beneficial_ownership':
         percents, counts = len(_PERCENT.findall(body)), len(_AMOUNT.findall(body))
         if percents < 3 and re.search(r'(?i)percent(?:age)?\s+of\s+(?:class|shares|outstanding)|\(\s*%\s*\)|%\s+of\s+class', body):
-            # Figures under a "Percent of Class (%)" column carry no % sign of their own (Con Edison: 10.1, 12.1, 7.6).
+            # Figures under a "Percent of Class (%)" column carry no % sign of their own (e.g. 10.1, 12.1, 7.6).
             percents += len(re.findall(r'(?<![\d,.$])\d{1,2}\.\d{1,2}(?![\d,%])', body))
         if percents < 3 or counts < 3:
             problems.append(f'it holds {percents} percentages and {counts} share counts, not a table of holders with '
@@ -4446,10 +4446,10 @@ def section_problems(text, key, start, end, context=None):
             problems.append('it states no average or median tenure of the board with a figure of years (an age, a '
                             'target or one director\'s biography is none)')
     elif key == 'pay_mix':
-        # The elements of pay with their weights, or (the percentages set in a chart) with their measures: Walmart's
+        # The elements of pay with their weights, or (the percentages set in a chart) with their measures: one proxy's
         # "Pay Mix Emphasizes Performance" names sales, operating income and ROI under each element.
         elements = re.search(r'(?i)incentive|bonus', body) and re.search(r'(?i)equity|long[- ]term|stock|salary|base\s+pay', body)
-        # Weights as percentages, or as each element's target amount (Chevron's "2025 NEO target compensation").
+        # Weights as percentages, or as each element's target amount ("2025 NEO target compensation").
         weighted = len(re.findall(r'\d{1,3}(?:\.\d)?\s*%', body)) >= 2 or len(_AMOUNT.findall(body)) >= 4
         if not elements or not (weighted or len(_MEASURE.findall(body)) >= 3):
             problems.append('it does not set out the elements of pay with their weights or measures')
@@ -4516,7 +4516,7 @@ def _structural(lines, index, text, form):
     signatures, the exhibits, a glossary, a cross-reference index), or None."""
     line = lines[index][2]
     if len(line) > 200:
-        # A heading run in before its first sentence on a long line (GE Vernova's "ITEM 7A. QUANTITATIVE ... RISK. We
+        # A heading run in before its first sentence on a long line ("ITEM 7A. QUANTITATIVE ... RISK. We
         # are exposed ...") is the next item all the same.
         return 'item heading' if _run_in_item(line, form) else None
     if _item_heading_at(lines, index, form) and not _followed_by_page(list(lines[index:index + 3]), 0):
@@ -4543,7 +4543,7 @@ def boundary_guard(text, key, start, end, full_end, context):
 
     * the start is a line start, on no contents page, and on a heading that names the section (its item
       heading, the title named, its note heading, its proxy heading); it is not a running page header,
-      that is the same heading seen earlier with no structural heading between (Chevron's MD&A began at
+      that is the same heading seen earlier with no structural heading between (one MD&A began at
       its thirteenth page header);
     * the full end is followed (page furniture aside) by the next structural heading for its kind: the
       next item, the notes, a statement, the auditor's report, the signatures, the exhibits, a glossary
@@ -4575,7 +4575,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                                                                                    if after < len(lines) else ''))
         return failures, evidence
     begins_line = lines[first][0] == start
-    # A statement may begin with a sentence inside its paragraph (UnitedHealth: "... His appointment marks the
+    # A statement may begin with a sentence inside its paragraph ("... His appointment marks the
     # fourth new independent director ... average independent director tenure of 5.6 years").
     in_sentence = family == 'statement' and not begins_line and bool(re.search(r'[.!?][”"’)]?\s$', text[max(0, start - 3):start]))
     if in_sentence:
@@ -4585,7 +4585,7 @@ def boundary_guard(text, key, start, end, full_end, context):
     named = context.get('named')
     note_style = next((pattern for _, pattern in _NOTE_KINDS if pattern.match(head)), None) if family == 'note' else None
     if family == 'note' and note_style is None and re.match(r'(?i)^note\s*\d{1,2}[a-z]?\b\s*[.:\-–—]\s*[A-Z]', head):
-        note_style = _NOTE_HEAD  # a note heading run in before its text on one long line (GE Vernova's Note 24)
+        note_style = _NOTE_HEAD  # a note heading run in before its text on one long line (for example Note 24)
     # ---- start
     if family == 'whole':
         evidence['start'] = f'the exhibit opens with {_quote(head)}' if begins_line else 'the exhibit opens mid-line'
@@ -4593,7 +4593,7 @@ def boundary_guard(text, key, start, end, full_end, context):
         failures.append('it does not start at the start of a line')
     else:
         if first in contents or (first + 1 < len(lines) and _PAGE_ONLY.match(lines[first + 1][2]) and _entry_title(head)):
-            # A CD&A may open with its own contents (Wells Fargo: "Compensation Discussion and Analysis" /
+            # A CD&A may open with its own contents ("Compensation Discussion and Analysis" /
             # "Introduction 46" / ...); a contents page that lists other parts of the proxy is not it.
             listing = [line for _, _, line in lines[first + 1:first + 16]]
             own = family == 'proxy' and key == 'compensation_discussion' and \
@@ -4623,17 +4623,17 @@ def boundary_guard(text, key, start, end, full_end, context):
         elif family == 'letter':
             names = bool(_LETTER_HEAD.match(head))
         elif family == 'statement':
-            # The statement names tenure; a figure may stand on its own line above the label (Chevron's key
+            # The statement names tenure; a figure may stand on its own line above the label (a key
             # statistics: "7.2 years" four lines above "average tenure").
             names = bool(_TENURE_LINE.search(text[start:full_end]))
         else:
-            # A proxy heading, or one run into its paragraph (Public Storage: "Summary Compensation Table. The
+            # A proxy heading, or one run into its paragraph ("Summary Compensation Table. The
             # following table sets forth ...").
             names = _heading_like(head, 200) or bool(named and head == named) or bool(_run_in_head(head, figures=True))
         if not names:
             failures.append(f'it does not start at a heading that names it (it starts at {_quote(head)})')
         # A running page header: a heading that repeats (page furniture, or three times or more outside the
-        # contents) seen earlier with no structural heading between (Chevron's MD&A began at its thirteenth
+        # contents) seen earlier with no structural heading between (one MD&A began at its thirteenth
         # page header; its first heads the MD&A 40,000 characters earlier).
         wanted = ' '.join(head.split()).lower()
         repeats = [index for index in range(len(lines)) if index not in contents and
@@ -4679,12 +4679,12 @@ def boundary_guard(text, key, start, end, full_end, context):
                 elif _STATEMENT_HEAD.match(line) and _statement_follows(lines, index) and not (
                         family == 'item' and _narrative_resumes(lines, index, full_end, text)):
                     # (A bank's MD&A sets its own "CONSOLIDATED BALANCE SHEETS" analysis table and then runs on:
-                    # Northern Trust's 10-Q.)
+                    # as in one 10-Q.)
                     found = f'a financial statement ({_quote(line)})'
                 elif _GUARD_REPORT.match(line) and not (family in ('item', 'overview') and (
                         _GLOSSARY.match(line) or _narrative_resumes(lines, index, full_end, text))):
-                    # A glossary is an item's own (Schwab opens its MD&A with one, American Express closes with
-                    # one); a report the item's narrative resumes after is set inside it (Emerson's Item 7).
+                    # A glossary is an item's own (one filer opens its MD&A with one, another closes with
+                    # one); a report the item's narrative resumes after is set inside it (a manufacturer's Item 7).
                     found = f'the heading {_quote(line)}'
         if found:
             failures.append(f'it holds {found} at offset {lines[index][0]}')
@@ -4703,7 +4703,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                 break
     # A contents page inside that lists items or notes.
     if family not in ('proxy', 'whole', 'statement'):
-        # The section's own contents list right under its heading (PepsiCo's MD&A lists its sections and the
+        # The section's own contents list right under its heading (one MD&A lists its sections and the
         # statements it is filed with) is not another document's contents.
         opening, gap, other = set(), 0, first + 1
         while other < last and gap <= 2 and (first in contents or other - first <= 3):
@@ -4725,14 +4725,14 @@ def boundary_guard(text, key, start, end, full_end, context):
         line = lines[index][2]
         if _is_page_break(text, lines[index][0]) and re.search(r'(?:\||\s)\d{1,3}$', line):
             return False  # a footer that carries the item's name: "Item 7 | Management's Discussion and Analysis | 35"
-        # The next topic the filing's own contents lists ends a topic, though it repeats atop its pages (Intel's
+        # The next topic the filing's own contents lists ends a topic, though it repeats atop its pages (one 10-K's
         # "Risk Factors").
         return bool(_structural(lines, index, text, form) or any(pattern.match(line) for _, pattern in _NOTE_KINDS) or
                     (family == 'proxy' and _PROXY_BOUNDARY.match(line) and not _is_furniture(line, text)) or
                     (family == 'item' and _norm_title(line) in (context.get('next_titles') or ())))
 
     def echo(index):
-        # A page header naming the heading that follows it (Duke Energy: "UNRESOLVED STAFF COMMENTS" over "ITEM 1B.
+        # A page header naming the heading that follows it ("UNRESOLVED STAFF COMMENTS" over "ITEM 1B.
         # UNRESOLVED STAFF COMMENTS").
         if index + 1 >= len(lines):
             return False
@@ -4741,18 +4741,18 @@ def boundary_guard(text, key, start, end, full_end, context):
 
     def page_header(index):
         # The next page's running header: a short line, no sentence and no figure, within four lines after a page
-        # break (the lines ``_trim`` leaves out: Wells Fargo's "Wells Fargo & Company" over "Controls and Procedures").
+        # break (the lines ``_trim`` leaves out: a bank's "<Registrant> & Company" over "Controls and Procedures").
         line = lines[index][2]
         if _ICON_LINE.match(line):
             return True
-        # A heading over prose is a heading, even with the same words as a navigation bar (Merck's "Insider
+        # A heading over prose is a heading, even with the same words as a navigation bar ("Insider
         # Trading Policy").
         prose_next = index + 1 < len(lines) and len(lines[index + 1][2].split()) >= 8 and _has_prose_sentence(lines[index + 1][2])
         return _near_break(text, lines[index][0]) and _header_like(line, text) and not prose_next
 
     def opens_section(index):
-        # A proxy heading repeated atop pages that heads prose here is where the next section begins (Procter &
-        # Gamble's "Executive Compensation" / "The following tables, footnotes, and narratives ...").
+        # A proxy heading repeated atop pages that heads prose here is where the next section begins (one proxy's
+        # "Executive Compensation" / "The following tables, footnotes, and narratives ...").
         return family == 'proxy' and bool(_PROXY_BOUNDARY.match(lines[index][2])) and index + 1 < len(lines) and \
             len(lines[index + 1][2].split()) >= 8 and _has_prose_sentence(lines[index + 1][2])
 
@@ -4771,12 +4771,12 @@ def boundary_guard(text, key, start, end, full_end, context):
         following = lines[after][2]
         if re.search(r'[,–—-]$|\b(?:and|of|the|for|to|in)$', following) and after + 1 < len(lines) and \
                 len(lines[after + 1][2]) <= 120:
-            following = f'{following} {lines[after + 1][2]}'  # TSM: "Critical Accounting Policies," / "Judgments and ..."
+            following = f'{following} {lines[after + 1][2]}'  # a 20-F: "Critical Accounting Policies," / "Judgments and ..."
         kind = _structural(lines, after, text, form)
         started_at_item = family == 'overview' or bool(family == 'item' and begins_line and _item_heading_at(lines, first, form))
         if kind in ('part heading', 'item heading') and own_items and family != 'note' and started_at_item:
             # A running header of the section's own part or item ("PART II" / "Item 7" atop the pages of an
-            # MD&A) is not where it ends; a part line over the next item's heading (Microsoft: "PART I" /
+            # MD&A) is not where it ends; a part line over the next item's heading ("PART I" /
             # "Item 1A") is.
             if kind == 'part heading':
                 nxt = next((_item_heading(line, form) for _, _, line in lines[after + 1:after + 3]
@@ -4795,7 +4795,7 @@ def boundary_guard(text, key, start, end, full_end, context):
                 (started_at_item or not context.get('subsection')) and \
                 _narrative_resumes(lines, after, len(text) if next_item is None else next_item, text):
             # A heading set inside the item (a management report, supplemental information) is not its end when
-            # the item's own narrative resumes after it before the next item heading (Emerson's Item 7; CNH's MD&A).
+            # the item's own narrative resumes after it before the next item heading (one Item 7; another's MD&A).
             resumed = next(lines[index][2] for index in range(after + 1, len(lines))
                            if _NARRATIVE_HEAD.match(lines[index][2]) and len(lines[index][2]) <= 140)
             failures.append(f'it ends before {_quote(following)}, inside its item: the item\'s narrative resumes at '
@@ -4909,8 +4909,8 @@ class _Collector:
     def predecessor(self, company):
         """(succession row, predecessor company or None, why not) for a successor registrant, or None.
 
-        A holding company that succeeds a registrant (Form 8-K12B or 8-K12G3: ExxonMobil Holdings Corp,
-        CIK 2115436, succeeded Exxon Mobil Corporation, CIK 34088, on 2026-07-01) holds no annual report
+        A holding company that succeeds a registrant (Form 8-K12B or 8-K12G3: the new parent
+        succeeded the old registrant on 2026-07-01) holds no annual report
         of its own yet: the ticker maps to it, and its 10-K, proxy and history are the predecessor's. The
         predecessor is a co-registrant named on the filing index of the successor's filings since the
         succession (its first 10-Q is filed jointly), or the registrant whose accession numbers the
@@ -5045,8 +5045,8 @@ class _Collector:
         text = self.texts[doc['doc_id']]
         full_end = end if full_end is None else full_end
         if (guard or {}).get('family') != 'whole':
-            # The next page's header naming the section that follows is not part of this one (Booking: "66" /
-            # "BOOKING HOLDINGS INC. | 2026 PROXY STATEMENT" / "EXECUTIVE COMPENSATION" / "Grants of Plan‑Based
+            # The next page's header naming the section that follows is not part of this one ("66" /
+            # "<REGISTRANT> INC. | 2026 PROXY STATEMENT" / "EXECUTIVE COMPENSATION" / "Grants of Plan‑Based
             # Awards Table" over the heading itself).
             after = text.find('\n', full_end + 1)
             following = text[full_end:after if after >= 0 else len(text)].strip() or text[full_end + 1:after if after >= 0 else len(text)]
@@ -5054,11 +5054,11 @@ class _Collector:
             if start < trimmed < full_end:
                 end, full_end = min(end, trimmed), trimmed
         if (guard or {}).get('family') == 'proxy':
-            # A heading with nothing of its own left at the end belongs to what follows (CNH's "Additional Information"
+            # A heading with nothing of its own left at the end belongs to what follows ("Additional Information"
             # over its committee report).
             trimmed = _drop_trailing_heading(text, start, full_end)
             if start < trimmed < full_end:
-                # A heading wrapped over two short lines goes whole (Adobe: "Management" / "Proposals").
+                # A heading wrapped over two short lines goes whole ("Management" / "Proposals").
                 again = _drop_trailing_heading(text, start, trimmed)
                 last = ' '.join(text[trimmed:full_end].split())
                 dropped = _line_at(text, text.rfind('\n', again, max(again, trimmed - 1)) + 1) if again < trimmed else ''
@@ -5157,7 +5157,7 @@ class _Collector:
                 continue
             heading, end, how = chosen
             if heading['item'] == ITEM_KEYS[form]['market_risk'] or item == ITEM_KEYS[form]['market_risk']:
-                # Berkshire's management report follows its one-line Item 7A before the Item 8 heading.
+                # An insurer's management report follows its one-line Item 7A before the Item 8 heading.
                 end = next((line_start for line_start, _, line in _heading_lines(text[:end])
                             if line_start > heading['line_end'] + 20 and _ANNUAL_MAJOR.match(line)), end)
             if item != ITEM_KEYS[form]['financial_statements']:
@@ -5221,15 +5221,15 @@ class _Collector:
             return None
         paths = [path for path in pointer['titles'] if not (not mdna and len(path) == 1 and _MDNA_TITLE.match(path[0]))]
         if key == 'market_risk':
-            # Of the sections a market-risk pointer names, the one titled for market risk first (Progressive
+            # Of the sections a market-risk pointer names, the one titled for market risk first (one pointer
             # names "IV. Results of Operations – Investments" and "Quantitative Market Risk Disclosures").
             paths.sort(key=lambda path: not re.search(r'(?i)market\s+risk', ' '.join(path)))
         if key == 'business':
-            # Of the parts an Item 1 pointer names, its overview first (Mesabi Trust names "The Trust Estate",
+            # Of the parts an Item 1 pointer names, its overview first (a royalty trust names "The Trust Estate",
             # "Leasehold Royalties" ... and "Overview").
             paths.sort(key=lambda path: not _TOPIC_TITLES['business'].match(path[0]))
         if mdna:
-            # An MD&A pointer that names the MD&A among other parts is followed to the MD&A only (Mesabi Trust:
+            # An MD&A pointer that names the MD&A among other parts is followed to the MD&A only (a royalty trust:
             # "Trustees' Discussion and Analysis ...", "Leasehold Royalties", "Trust Expenses", "Unallocated Reserve").
             titled = [path for path in paths if _MDNA_TITLE.match(path[0])]
             paths = titled or paths or [["Management's Discussion and Analysis"]]
@@ -5285,7 +5285,7 @@ class _Collector:
                 if found and key == 'market_risk' and not re.search(SECTION_CHECKS['market_risk'][3],
                                                                      owner_text[found[1]:found[2]]):
                     # The pointer names a container ("Risk Management") whose opening is about something else: its
-                    # market-risk subsection is the section (Northern Trust: "Market Risk" after "Credit Risk").
+                    # market-risk subsection is the section ("Market Risk" after "Credit Risk").
                     sub = None
                     for title in (['Market Risk'], ['Market Risk Management'], ['Market Risks']):
                         sub = locate_titled_section(owner_text, title, low=found[0], high=span[1], exclude=exclude)
@@ -5300,7 +5300,7 @@ class _Collector:
                 if key != 'market_risk' or path in loose:
                     break
             if parts:
-                # A market-risk item may name several sections (Progressive: section "IV. Results of Operations –
+                # A market-risk item may name several sections (one 10-K: section "IV. Results of Operations –
                 # Investments" of its MD&A and the "Quantitative Market Risk Disclosures" section): each is a part.
                 return sorted(parts, key=lambda part: part[2]) if len(parts) > 1 else parts[0]
         return None
@@ -5365,7 +5365,7 @@ class _Collector:
         missing = [key for key in wanted if key not in locations and key not in failures and key in ITEM_SECTION_KEYS and
                    key not in disagree]
         if missing and form == '10-K':
-            # A topical layout (Intel): no body item headings, only a cross-reference index and the
+            # A topical layout: no body item headings, only a cross-reference index and the
             # document's own contents list. Each topic runs from its heading to the next listed topic.
             further = {}
             topics = topical_sections(text, missing, further)
@@ -5375,7 +5375,7 @@ class _Collector:
                 body_start = text.find('\n', begin) + 1 if text.find('\n', begin, stop) >= 0 else stop
                 pointer = pointer_reference(text[body_start:stop]) if key != 'mdna' else None
                 if pointer is not None:
-                    # A topic that only points elsewhere (Honeywell's market-risk topic: "... under the caption
+                    # A topic that only points elsewhere (a market-risk topic: "... under the caption
                     # "Financial Instruments."") is followed like an item that does.
                     resolved = self.follow(key, pointer, doc, text, (begin, stop), locations, keyed, company, row, role)
                     if resolved:
@@ -5401,7 +5401,7 @@ class _Collector:
                          f'{ITEM_KEYS[form][key]}', None, dict(guard, named=other_heading)))
         xref = None
         if form == '10-K' and any(str(location[5]).startswith('topic heading') for location in locations.values()):
-            # A topical 10-K whose cross-reference index gives an item as several page ranges (Honeywell's Item 7:
+            # A topical 10-K whose cross-reference index gives an item as several page ranges (one Item 7:
             # "15 - 29,40 - 48"): each range the topic does not already hold is a further part, from the first heading
             # the filing lists on its first page (past another item's topic: Item 7A opens page 40) to the first
             # heading after its last page.
@@ -5427,7 +5427,7 @@ class _Collector:
                                                           f'item {item}, from "{heading[:60]}"', None,
                          {'family': 'pages', 'form': form, 'items': [item], 'named': heading}))
         if form == '20-F':
-            # An annual report filed as the 20-F (Shell, Unilever): no item headings, only a "cross reference to Form
+            # An annual report filed as the 20-F: no item headings, only a "cross reference to Form
             # 20-F" table of page lists. Each item is the pages its row names (3.D risk factors, 4.B business overview,
             # 5.A operating results when the table has those rows), each range from the first heading on its first page.
             xref = cross_reference_pages(text)
@@ -5501,7 +5501,7 @@ class _Collector:
                 start, end, title, heading_end = keyed[key]
                 body = ' '.join(text[heading_end:end].split())
                 if re.match(r'(?i)^[\[(]?\s*(?:not\s+applicable|none|omitted|reserved)\b', body) and _words(body) <= 40:
-                    # Lifeway's "Not applicable." Item 7A: the filer says so; it is no cross-reference row.
+                    # A "Not applicable." Item 7A: the filer says so; it is no cross-reference row.
                     self.gap(role, ticker, f'the filing states item {ITEM_KEYS[form][key]} does not apply ("{body[:120]}")',
                              section=key, doc=doc)
                     continue
@@ -5541,7 +5541,7 @@ class _Collector:
                 owner, owner_text, start, end, _, located_by, _, guard = locations['mdna']
                 mdna_failures, _ = boundary_guard(owner_text, 'mdna', start, end, end, dict(guard, form=guard.get('form')))
                 # The same checks the latest report's MD&A passes (a contents list or the rows of a cross-reference
-                # index is no MD&A: Southern Company's 2020 Item 7, Shell's 2020 Item 5).
+                # index is no MD&A: a 2020 Item 7, a 2020 Item 5).
                 verdict, notes = check_section('mdna', owner_text[start:end], owner.get('_profile'))
                 if verdict == 'reject':
                     mdna_failures = mdna_failures + notes
@@ -5596,7 +5596,7 @@ class _Collector:
             if statements and not pointer:
                 low, high = statements[0], statements[1]
             elif statements:
-                low, high = statements[0], len(text)  # J.P. Morgan: "appear on pages 162-314" of the same document
+                low, high = statements[0], len(text)  # a bank 10-Q: "appear on pages 162-314" of the same document
             else:
                 low, high = (keyed['mdna'][1] if 'mdna' in keyed else 0), len(text)
             notes = find_notes(text, low, high)
@@ -5604,7 +5604,7 @@ class _Collector:
                 # Statements after Item 15 (F-pages) or an Item 8 that points elsewhere.
                 notes = find_notes(text, low, len(text))
         if len(notes) < 3 and owner is doc:
-            # The 10-K body holds no notes: read the filing's exhibit 13, whatever Item 8 says (Progressive).
+            # The 10-K body holds no notes: read the filing's exhibit 13, whatever Item 8 says.
             for candidate, candidate_text in self.exhibit_13_docs(role, company, row, doc):
                 found = find_notes(candidate_text, 0, len(candidate_text))
                 if len(found) >= 3:
@@ -5644,7 +5644,7 @@ class _Collector:
                 if (start, end) in registered and len(accepted) == 1:
                     other = registered[(start, end)]
                     # Revenue disaggregated inside the segment note is by design; any other shared note is a doubt
-                    # (Chevron's commitments resolved to its lease note).
+                    # (a commitments heading resolved to its lease note).
                     doubt = None if {key, other} == {'revenue_note', 'segment_note'} else (
                         f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): the filing '
                         f'has no separate note on this topic')
@@ -5697,7 +5697,7 @@ class _Collector:
         candidates = item_heading_candidates(text, '10-Q')
         if chained is None:
             # Items in any order: a Part I Item 2 heading that the ordered sequence dropped because it comes before a
-            # longer Item 1 (Northern Trust and KeyCorp set the MD&A first), taken from the item headings themselves:
+            # longer Item 1 (some banks set the MD&A first), taken from the item headings themselves:
             # titled, outside the contents, running to the next heading of another item.
             for candidate in candidates:
                 if candidate['key'] != ('I', '2') or not candidate.get('titled'):
@@ -5729,7 +5729,7 @@ class _Collector:
                              'Part I Item 2 heading' + (f' ({signals})' if signals else ''),
                              guard={'family': 'item', 'form': '10-Q', 'items': ['2'], 'named': span[2]})
                 return
-        # Wells Fargo titles its MD&A "Financial Review": "Item 2. ... (Financial Review)", in the body
+        # One bank titles its MD&A "Financial Review": "Item 2. ... (Financial Review)", in the body
         # heading or in the contents entry.
         item_line = span[2] if span else contents_item_line(text, '10-Q', '2')
         named = re.search(r'\(([A-Z][^()]{3,60})\)\s*$', item_line or '')
@@ -5801,7 +5801,7 @@ class _Collector:
     def later_release(self, company, record):
         """(record, located_by) of a results release filed after ``record`` under another item, or None.
 
-        CNH Industrial filed its third-quarter release on an 8-K of 2026-11-09 under Items 7.01 and 9.01, so the latest
+        A registrant filed its third-quarter release on an 8-K of 2026-11-09 under Items 7.01 and 9.01, so the latest
         Item 2.02 8-K held the second quarter's. An 8-K under Item 7.01 or 8.01 filed after both that release and the
         latest 10-Q's period end, whose exhibit 99.1 opens as a results release, is the latest release.
         """
@@ -5866,7 +5866,7 @@ class _Collector:
         if (kind, name) not in ordered:
             ordered = [(kind, name)] + ordered[:self.max_earnings_exhibits]
         # The press release: the exhibit described as one, else the one that opens like one, else 99.1.
-        # Prologis files its supplemental tables as 99.1 and "Prologis Reports ... Results" as 99.2.
+        # A REIT files its supplemental tables as 99.1 and "<Registrant> Reports ... Results" as 99.2.
         openings = {}
         for other_kind, other_name in ordered:
             try:
@@ -5911,7 +5911,7 @@ class _Collector:
                                                  'beyond the release (no presentation or prepared remarks on EDGAR)')
         for other_kind, other_name in others[:self.max_earnings_exhibits]:
             if _REGISTERED_LIST.search((openings.get(other_name) or '')[:600]):
-                # Citigroup's EX-99.3: "Citigroup Inc. securities registered pursuant to Section 12(b) ..."
+                # An EX-99.3: "<Registrant> Inc. securities registered pursuant to Section 12(b) ..."
                 self.gap('earnings_exhibit', ticker, f'{other_kind} {other_name} is the list of securities registered under '
                                                      'Section 12(b), not results material, so it was not read')
                 continue
@@ -5932,7 +5932,7 @@ class _Collector:
         """The latest annual-meeting proxy statement, else the latest 10-K's own Part III, else a gap that says why.
 
         A DEF 14A filed more than 15 months before the latest annual report, or one called for a special meeting
-        only, is not this year's proxy (Enterprise Products, a partnership that holds no annual meeting, last filed one
+        only, is not this year's proxy (a partnership that holds no annual meeting, last filed one
         in 2022 for a special meeting on its incentive plan): the 10-K's Items 10 to 13 are read when they hold the
         tables themselves rather than a pointer to a proxy.
         """
@@ -5954,7 +5954,7 @@ class _Collector:
                 return
         amendment = None
         if not rows and not foreign_form:
-            # Part III filed in a 10-K/A instead of a proxy (Shopify's 10-K says Items 10-14 are in a 10-K/A).
+            # Part III filed in a 10-K/A instead of a proxy (a 10-K that says Items 10-14 are in a 10-K/A).
             annual = next((row for row in company['rows'] if row['form'] in ('10-K', '10-K405')), None)
             amendment = next((row for row in company['rows'] if row['form'] == '10-K/A' and annual and
                               row['filingDate'] >= annual['filingDate']), None)
@@ -6040,7 +6040,7 @@ class _Collector:
         """Register the sections of one proxy statement (or Part III 10-K/A): every key of ``PROXY_KEYS``, or its gap."""
         found, since, reasons, _ = proxy_sections(scope if scope is not None else text)
         if items:
-            # Part III of a 10-K: each section also ends at the next item heading (George Risk's ownership tables end at
+            # Part III of a 10-K: each section also ends at the next item heading (a small filer's ownership tables end at
             # "Item 13"), and a summary compensation table with no title of its own is Item 11 when Item 11 holds its
             # columns (the item heading and the table are the two signals).
             starts = sorted(position for _, position in items)
@@ -6112,7 +6112,7 @@ class _Collector:
         if row is None:
             row = earlier_annual_row(self.all_rows(company, [target]), annual_row, years)
         if row is None:
-            # Filed on another annual form then (Shopify filed 40-Fs until it became a 10-K filer).
+            # Filed on another annual form then (a company filed 40-Fs until it became a 10-K filer).
             other = earlier_annual_row([dict(r, form=annual_row['form']) if r['form'] in ('40-F', '20-F', '10-K', '10-KT')
                                         else r for r in company['rows']], annual_row, years)
             if other is not None:
@@ -6372,7 +6372,7 @@ def reading_copy(dossier, word_budget, priority=DEFAULT_PRIORITY, include_gaps=T
             # Room is held for the gaps first (at most a tenth of the budget, and no more than they need); whatever
             # the sections leave unused goes to the gaps too, so every gap is shown when the budget allows.
             need = sum(_words(line) for line in gap_lines) + _words(gap_header) + _words(gap_footer)
-            # A tenth of the budget at most; the old 400-word cap hid General Electric's gaps at 30,000 words.
+            # A tenth of the budget at most; the old 400-word cap hid one company's gaps at 30,000 words.
             reserve = min(need, int(word_budget * GAP_BLOCK_SHARE))
             used += reserve
     sections = [(doc, section) for doc in dossier.get('documents', []) for section in doc.get('sections', [])]

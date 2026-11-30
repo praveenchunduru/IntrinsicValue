@@ -7,7 +7,7 @@ reader of the page sees at once and a reader of the text must guess:
   the filing itself says each item begins;
 * which lines are cells of a table, and what kind of table: a data table (figures in its cells), a contents table
   (rows that link into the document or end in page numbers), a grid of short labels, or a one-row layout table
-  that only places a heading beside its label. A data-table or contents cell is never a section heading (Novartis's
+  that only places a heading beside its label. A data-table or contents cell is never a section heading (a 20-F's
   column header "Other" / "items4" is footnote 4 of a reconciliation table, not Item 4);
 * page breaks (``page-break-before`` and ``-after``, ``<hr>``);
 * heading style: bold and font size, so a heading can be told from a table header or a sentence in capitals.
@@ -360,7 +360,7 @@ def parse(document):
             continue
         kind = _table_kind(table)
         tables.append((start, end, kind, table['id']))
-        # A data table's title set as its own first row of one cell is the table's caption, a heading (Lifeway's
+        # A data table's title set as its own first row of one cell is the table's caption, a heading (a small filer's
         # "Summary Compensation Table" over its columns), not a cell of the table.
         events = table.get('row_events') or []
         first = [_cell_text(cell) for cell in table['rows'][0] if _cell_text(cell)] if table['rows'] else []
