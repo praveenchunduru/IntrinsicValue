@@ -441,7 +441,7 @@ def rejoin_wrapped_lines(text):
 WRAPPED_RATIO = 0.3
 
 
-def clean_document(document, structure=False):
+def clean_document(document, structure=False, problems=None):
     """(cleaned text, cleaned_by) of a decoded filing: the offset basis of every section.
 
     HTML goes through ``research.html_to_text``. When three in ten of its long
@@ -452,6 +452,8 @@ def clean_document(document, structure=False):
     With ``structure``, returns (cleaned text, cleaned_by, FilingStructure or None): the filing's own structure
     (contents links and their anchors, table cells, page breaks, heading style; ``filing_structure``) read in the
     same pass, its offsets into the same cleaned text. Rejoining wrapped lines and mapping hyphens change no offset.
+    When the structure cannot be parsed the text is still returned, with no structure, and the cause is appended to
+    ``problems`` (a list) when one is given: the collector turns it into a warning that names the document.
     """
     if _is_plain_text(document):
         text = plain_text_to_text(document).translate(_HYPHENS)
@@ -460,8 +462,10 @@ def clean_document(document, structure=False):
     if structure:
         try:
             text, found = filing_structure.parse(document)
-        except (ValueError, IndexError, KeyError, AssertionError):  # the structure is an aid; the text is what counts
+        except (ValueError, IndexError, KeyError, AssertionError) as error:  # the structure is an aid; the text is what counts
             text, found = html_to_text(document), None
+            if problems is not None:
+                problems.append(f'{type(error).__name__}: {error}'.strip(': ')[:300])
     else:
         text = html_to_text(document)
     text = text.translate(_HYPHENS)
@@ -2840,11 +2844,49 @@ def _page_ranges(value):
     return ranges
 
 
-def cross_reference_pages(text):
+def _text_cross_reference(text):
+    """The same map as ``cross_reference_pages`` from the text's lines alone, for a document with no parsed table
+    structure: an item's label opens a row (alone on its line or followed by its caption and pages), a lone letter opens
+    a sub-row, and a page list closes it. {} when the lines hold fewer than five rows with pages."""
+    lines = [' '.join(line.split()) for line in text.split('\n')]
+    result, item, sub, caption, rows = {}, None, '', '', 0
+    for line in lines:
+        if not line:
+            continue
+        match = _ROW_ITEM.match(line)
+        if match:
+            item = match.group(1) + (match.group(2) or '').upper()
+            sub, caption = '', ''
+            rest = re.sub(r'^[.:\s–—-]+', '', line[match.end():]).strip()
+            tail = re.search(r'[\s.…]((?:pages?\s+)?\d{1,3}(?:\s*[-–—]\s*\d{1,3})?(?:\s*,\s*\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)*)$', rest)
+            if tail and _PAGE_LIST.match(tail.group(1)):
+                caption = re.sub(r'[\s.…]+$', '', rest[:tail.start()]).strip()
+                result.setdefault(item, []).append(('', caption, _page_ranges(tail.group(1))))
+                rows += 1
+            elif rest:
+                caption = rest
+            continue
+        if item is None:
+            continue
+        if _ROW_SUB.match(line):
+            sub, caption = line.rstrip('.'), ''
+        elif _PAGE_LIST.match(line.strip('.… ')) and not re.fullmatch(r'(?:19|20)\d\d', line):
+            result.setdefault(item, []).append((sub, caption, _page_ranges(line.strip('.… '))))
+            rows += 1
+            caption = ''
+        elif re.search(r'[A-Za-z]{3}', line) and len(line) <= 120:
+            caption = line
+        else:
+            item, sub, caption = None, '', ''
+    return result if rows >= 5 else {}
+
+
+def cross_reference_pages(text, problems=None):
     """{item: [(sub-row letter or '', caption, [(low, high)])]} from the filing's Form 10-K or 20-F cross-reference
     table: each item's rows and the pages they name (a topical 10-K: "15 - 29,40 - 48" / "ITEM 7"; a 20-F: "Item 5." /
     "A." / "Operating results" / "23-30, 36-41, 45-88, 276-288"). Read from the table's own rows when the filing's
-    structure is known, else from the text's lines."""
+    structure is known, else from the text's lines (``_text_cross_reference``). When the text names a cross-reference
+    and no table could be read either way, the cause is appended to ``problems`` (a list), so the caller can state it."""
     structure = filing_structure.structure_of(text)
     tables = []
     if structure is not None:
@@ -2873,6 +2915,11 @@ def cross_reference_pages(text):
                 result.setdefault(item, []).append((sub, caption, [pair for cell in pages for pair in _page_ranges(cell)]))
         if result:
             break
+    if not result and structure is None and _XREF_TITLE.search(text):
+        result = _text_cross_reference(text)
+        if not result and problems is not None:
+            problems.append('the document names a cross-reference to the form\'s items, but its table structure is not '
+                            'available and no table of item rows with page lists could be read from its text')
     return result
 
 
@@ -5149,6 +5196,7 @@ class _Collector:
         self.exhibits = {}
         self.profile = None
         self.signals, self.disagreements = {}, {}
+        self.index_failures = {}
 
     # -- helpers ----------------------------------------------------------
     def gap(self, role, ticker, reason, section=None, doc=None, span=None):
@@ -5252,31 +5300,51 @@ class _Collector:
         return f"https://www.sec.gov/Archives/edgar/data/{company['cik']}/{row['accessionNumber'].replace('-', '')}/"
 
     def filing_index(self, company, row):
-        """[{type, name, description}] of a filing's documents (index table, else index-headers page)."""
+        """[{type, name, description}] of a filing's documents (index table, else index-headers page).
+
+        A fetch that fails is never read as "the filing has no such document": when no document could be listed and a
+        fetch failed, the collector's warning names the filing and the cause, and ``index_failures`` keeps it for the
+        caller's own gap.
+        """
         folder = self.folder(company, row)
+        accession = row['accessionNumber']
         index_html = headers_html = None
+        errors = []
         try:
-            index_html = self.cache.fetch_text(f"{folder}{row['accessionNumber']}-index.htm")
+            index_html = self.cache.fetch_text(f"{folder}{accession}-index.htm")
         except SECContactRequired:
             raise
-        except (RuntimeError, OSError):
-            pass
-        documents = filing_documents(index_html, None, company['cik'], row['accessionNumber'].replace('-', ''))
+        except (RuntimeError, OSError, ValueError) as error:
+            errors.append(f'{accession}-index.htm: {_reason(error)}')
+        documents = filing_documents(index_html, None, company['cik'], accession.replace('-', ''))
         if not documents:
             try:
-                headers_html = self.cache.fetch_text(f"{folder}{row['accessionNumber']}-index-headers.html")
+                headers_html = self.cache.fetch_text(f"{folder}{accession}-index-headers.html")
             except SECContactRequired:
                 raise
-            except (RuntimeError, OSError):
-                pass
-            documents = filing_documents(None, headers_html, company['cik'], row['accessionNumber'].replace('-', ''))
+            except (RuntimeError, OSError, ValueError) as error:
+                errors.append(f'{accession}-index-headers.html: {_reason(error)}')
+            documents = filing_documents(None, headers_html, company['cik'], accession.replace('-', ''))
+        if not documents and errors:
+            cause = '; '.join(errors)
+            self.index_failures[accession] = cause
+            note = (f"the document list of the {row.get('form') or 'SEC'} filing {accession} (filed {row.get('filingDate') or 'on an unknown date'}) could not be "
+                    f'fetched ({cause}), so its exhibits were not looked for')
+            if note not in self.warnings:
+                self.warnings.append(note)
         return documents
 
     def read(self, company, row, name):
         """(cleaned text, manifest entry, decoded_as, cleaned_by, url) of one filing document, unregistered."""
         url = self.folder(company, row) + name
         text_raw, entry, decoded_as = self.cache.text(url)
-        cleaned, cleaned_by, structure = clean_document(text_raw, structure=True)
+        parse_problems = []
+        cleaned, cleaned_by, structure = clean_document(text_raw, structure=True, problems=parse_problems)
+        if parse_problems:
+            note = (f"the layout (contents links, table cells, page breaks) of {url} could not be parsed ({parse_problems[0]}); "
+                    'its sections were located from the text alone, so more of them may be wrong or stated as gaps')
+            if note not in self.warnings:
+                self.warnings.append(note)
         filing_structure.register(cleaned, structure)
         if any(marker in cleaned[:2000].lower() for marker in ACCESS_MARKERS):
             raise DossierFetchError('sec.gov returned an access-control page instead of the document')
@@ -5458,10 +5526,17 @@ class _Collector:
             keyed['financial_statements'] = spans['17']
         return keyed
 
+    def exhibit_gap(self, role, company, row, parent, cause):
+        self.gap(role, company['ticker'], f"the document list of the {row.get('form') or 'SEC'} filing {row['accessionNumber']} could not be "
+                                          f'fetched ({cause}), so its exhibit 13 annual report was not looked for; a section '
+                                          'that is not in the main document may be there', doc=parent)
+
     def exhibit_13_docs(self, role, company, row, parent):
         """[(doc, text)] of the filing's exhibit 13 annual report documents (at most three), fetched once."""
         accession = row['accessionNumber']
         if accession in self.exhibits:
+            if accession in self.index_failures:
+                self.exhibit_gap(role, company, row, parent, self.index_failures[accession])
             return self.exhibits[accession]
         found = []
         try:
@@ -5470,6 +5545,9 @@ class _Collector:
             if isinstance(error, SECContactRequired):
                 raise
             documents = []
+            self.index_failures[accession] = _reason(error)
+        if accession in self.index_failures and not documents:
+            self.exhibit_gap(role, company, row, parent, self.index_failures[accession])
         candidates = [document for document in documents
                       if re.fullmatch(r'EX-13(?:\.\d{1,2})?', document['type']) and
                       re.search(r'\.(?:htm|html|txt)$', document['name'], re.I)]
@@ -5689,7 +5767,10 @@ class _Collector:
             # "15 - 29,40 - 48"): each range the topic does not already hold is a further part, from the first heading
             # the filing lists on its first page (past another item's topic: Item 7A opens page 40) to the first
             # heading after its last page.
-            xref = cross_reference_pages(text)
+            xref_problems = []
+            xref = cross_reference_pages(text, xref_problems)
+            for problem in xref_problems:
+                self.gap(role, ticker, f"{doc['form']} cross-reference not read: {problem}", doc=doc)
             for key in list(locations):
                 location = locations[key]
                 item = ITEM_KEYS[form].get(key)
@@ -5714,7 +5795,10 @@ class _Collector:
             # An annual report filed as the 20-F: no item headings, only a "cross reference to Form
             # 20-F" table of page lists. Each item is the pages its row names (3.D risk factors, 4.B business overview,
             # 5.A operating results when the table has those rows), each range from the first heading on its first page.
-            xref = cross_reference_pages(text)
+            xref_problems = []
+            xref = cross_reference_pages(text, xref_problems)
+            for problem in xref_problems:
+                self.gap(role, ticker, f"{doc['form']} cross-reference not read: {problem}", doc=doc)
             preferred = {'risk_factors': 'D', 'business': 'B', 'mdna': 'A'}
             captions = frozenset(_title_key(caption) for rows in xref.values() for _, caption, _ in rows if caption)
             for key in wanted:

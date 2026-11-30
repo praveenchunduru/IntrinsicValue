@@ -1,7 +1,9 @@
-"""Fix 6 of the dossier collector, step 1: boundary-unverified warnings on the pay topics. Offline."""
+"""Fix 6 of the dossier collector: boundary-unverified warnings on the pay topics, and the silent failures that now leave
+a trace. Offline; every failure is forced."""
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -78,6 +80,117 @@ class BoundaryWarningTests(unittest.TestCase):
         failures, _ = D.boundary_guard(text, 'compensation_discussion', start, end, end, context)
         self.assertEqual(failures, [])
         self.assertIn(D.BOUNDARY_END_WARNING, context.get('doubts', []))
+
+
+class StubCache:
+    """A cache whose index pages cannot be fetched and whose document text is given."""
+
+    def __init__(self, raw=None, error=OSError('connection reset by peer')):
+        self.raw, self.error, self.asked = raw, error, []
+
+    def fetch_text(self, url):
+        self.asked.append(url)
+        raise self.error
+
+    def text(self, url):
+        return self.raw, {'retrieved_at': None, 'bytes': len(self.raw), 'sha256': 'x'}, 'utf-8'
+
+
+COMPANY = {'cik': 1234, 'ticker': 'ZZZ', 'issuer': 'Zed Co'}
+ROW = {'accessionNumber': '0000001234-26-000001', 'form': '10-K', 'filingDate': '2026-02-01', 'reportDate': '2025-12-31',
+       'primaryDocument': 'main.htm'}
+
+
+def collector(cache):
+    return D._Collector(cache, (), {}, 0, 0)
+
+
+class SilentFailureTests(unittest.TestCase):
+    def test_a_structure_parse_error_is_a_warning_naming_the_document_and_the_cause(self):
+        html = '<html><body><p>' + ('Revenue grew because of strong demand across every region. ' * 30) + '</p></body></html>'
+        found = collector(StubCache(html))
+        with mock.patch.object(D.filing_structure, 'parse', side_effect=ValueError('bad table nesting')):
+            cleaned, _, _, _, url = found.read(COMPANY, ROW, 'main.htm')
+        self.assertIn('Revenue grew', cleaned)  # the text is still read
+        self.assertEqual(len(found.warnings), 1)
+        self.assertIn(url, found.warnings[0])
+        self.assertIn('bad table nesting', found.warnings[0])
+        self.assertIn('could not be parsed', found.warnings[0])
+
+    def test_clean_document_reports_the_cause_to_a_caller_that_asks(self):
+        problems = []
+        with mock.patch.object(D.filing_structure, 'parse', side_effect=IndexError('list index out of range')):
+            text, _, found = D.clean_document('<html><body><p>Some text of a filing.</p></body></html>', structure=True,
+                                              problems=problems)
+        self.assertIsNone(found)
+        self.assertIn('Some text', text)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('IndexError', problems[0])
+
+    def test_a_filing_index_that_cannot_be_fetched_is_a_warning_naming_the_filing_and_the_cause(self):
+        found = collector(StubCache())
+        self.assertEqual(found.filing_index(COMPANY, ROW), [])
+        self.assertEqual(len(found.warnings), 1)
+        self.assertIn(ROW['accessionNumber'], found.warnings[0])
+        self.assertIn('connection reset by peer', found.warnings[0])
+        self.assertIn(ROW['accessionNumber'], found.index_failures)
+
+    def test_a_filing_index_that_is_fetched_and_lists_nothing_is_no_failure(self):
+        class Empty(StubCache):
+            def fetch_text(self, url):
+                return '<html><body>no table here</body></html>'
+        found = collector(Empty())
+        self.assertEqual(found.filing_index(COMPANY, ROW), [])
+        self.assertEqual(found.warnings, [])
+
+    def test_an_exhibit_13_search_that_cannot_list_the_filing_is_a_gap_for_each_role_that_asked(self):
+        found = collector(StubCache())
+        parent = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ'}
+        self.assertEqual(found.exhibit_13_docs('annual_report', COMPANY, ROW, parent), [])
+        self.assertEqual(found.exhibit_13_docs('earlier_annual_report', COMPANY, ROW, parent), [])
+        gaps = found.gaps
+        self.assertEqual([gap['role'] for gap in gaps], ['annual_report', 'earlier_annual_report'])
+        for gap in gaps:
+            self.assertIn(ROW['accessionNumber'], gap['reason'])
+            self.assertIn('connection reset by peer', gap['reason'])
+            self.assertIn('exhibit 13', gap['reason'])
+            self.assertEqual(gap['doc_id'], 'D1')
+
+    def test_an_error_that_is_not_a_fetch_error_still_leaves_a_gap(self):
+        class Odd(StubCache):
+            def fetch_text(self, url):
+                raise ValueError('index page is not text')
+        found = collector(Odd())
+        parent = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ'}
+        self.assertEqual(found.exhibit_13_docs('annual_report', COMPANY, ROW, parent), [])
+        self.assertEqual(len(found.gaps), 1)
+        self.assertIn('index page is not text', found.gaps[0]['reason'])
+
+    def test_a_cross_reference_with_no_table_structure_is_read_from_the_text(self):
+        rows = ['Cross-reference to Form 10-K', 'Form 10-K item', 'Page']
+        for item, pages in (('Item 1', '3 - 9'), ('Item 1A', '10 - 19'), ('Item 3', '20'), ('Item 7', '21 - 30,41 - 44'),
+                            ('Item 7A', '45'), ('Item 8', '46 - 80')):
+            rows += [item, pages]
+        text = '\n'.join(rows)
+        problems = []
+        found = D.cross_reference_pages(text, problems)
+        self.assertEqual(problems, [])
+        self.assertEqual(found['7'][0][2], [(21, 30), (41, 44)])
+        self.assertEqual(found['1A'][0][2], [(10, 19)])
+        single = D.cross_reference_pages('Index to Form 10-K\n' + '\n'.join(
+            f'Item {number}. Caption words ........ {number * 5} - {number * 5 + 4}' for number in range(1, 8)), problems)
+        self.assertEqual(single['2'][0][2], [(10, 14)])
+
+    def test_a_cross_reference_that_cannot_be_read_is_a_stated_problem_not_an_empty_answer(self):
+        problems = []
+        text = 'Cross-reference to Form 10-K\nThe items of the form are set out in the filing.\nItem 1\nBusiness\n'
+        self.assertEqual(D.cross_reference_pages(text, problems), {})
+        self.assertEqual(len(problems), 1)
+        self.assertIn('cross-reference', problems[0])
+        self.assertIn('could be read', problems[0])
+        quiet = []
+        self.assertEqual(D.cross_reference_pages('No such table in this filing at all.', quiet), {})
+        self.assertEqual(quiet, [])
 
 
 if __name__ == '__main__':
