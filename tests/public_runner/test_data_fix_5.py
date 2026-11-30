@@ -290,6 +290,12 @@ class MinorFindings(unittest.TestCase):
         found = history.face_debt(statement, D)
         self.assertEqual(found['value'], 1947e6)
         self.assertEqual([item['concept'] for item in found['mixed_lines_left_out']], [concept])
+        # The panel's completeness check takes a stated mixed line as left out on purpose.
+        source = {'face_lines': found['lines'], 'mixed_lines_left_out': found['mixed_lines_left_out']}
+        checks = data_panel.Checks('X', 'history')
+        data_panel._check_complete(checks, 'total_debt', '2025', D, source, statement, data_panel.DEBT_WORDS, data_panel.DEBT_RULES,
+                                   ('liabilities', 'current_liabilities'))
+        self.assertEqual(checks.result()['violations'], [])
 
 
 if __name__ == '__main__':

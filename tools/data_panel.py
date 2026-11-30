@@ -1122,7 +1122,7 @@ def _check_complete(checks, name, year, day, source, face, words, rules, section
     # Lines the figure states it leaves out: segment details, and extension cash lines beside a standard cash line (Euronet's
     # cash in ATMs, Coinbase's customer custodial cash), named on the figure as cash_lines_left_out.
     covered = (set(source.get('lines_covered_by_a_total') or []) | set(source.get('segment_details_left_out') or []) |
-               set(source.get('cash_lines_left_out') or []))
+               set(source.get('cash_lines_left_out') or []) | {item['concept'] for item in source.get('mixed_lines_left_out') or []})
     classified = any(line['concept'] == 'us-gaap:AssetsCurrent' for line in _face_lines_of(face))
     lines_all = _face_lines_of(face)
     current_total = next((line['position'] for line in lines_all if line['concept'] == 'us-gaap:AssetsCurrent'), None)
