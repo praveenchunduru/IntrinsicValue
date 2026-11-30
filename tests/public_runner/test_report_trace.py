@@ -493,3 +493,185 @@ class Stage5Tests(unittest.TestCase):
                      "Acme's depositary shares are worth $36 each in the base case."):
             self.assertEqual(status(p, text), ['untraced'], text)
         self.assertEqual(status(p, 'Acme is worth $36 a share in the base case.'), ['traced'])
+
+
+def stage6_pool():
+    out = T.Pool('Acme', 2026, segments=('Acme U.S.', 'Acme International'), peers=('Bolt Corp', 'Crane Inc'))
+    # a forecast figure of each case, and a forecast figure no label gives a case (it inherits the case the file is saved on)
+    out.add(681.3e9, 'usd', subject='Acme U.S.', years={2036}, noun='revenue', line='revenue', scenario='base', origin='workbook Inputs Base: revenue')
+    out.add(690.0e9, 'usd', subject='Acme U.S.', years={2036}, noun='revenue', line='revenue', scenario='bull', origin='workbook Inputs Optimistic: revenue')
+    out.add(520.4e9, 'usd', subject='Acme', years={2030}, noun='revenue', line='revenue', origin='cell forecast', inherit=True)
+    # the valuation bridge
+    out.add(118.5e9, 'usd', subject='Acme', noun='present value of the forecast cash flows', line='present value of the forecast cash flows',
+            scenario='base', origin='fact bridge.pv')
+    out.add(215.0e9, 'usd', subject='Acme', noun='present value of the terminal value', line='present value of the terminal value',
+            scenario='base', origin='fact bridge.tv')
+    out.add(333.5e9, 'usd', subject='Acme', noun='enterprise value', line='enterprise value', scenario='base', origin='fact bridge.ev')
+    out.add(47.4e9, 'usd', subject='Acme', noun='net debt and other claims', line='net debt and other claims', scenario='base', origin='fact bridge.claims')
+    out.add(286.1e9, 'usd', subject='Acme', noun='equity value', line='equity value', scenario='base', origin='fact bridge.equity')
+    # shares of a line
+    out.add(0.0374, 'pct', subject='Acme', years={2026}, noun='capital expenditure as a share of revenue',
+            line='capital expenditure as a share of revenue', origin='fact capex')
+    out.add(0.2074, 'pct', subject='Acme', years={2026}, noun='operating expenses as a share of revenue',
+            line='operating expenses as a share of revenue', origin='fact opex')
+    out.add(0.7507, 'pct', subject='Acme', years={2026}, noun='cost of revenue as a share of revenue',
+            line='cost of revenue as a share of revenue', origin='fact cogs')
+    # values per share: the three scenarios and the sensitivity cases of the run
+    for case, value in (('base', 36.0), ('bear', 21.0), ('bull', 44.0)):
+        out.add(value, 'usd_ps', subject='Acme', noun='value per share', scenario=case, origin=f'valuation {case} per_share_value')
+    out.add(30.3, 'usd_ps', subject='Acme', noun='value per share', tokens={'discount', 'higher'}, origin='case Every discount rate 1 point higher')
+    out.add(42.6, 'usd_ps', subject='Acme', noun='value per share', tokens={'discount', 'lower'}, origin='case Every discount rate 1 point lower')
+    out.add(26.1, 'usd_ps', subject='Acme', noun='value per share', tokens={'+2 points', 'treasury'}, origin='case Treasury rate +2 points')
+    out.add(51.3, 'usd_ps', subject='Acme', noun='value per share', tokens={'-2 points', 'treasury'}, origin='case Treasury rate -2 points')
+    out.add(49.7, 'usd_ps', subject='Acme', noun='value per share', tokens={'15%', 'new capital'}, origin='case Report case: 15% return on new capital')
+    # rates
+    out.add(0.0563, 'pct', noun='pretax cost of debt', line='Pretax cost of debt', origin='workbook Inputs Pretax cost of debt', rate='kd')
+    out.add(0.0422, 'pct', noun='after-tax cost of debt', line='after-tax cost of debt', origin='fact cost.kd', rate='kd')
+    out.add(0.0867, 'pct', noun='cost of equity', line='cost of equity', origin='fact cost.coe', rate='coe')
+    out.add(0.0885, 'pct', noun='discount rate', line='discount rate', origin='fact cost.wacc', rate='wacc')
+    out.add(0.0494, 'pct', noun='Treasury rate', line='Treasury rate', origin='fact cost.rf', rate='rf')
+    # peers and segment history
+    for year, value in ((2012, 264.2e9), (2026, 483.0e9)):
+        out.add(value, 'usd', subject='Acme U.S.', years={year}, noun='revenue', line='Acme U.S. revenue', origin='workbook Historicals')
+    for year, value in ((2012, 0.077), (2026, 0.052)):
+        out.add(value, 'pct', subject='Acme U.S.', years={year}, noun='operating margin', line='Acme U.S. operating margin', origin='workbook Historicals')
+    for year, value in ((2012, 99.1e9), (2026, 303.2e9)):
+        out.add(value, 'usd', subject='Bolt Corp', years={year}, noun='revenue', line='Revenue, fifteen fiscal years', origin='workbook Peers')
+    # a fact that exists on a basis, and the same line on the plain basis
+    out.add(0.0322, 'pct', subject='Crane Inc', years={2026}, noun='operating margin', line='operating margin', origin='fact peer.crane',
+            basis='before one-time items')
+    out.add(0.0128, 'pct', subject='Crane Inc', years={2026}, noun='operating margin', line='Operating margin, fifteen fiscal years Latest fiscal year',
+            origin='workbook Peers Latest fiscal year')
+    out.add(0.0516, 'pct', subject='Bolt Corp', years={2026}, noun='operating margin', line='operating margin', origin='fact peer.bolt',
+            basis='before one-time items')
+    out.add(0.0516, 'pct', subject='Bolt Corp', years={2026}, noun='operating margin', line='Operating margin, fifteen fiscal years Latest fiscal year',
+            origin='workbook Peers Latest fiscal year')
+    return out.finish()
+
+
+class Stage6Tests(unittest.TestCase):
+    """Stage 6: a case for every forecast fact, the bridge lines, shares of a line, the share basis, rate bases, the direction of a
+    sensitivity, the peer panel, segment series, and a fact that exists on a basis."""
+
+    def test_every_forecast_fact_has_a_case_and_a_named_case_must_match(self):
+        p = stage6_pool()
+        scenarios = {e.origin: e.scenario for e in p.entries if e.years and min(e.years) > p.base_fy}
+        self.assertEqual(scenarios['cell forecast'], 'base')                    # inherited: no label gave it a case
+        self.assertEqual(status(p, 'In the base case, Acme U.S. revenue is $681.3B in FY2036.'), ['traced'])
+        self.assertEqual(status(p, 'In the optimistic case, Acme U.S. revenue is $681.3B in FY2036.'), ['untraced'])
+        self.assertEqual(status(p, 'In the optimistic case, Acme U.S. revenue is $690.0B in FY2036.'), ['traced'])
+        self.assertEqual(status(p, 'Acme revenue reaches $520.4B in FY2030.'), ['traced'])
+        self.assertEqual(status(p, 'The pessimistic case puts Acme revenue at $520.4B in FY2030.'), ['untraced'])
+
+    def test_the_lines_of_the_valuation_bridge_are_distinct(self):
+        p = stage6_pool()
+        for text in ('The base-case enterprise value is $118.5B.', 'The base-case enterprise value is $215.0B.',
+                     'The base-case enterprise value is $286.1B.', 'The base-case equity value is $333.5B.',
+                     'The base-case equity value is $47.4B.', 'The present value of the forecast years is $215.0B.',
+                     'The present value after the forecast is $118.5B.'):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        for text in ('The base-case enterprise value is $333.5B.', 'The base-case equity value is $286.1B.',
+                     'The present value of the forecast years is $118.5B in the base case.',
+                     'The present value after the forecast is $215.0B in the base case.',
+                     'Net debt and other claims are $47.4B.',
+                     'Enterprise value of $333.5B less $47.4B of net debt and other claims gives an equity value of $286.1B.'):
+            self.assertNotIn('untraced', status(p, text), text)
+
+    def test_a_share_of_a_line_is_checked_for_both_its_numerator_and_its_denominator(self):
+        p = stage6_pool()
+        for text in ('Capital expenditure absorbed 3.7% of operating cash flow in FY2026.',
+                     'Operating expenses consumed 20.7% of gross profit in FY2026.',
+                     'Cost of revenue accounted for 75.1% of operating expenses in FY2026.',
+                     'Capital expenditure took 20.7% of revenue in FY2026.'):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        for text in ('Capital expenditure was 3.7% of revenue in FY2026.', 'Operating expenses were 20.7% of revenue in FY2026.',
+                     'Cost of revenue took 75.1% of revenue in FY2026.', 'Capital expenditure as a share of revenue was 3.7% in FY2026.'):
+            self.assertEqual(status(p, text), ['traced'], text)
+
+    def test_a_value_per_share_is_on_the_diluted_basis(self):
+        p = stage6_pool()
+        for text in ('Before dilution, the base-case value is $36.00 per share.', 'The base case is worth $36.00 per basic share.',
+                     'Using undiluted shares, the standard method gives $36.00 a share.',
+                     'Before employee awards are included, the base case is $36.00 a share.',
+                     'On the pre-option share count, the base case is worth $36.00 a share.',
+                     'Using the issued share count rather than diluted shares, value is $36.00 a share.'):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        for text in ('Using diluted shares, the base case is worth $36.00 a share.',
+                     'The diluted value per share is $36.00 in the base case.', 'The base case is worth $36.00 a share.'):
+            self.assertNotIn('untraced', status(p, text), text)
+
+    def test_a_rate_keeps_its_tax_and_inflation_basis(self):
+        p = stage6_pool()
+        for text, wrong in (('The after-tax cost of debt is 5.6%.', True), ('The pretax cost of debt is 4.2%.', True),
+                            ('The real Treasury rate is 4.9%.', True), ('The after-tax cost of equity is 8.7%.', True),
+                            ('The pretax discount rate is 8.8%.', True), ('The real discount rate is 8.8%.', True),
+                            ('The pretax cost of debt is 5.6%.', False), ('The after-tax cost of debt is 4.2%.', False),
+                            ('The cost of equity is 8.7%.', False), ('The nominal Treasury rate is 4.9%.', False),
+                            ('The discount rate is 8.8%.', False)):
+            traced = status(p, text) == ['traced']
+            problems = T.rate_problems(p, text)
+            self.assertEqual(not traced or bool(problems), wrong, (text, status(p, text), problems))
+
+    def test_a_higher_or_lower_input_moves_the_value_as_the_models_cases_do(self):
+        p = stage6_pool()
+        for text in ('Higher discount rates increase value to $30.30 a share.', 'Lower discount rates reduce value to $42.60 a share.',
+                     'Moving the Treasury rate two points higher lifts value to $26.10 a share.',
+                     'Moving the Treasury rate two points lower cuts value to $51.30 a share.',
+                     'A 15% return on new capital lowers value to $49.70 a share.'):
+            self.assertIn('untraced', status(p, text), text)
+        for text in ('Higher discount rates reduce value to $30.30 a share.', 'Lower discount rates increase value to $42.60 a share.',
+                     'Moving the Treasury rate two points higher gives $26.10 a share, while moving it two points lower gives $51.30.'):
+            self.assertNotIn('untraced', status(p, text), text)
+        self.assertEqual(status(p, 'A 15% return on new capital increases value to $49.70 a share.')[-1], 'traced')
+        # with no figure the model's own cases decide
+        self.assertEqual(status(p, 'Higher discount rates raise value.'), ['untraced'])
+        self.assertEqual(status(p, 'Lower Treasury rates lower the value per share.'), ['untraced'])
+        self.assertEqual(status(p, 'Higher discount rates reduce value.'), [])
+        self.assertEqual(status(p, 'Lower discount rates raise the value per share.'), [])
+
+    def test_signed_points_are_read_from_words(self):
+        self.assertEqual(T.signed_point_tokens('moving the Treasury rate two points higher'), {'+2 points'})
+        self.assertEqual(T.signed_point_tokens('two points lower'), {'-2 points'})
+        self.assertEqual(T.signed_point_tokens('moving growth one to three points a year'), {'+1 points', '+3 points'})
+        self.assertEqual(T.signed_point_tokens('cutting the rate by 1.5 points'), {'-1.5 points'})
+        self.assertEqual(T.signed_point_tokens('a margin of 4.2%'), set())
+
+    def test_a_company_in_the_peer_panel_is_one_the_run_holds(self):
+        p = stage6_pool()
+        for text in ("BJ's Wholesale Club is included in the saved peer panel.", 'Aldi is a member of the five-company peer set.',
+                     'Tesco is included among the saved comparable companies.', 'Carrefour supplies one of the peer observations.',
+                     "Lowe's is part of the report's peer panel.", 'Acme U.S. is one of the companies in the peer panel.',
+                     'Bolt Corp is not in the peer panel.'):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        for text in ('Bolt Corp is one of the companies in the peer panel.', 'Crane Inc is included in the saved peer panel.',
+                     'Aldi is not in the peer panel.', 'Aldi is a private company.'):
+            self.assertEqual(status(p, text), [], text)
+
+    def test_a_segment_or_a_peer_is_checked_for_a_direction_between_two_years(self):
+        p = stage6_pool()
+        for text in ('Acme U.S. revenue fell from FY2012 to FY2026.', 'Acme U.S. operating margin improved from FY2012 to FY2026.',
+                     "Bolt Corp's revenue declined from FY2012 to FY2026."):
+            self.assertEqual(status(p, text), ['untraced'], text)
+        for text in ('Acme U.S. revenue rose from FY2012 to FY2026.', 'Acme U.S. operating margin fell from FY2012 to FY2026.',
+                     "Bolt Corp's revenue rose from FY2012 to FY2026."):
+            self.assertEqual(status(p, text), [], text)
+
+    def test_a_fact_that_exists_on_a_basis_needs_the_basis_when_the_plain_figure_differs(self):
+        p = stage6_pool()
+        self.assertEqual(status(p, "Crane's operating margin was 3.2% in FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Crane's operating margin before one-time items was 3.2% in FY2026."), ['traced'])
+        self.assertEqual(status(p, "Crane's operating margin was 1.3% in FY2026."), ['traced'])
+        # both bases coincide: the unqualified sentence is true
+        self.assertEqual(status(p, "Bolt's operating margin was 5.2% in FY2026."), ['traced'])
+
+    def test_an_ebit_margin_is_the_operating_margin_and_a_standard_method_case_may_be_named(self):
+        self.assertEqual(T.margin_kinds('the EBIT margin'), {'operating'})
+        self.assertEqual(T.margin_kinds('the EBITDA margin'), {'ebitda'})
+        p = T.Pool('Acme', 2026)
+        p.add(0.044, 'pct', subject='Acme', years={2028}, noun='EBIT margin', line='EBIT margin', scenario='base', origin='workbook Inputs Base: EBIT margin')
+        p.add(36.0, 'usd_ps', subject='Acme', noun='value per share', scenario='base', origin='valuation base per_share_value')
+        p.add(28.2, 'usd_ps', subject='Acme', noun='value per share', tokens={'held', '4.2%'}, origin='case Report case: margin held at 4.2%')
+        p.finish()
+        self.assertEqual(status(p, 'The base-case operating margin is 4.4% in FY2028.'), ['traced'])
+        self.assertEqual(status(p, 'On the standard method, holding the operating margin at 4.2% gives $28.20 a share.')[-1], 'traced')
+        self.assertEqual(status(p, 'The standard method gives $28.20 a share.'), ['untraced'])

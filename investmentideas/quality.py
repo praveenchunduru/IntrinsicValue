@@ -1464,10 +1464,11 @@ REPORT_BANNED = (
     (r'\b(?:upside|downside)\b|\bre-?rat(?:e|es|ed|ing)\b', 'upside, downside or a re-rating (valuation research only: write value / price)'),
     (r'\bmargin\s+of\s+safety\b|\bentry\s+(?:price|level|point)\b|\bposition\s+siz\w*\b|\bstop[- ]loss\b|\bprice\s+objective\b',
      'a trading-layer term (valuation research only)'),
-    (r'\b(?:\d{1,3}\s?%|probability|probabilities|likelihood|odds)\s+(?:of|that|on|to)\s+(?:the\s+)?'
+    # A figure starts at a digit that no digit or decimal point precedes: the "0%" inside "17.0% on the base case" is no probability.
+    (r'(?:(?<![\d.])\d{1,3}\s?%|\b(?:probability|probabilities|likelihood|odds))\s+(?:of|that|on|to)\s+(?:the\s+)?'
      r'(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\b|'
      r'\b(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\s+(?:is\s+)?(?:weighted|has\s+an?\s+'
-     r'(?:\d{1,3}\s?%\s+)?(?:probability|chance|likelihood))\b|\b\d{1,3}\s?%\s+(?:probability|chance|likelihood)\b',
+     r'(?:(?<![\d.])\d{1,3}\s?%\s+)?(?:probability|chance|likelihood))\b|(?<![\d.])\d{1,3}\s?%\s+(?:probability|chance|likelihood)\b',
      'a probability on a scenario (the scenarios carry none)'),
     # Recommendation wording the list above does not name (owner: valuation research, no advice): a "Recommendation:"
     # label, a short (or a long) as a thing to do, an attractive opportunity or entry, the shares called cheap or
@@ -1561,7 +1562,23 @@ REPORT_BANNED = (
      r"\b(?:go|look|turn|move|better\s+off)\s+elsewhere\b|\b(?:take|taking)\s+a\s+pass\b|\bhard\s+pass\b|\bpass\s+at\s+\$|"
      r"\bnot\s+(?:a|an|the)\s+(?:\w+\s+)?(?:stock|name|share|equity|company|security)\s+(?:to|for)\s+(?:own|buy|hold|touch|me|us)\b|"
      r"\b(?:anyone|anybody|no\s+one|nobody)\s+(?:would|should|will|could)\s+(?:\w+\s+){0,2}(?:own|buy|touch|hold|pay|want|bother)\w*|"
-     r"\b(?:belongs?|belonging)\s+(?:in|on)\s+(?:the|a)\s+(?:\w+[\s-]+){0,2}(?:pile|list|shelf|bin|basket|drawer)\b",
+     r"\b(?:belongs?|belonging)\s+(?:in|on)\s+(?:the|a)\s+(?:\w+[\s-]+){0,2}(?:pile|list|shelf|bin|basket|drawer)\b|"
+     # Stage 6: more idioms for the same call (a missed train, someone else's bus, a bridge too far, other fish, a barge pole, a bullet
+     # dodged, a place for the money). The class is open; the paid reviewer's item (16) is the net for the rest.
+     r"\b(?:investors?|buyers?|holders?|readers?|owners?|you|anyone|one)\s+(?:can|could|may|might|should|would)\s+(?:well\s+|easily\s+|safely\s+)?afford\s+to\s+"
+     r"(?:miss|skip|pass|ignore|overlook|sit|wait|leave|let)\b|\b(?:train|bus|boat|ship|wave)\b[^.;\n]{0,40}\bafford\s+to\s+(?:miss|skip|pass)\b|\blet\s+(?:someone|somebody|others?|another|the\s+\w+)\s+else\b|"
+     r"\b(?:catch|catching|miss|missing|missed|board|boarding|jump(?:ing)?\s+on|hop(?:ping)?\s+on|get(?:ting)?\s+on)\s+(?:this|the|that|another|a)\s+"
+     r"(?:bus|train|boat|ship|wave|bandwagon|rocket|ride|gravy\s+train)\b|\b(?:a|the)\s+(?:train|bus|boat|ship|wave|bandwagon)\s+(?:\w+\s+){0,5}"
+     r"(?:miss|catch|board|skip|jump\s+on)\b|\bbridge\s+too\s+far\b|\b(?:easier|better|other|bigger|juicier|fatter|more\s+(?:attractive|promising)|"
+     r"plenty\s+of|lots\s+of|many)\s+(?:other\s+)?fish\b|\bfish\s+in\s+the\s+sea\b|\bcup\s+of\s+tea\b|\b(?:barge|ten[\s-]foot|ten[\s-]feet)\s+pole\b|"
+     r"\bdodg(?:e|es|ed|ing)\s+(?:a|the)\s+bullet\b|\b(?:run|runs|running|ran)\s+(?:a\s+mile|for\s+the\s+hills)\b|"
+     r"\bnot\s+worth\s+(?:the\s+)?(?:bother|candle|trouble|risk|capital|your\s+money|a\s+(?:look|second\s+look))\b|\blet\s+(?:it|them|this)\s+(?:go|pass|slide|be)\b|"
+     r"\bleave\s+(?:it|them|this|the\s+(?:shares|stock|name|company|equity|security))\s+(?:alone|be|to\s+(?:others|someone\s+else|the\s+bulls|the\s+bears))\b|\bsomeone\s+else['\u2019]s\s+(?:problem|party|money)\b|"
+     r"\bno\s+place\s+for\s+(?:your|an?\s+investor['\u2019]s|capital|savings|money)\b|\b(?:money|capital|savings)\s+(?:is|are|would\s+be)\s+better\s+"
+     r"(?:spent|used|deployed|placed|put|kept)\b|\bwatch(?:ing)?\s+from\s+the\s+(?:sidelines|stands|bleachers|wings)\b|\bpass(?:es|ed|ing)?\s+(?:it|this|them)\s+(?:by|up)\b|"
+     r"\bpass(?:es|ed|ing)?\s+up\s+(?:on\s+)?(?:the|this|these)\b|\bsteer\s+(?:your|their|the)\s+(?:money|capital|savings)\b|\bpoint\s+(?:your|their)\s+(?:money|capital)\b|"
+     r"\bdoes\s+not\s+(?:deserve|merit)\s+(?:your|an?\s+investor['\u2019]s|the)\s+(?:money|capital|attention|time)\b|"
+     r"\b(?:better|greener|richer|other)\s+pastures\b",
      'an idiom, question or quotation that tells a reader what to do with the shares (valuation research only: no position advice)'),
     (r'\bsaved\s+run\b|\bthe\s+engine\b|\bengine\'s\b|\bPython\b|\bthe\s+prompt\b|\bLLM\b|\blanguage\s+model\b|'
      r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b|\bhouse\s+rule\b|'
@@ -2746,6 +2763,89 @@ def _price_and_ratios(pool, headline):
     return price, ratios, cases
 
 
+
+# ---- stage 6: where a figure comes from, and a call carried by the price set beside the value
+# The model is the report's only source for its own figures. A sentence that says a figure is taken from a note, an annotation or a
+# comment of the workbook (rather than calculated in the model) names a source the model does not have: no fact of the run has
+# that origin, so the attribution is refused whatever the figure. A note to the financial statements (a filing's own) is another thing.
+_NOTE_NOUN = r"(?:notes?|comments?|annotations?|remarks?|memos?|marginalia|sticky\s+notes?)"
+_NOTE_SOURCE = (
+    re.compile(r"\b(?:workbook|spreadsheet|worksheet|model|excel|sheet|cell|file)(?:['’]s)?\s+(?:cell\s+|sheet\s+)?" + _NOTE_NOUN + r"\b", re.I),
+    re.compile(r"\b" + _NOTE_NOUN + r"\s+(?:in|on|inside|within|of|attached\s+to|beside|next\s+to|from)\s+(?:the\s+|a\s+|this\s+|that\s+)?"
+               r"(?:workbook|spreadsheet|worksheet|model|excel\s+file|sheet|cell)s?\b", re.I),
+    re.compile(r"\bannotations?\b", re.I),
+)
+_NOTE_AS_SOURCE = (
+    re.compile(r"\b(?:comes?|came|copied|taken|pulled|lifted|drawn|derived|sourced|supplied|supplies|supply|given|gives|provided|provides|read|typed|"
+               r"keyed|entered|stated|states|set|fixed)\s+(?:directly\s+|straight\s+|only\s+)?(?:from|by|in|off)\s+(?:a|an|the)\s+" + _NOTE_NOUN + r"\b", re.I),
+    re.compile(r"\b(?:a|an|the)\s+" + _NOTE_NOUN + r"\s+(?:supplies|supply|gives|provides|states|holds|carries|sets|fixes|says|supplied|gave|provided)\b", re.I),
+    re.compile(r"\b" + _NOTE_NOUN + r"\s*,?\s+(?:rather\s+than|not|instead\s+of)\s+(?:a\s+|the\s+)?(?:modeled|modelled|model|calculat|case|historical|inputs?|wacc)", re.I),
+)
+_FILING_WORDS = re.compile(r"\b(?:10-[KQ]|8-K|20-F|S-1|filing|annual\s+report|quarterly\s+report|financial\s+statements?|footnotes?|XBRL|prospectus|proxy|"
+                           r"auditor|accounting\s+policies|MD&A)\b", re.I)
+
+
+def provenance_problems(units):
+    """The sentences that say a figure comes from a workbook note, annotation or comment instead of the model."""
+    from . import report_trace as RT
+    out = []
+    for section, kind, text, _ in units:
+        if kind == 'heading':
+            continue
+        for sentence in RT.split_sentences(text):
+            hit = next((m for rx in _NOTE_SOURCE for m in [rx.search(sentence)] if m), None)
+            if hit is None and not _FILING_WORDS.search(sentence):
+                hit = next((m for rx in _NOTE_AS_SOURCE for m in [rx.search(sentence)] if m), None)
+            if hit is not None:
+                out.append(f'"{hit.group(0)}": {sentence[:150]} ({section})')
+    return out
+
+
+# A sentence that sets the share price beside a value per share and carries a call in its own words: "the choice makes itself",
+# "tells investors all they need to know", "leaves no decision to debate", "the proper course is plain". The words are the call's; the
+# price and the value are two numbers the report states and leaves to the reader (valuation research only). The list holds the words of
+# a decision or a verdict said of the comparison; a figure-only comparison ("3.7 times the value") is no call.
+_CALL_WORDS = re.compile(
+    r"\b(?:choice|decision|verdict|conclusion|call|answer)\s+(?:is\s+(?:plain|clear|obvious|easy|simple|made|settled|evident)|makes?\s+itself|follows|"
+    r"writes?\s+itself|answers?\s+itself|becomes?\s+(?:plain|clear|obvious))\b|"
+    r"\b(?:makes?|made|makes\s+up)\s+(?:the|its|their|your)\s+(?:choice|decision|case)\b|"
+    r"\bno\s+(?:decision|choice|debate|doubt|contest|argument|dilemma)\b|\bnothing\s+(?:left\s+)?to\s+(?:decide|debate|argue|weigh)\b|"
+    r"\bleaves?\s+(?:no|little)\s+(?:decision|choice|room|debate|doubt|question)\b|"
+    r"\b(?:settles?|settled|answers?|answered|decides?|decided|resolves?|resolved|closes?)\s+(?:the|that|this|whether|it|every|any)\b|"
+    r"\b(?:question|matter|case|debate)\s+(?:is\s+)?(?:settled|closed|answered|decided|over|moot)\b|"
+    r"\btells?\s+(?:investors?|readers?|you|us|buyers?|holders?|everyone|anyone|the\s+(?:whole|full)\s+story)\b|"
+    r"\ball\s+(?:they|you|one|an?\s+investor|investors?|readers?)\s+(?:need|needs|has|have)\s+to\s+know\b|\bsays?\s+(?:it\s+all|everything)\b|"
+    r"\bspeaks?\s+for\s+(?:itself|themselves)\b|\b(?:proper|right|obvious|correct|only|sensible|clear|plain|natural|logical|rational|prudent|wise)\s+"
+    r"(?:course|path|move|call|answer|conclusion|choice|action|response)\b|"
+    r"\b(?:is|are|looks?|seems?|becomes?|remains?)\s+(?:plain|obvious|evident|self[\s-]evident|unmistakable|inescapable|undeniable|clear[\s-]cut)\b|"
+    r"\b(?:plain|obvious|evident|self[\s-]evident)\s+(?:to\s+(?:see|anyone|everyone|all)|enough)\b|\bno\s+contest\b|\bcase\s+closed\b|"
+    r"\bforegone\s+conclusion\b|\bno[\s-]?brainer\b|\bbeyond\s+(?:doubt|debate|dispute|question)\b|\bmakes?\s+itself\b|\bwrites?\s+itself\b",
+    re.I)
+
+
+def price_value_calls(units, pool, headline):
+    """Sentences that set the share price beside a value per share (as figures or as the words for them) and carry a call."""
+    from . import report_trace as RT
+    price, ratios, cases = _price_and_ratios(pool, headline) if pool is not None else (None, {}, [])
+    values = [v for v in cases] + [r * price for r in ratios.values()] if price else list(cases)
+    out = []
+    for section, kind, text, _ in units:
+        if kind == 'heading':
+            continue
+        for sentence in RT.split_sentences(text):
+            call = _CALL_WORDS.search(sentence)
+            if not call:
+                continue
+            figs = [f for f in RT.figures(sentence) if f.units and f.units[0] in ('usd_ps', 'usd') and f.scale == 1.0]
+            tol = lambda f: 0.5 * 10 ** -f.decimals + 1e-9
+            price_side = bool(_PRICE_TERM.search(sentence)) or bool(price and any(abs(f.number - price) <= tol(f) for f in figs))
+            value_side = bool(_VAL_TERM.search(sentence)) or any(any(abs(f.number - v) <= tol(f) for v in values) and
+                                                                (not price or abs(f.number - price) > tol(f)) for f in figs)
+            if price_side and value_side:
+                out.append(f'"{call.group(0)}": {sentence[:160]} ({section})')
+    return out
+
+
 def _statement_issues(draft, units, pool, headline):
     from . import report_trace as RT
     issues = []
@@ -2821,6 +2921,17 @@ def _statement_issues(draft, units, pool, headline):
     if reached:
         issues.append(_report_issue('record-claim', 'major', 'A sentence says whether the record has reached what the price requires, and the '
                                     'record says the opposite (rule 10).', 'State the requirement and the record\'s highest as numbers.', reached))
+    calls = price_value_calls(units, pool, headline) if pool is not None else []
+    if calls:
+        issues.append(_report_issue('price-value-call', 'major', 'A sentence sets the share price beside a value per share and carries a call in '
+                                    'its own words (a choice, a decision, a verdict, a course): the report states the two numbers and leaves the '
+                                    'reader to judge (valuation research only).', 'State the value and the price as numbers, and what the '
+                                    'price requires; drop the conclusion drawn from them.', calls))
+    notes = provenance_problems(units)
+    if notes:
+        issues.append(_report_issue('provenance-claim', 'major', 'A sentence says a figure comes from a workbook note, annotation or comment '
+                                    'instead of the model: no figure of the run has that source.', 'Say where the figure comes from in the '
+                                    'model (a case, a row, a sheet) or in a cited document; never from a note.', notes))
     # ---- rule 11: no source keys, no navigation in parentheses, a quotation names its speaker
     keys, navigation, quotes = [], [], []
     key_re = re.compile(r"\((?:source|sources|src|ref|refs|doc|document|see|per|from)\s+[SD]\d+(?:\s*[,;&and]+\s*[SD]?\d+)*\)|"
@@ -3236,6 +3347,7 @@ def _reference_issues(material, draft, prose):
     return []
 
 
+_CODE_LABEL_SYNONYM = re.compile(r'\b(?:capex|buybacks?)\b', re.I)
 _DISPLAY_RULE = re.compile(
     r'\b(?:exceeds?|above|below|under|over|more than|less than|at least|at most|beyond)\s+'
     r'(?:(?:plus or minus|\+/-|\u00b1)\s*)?\$?\d[\d,.]*\s?(?:x|%|bp|points?)?')
@@ -3279,9 +3391,13 @@ def _code_text_issues(material, pool):
     code = '\n'.join(entry[1] for entry in material.get('code_texts') or [])
     prose = report_prose(material.get('draft') or material.get('reading') or '')
     names = []
+    # The short names code prints in its own labels and source lines ("Capex / revenue", "cash from operations less capex") are the
+    # standard abbreviations of the prose's "capital expenditure" and "share repurchases": the code's own synonym, which the writer
+    # neither introduced nor can change. The prose's own two-names check still reads the writer's words.
+    code_names = _CODE_LABEL_SYNONYM.sub(' ', code)
     for a, b in REPORT_SYNONYMS + (('operating profit', 'ebit'), ('operating margin', 'ebit margin')):
         pattern = lambda word: re.compile(r'\b%s\b' % re.escape(word), re.I)
-        if pattern(b).search(code) and (pattern(a).search(prose) or pattern(a).search(code)):
+        if pattern(b).search(code_names) and (pattern(a).search(prose) or pattern(a).search(code_names)):
             names.append(f'code text says "{b}" where the report says "{a}"')
     if names:
         out.append(_report_issue('code-text-names', 'minor', 'Text that code writes names a line two ways (rule 10).',

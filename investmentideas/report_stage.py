@@ -1397,6 +1397,8 @@ def trace_material(material, evidence):
     out = _copy.copy(pool)
     out.entries = list(pool.entries)
     out.rates = {k: list(v) for k, v in pool.rates.items()}
+    out.qualified = dict(pool.qualified)
+    out.peer_names = set(pool.peer_names)
     out._finished = False
     for record in extra:
         report_trace.add_record(out, record, material.inputs.base_fy)

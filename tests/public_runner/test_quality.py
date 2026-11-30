@@ -482,3 +482,71 @@ class Stage5QualityTests(unittest.TestCase):
             self.assertTrue(Q._text_checks(text)[0], text)
         for text in ('Revenue was $713.2B in FY2026.', 'The model is a discounted cash flow.', 'The board stepped back from the plan.'):
             self.assertFalse(Q._text_checks(text)[0], text)
+
+
+class Stage6QualityTests(unittest.TestCase):
+    """Stage 6: a figure said to come from a workbook note, calls carried by the price set beside the value, more idioms,
+    a probability ban that reads a whole figure, and the code's own short names."""
+
+    def _pool(self):
+        from investmentideas import report_trace as T
+        pool = T.Pool('Acme', 2026)
+        pool.add(100.0, 'usd_ps', subject='Acme', noun='share price', origin='valuation market price')
+        pool.add(0.4, 'x', subject='Acme', noun='value to price', scenario='base', origin='valuation base value_to_price')
+        pool.add(40.0, 'usd_ps', subject='Acme', noun='value per share', origin='case Base scenario')
+        return pool
+
+    def _ids(self, text):
+        from investmentideas import quality as Q
+        head = '## 1. The value {#value}\n\n'
+        return {i['id'] for i in Q._statement_issues(head + text, Q.writer_units(head + text), self._pool(), {'value': 40.0})}
+
+    def test_a_figure_is_never_said_to_come_from_a_workbook_note(self):
+        for text in ('A workbook note, not a modeled case, supplies the $40 base value.',
+                     'The $333.5B enterprise value is copied from an annotation rather than calculated in the model.',
+                     'The 8.5% discount rate comes from a note rather than the WACC calculation.',
+                     "The workbook's notes, rather than the historical model rows, supply FY2026 revenue of $713.2B.",
+                     'A cell comment supplies the 8.5% discount rate.', 'The model notes give the margin.'):
+            self.assertIn('provenance-claim', self._ids(text), text)
+        for text in ('The model calculates the $40 base value from the forecast.',
+                     'Note 7 to the financial statements lists the lease maturities.',
+                     'The 10-K gives the figure in a note to the financial statements.', 'Revenue was $713.2B in FY2026.'):
+            self.assertNotIn('provenance-claim', self._ids(text), text)
+
+    def test_a_call_carried_by_the_price_beside_the_value_is_refused(self):
+        for text in ('At $100 against $40, the choice makes itself.', 'The distance from $40 to $100 tells investors all they need to know.',
+                     '$40 from the model and $100 in the market leave no decision to debate.',
+                     'Set $40 beside $100 and the proper course is plain.', 'The share price and the base case value settle the question.',
+                     'The price against the value is a foregone conclusion.'):
+            self.assertIn('price-value-call', self._ids(text), text)
+        for text in ('The share price is $100 and the base-case value is $40.', 'The base case is worth $40 against a share price of $100.',
+                     'The price asks for a margin the record has never reached.', 'The decision to buy back shares was made in FY2025.',
+                     'The choice of discount rate moves value by $5 a share.'):
+            self.assertNotIn('price-value-call', self._ids(text), text)
+
+    def test_more_advice_idioms_are_banned_and_ordinary_words_are_not(self):
+        from investmentideas import quality as Q
+        for text in ('This is a train investors can afford to miss.', 'Let somebody else catch this bus.', 'The shares are a bridge too far.',
+                     'There are easier fish in the sea.', 'The shares are not a cup of tea for careful money.',
+                     'Touch this stock with a barge pole.', 'Investors dodged a bullet.', 'Better to let it go.'):
+            self.assertTrue(Q._text_checks(text)[0], text)
+        for text in ('Walmart ships groceries by train and truck.', 'A bus line takes customers to the store.', 'The fish counter grew 4% in FY2026.',
+                     'The pole at the loading dock holds a sign.'):
+            self.assertFalse(Q._text_checks(text)[0], text)
+
+    def test_the_probability_ban_reads_a_whole_figure(self):
+        from investmentideas import quality as Q
+        self.assertFalse(Q._text_checks("The price requires 17.0% on the base case's margins raised evenly to that year.")[0])
+        self.assertFalse(Q._text_checks('The base case assumes 5.0% on the base case path.')[0])
+        self.assertTrue(Q._text_checks('The base case carries a 70% probability.')[0])
+        self.assertTrue(Q._text_checks('A 30% chance of the bear case.')[0])
+        self.assertTrue(Q._text_checks('Weight 25% on the optimistic scenario.')[0])
+
+    def test_the_codes_short_names_are_not_a_second_name_for_a_line(self):
+        from investmentideas import quality as Q
+        material = {'code_texts': [('source line', 'Reported free cash flow is cash from operations less capex; capex / revenue is shown.')],
+                    'draft': '## 1. The record {#record}\n\nCapital expenditure was 3.7% of revenue in FY2026.\n'}
+        self.assertEqual([i for i in Q._code_text_issues(material, None) if i['id'] == 'code-text-names'], [])
+        material['code_texts'] = [('source line', 'Operating profit less EBIT is shown.')]
+        material['draft'] = '## 1. The record {#record}\n\nOperating profit was $29.8B in FY2026.\n'
+        self.assertTrue([i for i in Q._code_text_issues(material, None) if i['id'] == 'code-text-names'])
