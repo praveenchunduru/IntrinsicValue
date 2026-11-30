@@ -928,18 +928,18 @@ class Exhibit:
                                          and not x.get('end_text') and x.get('label', True) is not False])
 
         def words(node):
+            """Every 'text', 'end_text' and 'total' a builder wrote, wherever it sits in the args (a row, a part, a series, a panel)."""
             if isinstance(node, dict):
                 for k, v in node.items():
                     if k in ('text', 'end_text', 'total') and isinstance(v, str):
                         out.append(v)
-                    elif k in ('refs', 'annotations', 'rows', 'parts', 'series', 'panels') or isinstance(v, (dict, list)):
+                    elif isinstance(v, (dict, list)):
                         words(v)
             elif isinstance(node, list):
                 for v in node:
                     words(v)
         words({k: v for k, v in args.items() if k != 'spec'})
-        for key in ('annotations',):
-            words(spec.get(key) or [])
+        words(spec.get('annotations') or [])
         for ref in spec.get('refs') or []:
             if isinstance(ref, dict) and isinstance(ref.get('label'), str):
                 out.append(ref['label'])

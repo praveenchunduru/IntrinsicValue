@@ -153,6 +153,19 @@ class ASegmentChartSpeaksOfWhatItDraws(unittest.TestCase):
             self.assertTrue(all(f['noun'] == 'revenue' for f in record.facts if f.get('noun')), ticker)
             self.assertTrue(all('operating' not in str(r[0]) for r in record.data['rows']))
 
+    def test_a_title_fact_names_only_a_line_the_bars_draw(self):
+        """cost_per_100: research and development or selling and administrative cost per $100 is a fact only where the bars draw it."""
+        checked = 0
+        for ticker in TICKERS:
+            record = r3.build(ticker)['cost_per_100']
+            drawn = {p['name'].lower() for row in record.args['rows'] for p in row['parts']}
+            for f in record.facts:
+                m = re.match(r'(.+?) (per \$100 of revenue|as a share of revenue)$', f['metric'])
+                if m and f['entity'] == record.args['rows'][0]['label']:
+                    checked += 1
+                    self.assertIn(m.group(1), drawn | {'operating profit'}, (ticker, f['metric']))
+        self.assertGreater(checked, 10)
+
     def test_the_words_of_a_charts_subtitle_are_in_what_it_draws(self):
         """For every chart: a measure the subtitle names ("revenue", "operating profit") is the name of a series, a bar, a label or a
         note the chart prints."""

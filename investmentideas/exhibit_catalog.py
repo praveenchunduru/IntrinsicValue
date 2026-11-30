@@ -355,11 +355,8 @@ def cost_per_100(inp, ctx):
         facts += [level(n.lower() + ' per $100 of revenue', v, 'usd', f'{n.lower()} over revenue, {fy}', inp.name, fy, noun=f'{LINE_NOUNS[n]} per $100 of revenue'),
                   level(n.lower() + ' as a share of revenue', v / 100, 'pct', f'{n.lower()} over revenue, {fy}', inp.name, fy,
                         measure='share', part=LINE_NOUNS[n], of=revenue_of)]
-    if listed and not detail:
-        for n, v in listed:
-            facts += [level(n.lower() + ' per $100 of revenue', per(v), 'usd', f'{n.lower()} over revenue, {fy}', inp.name, fy, noun=f'{LINE_NOUNS[n]} per $100 of revenue'),
-                      level(n.lower() + ' as a share of revenue', v / rev, 'pct', f'{n.lower()} over revenue, {fy}', inp.name, fy,
-                            measure='share', part=LINE_NOUNS[n], of=revenue_of)]
+    # A line the bars do not draw (research and development, selling and administrative cost, when they are not shown apart from the
+    # other operating costs) is no fact of this exhibit: a title rests on what the chart shows.
     note = None
     segment_note = None
     try:
