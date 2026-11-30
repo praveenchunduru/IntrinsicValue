@@ -22,6 +22,7 @@ from .workbook import (HIST, F_CNT, F_DATE, F_FYA, F_M, F_MON, F_PCT, F_PS, F_PT
                        Sheet, THIN, WorkbookError, L, col, day, mm)
 
 HC = [L(5 + i) for i in range(15)]          # E..S: fifteen fiscal years, oldest left
+EPS_IDENTITY_REL = 0.01                       # reported EPS against net income over diluted shares (history.py: 2%)
 LATEST = 'T'                                 # the latest quarter (balances) or the year to date
 
 
@@ -160,6 +161,27 @@ def build_history(b):
     s.series('opinc_calc', 'Gross profit less operating expenses', '$m', None, HC,
              lambda c, i: '=SUM(%s%d:%s%d)' % (c, k['gp'], c, lastx), F_M)
     hist_row('opinc', 'Operating income, as reported', '$m', 'operating_income', required=True)
+    # A filer whose income statement has no consolidated operating income line leaves this row empty. Nothing below
+    # may divide or take a median over the empty row: the figure the run used is shown on its own row with its
+    # basis, and a line with no figure at all is left out (the Checks sheet then says so).
+    _oi_have = {fy for fy, v in _values(h, 'operating_income')[0].items() if v is not None and fy in years.fy}
+    b.oi_none = not _oi_have
+    b.oi_missing = len(_oi_have) < len(years.fy)
+    b.oi_seg = {}
+    if b.oi_none:
+        carried = (_values(h, 'operating_income')[1].get('not_carried') or {})
+        b.oi_seg = {int(fy): float(item['value']) for fy, item in carried.items()
+                    if isinstance(item, dict) and isinstance(item.get('value'), (int, float)) and int(fy) in years.fy}
+    if b.oi_seg:
+        r = s.row('opinc_seg', 'Segment operating earnings, the operating profit the run\'s margin reference uses', '$m', 'HS',
+                  'Not the income statement: it reports no consolidated operating income. These are the figures tagged '
+                  'us-gaap:OperatingIncomeLoss in a segment note, before corporate costs; Checks compares the run\'s peak '
+                  'margin with the margins they give')
+        for fy, c in years.col.items():
+            if fy in b.oi_seg:
+                s.v(c, r, mm(b.oi_seg[fy]), F_M)
+            else:
+                s.na(c, r, 'no segment operating earnings tagged for fiscal %d' % fy)
     gaps = []
     rev_v, _ = _values(h, 'revenue')
     oi_v, _ = _values(h, 'operating_income')
@@ -178,6 +200,10 @@ def build_history(b):
     s.one('gap_sum', 'Sum of the differences, all years', '$m', None,
           '=SUMIF(E%d:S%d,">0")-SUMIF(E%d:S%d,"<0")' % (k['gap'], k['gap'], k['gap'], k['gap']), F_M, column='S')
     hist_row('pretax', 'Income before income taxes', '$m', 'pretax_income')
+    if b.oi_missing:
+        # roic.py's own stand-in for a missing operating income: pretax income plus net interest expense.
+        hist_row('int_exp', 'Interest expense', '$m', 'interest_expense')
+        hist_row('int_inc', 'Interest income', '$m', 'interest_income')
     hist_row('tax', 'Income taxes', '$m', 'income_tax_expense', sign=-1, note='An outflow, so negative')
     hist_row('def_tax', 'of which deferred tax', '$m', 'deferred_tax_expense', sign=-1)
     hist_row('ni_all', 'Net income including noncontrolling interests', '$m', 'net_income_including_noncontrolling')
@@ -230,12 +256,25 @@ def build_history(b):
     s.series('gm', 'Gross margin', '%', None, HC, lambda c, i: '=%s%d/%s%d' % (c, k['gp'], c, k['rev']), F_PCT, italic=True)
     s.series('opexr', 'Operating expenses as a share of revenue', '%', None, HC,
              lambda c, i: '=-%s%d/%s%d' % (c, k['opex'], c, k['rev']), F_PCT, italic=True)
-    s.series('opm', 'Operating margin', '%', None, HC, lambda c, i: '=%s%d/%s%d' % (c, k['opinc'], c, k['rev']), F_PCT,
-             italic=True)
-    s.one('best_margin', 'Highest operating margin, fifteen fiscal years', '%', None,
-          '=MAX(E%d:S%d)' % (k['opm'], k['opm']), F_PCT)
-    s.one('peak5', 'Highest operating margin, last five fiscal years', '%', None,
-          '=MAX(O%d:S%d)' % (k['opm'], k['opm']), F_PCT, column='S')
+    b.hist_margin, b.hist_peak5_ok = True, True
+    if not b.oi_none:
+        s.series('opm', 'Operating margin', '%', None, HC, lambda c, i: '=%s%d/%s%d' % (c, k['opinc'], c, k['rev']), F_PCT,
+                 italic=True)
+        s.one('best_margin', 'Highest operating margin, fifteen fiscal years', '%', None,
+              '=MAX(E%d:S%d)' % (k['opm'], k['opm']), F_PCT)
+        s.one('peak5', 'Highest operating margin, last five fiscal years', '%', None,
+              '=MAX(O%d:S%d)' % (k['opm'], k['opm']), F_PCT, column='S')
+    elif b.oi_seg:
+        s.series('opm', 'Operating margin on segment operating earnings', '%', None, HC,
+                 lambda c, i: '=IF(COUNT(%s%d)>0,%s%d/%s%d,"n.a.")' % (c, k['opinc_seg'], c, k['opinc_seg'], c, k['rev']), F_PCT,
+                 italic=True, note='Segment operating earnings over revenue: the filing has no consolidated operating income')
+        s.one('best_margin', 'Highest operating margin, fifteen fiscal years', '%', None,
+              '=IF(COUNT(E%d:S%d)=0,"n.a.",MAX(E%d:S%d))' % (k['opm'], k['opm'], k['opm'], k['opm']), F_PCT)
+        s.one('peak5', 'Highest operating margin, last five fiscal years', '%', None,
+              '=IF(COUNT(O%d:S%d)=0,"n.a.",MAX(O%d:S%d))' % (k['opm'], k['opm'], k['opm'], k['opm']), F_PCT, column='S')
+        b.hist_peak5_ok = any(fy in years.fy[-5:] for fy in b.oi_seg)
+    else:
+        b.hist_margin = b.hist_peak5_ok = False
     s.gap()
 
     s.sec('Cash flow')
@@ -295,7 +334,19 @@ def returns_block(b, s, years, signs):
     typed('ret_lease', 'Operating lease liability at year end', 'operating_lease_liability', always=True)
     typed('ret_lrate', 'Discount rate on operating leases', 'operating_lease_rate', unit='%', fmt=F_RATE, scale=None,
           always=True)
-    r_oi = s.series('ret_oi', 'Operating income', '$m', None, HC, lambda c, i: '=%s%d' % (c, k['opinc']), F_M)
+    if getattr(b, 'oi_missing', False) and 'pretax' in k and 'int_exp' in k:
+        def _ebit(c, i):
+            inc = ('IF(COUNT(%s%d)>0,%s%d,0)' % (c, k['int_inc'], c, k['int_inc'])) if 'int_inc' in k else '0'
+            stand_in = ('IF(AND(COUNT(%s%d)>0,COUNT(%s%d)>0),%s%d+%s%d-%s,"n.a.")' % (
+                c, k['pretax'], c, k['int_exp'], c, k['pretax'], c, k['int_exp'], inc))
+            if 'opinc_seg' in k:
+                stand_in = 'IF(COUNT(%s%d)>0,%s%d,%s)' % (c, k['opinc_seg'], c, k['opinc_seg'], stand_in)
+            return '=IF(COUNT(%s%d)>0,%s%d,%s)' % (c, k['opinc'], c, k['opinc'], stand_in)
+        r_oi = s.series('ret_oi', 'Operating profit the run uses for returns', '$m', None, HC, _ebit, F_M,
+                        note='No consolidated operating income line: segment operating earnings where tagged, else pretax '
+                             'income plus net interest expense, as roic.py does; other non-operating items stay in')
+    else:
+        r_oi = s.series('ret_oi', 'Operating income', '$m', None, HC, lambda c, i: '=%s%d' % (c, k['opinc']), F_M)
     typed('ret_amort', 'Amortization of acquired intangibles', 'amortization_acquired_intangibles', always=True)
     opening_lease = rows_in.get('opening', {}).get('operating_lease_liability')
     r = s.row('ret_li', 'Interest inside operating lease cost', '$m', None,
@@ -367,10 +418,13 @@ def returns_block(b, s, years, signs):
             if i == 0 and opening is None:
                 continue
             s.v(c, r, '=%s%d/%s%d' % (c, k[num], c, k['ic_mean']), fmt, italic=(key == 'roic'))
-    s.one('roic_med', 'Median return, last five fiscal years', '%', None, '=MEDIAN(O%d:S%d)' % (k['roic'], k['roic']),
-          F_PCT, column='S')
-    s.one('roic_avg5', 'Average return, last five fiscal years', '%', None, '=AVERAGE(O%d:S%d)' % (k['roic'], k['roic']),
-          F_PCT, column='S')
+    b.roic_med_ok = not getattr(b, 'oi_none', False) or 'int_exp' in k
+    s.one('roic_med', 'Median return, last five fiscal years', '%', None,
+          ('=IF(COUNT(O%d:S%d)=0,"n.a.",MEDIAN(O%d:S%d))' % (k['roic'], k['roic'], k['roic'], k['roic']))
+          if getattr(b, 'oi_missing', False) else '=MEDIAN(O%d:S%d)' % (k['roic'], k['roic']), F_PCT, column='S')
+    s.one('roic_avg5', 'Average return, last five fiscal years', '%', None,
+          ('=IF(COUNT(O%d:S%d)=0,"n.a.",AVERAGE(O%d:S%d))' % (k['roic'], k['roic'], k['roic'], k['roic']))
+          if getattr(b, 'oi_missing', False) else '=AVERAGE(O%d:S%d)' % (k['roic'], k['roic']), F_PCT, column='S')
     s.gap()
 
 
@@ -978,8 +1032,14 @@ def history_tests(b, s, years, signs):
                  note=None if len(cols) == len(HC) else 'Years with both a share count and earnings per share')
         s.series('eps_gap', 'Reported less calculated earnings per share', '$', None, cols,
                  lambda c, i: '=%s%d-%s%d' % (c, k['eps'], c, k['eps_calc']), F_PS)
-        s.one('eps_gap_max', 'Largest difference, years with both' if len(cols) < len(HC) else 'Largest difference, fifteen years', '$', None,
-              '=MAX(MAX(E%d:S%d),-MIN(E%d:S%d))' % (k['eps_gap'], k['eps_gap'], k['eps_gap'], k['eps_gap']), F_PS, column='S')
+        s.one('eps_rel', 'Share of earnings per share the two readings may differ by', '%', 'C1', EPS_IDENTITY_REL, F_PCT,
+              note='Reported earnings per share and net income over diluted shares differ by more than rounding where '
+                   'the share count is rounded or earnings are shared with participating securities; history.py accepts 2%')
+        s.series('eps_excess', 'Difference beyond that share', '$', None, cols,
+                 lambda c, i: '=MAX(0,ABS(%s%d)-%s*ABS(%s%d))' % (c, k['eps_gap'], s.ref('eps_rel'), c, k['eps_calc']), F_PS)
+        s.one('eps_gap_max', 'Largest difference beyond that share, years with both' if len(cols) < len(HC) else
+              'Largest difference beyond that share, fifteen years', '$', None,
+              '=MAX(E%d:S%d)' % (k['eps_excess'], k['eps_excess']), F_PS, column='S')
     s.one('fy_lo', 'Shortest fiscal year accepted', 'days', 'C1', roic.CONSECUTIVE_DAYS[0], F_CNT,
           note='The range roic.py accepts for consecutive fiscal years')
     s.one('fy_hi', 'Longest fiscal year accepted', 'days', 'C1', roic.CONSECUTIVE_DAYS[1], F_CNT)
@@ -997,7 +1057,7 @@ def history_tests(b, s, years, signs):
           note='Revenue, assets, cash and share counts positive; costs, outflows and claims negative')
     s.one('sign_of', 'Typed rows tested for sign', 'count', None, '=' + '+'.join('1' for _ in parts) if len(parts) <= 1 else
           '=COUNTA(%s)' % ','.join('B%d' % row for row in sorted(set(signs['pos'] + signs['neg']))), F_CNT, column='S')
-    b.hist_settings = [k['fy_lo'], k['fy_hi']]
+    b.hist_settings = [k['fy_lo'], k['fy_hi']] + ([k['eps_rel']] if 'eps_rel' in k else [])
     if 'm_first' in k:
         s.one('m_lo', 'Bound: lowest monthly rate or premium', '%', 'MC', 0.0, F_RATE)
         s.one('m_hi', 'Bound: highest monthly rate or premium', '%', 'MC', 0.15, F_RATE,

@@ -19,6 +19,9 @@ from .workbook_cases import NAME, SCN
 from .xlsx import Border, Font, Hyperlink
 
 # ================================================================ Summary
+NOT_AVAILABLE = 'not available:'
+
+
 def build_summary(b):
     s = Sheet(b, 'Summary', 'Summary', [2, 42, 9, 8, 14, 14, 14, 48], 'A6', 'H', 'H', 5)
     b.s['Summary'] = s
@@ -63,8 +66,9 @@ def build_summary(b):
         if key == 'vps':
             s.total_border(r, 'E', 'G', key_output=True)
     summary_check(b, s, 'Three scenarios', 'E%d:G%d' % (first, s.r - 1), cells)
-    s.one('best', 'Highest operating margin, fifteen fiscal years', '%', None, '=DCF!$E$%d' % D.k['best_link'] if 'best_link' in D.k else
-          '=Inputs!$F$%d' % b.s['Inputs'].k['best'], F_PCT, note='Reported, for comparison')
+    if 'best_link' in D.k or 'best' in b.s['Inputs'].k:
+        s.one('best', 'Highest operating margin, fifteen fiscal years', '%', None, '=DCF!$E$%d' % D.k['best_link'] if 'best_link' in D.k else
+              '=Inputs!$F$%d' % b.s['Inputs'].k['best'], F_PCT, note='Reported, for comparison')
     s.gap()
     s.page_break_before(s.r)
     s.sec('Enterprise value to equity value, scenario in use')
@@ -452,6 +456,15 @@ def build_checks(b):
         b.check_rows.append(r)
         b.text_tests.append(r)
         return r
+    def na_test(label, reason, note=None):
+        # A check on a line the filing does not report: the status says so and the master takes it as not failing.
+        # Both figures are nil, so it can neither compute on an empty line nor pass a figure.
+        r = test(label, 'count', '=0', '=0', 'tol_c', F_CNT, note)
+        text = '%s %s' % (NOT_AVAILABLE, reason)
+        s.put('I%d' % r, '="%s"' % text, h='center')
+        b.na_checks = getattr(b, 'na_checks', []) + [r]
+        b.na_texts = getattr(b, 'na_texts', []) + [text]
+        return r
     blk = b.blocks
     dk = b.dcf.k
     s.sec('Model integrity: these feed the master check')
@@ -580,10 +593,19 @@ def build_checks(b):
         test('Run\'s component base against History: %s' % I.ws['B%d' % I.k['sb%s' % q]].value.split(': ')[-1], '$m', I.link('sb%s' % q, 'F'),
              H.link(hkey, 'S'), 'tol_round', F_M)
     if 'peak_run' in I.k:
-        test('Peak margin the run uses against History', '%', I.link('peak_run'), I.link('peak_calc'),
-             'tol_hist', F_RATE, 'Two readings of the same filings')
+        if 'peak_calc' in I.k:
+            test('Peak margin the run uses against History', '%', I.link('peak_run'), I.link('peak_calc'),
+                 'tol_hist', F_RATE, 'Two readings of the same filings' if not getattr(b, 'oi_none', False) else
+                 'The run\'s peak against the segment operating earnings on History; the filing has no consolidated line')
+        else:
+            na_test('Peak margin the run uses against History', 'the filing reports no consolidated operating income and '
+                    'History holds no operating profit to rebuild the margin from')
     if 'med_run' in I.k:
-        test('Median return the run uses against History', '%', I.link('med_run'), I.link('hist_med', 'F'), 'tol_hist', F_RATE)
+        if 'hist_med' in I.k:
+            test('Median return the run uses against History', '%', I.link('med_run'), I.link('hist_med', 'F'), 'tol_hist', F_RATE)
+        else:
+            na_test('Median return the run uses against History', 'the filing reports no operating income and History has no '
+                    'pretax income and interest expense to stand in for it')
     test('Signs on Peers follow the convention', 'count', P.link('mk_ok'), P.link('mk_of'), 'tol_c', F_CNT)
     test('Price over earnings on Peers inside the bounds', 'count', P.link('pe_out'), I.link('none'), 'tol_c', F_CNT, 'Catches a price typed in the wrong unit')
     test('Capex over revenue on Peers moving within the bound', 'count', P.link('cx_steps'), I.link('none'), 'tol_c', F_CNT, 'Catches a slipped decimal')
@@ -712,7 +734,11 @@ def build_checks(b):
     s.gap()
     mr = s.row('master', 'Master check', None, None, 'OK only when every status above reads OK', bold=True)
     first, last = b.check_rows[0], b.check_rows[-1]
-    s.put('I%d' % mr, '=IF(COUNTIF(I%d:I%d,"OK")=COUNTA(I%d:I%d),"OK","ERROR")' % (first, last, first, last), bold=True, h='center')
+    # A check on a line the filing does not report reads "not available: <reason>": counted as not failing, by its exact
+    # text (COUNTIF wildcards are read differently by the builder's evaluator and by Excel).
+    na_count = ''.join('+COUNTIF(I%d:I%d,"%s")' % (first, last, text) for text in dict.fromkeys(getattr(b, 'na_texts', [])))
+    s.put('I%d' % mr, '=IF(COUNTIF(I%d:I%d,"OK")%s=COUNTA(I%d:I%d),"OK","ERROR")' % (first, last, na_count, first, last),
+          bold=True, h='center')
     s.gap()
     s.sec('Cover and Summary show the checks: these feed the second master only')
     disp = []
@@ -945,7 +971,7 @@ def summarize(b, values):
     failing = []
     for r in list(range(layout['first'], layout['last'] + 1)) + list(range(layout['eng'][0], layout['eng'][1] + 1)) + layout['display']:
         v = values.get(('Checks', r, 9))
-        if v is not None and v != 'OK':
+        if v is not None and v != 'OK' and not str(v).startswith(NOT_AVAILABLE):
             failing.append('%s: %s (A %r, B %r)' % (b.s['Checks'].ws['B%d' % r].value, v, values.get(('Checks', r, 5)), values.get(('Checks', r, 6))))
     return {'master': get(layout['master']), 'master2': get(layout['master2']), 'engine': get(layout['engine']), 'failing': failing,
             'cases': len(b.cases['cases']), 'blocks': len({id(v) for v in b.blocks.values()}),
