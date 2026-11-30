@@ -3194,6 +3194,52 @@ EVIDENCE_FORMATS = {'percent': ('pct', 'pct'), 'usd': ('usd', 'usd'), 'usd_per_s
                     'multiple': ('x', 'x'), 'bp': ('bp', 'bp'), 'number': ('count', 'number')}
 
 
+_PERIOD_ORDER = re.compile(r'^(?:(Q[1-4]|1H|2H|H1|H2|9M|6M) )?(?:FY)?(\d{2}|\d{4})$')
+_SUB_YEAR = {'Q1': 1, 'Q2': 2, 'Q3': 3, 'Q4': 4, '1H': 2, 'H1': 2, '2H': 4, 'H2': 4, '6M': 2, '9M': 3}
+
+
+def _period_key(label):
+    """(fiscal year, place in the year) of a period label, so columns can be told oldest first; None when it is no period."""
+    text = str(label or '').strip()
+    m = _PERIOD_ORDER.match(text)
+    if m:
+        year = int(m.group(2)) + (2000 if len(m.group(2)) == 2 else 0)
+        return (year, _SUB_YEAR.get(m.group(1), 5))
+    m = re.match(r'^(' + '|'.join(MONTHS) + r') (\d{4})$', text)
+    return (int(m.group(2)), MONTHS.index(m.group(1)) + 1) if m else None
+
+
+def _later_than_reported(label, base_fy):
+    """A period no report can hold yet: a fiscal year after the base year, or a part of a year after the one following it."""
+    key = _period_key(label)
+    if key is None or not base_fy:
+        return False
+    return key[0] > int(base_fy) + (0 if key[1] == 5 else 1)
+
+
+_FORWARD = re.compile(r"\b(expects?|expected|expecting|anticipates?|anticipated|guidance|guides|outlook|forecasts?|projects?|projected|will|plans? to|targets?)\b", re.I)
+
+
+def _guided(column_name, quotes, base_fy):
+    """Whether a column is the company's expectation: a period no report can hold yet, whose quotes look forward."""
+    return _later_than_reported(column_name, base_fy) and any(_FORWARD.search(q or '') for q in quotes)
+
+
+def _rival_in(label, inputs):
+    """The peer company a row's label opens with ("Costco Wholesale operating margin"), or None."""
+    subject = getattr(inputs, 'name', None)
+    names = []
+    for c in (getattr(inputs, 'records', {}).get('peers') or {}).get('companies') or []:
+        try:
+            names.append(inputs.peer_name(c['ticker']))
+        except Exception:  # noqa: BLE001 - a peer without a name is no rival to look for
+            continue
+    for name in sorted({n for n in names if n and n != subject}, key=len, reverse=True):
+        if re.match(r'^' + re.escape(name) + r"(?:'s|’s|')?(?:\s|$)", str(label or ''), re.I):
+            return name
+    return None
+
+
 def _prose_label(label, quotes, inputs):
     """A row or line label inside a sentence: "Global advertising" is "global advertising", while a name ("Walmart
     Connect", "Sam's Club U.S.", "eCommerce", "VIZIO") keeps its capitals. A first word the table's quotes or the
@@ -3260,6 +3306,19 @@ def evidence_exhibit(spec, inputs):
             problems.append(f'column {c.get("name")!r}: kind must be one of {", ".join(EVIDENCE_KINDS)}')
     if not str((spec or {}).get('source_line') or '').strip():
         problems.append('source_line (who published the figures) is required')
+    series_in = (spec or {}).get('series_columns') or []
+    if series_in:
+        if not (isinstance(series_in, list) and all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(columns) for i in series_in)):
+            problems.append('series_columns are numbers of columns')
+        else:
+            # A series is one kind of figure over periods, oldest first: its change reads from the first to the last.
+            if len({columns[i].get('kind') for i in series_in}) != 1 or columns[series_in[0]].get('kind') in ('label', 'text', 'date'):
+                problems.append('series_columns hold one kind of figure (a column of dollars and a column of percents are not one series)')
+            keys = [_period_key(columns[i].get('name')) for i in series_in]
+            if any(k is None for k in keys):
+                problems.append('series_columns are named for periods ("Q3 FY2026", "FY2026")')
+            elif any(b <= a for a, b in zip(keys, keys[1:])):
+                problems.append('series_columns run oldest first: a change is told from the first column to the last')
     if problems:
         record = skipped(key or 'evidence', name, '; '.join(problems), kind='evidence')
         record.status = 'rejected'
@@ -3270,7 +3329,7 @@ def evidence_exhibit(spec, inputs):
         if (r, c) not in values:
             raise ExhibitError(f'r{r}c{c} is not a number cell')
         return values[(r, c)]
-    pending, row_quotes = [], {}
+    pending, row_quotes, cell_quotes = [], {}, {}
     label_col = next((i for i, c in enumerate(columns) if c.get('kind') == 'label'), None)
     for r, row in enumerate(rows):
         cells = row.get('cells') or []
@@ -3300,6 +3359,7 @@ def evidence_exhibit(spec, inputs):
                 continue
             value = _evidence_value(cell, kind)
             row_quotes.setdefault(r, []).append(quote)
+            cell_quotes[(r, c)] = quote
             if kind in ('label', 'text', 'date') or (value is None and 'text' in cell):
                 shown = str(cell.get('text', cell.get('value', '')))
                 # A text cell says what its quote says: its words are in the quote ("not disclosed" and the like excepted).
@@ -3388,33 +3448,44 @@ def evidence_exhibit(spec, inputs):
                 continue
             period = column['name'] if (c in series or is_period(column['name'])) else None
             when = f'in {period_words(period)}' if period else ''
-            items, kinds = [], set()
+            # A column no report can hold yet is the company's guidance: said in the present tense and named as such.
+            future = bool(period) and _guided(period, [cell_quotes.get((r, c)) for r in range(len(rows))], inputs.base_fy)
+            guided = ["per the company's guidance"] if future else []
+            items, kinds, rivals = [], set(), set()
             for r, row in enumerate(rows):
                 if (r, c) in values:
                     entity = texts.get((r, label_col)) if label_col is not None else f'row {r + 1}'
                     v = values[(r, c)] * (1e4 if column['kind'] == 'bp' else 1)
-                    noun = prose(entity) if period else f'{prose(entity)} {column["name"].lower()}'.strip()
+                    # A row of another company ("Costco Wholesale operating margin") is that company's figure, not the subject's.
+                    rival = _rival_in(entity, inputs)
+                    own = re.sub(r"^" + re.escape(rival) + r"(?:'s|’s|')?\s*", '', entity, flags=re.I).strip() if rival else entity
+                    noun = prose(own) if period else f'{prose(own)} {column["name"].lower()}'.strip()
+                    rivals.add(rival)
                     # A basis-point figure the quote says rose or fell is a change of its line, told as a change; one with
                     # no direction in its quote (a spread) is a level.
                     delta = column['kind'] == 'bp' and moved.get((r, c))
                     kinds.add(bool(delta))
-                    facts.append(level(column['name'] or 'value', v, unit, spec.get('source_line'), entity, column['name'], subject=subject, noun=noun,
-                                       at=period, when=when, tense='past', delta=delta or None))
+                    facts.append(level(column['name'] or 'value', v, unit, spec.get('source_line'), entity, column['name'], subject=rival or subject, noun=noun,
+                                       at=period, when=when, tense='present' if future else 'past', delta=delta or None, conditions=guided))
                     if not row.get('total'):
                         items.append((prose(entity), v))
-            if len(kinds) == 1:
+            if len(kinds) == 1 and rivals == {None}:
                 for which in ('highest', 'lowest'):
                     facts.append(extreme(column['name'] or 'value', items, which, unit, spec.get('source_line'), 'rows', subject=subject,
-                                         noun=(column['name'].lower() if not period else 'figure'), when=when, tense='past',
-                                         delta=(True in kinds) or None))
+                                         noun=(column['name'].lower() if not period else 'figure'), when=when, tense='present' if future else 'past',
+                                         delta=(True in kinds) or None, conditions=guided))
         if len(series) >= 2:
             first, last = series[0], series[-1]
             for r in range(len(rows)):
                 if (r, first) in values and (r, last) in values:
                     unit = EVIDENCE_FORMATS.get(columns[last]['kind'], ('count',))[0]
                     entity = texts.get((r, label_col)) if label_col is not None else f'row {r + 1}'
+                    future = _guided(columns[last]['name'], [cell_quotes.get((r, last))], inputs.base_fy)
+                    rival = _rival_in(entity, inputs)
+                    own = re.sub(r"^" + re.escape(rival) + r"(?:'s|’s|')?\s*", '', entity or '', flags=re.I).strip() if rival else entity
                     facts.append(change(entity or 'value', values[(r, first)], values[(r, last)], unit, spec.get('source_line'), entity,
-                                        columns[first]['name'], columns[last]['name'], subject=subject, noun=prose(entity or 'value'), tense='past',
+                                        columns[first]['name'], columns[last]['name'], subject=rival or subject, noun=prose(own or 'value'),
+                                        tense='present' if future else 'past', conditions=["per the company's guidance"] if future else [],
                                         span=[period_words(columns[first]['name']), period_words(columns[last]['name'])]))
         if rows_are:
             counted = [r for r in range(len(rows)) if not rows[r].get('total')]

@@ -312,5 +312,64 @@ class GapsInTheInputsSkipOrCap(unittest.TestCase):
             self.assertIn('not positive', grid.reason)
 
 
+# ---------------------------------------------------------------- M3
+class EvidenceTablesAgreeWithTheirColumnsAndRows(unittest.TestCase):
+    """M3: a table's facts agree with their column (order, unit, tense) and their row (whose figure it is)."""
+
+    Q_NEW = 'Membership and other income was $2,078 million in Q3 FY2027'
+    Q_OLD = 'Membership and other income was $1,727 million in Q3 FY2026'
+    QUOTES = [Q_NEW, Q_OLD, 'Membership and other income rose 20.8% in Q3 FY2027', 'we expect consolidated net sales growth of 4.8% for FY2027',
+              'Costco Wholesale operating margin was 3.9% in FY2025']
+
+    def setUp(self):
+        text = ' '.join(q + '.' for q in self.QUOTES)
+        self.inputs = exhibits.Inputs(**r3.records('WMT'), dossier={'documents': [{'doc_id': 'D1', 'sections': [{'text': text}]}]})
+        self.label = {'name': 'Line', 'kind': 'label'}
+
+    def cell(self, value, quote):
+        return {'value': value, 'source': 'D1', 'quote': quote}
+
+    def table(self, columns, rows, **extra):
+        return r3.evidence(self.inputs, [self.label] + columns, [{'cells': [{'value': label}] + cells} for label, cells in rows], **extra)
+
+    def test_a_series_newest_first_is_rejected(self):
+        record, problems = self.table([{'name': 'Q3 FY2027', 'kind': 'usd'}, {'name': 'Q3 FY2026', 'kind': 'usd'}],
+                                      [('Membership and other income', [self.cell(2078e6, self.Q_NEW), self.cell(1727e6, self.Q_OLD)])], series_columns=[1, 2])
+        self.assertEqual(record.status, 'rejected')
+        self.assertTrue(any('oldest first' in p for p in problems), problems)
+
+    def test_a_series_across_two_units_is_rejected(self):
+        record, problems = self.table([{'name': 'Q3 FY2026', 'kind': 'usd'}, {'name': 'Q3 FY2027', 'kind': 'percent'}],
+                                      [('Membership and other income', [self.cell(1727e6, self.Q_OLD),
+                                                                        self.cell(0.208, 'Membership and other income rose 20.8% in Q3 FY2027')])],
+                                      series_columns=[1, 2])
+        self.assertEqual(record.status, 'rejected')
+        self.assertTrue(any('one kind of figure' in p for p in problems), problems)
+
+    def test_a_series_oldest_first_still_composes_its_change(self):
+        record, problems = self.table([{'name': 'Q3 FY2026', 'kind': 'usd'}, {'name': 'Q3 FY2027', 'kind': 'usd'}],
+                                      [('Membership and other income', [self.cell(1727e6, self.Q_OLD), self.cell(2078e6, self.Q_NEW)])], series_columns=[1, 2])
+        self.assertEqual(problems, [])
+        change = next(f for f in record.facts if f['kind'] == 'change')
+        self.assertIn('rose', r3.compose(record, 'change', change['id']).text)
+
+    def test_a_future_column_is_the_companys_guidance_in_the_present_tense(self):
+        record, problems = self.table([{'name': 'FY2027', 'kind': 'percent'}],
+                                      [('Consolidated net sales growth', [self.cell(0.048, 'we expect consolidated net sales growth of 4.8% for FY2027')])])
+        self.assertEqual(problems, [])
+        text = r3.compose(record, 'level', record.facts[0]['id']).text
+        self.assertIn('is 4.8%', text)
+        self.assertIn("guidance", text)
+        self.assertNotIn(' was ', text)
+
+    def test_a_rivals_row_is_the_rivals_figure(self):
+        record, problems = self.table([{'name': 'FY2025', 'kind': 'percent'}],
+                                      [('Costco Wholesale operating margin', [self.cell(0.039, 'Costco Wholesale operating margin was 3.9% in FY2025')])])
+        self.assertEqual(problems, [])
+        text = r3.compose(record, 'level', record.facts[0]['id']).text
+        self.assertTrue(text.startswith("Costco Wholesale's operating margin was 3.9%"), text)
+        self.assertNotIn("Walmart's Costco", text)
+
+
 if __name__ == '__main__':
     unittest.main()
