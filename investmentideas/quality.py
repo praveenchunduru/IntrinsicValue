@@ -3159,7 +3159,7 @@ _EVEN_PATH = re.compile(
 # "in equal steps" says the path rises; "the same points every year" alone may describe a level path (every year of the forecast
 # moved by the same amount), so it counts only beside a word for rising or falling.
 _EVEN_STEPS = re.compile(r'\bin\s+equal\s+(?:annual\s+|yearly\s+)?(?:steps?|increments?|amounts?|stages?|instalments?|installments?)\b', re.I)
-_DIRECTION = re.compile(r'\b(?:ris(?:e|es|ing)|rose|risen|increas\w*|climb\w*|grow\w*|gain\w*|fall\w*|fell|declin\w*|decreas\w*|drop\w*|'
+_PATH_DIRECTION = re.compile(r'\b(?:ris(?:e|es|ing)|rose|risen|increas\w*|climb\w*|grow\w*|gain\w*|fall\w*|fell|declin\w*|decreas\w*|drop\w*|'
                         r'ramp\w*|step\w*\s+(?:up|down)|lift\w*|rais\w*|lower\w*)\b', re.I)
 _PATH_SUBJECT = re.compile(r'\bprice\b|\brequir\w*|\bneeds?\b', re.I)
 _PATH_OBJECT = re.compile(r'\bmargins?\b|\bpaths?\b|\bramp\w*|\bbase\s+case', re.I)
@@ -3243,7 +3243,7 @@ def _path_wording_issues(units):
         if kind not in TEXT_KINDS:
             continue
         for sentence in report_sentences(text):
-            found = _EVEN_STEPS.search(sentence) or (_EVEN_PATH.search(sentence) if _DIRECTION.search(sentence) else None)
+            found = _EVEN_STEPS.search(sentence) or (_EVEN_PATH.search(sentence) if _PATH_DIRECTION.search(sentence) else None)
             if found and _PATH_SUBJECT.search(sentence) and _PATH_OBJECT.search(sentence):
                 hits.append(f'{found.group(0)} ({section}): {sentence[:150]}')
     if not hits:
