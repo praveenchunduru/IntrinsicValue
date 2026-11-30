@@ -1113,6 +1113,18 @@ class RenderFourTests(unittest.TestCase):
         self.assertEqual(rule, ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE fonts.googleapis.com, EXCLUDE fonts.gstatic.com'])
         self.assertEqual([a for a in rh._chrome_cmd('chrome', '/tmp/p', True, 1000) if a.startswith('--host')], ['--host-resolver-rules=MAP * ~NOTFOUND'])
         self.assertIn("font-src https://fonts.gstatic.com", rh.CSP)
+
+    def test_chrome_keeps_its_sandbox_unless_an_outer_sandbox_is_declared(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('INVESTMENTIDEAS_CHROME_OUTER_SANDBOX', None)
+            with mock.patch.object(rh.platform, 'system', return_value='Darwin'):
+                self.assertNotIn('--no-sandbox', rh._chrome_cmd('chrome', '/tmp/p', True, 1000))
+                os.environ['INVESTMENTIDEAS_CHROME_OUTER_SANDBOX'] = '0'
+                self.assertNotIn('--no-sandbox', rh._chrome_cmd('chrome', '/tmp/p', True, 1000))
+                os.environ['INVESTMENTIDEAS_CHROME_OUTER_SANDBOX'] = '1'
+                self.assertIn('--no-sandbox', rh._chrome_cmd('chrome', '/tmp/p', True, 1000))
         self.assertEqual(rh.HOUSE_SERIF, 'Spectral')
         for face in ('"16px Spectral"', '"600 16px Spectral"', '"italic 16px Spectral"', 'fs.ready'):
             self.assertIn(face, rh.MEASURE_JS)

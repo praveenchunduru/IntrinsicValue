@@ -2224,6 +2224,11 @@ def _chrome_cmd(exe, profile, offline, budget_ms, fonts=False):
         cmd.append('--host-resolver-rules=MAP * ~NOTFOUND' + ''.join(', EXCLUDE %s' % h for h in (FONT_HOSTS if fonts else ())))
     if platform.system() == 'Linux' and hasattr(os, 'geteuid') and os.geteuid() == 0:
         cmd.append('--no-sandbox')   # Chrome refuses to run as root with its sandbox on
+    elif os.environ.get('INVESTMENTIDEAS_CHROME_OUTER_SANDBOX') == '1':
+        # The caller already runs this process tree inside an operating-system sandbox, and macOS sandboxes cannot
+        # nest, so Chrome's own sandbox cannot start (it exits -5). The outer sandbox confines Chrome instead. Set only
+        # by a wrapper that applies that outer sandbox.
+        cmd.append('--no-sandbox')
     return cmd
 
 
