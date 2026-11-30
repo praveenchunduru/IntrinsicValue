@@ -36,7 +36,7 @@
    ]
   },
   "result": "impossible",
-  "text": "From FY2012 to FY2026, Walmart's operating profit rose $3.3B to $29.8B"
+  "text": "In FY2026, Walmart's operating profit was $29.8B, against $26.5B in FY2012"
  },
  {
   "key": "revenue_profit_indexed",
@@ -713,7 +713,7 @@
    ]
   },
   "result": "impossible",
-  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising by the same amount each year from the FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on the base case's margins raised by an amount that grows evenly to the last forecast year is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
  },
  {
   "key": "required_margin_steps",
@@ -1050,7 +1050,7 @@
    ]
   },
   "result": "composed",
-  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036 on a path rising by the same amount each year from the FY2027 forecast"
+  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036 on the base case's margins raised by an amount that grows evenly to the last forecast year"
  },
  {
   "key": "required_margin_steps",
@@ -1063,7 +1063,7 @@
    ]
   },
   "result": "composed",
-  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising by the same amount each year from the FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on the base case's margins raised by an amount that grows evenly to the last forecast year is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
  },
  {
   "key": "segment_shares",

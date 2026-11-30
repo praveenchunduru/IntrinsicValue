@@ -13,6 +13,7 @@ another column.
 """
 from __future__ import annotations
 
+import datetime
 import math
 import re
 
@@ -1431,11 +1432,29 @@ def peer_margins_ten_years(inp, ctx):
                    source=source_line(inp, ['peers_history'], ['Peers'], note), sheets=['Peers'], units='% of revenue', facts=facts)
 
 
+WINDOW_DAYS = 183   # a company's fiscal year is drawn against a peer's span when it ends within half a year of the span
+
+
+def _end_day(iso):
+    return datetime.date.fromisoformat(str(iso)[:10]).toordinal()
+
+
+def _month_year(day):
+    d = datetime.date.fromordinal(day)
+    return f'{MONTHS[d.month - 1]} {d.year}'
+
+
+def _dated_points(values, ends):
+    """[(day the fiscal year ends, margin)] for the years with a figure, oldest first."""
+    return [(_end_day(e), v) for v, e in zip(values, ends) if v is not None and e]
+
+
 @builder('peer_margin_history', "Peers' operating margins over fifteen years", 'peers')
 def peer_margin_history(inp, ctx):
     rows = _peer_rows(inp)
     me = next(c for c in rows if c['ticker'] == inp.ticker)
     mine = [pc(inp.p(inp.ticker, 'history', 'operating_margin', i)) if v is not None else None for i, v in enumerate(me['history']['operating_margin'])]
+    mine_pts = _dated_points(mine, me['history']['fiscal_year_end'])
     panels, facts = [], []
     for c in rows:
         if c['ticker'] == inp.ticker:
@@ -1445,10 +1464,19 @@ def peer_margin_history(inp, ctx):
         if len(known) < 3:
             continue
         span = f'{-c["history"]["offsets"][known[0][0]]} years before the latest to the latest'
-        ends = c['history']['fiscal_year_end']
-        panels.append({'title': inp.peer_name(c['ticker']), 'kind': 'line', 'x_labels': [ends[known[0][0]][:4], ends[known[-1][0]][:4]],
-                       'series': [{'name': inp.name, 'values': mine, 'role': 'muted', 'width': 1.4, 'label': False},
-                                  {'name': inp.peer_name(c['ticker']), 'values': values, 'role': 'dark', 'end_text': F(known[-1][1] / 100, 'pct1')}],
+        peer_pts = _dated_points(values, c['history']['fiscal_year_end'])
+        # Each series is drawn against the day its fiscal years end, so two companies whose years end months apart are never
+        # drawn as one period; the company's line covers the years that end within the span the peer reports.
+        lo, hi = peer_pts[0][0] - WINDOW_DAYS, peer_pts[-1][0] + WINDOW_DAYS
+        near = [(d, v) for d, v in mine_pts if lo <= d <= hi]
+        if len(peer_pts) != len(known) or not near:
+            continue
+        drawn = [d for d, _ in near] + [d for d, _ in peer_pts]
+        panels.append({'title': inp.peer_name(c['ticker']), 'kind': 'line', 'x_labels': [_month_year(min(drawn)), _month_year(max(drawn))],
+                       'series': [{'name': inp.name, 'values': [v for _, v in near], 'xs': [d for d, _ in near], 'x_names': [_month_year(d) for d, _ in near],
+                                   'role': 'muted', 'width': 1.4, 'label': False},
+                                  {'name': inp.peer_name(c['ticker']), 'values': [v for _, v in peer_pts], 'xs': [d for d, _ in peer_pts],
+                                   'x_names': [_month_year(d) for d, _ in peer_pts], 'role': 'dark', 'end_text': F(known[-1][1] / 100, 'pct1')}],
                        'spec': {'fmt': 'pct0', 'value_fmt': 'pct1'}})
         back = -c['history']['offsets'][known[0][0]]
         facts.append(change('operating margin', known[0][1] / 100, known[-1][1] / 100, 'pct', span, inp.peer_name(c['ticker']), 'first year', 'latest fiscal year',
@@ -1468,7 +1496,8 @@ def peer_margin_history(inp, ctx):
                    data={'columns': ['Company'] + [(f'{-o} year earlier' if o == -1 else f'{-o} years earlier') if o else 'Latest' for o in me['history']['offsets']],
                          'rows': [[inp.peer_name(c['ticker'])] + [F(inp.p(c['ticker'], 'history', 'operating_margin', i), 'pct1') if v is not None else NA
                                                                   for i, v in enumerate(c['history']['operating_margin'])] for c in rows]},
-                   subtitle=f'Operating margin, fifteen fiscal years to each company\'s latest; the grey line is {inp.name}',
+                   subtitle=f"Operating margin, fifteen fiscal years to each company's latest, each drawn at the month its fiscal year ends (the companies' year ends differ); "
+                            f"the grey line is {inp.name}'s fiscal years ending within the span the peer reports",
                    source=source_line(inp, ['peers_history'], ['Peers'], _charges_note(inp, rows)), sheets=['Peers'], units='% of revenue', facts=facts)
 
 
@@ -1509,7 +1538,7 @@ def peer_capex(inp, ctx):
                    args={'rows': rows, 'spec': {'fmt': 'pct0', 'value_fmt': 'pct1', 'change_fmt': '{:+.1f} pts', 'start_name': 'Five years earlier', 'end_name': 'Latest fiscal year',
                                                 'label': f'Capital expenditure as a share of revenue five years earlier and in the latest fiscal year, {inp.name} and peers'}},
                    data={'columns': ['', 'Fourteen years earlier', 'Five years earlier', 'Latest fiscal year'], 'rows': data},
-                   subtitle="Capital expenditure as a share of revenue, five fiscal years before each company's latest and in the latest",
+                   subtitle="Capital expenditure as a share of revenue, five fiscal years before each company's latest and in the latest; the table also gives fourteen years earlier",
                    source=source_line(inp, ['peers_history'], ['Peers']), sheets=['Peers'], units='% of revenue', facts=facts)
 
 
@@ -1611,8 +1640,9 @@ def peer_economics(inp, ctx):
             if key == 'operating_lease_interest' and value is None:
                 no_lease_rate.append(name)
             if key == 'operating_lease_interest' and value is not None and float(value) > 0:
-                # A positive amount never prints as 0.0 beside a positive liability: it takes as many decimals as it needs.
-                form = 'B1' if float(value) >= 0.05e9 else ('B2' if float(value) >= 0.005e9 else 'B3')
+                # A positive amount never prints as 0.0 beside a positive liability, and one under the threshold never prints at the
+                # threshold's own figure (0.05): below $0.05B an amount prints at three decimals, as the note says.
+                form = 'B1' if float(value) >= 0.05e9 else 'B3'
             line.append(F(value, form, c['ticker'] == inp.ticker) if value is not None else
                         (f'{NA}: {reason}' if key == 'operating_lease_interest' else NA))
             if value is not None:
@@ -1652,7 +1682,7 @@ def peer_economics(inp, ctx):
     note = ('Invested capital and NOPAT by the operating approach of Mauboussin and Callahan (2022), at each year\'s cash tax, with the interest in operating lease cost '
             'added to operating profit at the lease discount rate the filing gives'
             + (f'; {", ".join(no_lease_rate)}: the filing gives no lease discount rate, so nothing is added (n.a. in the cell, with the reason)' if no_lease_rate else '')
-            + '; amounts under $0.05B print at more decimals' if not inp.is_financial() else
+            + '; amounts under $0.05B print at three decimals' if not inp.is_financial() else
             'A financial company: its debt is part of operations, so capital turnover and ROIC are not shown')
     if adjusted:
         note += f'; {", ".join(adjusted)}: operating margin before the one-time items the filing separates'
@@ -2693,7 +2723,7 @@ def value_grid(inp, ctx):
                    args={'row_labels': rows, 'col_labels': cols, 'values': values,
                          'spec': {'fmt': 'usd0', 'corner': 'Return on new capital after the forecast', 'threshold': inp.price,
                                   'caption': f'{inp.possessive()} value per share by the return on new capital after the forecast and by the rates used'}},
-                   data={'columns': ['Return on new capital'] + cols, 'rows': [[r] + [F(v, 'usd2') for v in row] for r, row in zip(rows, values)]},
+                   data={'columns': ['Return on new capital'] + cols, 'rows': [[r] + [F(v, 'usd0') for v in row] for r, row in zip(rows, values)]},   # the table prints what the grid prints
                    subtitle='Value per share by the return on new capital after the forecast and by the rates used; base-case forecast; cells at or above the price in bold',
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each cell is a full recalculation; terminal growth moves with the Treasury rate'),
                    sheets=['Sensitivity', 'Cases'], units='$ a share', facts=facts)
@@ -2730,7 +2760,7 @@ def wacc_growth_grid(inp, ctx):
                 continue
             v = num(item[0], 'per_share_value')
             line.append(v)
-            cells.append(F(v, 'usd2'))
+            cells.append(F(v, 'usd0'))   # the grid prints whole dollars, and so does its table
             shift_words = ('at the model discount rates' if not sh else f'with the discount rate {abs(sh) * 100:.0f} point{"s" if abs(sh) > 0.01 else ""} '
                            + ('higher' if sh > 0 else 'lower') + ' in every year')
             facts.append(level('value per share', v, 'usd_per_share', f'{label.text()}, terminal growth {pct_text(g, 2)}', inp.name, col, when='', tense='present',
@@ -2889,7 +2919,7 @@ def _required_grid(inp, ctx, shape):
     keys = ctx.rate_keys()
     margins = _base_margins(inp)
     f1, fn = inp.forecast_fy(1), inp.forecast_fy(inp.horizon)
-    start = margins[0] if shape == 'ramp' else tavg(margins)   # the first-year forecast, or the base case's own average
+    start = margins[-1] if shape == 'ramp' else tavg(margins)   # the base case's last-year margin, or its own average: the sign of the amount added
     when_for = (lambda sign: ramp_when(fn, f1, sign)) if shape == 'ramp' else (lambda sign: f'on average from {f1} to {fn} {level_words(sign)}')
     values, cells, facts, texts = [], [], [], {}
     for label, method in _method_rows(ctx):
@@ -2915,7 +2945,7 @@ def _required_grid(inp, ctx, shape):
             cells.append((f'{label}, {ctx.rates[k]["label"]}', m, conds))
             sign = path_sign(m, start)
             facts.append(level('operating margin the price requires', m, 'pct', f'{label}, {ctx.rates[k]["label"]}, ' +
-                               (f'reached in {fn} by the same amount each year' if shape == 'ramp' else 'ten-year average, every year moved by the same amount'),
+                               (f'reached in {fn} on {ramp_base(sign, "the last forecast year")}' if shape == 'ramp' else 'ten-year average, every year moved by the same amount'),
                                label, ctx.rates[k]['label'], window=(f1, fn), measure='requirement', noun='operating margin', subject=inp.name, when=when_for(sign),
                                conditions=conds, tense='present', path=sign))
         values.append(row)
@@ -2941,7 +2971,8 @@ def _required_grid(inp, ctx, shape):
 
 
 def _grid_rows(rows, keys, values, texts, ctx):
-    return [[r] + [F(v, 'pct2') if v is not None else texts.get((r, k), NA) for v, k in zip(row, keys)] for r, row in zip(rows, values)]
+    """The table of a required-margin grid, at the decimals the grid prints (pct1): a table never carries a finer figure than the chart."""
+    return [[r] + [F(v, 'pct1') if v is not None else texts.get((r, k), NA) for v, k in zip(row, keys)] for r, row in zip(rows, values)]
 
 
 def _grid_note(texts):
@@ -2961,7 +2992,7 @@ def required_margin_steps(inp, ctx):
                          'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast',
                                   'caption': f'Operating margin in {inp.forecast_fy(n)} that makes {inp.possessive()} value equal the share price'}},
                    data={'columns': ['Return on new capital'] + cols, 'rows': _grid_rows(rows, keys, values, texts, ctx)},
-                   subtitle=f'Operating margin in {inp.forecast_fy(n)} that makes value equal the share price; the margin moves by the same amount each year from the {inp.forecast_fy(1)} forecast and is then held' + _grid_note(texts),
+                   subtitle=f'Operating margin in {inp.forecast_fy(n)} that makes value equal the share price; each path is the base case\'s margins plus an amount that grows evenly from nothing in {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, and the margin is then held' + _grid_note(texts),
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each margin is solved and then proved by a full recalculation at the price'),
                    sheets=['Sensitivity', 'Cases'], units='% of revenue', facts=facts)
 
@@ -3002,8 +3033,10 @@ def path_conditions(ctx, method, rates):
 
 
 def path_sign(end, start):
-    """'up', 'down' or 'flat': the direction of a path from its sign, the end less the start. Every direction word that
-    describes a path is read from this, never from the shape of the path."""
+    """'up', 'down' or 'flat': the sign of the amount a path the share price requires adds to the base case, the end less the base
+    case's own end (its last-year margin, or its average for a level path). Every direction word that describes such a path is
+    read from this: the amount grows evenly, so every year's addition has this sign, while the margin keeps the base case's
+    year-to-year shape and says nothing of its own direction."""
     d = float(end) - float(start)
     return 'up' if d > 1e-9 else ('down' if d < -1e-9 else 'flat')
 
@@ -3015,13 +3048,20 @@ def joint_sign(signs):
 
 
 def ramp_words(sign):
-    """The words for a margin path that moves by the same amount each year: 'rising', 'falling', or, for a flat path or
-    paths of different signs, 'moving'."""
-    return {'up': 'rising', 'down': 'falling'}.get(sign, 'moving')
+    """The verb for the amount a path the share price requires adds to the base case's margins: 'raised' where the amount is
+    positive, 'lowered' where it is negative, 'adjusted' for no amount or for paths of different signs. The amount grows evenly
+    to the last forecast year, so every year's addition has the sign of the last; the margin itself keeps the base case's
+    year-to-year shape, so no word here says which way the margin moves from one year to the next."""
+    return {'up': 'raised', 'down': 'lowered'}.get(sign, 'adjusted')
+
+
+def ramp_base(sign, fn):
+    """The base case's margins with the amount the path adds, in the words every text uses for a required path."""
+    return f"the base case's margins {ramp_words(sign)} by an amount that grows evenly to {fn}"
 
 
 def ramp_when(fn, f1, sign):
-    return f'in {fn} on a path {ramp_words(sign)} by the same amount each year from the {f1} forecast'
+    return f"in {fn} on {ramp_base(sign, 'the last forecast year')}"
 
 
 def level_words(sign):
@@ -3031,7 +3071,7 @@ def level_words(sign):
 
 
 def ramp_condition(lev, fn, sign):
-    return f'with the operating margin {ramp_words(sign)} by the same amount each year to {fmt_level(lev)} in {fn}'
+    return f"with {ramp_base(sign, 'the last forecast year')} so that the operating margin reaches {fmt_level(lev)} in {fn}"
 
 
 def _price_paths(inp, ctx):
@@ -3162,11 +3202,11 @@ def margin_paths(inp, ctx):
                                   beyond=record.get('beyond'), beyond_value=record.get('beyond_value'),
                                   runner_up=(record['runner_up'], record['runner_up_value']), base_value=reported[-1]))
     base = _base_margins(inp)
-    for label, (method, k), d in _price_paths(inp, ctx):
+    for label, (method, k), d in _price_paths(inp, ctx):   # d, the amount added in the last year, is the sign of the path's wording
         path = [m + d * (t / float(max(n - 1, 1))) for t, m in enumerate(base)]
         series.append({'name': label, 'values': [None] * len(years) + [pc(v) for v in path], 'role': 'contrast', 'width': 2, 'dash': None if not series[-1]['name'].startswith('The price') else '4 3'})
-        sign = path_sign(path[-1], path[0])
-        facts.append(level('operating margin the price requires', path[-1], 'pct', f'{label}, {fn}, {ramp_words(sign)} by the same amount each year', label, fn, measure='requirement',
+        sign = path_sign(path[-1], base[-1])
+        facts.append(level('operating margin the price requires', path[-1], 'pct', f'{label}, {fn}, on {ramp_base(sign, "the last forecast year")}', label, fn, measure='requirement',
                            subject=inp.name, noun='operating margin', when=ramp_when(fn, inp.forecast_fy(1), sign),
                            conditions=case_conditions(ctx, method, k), tense='present', path=sign))
         if not gaps:
@@ -3182,7 +3222,7 @@ def margin_paths(inp, ctx):
                                   'label': f"{inp.possessive()} operating margin: reported, the three scenarios, and the paths the share price requires"}},
                    data={'columns': ['', 'Reported'] + [s['name'] for s in series[1:]],
                          'rows': [[labels[i]] + [F(s['values'][i] / 100, 'pct1') if s['values'][i] is not None else '' for s in series] for i in range(len(labels))]},
-                   subtitle='Operating margin: reported, the three scenarios, and the paths the share price requires; the paths the share price requires move by the same amount each year and are then held',
+                   subtitle='Operating margin: reported, the three scenarios, and the paths the share price requires; each path the share price requires is the base case\'s margins plus an amount that grows evenly to the last forecast year, and is then held',
                    source=source_line(inp, ['filings', 'model'], ['Historicals', 'Inputs', 'Cases']), sheets=['Historicals', 'Inputs', 'Cases'], units='% of revenue', facts=facts)
 
 
@@ -3211,23 +3251,22 @@ def value_by_margin(inp, ctx):
         row = [ctx.value(m, k, margins={'shape': 'ramp', 'added': param(lift(lev) - base10)}) for _, m, k in cols]
         values.append(row)
     fn = inp.forecast_fy(inp.horizon)
-    first = _base_margins(inp)[0]
     for j, (name, method, k) in enumerate(cols):
         conds = case_conditions(ctx, method, k)
         slope = (values[-1][j] - values[0][j]) / ((levels[-1] - levels[0]) * 100)
-        facts.append(level('value per point of year-ten margin', slope, 'usd_per_share', f'{name}; the margin path moved by the same amount each year', name, subject=inp.name,
-                           noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved by the same amount each year'] + conds,
+        facts.append(level('value per point of year-ten margin', slope, 'usd_per_share', f'{name}; the base case\'s margins plus an amount that grows evenly', name, subject=inp.name,
+                           noun=f'value per share for each point of {fn} operating margin', when='', conditions=[f"with the base case's margins plus an amount that grows evenly to {fn}"] + conds,
                            tense='present'))
         for lev, row in zip(levels, values):
             facts.append(level('value per share', row[j], 'usd_per_share', f'{name}; {fn} margin {lev:.0%}', name, f'{lev:.0%} margin', subject=inp.name, when='',
-                               conditions=[ramp_condition(lev, fn, path_sign(lev, first))] + conds, tense='present', path=path_sign(lev, first)))
+                               conditions=[ramp_condition(lev, fn, path_sign(lev, base10))] + conds, tense='present', path=path_sign(lev, base10)))
     rows = [fmt_level(lev) for lev in levels]
     return Exhibit('value_by_margin', 'Value per share by year-ten margin and method', form='grid', primitive='heat_grid',
                    args={'row_labels': rows, 'col_labels': [c[0] for c in cols], 'values': values,
                          'spec': {'fmt': 'usd0', 'corner': f'Operating margin in {inp.forecast_fy(inp.horizon)}', 'threshold': inp.price,
                                   'caption': f'{inp.possessive()} value per share by the operating margin reached in {inp.forecast_fy(inp.horizon)} and by method'}},
-                   data={'columns': ['Margin'] + [c[0] for c in cols], 'rows': [[r] + [F(v, 'usd2') for v in row] for r, row in zip(rows, values)]},
-                   subtitle=f'Value per share at a given operating margin in {inp.forecast_fy(inp.horizon)}, the forecast path moved by the same amount each year; cells at or above the price in bold',
+                   data={'columns': ['Margin'] + [c[0] for c in cols], 'rows': [[r] + [F(v, 'usd0') for v in row] for r, row in zip(rows, values)]},
+                   subtitle=f'Value per share at a given operating margin in {inp.forecast_fy(inp.horizon)}, the base case\'s margins plus an amount that grows evenly to that year; cells at or above the price in bold',
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each cell is a full recalculation'),
                    sheets=['Sensitivity', 'Cases'], units='$ a share', facts=facts)
 
@@ -3246,14 +3285,13 @@ def value_by_terminal_margin(inp, ctx):
     values = [ctx.value(None, 'plan', margins={'shape': 'ramp', 'added': param(lift(lev) - base10)}) for lev in levels]
     fn = inp.forecast_fy(inp.horizon)
     conds = case_conditions(ctx, None, 'plan')
-    facts = [level('value per point of year-ten margin', (values[-1] - values[0]) / ((levels[-1] - levels[0]) * 100), 'usd_per_share', 'standard method; the margin path moved by the same amount each year',
-                   inp.name, noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved by the same amount each year'] + conds, tense='present')]
-    first = _base_margins(inp)[0]
+    facts = [level('value per point of year-ten margin', (values[-1] - values[0]) / ((levels[-1] - levels[0]) * 100), 'usd_per_share', 'standard method; the base case\'s margins plus an amount that grows evenly',
+                   inp.name, noun=f'value per share for each point of {fn} operating margin', when='', conditions=[f"with the base case's margins plus an amount that grows evenly to {fn}"] + conds, tense='present')]
     facts += [level('value per share', v, 'usd_per_share', f'standard method; {fn} margin {lev:.0%}', inp.name, f'{lev:.0%} margin', when='', tense='present',
-                    conditions=[ramp_condition(lev, fn, path_sign(lev, first))] + conds, path=path_sign(lev, first)) for lev, v in zip(levels, values)]
+                    conditions=[ramp_condition(lev, fn, path_sign(lev, base10))] + conds, path=path_sign(lev, base10)) for lev, v in zip(levels, values)]
     if d is not None:
-        sign = path_sign(base10 + d, first)
-        facts.append(level('operating margin the price requires', base10 + d, 'pct', f'standard method, {fn}, {ramp_words(sign)} by the same amount each year', inp.name, measure='requirement',
+        sign = path_sign(base10 + d, base10)
+        facts.append(level('operating margin the price requires', base10 + d, 'pct', f'standard method, {fn}, on {ramp_base(sign, "the last forecast year")}', inp.name, measure='requirement',
                            noun='operating margin', when=ramp_when(fn, inp.forecast_fy(1), sign), conditions=conds, tense='present',
                            places=0, path=sign))   # read off a table whose rows step a whole point of margin
     annotations = [{'x': pc(base10), 'y': ctx.standard, 'dot': True, 'text': Txt('Base case: {} at {}', F(ctx.standard, 'usd0'), F(base10, 'pct1'))}]
@@ -3265,7 +3303,7 @@ def value_by_terminal_margin(inp, ctx):
                                   'label': f"{inp.possessive()} value per share by the operating margin reached in {inp.forecast_fy(inp.horizon)}, standard method"}},
                    data={'columns': [f'Operating margin in {inp.forecast_fy(inp.horizon)}', 'Value per share'],
                          'rows': [[fmt_level(lev), F(v, 'usd2')] for lev, v in zip(levels, values)]},
-                   subtitle=f'Value per share on the standard method at {lc(ctx.rates["plan"]["label"])}, by the operating margin reached in {inp.forecast_fy(inp.horizon)} by the same amount each year',
+                   subtitle=f'Value per share on the standard method at {lc(ctx.rates["plan"]["label"])}, by the operating margin reached in {inp.forecast_fy(inp.horizon)}, with the base case\'s margins plus an amount that grows evenly to that year',
                    source=source_line(inp, ['model'], ['Sensitivity', 'Cases'], 'Each point is a full recalculation'),
                    sheets=['Sensitivity', 'Cases'], units='$ a share', facts=facts)
 
@@ -3327,7 +3365,7 @@ def signposts(inp, ctx):
                              + ("the three scenarios and each of the paths the share price requires, " if paths else 'each of the three scenarios, ')
                              + "is at least 0.5 points of operating margin from every other, the range of error, within which one year's results cannot tell two paths apart"
                              + ("; each path the share price requires is worth the share price" if paths else '')),
-                   source=source_line(inp, ['model'], ['Inputs', 'Cases'], "Operating margins are operating profit over total revenue; the paths the share price requires move by the same amount each year from the first-year forecast"),
+                   source=source_line(inp, ['model'], ['Inputs', 'Cases'], "Operating margins are operating profit over total revenue; each path the share price requires is the base case's margins plus an amount that grows evenly to the last forecast year"),
                    sheets=['Inputs', 'Cases'], units='% of revenue', facts=facts)
 
 

@@ -942,7 +942,10 @@ class KOCatalogTests(unittest.TestCase):
         change = next(f for f in record.facts if f['kind'] == 'change' and f.get('direction') == 'up')
         title = W.exhibit_title(record, f'change({change["id"]})')
         self.assertTrue(title['ok'], title)
-        self.assertIn('rose', title['text'])
+        # Coca-Cola's revenue swings by more than twice its change between 2011 and 2025: told as a comparison of the two years, not as a rise.
+        self.assertEqual(change.get('steady'), False)
+        self.assertIn('against', title['text'])
+        self.assertNotIn('rose', title['text'])
         self.assertEqual(title['claim'], {'type': 'change', 'facts': [change['id']]})
         self.assertIn('no fact', W.exhibit_title(record, 'change(no_such_fact)')['problems'][0])
         self.assertIn('the noun comes from the facts', ' '.join(W.exhibit_title(record, f'change({change["id"]}; wonderful revenue)')['problems']))

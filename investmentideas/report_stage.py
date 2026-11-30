@@ -556,7 +556,7 @@ def workbook_extras(catalog, valuation, assumptions):
     """Extras that put every case the catalog shows into the workbook as a full recalculation.
 
     Each case the exhibits print (a fixed return on new capital, another set of rates, a margin
-    held, added in every year or by the same amount each year, growth added) becomes a workbook case whose value
+    held, added in every year or added in an amount that grows evenly to the last year, growth added) becomes a workbook case whose value
     the workbook's Checks test against the catalog's recalculation; each solved margin becomes the
     required-margin rows of its case, with the workbook's own proof at the price.
     """
@@ -639,7 +639,7 @@ def workbook_extras(catalog, valuation, assumptions):
             added = _param(margins.get('added'))
             fields['margin_add' if margins.get('shape') == 'level' else 'margin_ramp'] = added
             words.append(('margin %+.2f points in every year' if margins.get('shape') == 'level'
-                          else 'margin %+.2f points by the last year, moving by the same amount each year') % (100 * added))
+                          else 'margin %+.2f points by the last year, the amount growing evenly from year 1') % (100 * added))
         if spec.get('growth_added') is not None:
             fields['growth_add'] = _param(spec['growth_added'])
             words.append('growth %+.0f point%s a year' % (100 * fields['growth_add'], '' if abs(fields['growth_add']) <= .01 else 's'))
@@ -865,7 +865,7 @@ def tiles(inputs, catalog):
                                 ('cf', 'base', inputs.horizon, 'ebit_margin'))
         add(text, 'Operating margin', f'{inputs.forecast_fy(inputs.horizon)}, base case', claim)
     # The floor on the most generous terms credited: the lowest margin the price requires at a 15% return on new
-    # capital, reached by the same amount each year by the last forecast year (house style rule 9).
+    # capital, on the base case's margins plus an amount that grows evenly to the last forecast year (house style rule 9).
     floor = _fact(catalog, 'required_margin_steps', lambda f: f.get('id') == 'lowest_operating_margin_the_price_requires_at_a_15_return_cells') \
         or _fact(catalog, 'required_margin_steps', lambda f: f.get('kind') == 'extreme' and f.get('which') == 'lowest')
     if floor is not None and isinstance(floor.get('value'), (int, float)):
@@ -1014,8 +1014,8 @@ _INTERNAL_CASE = re.compile(r'house|at the end of the search|as a diagnostic|wei
 _RENAME = ((r'^Report case:\s*', ''), (r'^Alternative:\s*', 'The plan\'s alternative: '), (r'\bRates \+0 point', 'Rates as in the run'),
            (r'\bmargin held at', 'operating margin held at'), (r'\bmargin ([+-]\d)', r'operating margin \1'),
            # The workbook's case names keep the working's words; the report says the same things in plain ones.
-           (r'\ba rise in equal steps to year ten\b', 'a rise by the same amount each year to year ten'),
-           (r'\bin equal steps\b', 'by the same amount each year'), (r'\bequal steps\b', 'the same amount each year'),
+           (r'\ba rise in equal steps to year ten\b', "the base case's margins plus an amount that grows evenly to year ten"),
+           (r'\bin equal steps\b', 'growing evenly'), (r'\bequal steps\b', 'the amount growing evenly'),
            (r'\b([Tt])he same points added\b', r'\1he same amount added'), (r'\bsame points\b', 'the same amount'),
            (r'\bnoise band\b', 'range of error'), (r'\bmost generous\b', 'highest-value'))
 

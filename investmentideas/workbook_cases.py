@@ -476,7 +476,7 @@ def catalog(b):
         src = next((c for c in cases if c['key'] == key), None)
         if src is None:
             continue
-        for path_kind, label in (('same', 'the same points added in every year'), ('ramp', 'a rise in equal steps to year ten')):
+        for path_kind, label in (('same', 'the same points added in every year'), ('ramp', "the base case's margins plus an amount that grows evenly to year ten")):
             fields = {k: v for k, v in src.items() if k not in ('key', 'label', 'engine', 'engine_path', 'target', 'alias',
                                                                 'note', 'group', 'published', 'source')}
             fields.update(target='price', group='proof', source='HA', proof_of=key, proof_path=path_kind,

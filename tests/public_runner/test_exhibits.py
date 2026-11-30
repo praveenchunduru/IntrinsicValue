@@ -277,7 +277,8 @@ class WalmartAgainstReport37(unittest.TestCase):
         # Review 2 (m11): the optimistic forecast is split into its revenue path and its margins (20 = the two steps).
         self.assertEqual([round(v) for v in steps[:4] + [steps[4] + steps[5]] + steps[6:]], [36, 14, 16, 24, 20, 22, 132])
         self.assertEqual([r[1:] for r in self.rows('growth_grid')][0], ['$28.18', '$39.81', '$52.98', '$73.16'])
-        self.assertEqual(self.rows('value_by_margin')[1], ['4%', '$27.36', '$51.11', '$70.46'])
+        # The table prints what the grid prints (whole dollars): review 7 M1, a title is never finer than the chart it heads.
+        self.assertEqual(self.rows('value_by_margin')[1], ['4%', '$27', '$51', '$70'])
 
     def test_record_tables(self):
         self.assertEqual(self.rows('summary')[0], ['Revenue', '648.1', '681.0', '713.2', '749.7', '785.3', '892.0', '1,054.5'])
