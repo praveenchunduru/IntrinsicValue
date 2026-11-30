@@ -89,7 +89,7 @@ EXHIBIT_HOMES = {
     'capital': ('cash_uses', 'buybacks'),
     'change': ('signposts',),
 }
-REPORT_TOKENS = 40000          # the body runs about 4,800 to 6,200 words, with the evidence tables and the reasoning beside it
+REPORT_TOKENS = 60000          # one paid pass must hold the body, evidence tables and the model's reasoning
 EDIT_TOKENS = 12000
 FIX_TOKENS = 10000
 READING_COPY_WORDS = 36000     # the dossier's reading copy in the writer's prompt (dossier.reading_copy)
@@ -128,7 +128,9 @@ RULES = (
     '6. Argue through mechanism and event: why something is so and what happened when it was tested. A fact stays only '
     'if a later sentence uses it. Put a base rate or a comparison beside each key claim. '
     '7. Hold one view, state it once, and set out the case against it. Define the thesis\'s key variable where it is '
-    'first used, measure it one way, and show every reading the evidence holds in one table with its window, its basis '
+    'first used. The first paragraph that uses it gives a brief definition in the form "<term> is <numerator> as a share '
+    'of <denominator>"; the key-variable section keeps the full readings and argument. Measure it one way, and show every '
+    'reading the evidence holds in one table with its window, its basis '
     'and whether it counts every cost the method counts; quote the range on the method\'s own cost basis. The strongest '
     'fact against the view gets its own paragraph with the arithmetic done. Every judgment the value rests on (a growth '
     'rate, a share kept, a ceiling) is argued from base rates and stated limits, never asserted, and sized: the value at '
@@ -146,7 +148,9 @@ RULES = (
     'report prints is a model case. Never publish a to-do. (This rule is the working; in the prose say it in plain words: '
     'the margin the price needs, the base case\'s margins raised by an amount that grows evenly to FY2036, a range of error.) '
     '10. Numbers as numbers (13%, $713B, 4x), terms as the trade uses them (operating expenses, ROIC, WACC, invested '
-    'capital, share repurchases). The exhibits carry the data: a sentence holds one fact and at most three figures, the body '
+    'capital, share repurchases). The exhibits carry the data: a sentence holds one fact and at most three figures. Count '
+    'the figures while drafting each sentence; split four figures into two sentences, as in "Revenue rose from $10B to '
+    '$12B. Operating income rose from $1B to $1.4B." The body '
     'averages at most 0.6 figures a sentence, and the prose interprets each exhibit once instead of repeating it. Dates are '
     'absolute ("the quarter to October 2026"), never "last quarter", "today" or "now"; in a sentence a short date ("Nov 19") '
     'is fine. Python reads a month and year with the company\'s own fiscal year end ("the year to January 2026" is Walmart\'s '
@@ -159,7 +163,9 @@ RULES = (
     'FY2026"), a percent change says what it is a percent of and over which years, a rate a year says "a year" and names both ends '
     'of its span; a sentence about the peers, the industry or another company uses only that subject\'s figures; a share price is '
     'the price, never a case value. A record or superlative ("the best since", "never", "only") is checked against the full record held, and a '
-    'claim about the model\'s own cases ("no version comes near the price") against every case in the model. One name for '
+    'claim about the model\'s own cases ("no version comes near the price") against every case in the model. Count events '
+    'from the dated rows of the cited table, counting each event once. The original guidance is excluded from a count of '
+    'later raises. Write every count as a numeral ("2 raises"). One name for '
     'each line. No internal words. '
     '11. No source keys in the reading copy: write who is speaking in words where it matters ("the finance chief told '
     'investors in April 2026"); name the speaker, the role and the venue with the quarter or date of any quotation. Python '
@@ -240,7 +246,10 @@ VALUATION_RULES = (
 
 WRITER_FORMAT = '''The writer's dialect. Return the body between the markers <<<REPORT and REPORT>>>, then one JSON object
 between <<<DATA and DATA>>>. The body is Markdown, in this order.
-Page 1 (it must fit on one printed page: keep each block short):
+Page 1 (it must fit on one printed page): it holds the title, answer box, key-figure tiles, one abstract and, only when room
+remains, the optional key takeaways and the debate. Leave out the key takeaways whenever the other page-1 blocks are long.
+Move the debate to the opening of page 2 when it does not fit. The contents and summary financials belong on page 2 and may
+not be pushed to page 3.
 - "# Title": the standard method's value per share first, then the governing thought, a claim with its figures:
   "# Walmart (WMT): $36 a share; the price needs a 7.3% margin by FY2036 on the base case's margins raised by an amount
   that grows evenly, and the forecast is 5.0%". The value is the base case's value per share on the standard method in the
@@ -251,6 +260,9 @@ Page 1 (it must fit on one printed page: keep each block short):
   (a second "> " paragraph after a bare ">" line), gives the value per share on the standard method with the pessimistic and
   optimistic cases' values beside it: "The standard method gives $36 a share, against $29 in the pessimistic case and $50 in
   the optimistic case."
+- When the thesis's key measure first appears after the title, define it briefly in that paragraph. Use a direct definition
+  such as "Operating margin is operating income as a share of total revenue." Copy that sentence into DATA. Keep the full
+  readings, windows and basis for the key-variable section.
 - "[[tiles]]" on its own line: Python fills the key figures in one row and the market-data line.
 - One plain paragraph of about 120 words (between 90 and 150), in the manner of a paper's abstract: the question, the
   method, the finding and what it rests on. No bold, no label.
@@ -268,6 +280,8 @@ Then:
   sentences, interpreting its exhibits once each, with no bold and no bullets except a short list of genuinely parallel
   items. A section carries no sub-heads and no run-in headings of its own. The last numbered section is the plain
   "## N. Conclusion {#conclusion}" (or "Summary"), three to five paragraphs; the appendices follow it.
+- While drafting prose around exhibits, keep every sentence to three figures or fewer. A sentence with four figures becomes
+  two sentences: "Revenue rose from $10B to $12B. Operating income rose from $1B to $1.4B."
 - An exhibit is one line of its own: "**Exhibit {key}. type(fact_id[, fact_id])**", its title as a claim (below).
   Python writes the title and adds the subtitle, chart or table and source line. key is a catalog key below or the key
   of one of your evidence tables. Refer to an exhibit only as "Exhibit {key}" (never by a number), and refer to it in
@@ -290,15 +304,16 @@ the body, so the owner can rewrite them]}.'''
 
 DATA_DOC = ('Evidence tables carry what the catalog does not hold (revenue lines by year and quarter, a deal ledger, a '
             'disclosure table, management\'s targets against results, a risk register, the debate, the timeline). '
-            'Each is an object in this schema (every cell other than a row label is sourced and quoted; numbers must be '
-            'in the quote at its precision; derived cells are arithmetic over other cells):\n' + exhibits.EVIDENCE_DOC)
+            'Every cell other than a row label is sourced and quoted; derived cells are arithmetic over other cells:\n' +
+            exhibits.EVIDENCE_DOC)
 
 TITLE_RULES = (
     'Exhibit titles are claims, and Python writes every word of them from the facts. On the exhibit line write the claim '
     'as type(fact_id[, fact_id]), and optionally "; variant N" to choose another phrasing of the same claim or '
     '"; precision N" to set the decimals (N from 0 to 2, and never more than the table prints: a larger N is cut back to the decimals of the table; leave it out and each figure prints at the decimals its own table prints); a fact marked delta is claimed as change, never as '
     'level: "**Exhibit {segment_margins}. change(walmart_u_s_operating_margin_change_fy2026)**". '
-    'The fact ids are the exhibit\'s own facts listed under it; the examples under each exhibit show claims that compose. '
+    'The fact ids are the exhibit\'s own facts listed under it. Copy the exact "title call" printed beside a fact. A fact '
+    'marked "prose only" supplies context and is unavailable for a title. '
     'The claim types and the facts each takes:\n' + exhibits.TITLE_DOC.split('Claim types (n = number of facts):')[1]
     .split('``candidate_claims')[0].rstrip() + '\nA claim holds no words of yours: Python refuses a claim its facts do '
     'not support (a level on a growth rate, a comparison across two lines, a superlative over a broken record) and says '
@@ -593,7 +608,8 @@ def _shows_a_cited_fact(record, ids):
     """True when the exhibit prints at least one cited fact's figure: its value (or a change's start or end) as a cell at
     any of the scales charts and tables print (percent, bp, $B), or as the sum of a run of one series' cells (a
     waterfall's total, a two-year change on a chart of yearly changes)."""
-    shown = [c for c in getattr(record, 'cells', None) or []
+    get = record.get if isinstance(record, dict) else lambda key, default=None: getattr(record, key, default)
+    shown = [c for c in get('cells', []) or []
              if str(c.get('where', '')).startswith(('args', 'data')) and isinstance(c.get('value'), (int, float))]
     if not shown:
         return True                                     # a table of text, or a record without shown cells to read
@@ -601,7 +617,7 @@ def _shows_a_cited_fact(record, ids):
     series = {}
     for c in shown:
         series.setdefault(re.sub(r'\[\d+\][^\[]*$', '', str(c['where'])), []).append(c['value'])
-    facts = {f.get('id'): f for f in getattr(record, 'facts', None) or []}
+    facts = {f.get('id'): f for f in get('facts', []) or []}
 
     def printed(value):
         for scale in _SHOWN_SCALES:
@@ -619,7 +635,7 @@ def _shows_a_cited_fact(record, ids):
     if not any(i in facts for i in ids):
         return True                                     # the composer itself refuses an unknown fact
     from . import report_trace
-    words = [f for text in (getattr(record, 'subtitle', '') or '', getattr(record, 'name', '') or '')
+    words = [f for text in (get('subtitle', '') or '', get('name', '') or '')
              for f in report_trace.figures(text)]
     for i in ids:
         fact = facts.get(i) or {}
@@ -721,15 +737,32 @@ def assemble(draft, records, *, meta_line, disclosure, sources=None, debate_seco
 
 
 # ---------------------------------------------------------------- the prompts
+def _title_calls(record):
+    """{fact id: exact one-fact call} for title claims the exhibit both composes and prints."""
+    calls = {}
+    for item in exhibits.candidate_claims(record):
+        claim = item.get('claim') or {}
+        ids = claim.get('facts') or []
+        if len(ids) != 1 or ids[0] in calls:
+            continue
+        call = f'{claim.get("type")}({ids[0]})'
+        if exhibit_title(record, call)['ok']:
+            calls[ids[0]] = call
+    return calls
+
+
 def fact_lines(record, limit=60):
-    """One line per fact the writer may cite: '{id} kind: line, whose, when, version: value'."""
+    """One line per fact, with its exact title call or a prose-only marker."""
     out = []
+    calls = _title_calls(record)
     for fact in (record.get('facts') if isinstance(record, dict) else record.facts)[:limit]:
         value = fact.get('value')
         unit = fact.get('unit') or ''
         shown = _show(value, unit)
+        heading = (f'title call {calls[fact["id"]]}; {fact.get("kind")}' if fact['id'] in calls else
+                   f'{{{fact["id"]}}} {fact.get("kind")}; prose only; unavailable for titles')
         if fact.get('kind') == 'term':
-            out.append(f'{{{fact["id"]}}} term: {fact.get("text")}')
+            out.append(f'{heading}: {fact.get("text")}')
             continue
         frame = ', '.join(str(x) for x in (fact.get('noun') or fact.get('metric'), fact.get('subject'), fact.get('when'),
                                           ' '.join(fact.get('conditions') or [])) if x)
@@ -740,7 +773,7 @@ def fact_lines(record, limit=60):
             extra = f' ({fact.get("which")}: {fact.get("entity")}; next {fact.get("runner_up")} {_show(fact.get("runner_up_value"), unit)})'
         elif fact.get('kind') in ('only', 'all', 'since'):
             extra = ' ' + ', '.join(f'{k} {fact.get(k)}' for k in ('predicate', 'claim', 'since') if fact.get(k))
-        out.append(f'{{{fact["id"]}}} {fact.get("kind")}: {frame}' + (f': {shown}' if shown else '') + extra)
+        out.append(f'{heading}: {frame}' + (f': {shown}' if shown else '') + extra)
     return out
 
 
@@ -762,8 +795,8 @@ def _show(value, unit):
     return f'{value:,.4g}'
 
 
-def catalog_block(catalog, limit=60, examples=3):
-    """The exhibits the writer may place: key, what it shows, its subtitle, its facts and claims that compose."""
+def catalog_block(catalog, limit=60, examples=0):
+    """The exhibits the writer may place, with one exact title call beside every title-eligible fact."""
     lines = ['EXHIBITS (place by key; a title is a claim on the exhibit\'s own fact ids):']
     for record in catalog.available():
         lines.append(f'== {record.key} ({record.form}): {record.name}. Subtitle: {record.subtitle}')

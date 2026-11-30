@@ -182,6 +182,9 @@ class BudgetWorkflowTests(unittest.TestCase):
             self.assertEqual(state['ledger'],[])
             self.assertEqual(state['quality_status'],'budget_paused')
             self.assertGreater(preflight['known_context_reservation_floor_usd'],2)
+            self.assertEqual(next(row['max_completion_tokens'] for row in preflight['stages']
+                                  if row['stage'] == 'valuation_plan'), pipeline.FORECAST_TOKENS)
+            self.assertEqual(pipeline.FORECAST_TOKENS, 18000)
             self.assertIn('not a completion guarantee',preflight['basis'])
             self.assertIn('--budget 20',str(stopped.exception))
 

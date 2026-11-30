@@ -3520,6 +3520,12 @@ EVIDENCE_DOC = """An evidence table the writer supplies (``EVIDENCE_SCHEMA``):
      "sheet": "Historicals" | null,
      "chart": null | {"primitive": "column_chart" | "hbar_chart" | "line_chart", "label_column": 0, "value_columns": [1, 2, 3]}}
 
+A source cell copies the cited document exactly. A text cell repeats the source's words, a numeric cell uses the figure
+at the precision printed, and the row label uses the source's label. A missing value uses only ``not disclosed``, ``n.a.``,
+``n.m.``, ``none`` or ``-``. Correct: label ``Operating income``, value ``6.8e9``, quote ``Operating income $6.8 billion``.
+Wrong: label ``Adjusted operating income``, text ``about $6.8B``, with that quote. A derived ratio has sourced numerator
+and denominator cells, each with its exact label, printed figure and quote; the ratio is arithmetic over those two cells.
+
 A row's label names its line as the source does: every number cell's quote must hold the label's words, and the
 cell's number must be the one nearest them (``"quote_index": n``, from 0, picks the nth number of its kind in a
 table line that holds several). A percent cell takes a number written with %, a bp cell one written in basis points,
