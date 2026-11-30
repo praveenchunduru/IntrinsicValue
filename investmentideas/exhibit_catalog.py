@@ -2767,7 +2767,8 @@ def growth_grid(inp, ctx):
                                conditions=[growth_words[g]] + conds, when='', tense='present'))
     facts.append(level('operating margin held', held, 'pct', f'reported, {inp.fy(inp.base_fy)}', inp.name, inp.fy(inp.base_fy), noun='operating margin', tense='past'))
     head = [f'Revenue growth, {inp.forecast_fy(1)} to {inp.forecast_fy(inp.horizon)}'] + [c[0] for c in cols]
-    body = [[label] + [F(v, 'usd0') for v in row] for label, row in rows]
+    # The table prints the cents the data hold and the titles cite: a grid in whole dollars would print $29, $29 for $28.86 and $29.22.
+    body = [[label] + [F(v, 'usd2') for v in row] for label, row in rows]
     return Exhibit('growth_grid', f'Value at the {inp.fy(inp.base_fy)} margin, by extra growth and method', form='table', primitive='table',
                    args={'head': head, 'rows': body}, data={'columns': head, 'rows': [[label] + [F(v, 'usd2') for v in row] for label, row in rows]},
                    subtitle=f'Value per share with the operating margin held at the {inp.fy(inp.base_fy)} level, by extra revenue growth and method',
@@ -3047,7 +3048,7 @@ def margin_paths(inp, ctx):
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, f'{SCENARIO_NAMES[s].lower()} case',
                                   subject=inp.name, noun='operating margin', conditions=[SCENARIO_PHRASE[s]], tense='present', when='',
                                   beyond=record.get('beyond'), beyond_value=record.get('beyond_value'),
-                                  runner_up=(record['runner_up'], record['runner_up_value'])))
+                                  runner_up=(record['runner_up'], record['runner_up_value']), base_value=reported[-1]))
     base = _base_margins(inp)
     for label, (method, k), d in _price_paths(inp, ctx):
         path = [m + d * (t / float(max(n - 1, 1))) for t, m in enumerate(base)]
@@ -3059,7 +3060,7 @@ def margin_paths(inp, ctx):
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, label, subject=inp.name,
                                   noun='operating margin', conditions=path_conditions(ctx, method, k), tense='present', when='',
                                   beyond=record.get('beyond'), beyond_value=record.get('beyond_value'),
-                                  runner_up=(record['runner_up'], record['runner_up_value'])))
+                                  runner_up=(record['runner_up'], record['runner_up_value']), base_value=reported[-1]))
     top = max(range(len(reported)), key=lambda i: float(reported[i]))
     refs = [{'value': pc(reported[top]), 'label': Txt('Highest reported, {}: {}', inp.fy(years[top]), F(reported[top], 'pct1'))}]
     return Exhibit('margin_paths', 'Operating margin: reported, our scenarios, and the price\'s paths', primitive='line_chart',

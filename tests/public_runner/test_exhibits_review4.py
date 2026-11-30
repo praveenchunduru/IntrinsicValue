@@ -400,5 +400,60 @@ class TheScopeGateSaysWhoIsFinancial(unittest.TestCase):
         self.assertFalse(cat['roic_turnover'].available)
 
 
+# ---------------------------------------------------------------- m1, m2
+class MinorsOfReview4(unittest.TestCase):
+    def test_growth_grid_prints_the_cents_its_data_and_titles_hold(self):
+        for ticker in TICKERS:
+            record = r3.build(ticker, cases=True).by_key['growth_grid']
+            self.assertTrue(record.available, ticker)
+            printed = [[str(c.text()) if hasattr(c, 'text') else str(c) for c in row] for row in record.args['rows']]
+            held = [[str(c.text()) if hasattr(c, 'text') else str(c) for c in row] for row in record.data['rows']]
+            self.assertEqual(printed, held, ticker)
+
+    def test_a_crossing_is_not_said_to_reach_a_mark_the_last_reported_year_already_stands_at(self):
+        count = 0
+        for ticker in TICKERS:
+            record = r3.build(ticker, cases=True).by_key['margin_paths']
+            for f in (f for f in record.facts if f['kind'] == 'crossing' and f['year']):
+                if float(f['base_value']) >= float(f['value']):
+                    count += 1
+                    self.assertEqual(texts_of(record, {'type': 'crossing', 'facts': [f['id']]}), [], (ticker, f['id']))
+        self.assertGreater(count, 3)
+
+
+# ---------------------------------------------------------------- M2
+class OneSignRule(unittest.TestCase):
+    """M2: a negative figure is in parentheses in every format and in every printed cell; a positive change keeps its plus sign."""
+
+    MINUS = re.compile(r'[-−]\$?\d|\$[-−]')
+
+    def test_no_format_prints_a_minus_sign(self):
+        for name, (scale, _) in exhibits.FORMATS.items():
+            for x in (-0.0004, -0.4, -13, -2.5e9):
+                text = exhibits.fmt(x / scale if scale > 1 else x, name)
+                self.assertIsNone(self.MINUS.search(text), (name, x, text))
+
+    def test_a_negative_change_is_in_parentheses_and_a_positive_one_keeps_its_plus(self):
+        self.assertEqual(exhibits.fmt(-0.0013, 'bp'), '(13 bp)')
+        self.assertEqual(exhibits.fmt(0.0013, 'bp'), '+13 bp')
+        self.assertEqual(exhibits.fmt(-0.13, 'pct1_signed'), '(13.0%)')
+        self.assertEqual(exhibits.fmt(-0.4, 'usd2'), '($0.40)')
+
+    def test_evidence_amounts_at_any_scale_are_in_parentheses(self):
+        for scale, value, text in (('M', -25e6, '($25.0M)'), ('B', -2.5e9, '($2.5B)'), ('K', -1500.0, '($1.5K)')):
+            self.assertEqual(exhibits._evidence_format({'kind': 'usd', 'scale': scale, 'decimals': 1}, value).text(), text)
+        self.assertEqual(exhibits._evidence_format({'kind': 'usd', 'scale': 'M', 'decimals': 1}, 2078e6).text(), '$2,078.0M')
+
+    def test_no_printed_cell_of_the_five_catalogs_has_a_minus_sign(self):
+        bad = []
+        for ticker, record in every_record():
+            for row in record.data.get('rows') or []:
+                for cell in row[1:]:
+                    text = cell.text() if hasattr(cell, 'text') else str(cell)
+                    if self.MINUS.match(text.replace('**', '')):
+                        bad.append((ticker, record.key, text))
+        self.assertEqual(bad, [])
+
+
 if __name__ == '__main__':
     unittest.main()

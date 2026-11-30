@@ -302,6 +302,20 @@ FORMATS = {
 }
 
 
+def _house_sign(spec):
+    """The house sign rule for every printed figure: a negative one is in parentheses, never a minus sign; a change keeps its
+    plus sign, and a negative change is in parentheses too."""
+    sd = rc._spec_dict(spec, '{:,.0f}')
+    sd['sign'] = {None: 'neg_parens', 'plus': 'parens'}.get(sd.get('sign'), sd.get('sign'))
+    return sd
+
+
+# Amounts a table quotes at a scale of its own (an evidence table's $M and $K columns), at the house sign rule.
+FORMATS.update({f'usd{word}{places}': (1 / scale, {'fmt': '${:,.%df}%s' % (places, word), 'sign': 'neg_parens'})
+                for word, scale in (('K', 1e3), ('M', 1e6), ('T', 1e12), ('', 1.0)) for places in (0, 1)})
+FORMATS = {name: (scale, _house_sign(spec)) for name, (scale, spec) in FORMATS.items()}
+
+
 # One rounding rule for every figure the catalog prints: table cells, chart labels, titles and source lines.
 # A value is read as the decimal of its shortest repr and cut to 15 significant digits, the precision Excel
 # shows, which also clears the noise of binary arithmetic (0.0725 * 100 is 7.249999999999999 in binary, 7.25
@@ -639,7 +653,7 @@ def rank(metric, items, name, unit, basis, among, **frame):
     return _frame(fact, dict(frame, measure='rank'), name, None)
 
 
-def crossing(metric, path, mark, basis, runner_up=None, **frame):
+def crossing(metric, path, mark, basis, runner_up=None, base_value=None, **frame):
     """The first year a path [(period, value)] reaches ``mark`` (value, words), or None within the path.
 
     The fact carries what its words assert: the path's maximum (a path that "stays below" the mark must stay below it as
@@ -654,6 +668,8 @@ def crossing(metric, path, mark, basis, runner_up=None, **frame):
         fact['year_value'] = lift(hit[1])
     if runner_up:
         fact['runner_up'], fact['runner_up_value'] = runner_up[0], lift(runner_up[1])
+    if base_value is not None:
+        fact['base_value'] = lift(base_value)
     return _frame(fact, dict(frame, measure='crossing'), None, None)
 
 
@@ -2073,6 +2089,9 @@ def _crossing_mark(f, p):
 def _t_crossing(fs, p):
     f = _one(fs)
     _need(f, ('crossing',), None, 'crossing')
+    if f.get('year') and f.get('base_value') is not None and float(f['base_value']) >= float(f['value']):
+        # "Reaches" asserts a rise to the mark; a base year that already stands at it has nothing to reach.
+        raise ClaimError(f'{f["id"]}: the last reported year already stands at the mark, so the path does not reach it')
     mark, step = _crossing_mark(f, p)
     words = f['mark']
     if f.get('beyond'):
@@ -3287,10 +3306,8 @@ def _evidence_format(column, value, moved=None):
         return F(value, {0: 'pct0', 2: 'pct2'}.get(decimals, 'pct1'))
     if kind == 'usd':
         scale = (column.get('scale') or 'B').upper()
-        name = {'B': 'usdB1' if decimals != 0 else 'usdB0'}.get(scale)
-        if name:
-            return F(value, name)
-        return Txt('${}{}', F(value / _SCALE_WORDS.get(scale, 1.0), 'num1' if decimals != 0 else 'num0'), scale if scale != '' else '')
+        scale = scale if scale in _SCALE_WORDS else ''
+        return F(value, f'usd{scale}{1 if decimals != 0 else 0}')
     if kind == 'usd_per_share':
         return F(value, 'usd2' if decimals != 0 else 'usd0')
     if kind == 'multiple':
