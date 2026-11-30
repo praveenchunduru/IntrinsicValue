@@ -378,3 +378,64 @@ class MemoStructureTests(unittest.TestCase):
                           '## 12. Evidence gaps and unresolved questions', 'x [S1]'])
         ids = {row['id'] for row in inspect_memo(memo, [{'id': 'S1', 'title': 'Filing', 'kind': 'filing', 'data': {'excerpt': 'Revenue 1'}}])}
         self.assertFalse({'section-disconfirming-evidence', 'section-catalysts', 'section-risks'} & ids)
+
+
+class ReportClassTests(unittest.TestCase):
+    """Review 3 (M2, M3, M4): the free checks read classes of wording and claims, not phrases."""
+
+    def banned(self, text):
+        import re
+        from investmentideas.quality import REPORT_BANNED
+        return [why for pattern, why in REPORT_BANNED if re.search(pattern, text, re.I)]
+
+    def test_a_judgment_of_the_shares_or_an_action_for_a_holder_is_banned_in_any_wording(self):
+        for text in ('The shares look fully priced.', 'The stock is priced for perfection.', 'Holders may want to take profits.',
+                     'The fair value estimate is $36 a share.', 'The rich valuation argues for caution.', 'The shares are a bargain.',
+                     'Investors should avoid the stock at this price.', 'A buyer at today\'s price overpays by $96 a share.',
+                     'Consider buying the stock below $100.', 'The shares are fairly valued at $131.94.', 'At this price the shares are not worth owning.',
+                     'Patient investors could wait for a better entry point.', 'The risk-reward is unfavourable at this price.'):
+            self.assertTrue(self.banned(text), text)
+
+    def test_plain_prose_with_the_same_words_is_not_banned(self):
+        for text in ('The discount rate is 10.6%.', 'The equity risk premium is 4.3%.', 'Walmart sells groceries and general merchandise.',
+                     'Walmart owns most of its stores.', 'Management plans to buy back shares.', 'Walmart paid a steep price for Flipkart.',
+                     'The base case is worth less than the share price.', 'The company holds $9.0B of cash.'):
+            self.assertFalse(self.banned(text), text)
+
+    def test_the_reviewer_is_told_to_flag_any_recommendation_or_price_judgment(self):
+        from investmentideas import report_writer as W
+        self.assertIn('any recommendation or any judgment of the shares or their price, in any wording', W.REVIEW_INSTRUCTIONS)
+
+    def test_a_wrong_direction_against_the_price_is_found(self):
+        from investmentideas import quality as Q
+        from investmentideas import report_trace as T
+        pool = T.Pool('Acme', 2026)
+        pool.add(100.0, 'usd_ps', subject='Acme', noun='share price', origin='valuation market price')
+        pool.add(0.4, 'x', subject='Acme', noun='value to price', scenario='base', origin='valuation base value_to_price')
+        pool.add(1.2, 'x', subject='Acme', noun='value to price', scenario='bull', origin='valuation bull value_to_price')
+        pool.add(40.0, 'usd_ps', subject='Acme', noun='value per share', origin='case Base scenario')
+        pool.add(90.0, 'usd_ps', subject='Acme', noun='value per share', origin='case Another version')
+
+        def ids(text):
+            return {i['id'] for i in Q._statement_issues(text, Q.writer_units(text), pool, {'value': 40.0})}
+        self.assertIn('value-direction', ids('## 1. The value {#value}\n\nThe base case is worth more than the share price.'))
+        self.assertNotIn('value-direction', ids('## 1. The value {#value}\n\nThe base case is worth less than the share price.'))
+        self.assertIn('value-direction', ids('## 1. The value {#value}\n\nThe share price is below the base case.'))
+        self.assertNotIn('value-direction', ids('## 1. The value {#value}\n\nThe optimistic case is worth more than the share price.'))
+        self.assertIn('case-claim', ids('## 1. The value {#value}\n\nNo version of the model comes near the price.'))
+        self.assertIn('case-claim', ids('## 1. The value {#value}\n\nNo scenario reaches the price.'))      # the optimistic case is 1.2 of it
+
+    def test_the_v015_rules_are_enforced(self):
+        from investmentideas import quality as Q
+        from investmentideas import report_trace as T
+        pool = T.Pool('Acme', 2026)
+
+        def ids(text):
+            return {i['id'] for i in Q._statement_issues(text, Q.writer_units(text), pool, None)}
+        head = '## 1. The business {#business}\n\n'
+        self.assertIn('source-key', ids(head + 'Revenue is reported by segment (source S3).'))
+        self.assertIn('paren-navigation', ids(head + 'The margin moved little (see the section on the forecast).'))
+        self.assertIn('quote-speaker', ids(head + 'The plan was described as "a people-led, tech-powered omnichannel retailer".'))
+        self.assertNotIn('quote-speaker', ids(head + 'The chief executive said on the April 2026 call "we are a people-led retailer".'))
+        self.assertIn('heading-claim', ids('## 4. Acme beats every peer on cost {#industry}\n\nText.'))
+        self.assertNotIn('heading-claim', ids('## 4. The industry and what would change the view {#industry}\n\nText.'))

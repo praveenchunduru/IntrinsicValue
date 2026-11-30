@@ -1372,6 +1372,8 @@ class ScopeGateTests(unittest.TestCase):
         ('scope unread', {'supported': None, 'category': None, 'reasons': ['Scope not read: submissions index unavailable'],
                           'evidence': {}}, ('could not be read', 'submissions index unavailable')),
         ('no scope reading at all', None, ('was not read',)),
+        ('supported flag with another category', {'supported': True, 'category': 'reit', 'reasons': [], 'evidence': {}},
+         ('reit',)),
     )
 
     def collector(self, scope):

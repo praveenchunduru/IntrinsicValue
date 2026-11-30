@@ -2450,15 +2450,18 @@ def _statement_issues(draft, units, pool, headline):
                             break
             if cases and price:
                 m = _CASE_NONE.search(sentence)
+                scenarios_only = bool(re.search(r'\bscenarios?\b|\b(?:three|3)\s+cases\b|pessimistic|optimistic|\bbase\b', sentence, re.I)) and \
+                    not re.search(r'\b(?:version|convention|setting|variant|combination)s?\b', sentence, re.I)
+                every = [r * price for r in ratios.values()] if scenarios_only and ratios else cases      # "no scenario ...": the three scenarios
                 if m:
-                    top = max(cases)
+                    top = max(every)
                     near = re.search(r'near|close|within', m.group('verb'), re.I)
                     if (top >= price * (0.8 if near else 0.995)):
                         case_claims.append(f'{sentence[:170]}: the model has a case at ${top:,.2f} against a price of ${price:,.2f}')
                 m = _CASE_ALL.search(sentence)
                 if m:
                     below = re.match(r'below|under|beneath|less|short', m.group('dir'), re.I)
-                    top, bottom = max(cases), min(cases)
+                    top, bottom = max(every), min(every)
                     if (below and top >= price) or (not below and bottom <= price):
                         case_claims.append(f'{sentence[:170]}: the model\'s cases run from ${bottom:,.2f} to ${top:,.2f} against a price of ${price:,.2f}')
             m = _REACHED.search(sentence)

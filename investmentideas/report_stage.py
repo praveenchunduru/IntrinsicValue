@@ -329,9 +329,11 @@ def scope_problem(history):
     supported = scope.get('supported')
     reasons = [str(r) for r in (scope.get('reasons') or []) if r]
     why = ' '.join(reasons[:3])
-    if supported is True:
-        return None
-    if supported is False:
+    category_raw = scope.get('category')
+    other_category = isinstance(category_raw, str) and category_raw.strip() and category_raw.strip().lower() != 'operating'
+    if supported is True and not other_category:
+        return None                      # a record that says supported but names another category is inconsistent: it stops
+    if supported is False or (supported is True and other_category):
         category = str(scope.get('category') or 'unclassified').replace('_', ' ')
         return (f'version 1 does not cover this filer: its category is {category}' + (f' ({why})' if why else '') +
                 '. Version 1 covers US domestic 10-K filers other than banks, insurers, other financials, REITs, utilities, '

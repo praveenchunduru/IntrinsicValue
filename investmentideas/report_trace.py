@@ -631,7 +631,8 @@ _CHANGE_GOV = re.compile(
     r"decreas(?:e|ed|es|ing)|grew|grows?|grown|growing|gain(?:ed|s|ing)?|lost|los(?:e|es|ing)|widen(?:ed|s|ing)?|"
     r"narrow(?:ed|s|ing)?|expand(?:ed|s|ing)?|shr[aiu]nk|shrinks?|shrinking|climb(?:ed|s|ing)?|jump(?:ed|s|ing)?|"
     r"surg(?:e|ed|es|ing)|improv(?:e|ed|es|ing)|add(?:ed|s|ing)?|cut|cuts|cutting|lift(?:ed|s|ing)?|slip(?:ped|s)?|swung|"
-    r"swings?|moved?|moves|chang(?:e|ed|es|ing)|up|down|by)\s+(?:(?:about|roughly|nearly|almost|only|just|some|around|another|"
+    r"swings?|moved?|moves|chang(?:e|ed|es|ing)|up|down|by)\s+(?:(?!(?:to|from|at|of|was|were|is|are|in|on|for|and|than|against|with)\b)[\w'\u2019-]+\s+){0,2}"
+    r"(?:(?:about|roughly|nearly|almost|only|just|some|around|another|"
     r"an\s+additional|a\s+further|as\s+much\s+as|more\s+than|less\s+than|over|at\s+least)\s+)?(?:US)?\$?\s*$", re.I)
 _CHANGE_AFTER = re.compile(r"^\s*(?:%|percent|points?|pp|bps?|basis\s+points?)?\s*(?:higher|lower|more|less|faster|slower|ahead|"
                            r"behind|greater|smaller|wider|narrower|larger|bigger)\b", re.I)
@@ -646,7 +647,7 @@ _GROUP_INDEX = re.compile(r"\b(?:S&P\s*500|the\s+index|benchmark)\b", re.I)
 _GROUP_OTHER = re.compile(r"\b(?:industry|sector|market(?!\s+(?:price|value|cap\w*|data|share|rates?|capital\w*|consensus))|"
                           r"average\s+(?:company|retailer|firm|peer|business)|typical\s+(?:company|retailer|firm|business)|"
                           r"most\s+(?:retailers|companies|firms)|all\s+(?:retailers|companies|firms))\b", re.I)
-_POSSESSIVE = re.compile(r"((?:[A-Z][\w&.-]*(?:['\u2019]s)?\s+){0,3}[A-Z][\w&.-]*)(?:['\u2019]s|(?<=s)['\u2019])(?=\s)")
+_POSSESSIVE = re.compile(r"((?:[A-Z][\w&.-]*(?:['\u2019]s)?\s+){0,3}[A-Z][\w&.-]*)(?:['\u2019]s|(?<=s)['\u2019])(?=\s+[a-z])")
 _GENERIC_OWNERS = {'management', 'investors', 'analysts', 'shareholders', 'the', 'we', 'our', 'fy', 'sec', 'gaap', 'it', 'its', 'this',
                    'that', 'these', 'those', 'one', 'each', 'every', 'both', 'all', 'no', 'a'}
 _OF_REVENUE = re.compile(r"^\s*(?:of|on)\s+(?:(?:its|the|total|net|segment|consolidated|our)\s+)*(?:revenues?|sales|net sales)\b", re.I)
@@ -805,10 +806,12 @@ class Context:
         years = years_of(clause)
         subjects = named_subjects(self.pool, clause) if clause.strip() else set()
         metrics = metric_words(clause)
+        if figure is not None and re.match(r'\s*(?:of|to)\s+(?:the\s+)?(?:share\s+|market\s+|stock\s+)?price\b', self.sentence[figure.end:figure.end + 40]):
+            metrics = metrics | {'value', 'price'}            # "74% of the share price" is the model's value to price
         if 'revenue' in metrics and figure is not None and _OF_REVENUE.match(self.sentence[figure.end:figure.end + 60]):
             # "operating profit of $13.8B was 28.7% of revenue": revenue is the base, the line is the profit line's margin
-            rest = (metric_words(self.sentence[:figure.start]) | (self.previous_metrics if not metric_words(self.sentence[:figure.start]) else frozenset())) \
-                & {'profit', 'expense', 'cash', 'capex', 'tax', 'dividend', 'repurchase', 'eps', 'advertising'}
+            rest = metric_words(self.sentence[:figure.start]) & {'profit', 'expense', 'cash', 'capex', 'tax', 'dividend', 'repurchase', 'eps',
+                                                                  'advertising'}
             if rest:
                 metrics = (metrics - {'revenue', 'share'}) | rest | ({'margin'} if rest & {'profit'} else frozenset())
         return years, subjects, metrics
@@ -825,8 +828,11 @@ class Context:
             return None                  # "the 15% row" names the case whose own parameter is that value
         sensitive = bool(entry.metrics & {'margin', 'growth', 'roic'}) and entry.unit in ('pct', 'pts', 'bp')
         local = self.local_before(figure) if figure is not None else ''
-        price_figure = figure is not None and figure.units[0] in ('usd_ps', 'usd') and bool(_PRICE_CLAUSE.search(local)) and \
-            not _VALUE_WORDS.search(local)
+        price_figure = False
+        if figure is not None and figure.units[0] in ('usd_ps', 'usd'):
+            prices = [m.start() for m in _PRICE_CLAUSE.finditer(local)]
+            values = [m.start() for m in _VALUE_WORDS.finditer(local)]
+            price_figure = bool(prices) and (not values or max(prices) > max(values))      # the price is the nearest thing named
         if price_figure and is_value_per_share(entry):
             return 'is a value per share, where the clause names the share price'
         kind_problem = self._kind_problem(entry, figure) if figure is not None else None
