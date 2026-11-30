@@ -2421,6 +2421,7 @@ def _price_and_ratios(pool, headline):
 def _statement_issues(draft, units, pool, headline):
     from . import report_trace as RT
     issues = []
+    pool = pool if hasattr(pool, 'entries') else None
     price, ratios, cases = _price_and_ratios(pool, headline) if pool is not None else (None, {}, [])
     direction, case_claims, reached = [], [], []
     record_high = required = None

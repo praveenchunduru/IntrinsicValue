@@ -1405,6 +1405,8 @@ def add_record(pool, record, base_fy=None):
             if u:
                 over = (compound and u == 'pct' and kind == 'level') if sp is None else sp     # a figure over a span of years
                 what = k or ('pts' if u == 'pts' else 'rate' if (over and u == 'pct' and sp is None) else 'level')
+                if what == 'level' and u in ('pct', 'usd', 'usd_ps', 'x') and _EFFECT_LABEL.search(f'{n or ""} {line or ""}'):
+                    what = 'effect' if u == 'pct' else 'change_abs'      # a fact whose own label says it is an effect or a change
                 pool.add(value, u, subject=subj if subj is not None else None, years=yrs, noun=n, scenario=scenario,
                          tokens=tokens if toks is None else toks, origin=origin, rate=rate_kind(n) if u == 'pct' else None,
                          line=line, span=bool(over), kind=what)

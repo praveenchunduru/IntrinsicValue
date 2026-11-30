@@ -976,7 +976,7 @@ class KOCatalogTests(unittest.TestCase):
         cut = W.apply_edits(body, [{'finding': 'F1', 'quote': 'level(a)**\n\nAfter', 'replacement': 'After'}], findings, ([], [], []))
         self.assertIn('exhibit line', cut[1][0]['reason'])
         head = W.apply_edits(body, [{'finding': 'F1', 'quote': '## 1. The business {#business}',
-                                     'replacement': '## 1. The business earns its margin from brands {#business}'}], findings, ([], [], []))
+                                     'replacement': '## 1. The business and its brands {#business}'}], findings, ([], [], []))
         self.assertTrue(head[1][0]['applied'], head[1])
         moved = W.apply_edits(body, [{'finding': 'F1', 'quote': '## 1. The business {#business}',
                                       'replacement': '## 1. The business {#record}'}], findings, ([], [], []))
