@@ -889,7 +889,7 @@ A claim is a dict with no free text:
 ``type`` and ``facts`` are required; no other key is accepted. ``variant`` picks one of the type's phrasings
 (each states the same thing); without it the phrasing is chosen from the exhibit key and the fact ids, so a
 report does not read as one mould but the same claim always gives the same sentence. ``precision`` sets the
-decimals of every figure in the sentence; without it each figure is printed at the precision its own table prints
+decimals of every figure in the sentence, cut back to the decimals the cited facts' tables print (a precision never prints a figure finer than its table); without it each figure is printed at the precision its own table prints
 (one decimal for a percent or a multiple), and never at more: a change that rounds to zero at that precision is told as
 level ("held at 24.9%"), not printed. The result is a ``Title``: ok, text, problems (each a plain sentence), facts, variant.
 
