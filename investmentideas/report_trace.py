@@ -129,7 +129,7 @@ def _norm(text):
 
 
 # ---------------------------------------------------------------- periods and conditions
-_FY = re.compile(r'\bFY\s?(\d{4})\b|\bfiscal(?:\s+year)?\s+(\d{4})\b', re.I)
+_FY = re.compile(r"\bFY\s?'?(\d{4})\b|\bfiscal(?:\s+year)?\s+(\d{4})\b|\b(\d{4})\s+fiscal\s+year\b|\bFY\s?'?(\d{2})\b(?!\.\d|%)", re.I)
 _CAL = re.compile(r'(?<![\w$.])((?:19|20)\d\d)(?![\w%]|\.\d)')
 
 
@@ -143,6 +143,10 @@ def _month_number(name):
     return next((i + 1 for i, month in enumerate(MONTHS) if month[:3] == key), None)
 
 
+_PERIOD_END_DATE = re.compile(r'\b(?P<len>year|twelve\s+months|12\s+months|fiscal\s+year|quarter|three\s+months|half|six\s+months|nine\s+months|period)'
+                              r'\s+(?:ended|ending|to|through)\s+(?P<month>' + _MONTH_RE + r')\s+\d{1,2},?\s+(?P<year>(?:19|20)\d\d)\b', re.I)
+
+
 def years_of(text, fye_month=None):
     """{(year, 'fy' or 'cal')} the text names: FY2026, fiscal 2026, and calendar years (2025). A month and year
     ("January 2025", "the quarter to October 2025") is resolved with the filer's fiscal year end (``fye_month``) into the
@@ -151,6 +155,17 @@ def years_of(text, fye_month=None):
     out = set()
     text = text or ''
     if fye_month:
+        def period_end(m):
+            month, year = _month_number(m.group('month')), int(m.group('year'))
+            if month is None:
+                return m.group(0)
+            if month != fye_month and re.match(r'(?:year|twelve|12|fiscal)', m.group('len'), re.I):
+                out.add((INVALID_YEAR, 'fy'))             # "the year ended December 31, 2025" for a filer whose year ends in January
+            else:
+                out.add((year + (1 if month > fye_month else 0), 'fy'))
+            return m.group('len') + ' '
+        text = _PERIOD_END_DATE.sub(period_end, text)
+
         def month_year(m):
             month = _month_number(m.group(1))
             year = int(m.group(2))
@@ -163,7 +178,7 @@ def years_of(text, fye_month=None):
             return ' ' * len(m.group(0))
         text = _MONTH_YEAR_DATE.sub(month_year, text)
     for m in _FY.finditer(text):
-        out.add((int(m.group(1) or m.group(2)), 'fy'))
+        out.add((int(m.group(1) or m.group(2) or m.group(3) or '20' + m.group(4)), 'fy'))
     stripped = _FY.sub(' ', text)
     for m in _CAL.finditer(stripped):
         year = int(m.group(1))
@@ -194,8 +209,14 @@ _FORECAST_WORDS = re.compile(r'\b(?:forecast(?:s|ed)?|project(?:s|ed|ion)?|expec
 
 
 def _stated_years(text, fye_month=None):
-    """The years a text names as a period: not the year of a full date ("as of November 25, 2026")."""
-    return years_of(_FULL_DATE.sub(' ', text or ''), fye_month)
+    """The years a text names as a period: not the year of a full date ("as of November 25, 2026"), but the fiscal year a
+    period "ended" on a full date ("the year ended January 31, 2025") is."""
+    if fye_month:
+        ended = {pair for pair in years_of(''.join(m.group(0) + ' ' for m in _PERIOD_END_DATE.finditer(text or '')), fye_month)}
+        text = _PERIOD_END_DATE.sub(' ', text or '')
+    else:
+        ended = set()
+    return years_of(_FULL_DATE.sub(' ', text or ''), fye_month) | ended
 
 
 # The length of a period a sentence names when it is not a year: a quarter, a half or nine months. An annual figure is
@@ -660,12 +681,14 @@ _FRACTION = re.compile(
     r'(?<![\w-])(?P<num>a|an|one|two|three|four|five|six|seven|eight|nine)[- ](?P<den>thirds?|fourths?|quarters?|fifths?|sixths?|'
     r'sevenths?|eighths?|ninths?|tenths?)(?![\w-])(?!\s+(?:quarter|party|time|year|case|tier|round|wave|leg|consecutive|straight|day|'
     r'week|month|place|largest|biggest|segment|of\s+(?:the\s+)?(?:fiscal|year|quarter)))', re.I)
-_HALF = re.compile(r'(?<![\w-])(?<!first )(?<!second )(?<!1st )(?<!2nd )(?:half|halves)(?![\w-])(?!\s+(?:a\s+(?:percentage\s+)?point|year|'
+_HALF = re.compile(r'(?<![\w-])(?<!first )(?<!second )(?<!1st )(?<!2nd )(?:one-|a\s+)?(?:half|halves)(?![\w-])(?!\s+(?:a\s+(?:percentage\s+)?point|year|'
                    r'yearly|of\s+(?:the\s+)?(?:fiscal|year)|the\s+year))(?!-(?:year|point))', re.I)
 _IN_TEN = re.compile(r'\b(?P<num>one|two|three|four|five|six|seven|eight|nine)\s+(?:in|out\s+of)\s+(?P<den>three|four|five|six|eight|ten|twenty)\b', re.I)
-_MULTIPLE = re.compile(r'(?<![\w-])(?:(?P<mult>doubl(?:ed|es|ing)|tripl(?:ed|es|ing)|quadrupl(?:ed|es|ing)|halv(?:ed|es|ing))|'
+_MULTIPLE = re.compile(r'(?<![\w-])(?:(?P<mult>doubl(?:ed|es|ing)|tripl(?:ed|es|ing)|trebl(?:ed|es|ing)|quadrupl(?:ed|es|ing)|halv(?:ed|es|ing)|'
+                       r'double(?![- ](?:digit|digits|check|counted|counting|entry|click|down|dip|take|header))|triple(?![- ](?:digit|digits|a\b|net|play))|'
+                       r'quadruple)|'
                        r'(?P<twice>twice)|(?P<fold>(?:two|three|four|five|six|seven|eight|nine|ten)[- ]?fold))(?![\w-])', re.I)
-_MULT_VALUE = {'doubl': 2.0, 'tripl': 3.0, 'quadrupl': 4.0, 'halv': 0.5}
+_MULT_VALUE = {'doubl': 2.0, 'tripl': 3.0, 'trebl': 3.0, 'quadrupl': 4.0, 'halv': 0.5}
 _FOLD = {'two': 2.0, 'three': 3.0, 'four': 4.0, 'five': 5.0, 'six': 6.0, 'seven': 7.0, 'eight': 8.0, 'nine': 9.0, 'ten': 10.0}
 _COUNTED = re.compile(r'(?<![\w-])(?P<w>two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:main|major|reportable|operating|'
                       r'business|distinct|different|other|top|largest|biggest)\s+)?(?P<noun>segments|companies|peers|rivals|competitors|retailers|'
@@ -725,10 +748,15 @@ _LOWEST = re.compile(r'\bat least\b|\bfloor\b|\bmost generous\b|\blowest\b|\bmin
 _HIGHEST = re.compile(r'\bat most\b|\bhighest\b|\bpeak\b|\bbest\b|\bceiling\b|\bmaximum\b|\brecord\b|\bas high as\b', re.I)
 
 
+_DATE_COMMA = re.compile(_MONTH_RE + r'\s+\d{1,2},(?=\s+(?:19|20)\d\d)')
+
+
 def clause_bounds(sentence, start, end):
-    bounds = [0] + [m.end() for m in _CLAUSE.finditer(sentence) if m.end() <= start] + [len(sentence)]
+    # The comma in "January 31, 2025" does not end a clause (the year is part of the date).
+    masked = _DATE_COMMA.sub(lambda m: m.group(0)[:-1] + ' ', sentence)
+    bounds = [0] + [m.end() for m in _CLAUSE.finditer(masked) if m.end() <= start] + [len(sentence)]
     left = max(b for b in bounds if b <= start)
-    right = min([m.start() for m in _CLAUSE.finditer(sentence) if m.start() >= end] + [len(sentence)])
+    right = min([m.start() for m in _CLAUSE.finditer(masked) if m.start() >= end] + [len(sentence)])
     return left, right
 
 
@@ -808,50 +836,76 @@ def _strip_possessive(token):
     return re.sub(r"(?:['\u2019]s|(?<=s)['\u2019])$", '', token)
 
 
-def unknown_names(pool, text, *, sentence_initial=False):
-    """[(start, end, name)] of the proper-noun phrases in ``text`` that the pool cannot resolve to a company, a segment, a peer
-    or the index: capitalized words (with "of" and "&" joining them), outside the words listed as no names."""
+_SUFFIXES = {'inc', 'corp', 'corporation', 'co', 'company', 'plc', 'ltd', 'llc', 'holdings', 'group', 'sa', 'ag', 'nv', 'se'}
+_ATTRIBUTION = re.compile(r'(?:according\s+to|per|from|via|by|source|said|says|told|writes|wrote|notes|noted|reported\s+by|estimates?\s+by|'
+                          r'in\s+a\s+(?:note|report)\s+by)\W*$', re.I)
+_ACRONYM_CUE = re.compile(r'(?:\b(?:at|for|than|against|versus|vs\.?|with|like|unlike|and)\s+)$', re.I)
+
+
+def name_mentions(pool, text, *, sentence_initial=False):
+    """[(start, end, name, canonical)] of the names in ``text``, in order: a known subject (company, segment, peer, peer median
+    or index) carries its canonical name; any other proper-noun phrase (capitalized words, with "of" and "&" joining them,
+    outside the words listed as no names) carries None. A name introduced as a source ("according to Moody's") is left out."""
     tokens = [(m.start(), m.end(), m.group(0)) for m in _NAME_TOKEN.finditer(text)]
-    known = [False] * len(tokens)
+    known = [None] * len(tokens)
     norms = [_norm(_strip_possessive(t)) for _, _, t in tokens]
-    for i in range(len(tokens)):
-        if known[i]:
-            continue
+    spans = []
+    i = 0
+    while i < len(tokens):
         for j in range(min(len(tokens), i + 6), i, -1):
-            if ' '.join(norms[i:j]).strip() in pool.subjects:
+            key = ' '.join(norms[i:j]).strip()
+            if key in pool.subjects:
                 for k in range(i, j):
-                    known[k] = True
+                    known[k] = pool.subjects[key]
+                spans.append((i, j))
+                i = j - 1
                 break
+        i += 1
+
     def capital(i):
         t = _strip_possessive(tokens[i][2])
-        return bool(t) and t[0].isupper() and not known[i] and not any(c.isdigit() for c in t) and len(t.strip('.')) >= 2 and \
-            t.lower().strip('.') not in _NOT_NAMES and not (t.isupper() and len(t) <= 5 and t.lower() in _NOT_NAMES)
-    out, i = [], 0
+        return bool(t) and t[0].isupper() and known[i] is None and not any(c.isdigit() for c in t) and len(t.strip('.')) >= 2 and \
+            t.lower().strip('.') not in _NOT_NAMES
+
+    def adjacent(a, b):
+        return re.fullmatch(r'\s*', text[tokens[a][1]:tokens[b][0]]) is not None
+    out = [(tokens[i][0], tokens[j - 1][1], text[tokens[i][0]:tokens[j - 1][1]], known[i]) for i, j in spans]
+    i = 0
     while i < len(tokens):
         if not capital(i):
             i += 1
             continue
         j = i + 1
         while j < len(tokens):
-            if capital(j) and re.fullmatch(r'\s*', text[tokens[j - 1][1]:tokens[j][0]]):
+            if capital(j) and adjacent(j - 1, j):
                 j += 1
-            elif tokens[j][2].lower() in ('of', '&', 'and') and j + 1 < len(tokens) and capital(j + 1) and \
-                    re.fullmatch(r'\s*', text[tokens[j - 1][1]:tokens[j][0]]) and tokens[j][2].lower() != 'and':
+            elif tokens[j][2].lower() in ('of', '&') and j + 1 < len(tokens) and capital(j + 1) and adjacent(j - 1, j) and adjacent(j, j + 1):
                 j += 2
             else:
                 break
-        name = text[tokens[i][0]:tokens[j - 1][1]]
-        first_word = tokens[i][0] == len(text) - len(text.lstrip())
+        while j < len(tokens) and tokens[j][2].lower().strip('.,') in _SUFFIXES and adjacent(j - 1, j):
+            j += 1                                # "Tesco PLC", "Aldi Inc."
+        first_in_text = not text[:tokens[i][0]].strip()
+        after = text[tokens[j - 1][1]:]
         single = j - i == 1
-        if single and first_word and sentence_initial and not _REPORT_VERBS.match(text[tokens[j - 1][1]:]):
-            i = j
-            continue                              # a sentence opens with a capital: a name only when a verb of reporting follows
-        if single and tokens[i][2].isupper() and len(tokens[i][2]) <= 4:
-            i = j
-            continue                              # an acronym alone is no company
-        out.append((tokens[i][0], tokens[j - 1][1], name))
+        word = tokens[i][2]
+        skip = False
+        if single and first_in_text and sentence_initial and not _REPORT_VERBS.match(after):
+            skip = True                       # a sentence opens with a capital: a name only when a verb of reporting follows it
+        elif single and word.isupper() and len(word) <= 5 and not (_REPORT_VERBS.match(after) or _ACRONYM_CUE.search(text[:tokens[i][0]])):
+            skip = True                       # an acronym alone is no company unless it reports or is compared
+        elif _ATTRIBUTION.search(text[max(0, tokens[i][0] - 28):tokens[i][0]]):
+            skip = True
+        if not skip:
+            out.append((tokens[i][0], tokens[j - 1][1], text[tokens[i][0]:tokens[j - 1][1]], None))
         i = j
-    return out
+    return sorted(out)
+
+
+def unknown_names(pool, text, *, sentence_initial=False):
+    """[(start, end, name)] of the proper-noun phrases in ``text`` that the pool cannot resolve to a company, a segment, a
+    peer or the index."""
+    return [(a, b, n) for a, b, n, c in name_mentions(pool, text, sentence_initial=sentence_initial) if c is None]
 
 
 class Context:
@@ -933,18 +987,13 @@ class Context:
         found = []
         for rx, name in ((_GROUP_PEER, 'peer median'), (_GROUP_INDEX, 'S&P 500'), (_GROUP_OTHER, UNRESOLVED + 'group')):
             found += [(m.end(), name) for m in rx.finditer(local)]
-        # Any other proper name in the clause, or in the phrase that opens the sentence ("For Home Depot, ...", "At Zenith
-        # Holdings the ..."), or right after the figure ("4.2% at Home Depot"), that no known subject owns.
-        lead_end = self.sentence.find(',')
+        # The subject a figure belongs to is the last name before it in the sentence ("Home Depot earned ...", "For Home Depot,
+        # revenue was ...", "At Zenith Holdings the margin was ..."), or the name right after it ("4.2% at Home Depot"). A name
+        # that no known subject owns (the company, a segment, a peer, the index) makes the figure no figure of the company's.
         offset = figure.start - len(local)
-        for start, end, name in unknown_names(self.pool, self.sentence[:figure.start], sentence_initial=True):
-            if end > offset:
-                found.append((end - offset, UNRESOLVED + 'outside company'))
-        left_bound = clause_bounds(self.sentence, figure.start, figure.end)[0]
-        if 0 < lead_end < figure.start and left_bound > 0 and not named_subjects(self.pool, self.sentence[left_bound:figure.start]):
-            lead = self.sentence[:lead_end]
-            if re.match(r'^\s*(?:For|At|In|On|Among|With|Within|By|Against)\b', lead) and unknown_names(self.pool, lead):
-                found.append((len(local) + 0, UNRESOLVED + 'outside company'))
+        mentions = name_mentions(self.pool, self.sentence[:figure.start], sentence_initial=True)
+        if mentions and mentions[-1][3] is None:
+            found.append((max(0, mentions[-1][1] - offset), UNRESOLVED + 'outside company'))
         after = re.match(r'^\s*(?:%|percent|points?|pts|x|times)?\s*(?:at|for|of|by|from|in|on)\s+([A-Z][^,.;()]{0,60})', self.sentence[figure.end:])
         if after and unknown_names(self.pool, after.group(1)):
             found.append((len(local) + 1, UNRESOLVED + 'outside company'))

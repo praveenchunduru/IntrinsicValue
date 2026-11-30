@@ -1991,7 +1991,7 @@ _SUPERLATIVES = (
                            r'answer|explanation|version|terms)\b)', re.I)),
     ('record', re.compile(r'\brecord\s+(?:highs?|lows?|levels?|years?|margins?|profits?)\b|\bon\s+record\b|\ball[- ]time\b|'
                           r'\bever\s+(?:recorded|reported|earned|posted)\b|\b(?:a|new)\s+record\b(?!\s+(?:of|held|shows?|in\s+the\s+filings))|'
-                          r'\bin\s+(?:the|its|our)\s+(?:full\s+|entire\s+|whole\s+)?(?:record|history)\b|\bof\s+all\s+time\b|'
+                          r'\bin\s+(?:the|its|our|the\s+company[\x27\u2019]s)\s+(?:full\s+|entire\s+|whole\s+)?(?:record|history)\b|\bof\s+all\s+time\b|'
                           r'(?<![\w-])ever(?![\w-])(?!\s+(?:since|so))', re.I)),
     ('never', re.compile(r'\b(?:has|have|had|was|were|is)\s+never\b|\bnever\s+(?:once\s+)?(?:cut|fell|fallen|missed|lost|reported|'
                          r'raised|exceeded|earned|dropped|declined|grew|grown|paid|posted|failed|reached|recovered|regained)\b', re.I)),
@@ -2116,7 +2116,7 @@ def superlative_problems(units, record, facts=(), pool=None):
 _GROUP_SCOPE = re.compile(r'\bof (?:any|all|the (?:group|peers|six|five|four|\d+) ?(?:companies|retailers|rivals|peers|segments)?)\b|'
                           r'\bamong\b|\bof (?:its|the) (?:peers|rivals|competitors|group)\b|\bin (?:the|its) (?:industry|group|sector)\b|'
                           r'\b(?:retailers?|rivals?|peers?|competitors?|companies)\b', re.I)
-_TIME_SCOPE = re.compile(r'\bin (?:the|its|our) (?:full |entire |whole )?(?:record|history)\b|\bof all time\b|\ba record\b|\bon record\b|\brecord\s+(?:highs?|lows?|levels?|years?)\b|\bsince\b|\bin (?:the )?(?:last |past )?(?:\d+|'
+_TIME_SCOPE = re.compile(r'\bin\s+(?:a|the\s+last|the\s+past)\s+(?:decade|generation)\b|\bin (?:the|its|our|the company[\x27\u2019]s) (?:full |entire |whole )?(?:record|history)\b|\bof all time\b|\ba record\b|\bon record\b|\brecord\s+(?:highs?|lows?|levels?|years?)\b|\bsince\b|\bin (?:the )?(?:last |past )?(?:\d+|'
                          r'two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|twenty) '
                          r'(?:fiscal )?years\b|\bof the (?:decade|record)\b|\bever\b|\bin (?:its|our) (?:history|record)\b|'
                          r'\ball[- ]time\b', re.I)
@@ -2168,7 +2168,7 @@ def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool)
             return f'no {direction or "highest or lowest"} fact of the record holds this line'
         named_others = {s for s in subjects if s not in ('S&P 500', 'peer median')}
         reasons = []
-        if _TIME_SCOPE.search(sentence) and not _WINDOW.search(sentence) and not years and not figs and not named_others:
+        if _TIME_SCOPE.search(sentence) and not _WINDOW.search(sentence) and not years and not figs:
             return (f'the {direction or "extreme"} over time names no year and no figure, so the record holds nothing to check it '
                     f'against')
         for f in extremes:
@@ -2185,7 +2185,12 @@ def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool)
                     continue
             elif pool is not None:
                 holder, _ = pool.subject_of(leader)
-                if named_others and holder not in named_others:
+                unit_ = _fact_units(f)
+                states_value = any(unit_ and ((unit_[0] == 'pct' and 'pct' in fig.units[:1]) or unit_[0] in fig.units[:1]) and
+                                   _figure_is(fig, value, f) for fig in figs)
+                # A highest or lowest of companies, segments or versions belongs to its holder: the sentence names it, or states
+                # the holder's value. A sentence about a year does not take a segment's extreme.
+                if (named_others and holder not in named_others) or (not named_others and not states_value and (years or figs)):
                     reasons.append(f'the record has {leader} {f.get("which") or "first"}' +
                                    (f', at {_shown(f, value)}' if value is not None else ''))
                     continue
