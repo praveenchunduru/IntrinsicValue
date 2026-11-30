@@ -1802,7 +1802,7 @@ NOTE_KEYS = (('segment_note', r'segment'),
              ('revenue_note', r'^(?:net\s+)?(?:operating\s+)?revenues?$|^revenues?\s+(?:recognition|from\s+contracts.*)$|'
                               r'^revenues?\s+and\s+|^net\s+sales$|^sales$|^revenue\s+by\s+|^revenues?\b|'
                               r'^(?:net\s+)?product\s+(?:sales|revenues?)\b|\bnet\s+(?:product\s+)?(?:sales|revenues?)\b|'
-                              r'noninterest\s+(?:revenue|income)|revenues?\s+from\s+contracts|revenue\s+recognition|'
+                              r'noninterest\s+(?:revenue|income)|revenues?\s+from\s+contracts|revenue\s+recognition|\brevenues?\s+information\b|'
                               r'disaggregat\w*(?:\W+\w+){0,4}?\W+(?:revenues?|sales)|(?:revenues?|sales)(?:\W+\w+){0,4}?\W+disaggregat|'
                               # ASC 606's other disclosures, under their own titles ("Contract Balances and Performance Obligations").
                               r'contract\s+(?:balances?|assets?\s+and\s+(?:contract\s+)?liabilities|liabilities)|(?:remaining\s+)?performance\s+obligations'),
@@ -3553,8 +3553,6 @@ def _table_cell(lines, index, text):
         return True  # a diagram's box: "Bonus" / "CEO:" / "15% Other NEOs: 40%"
     before, other = [], index - 1
     while other >= 0 and len(before) < 2 and index - other <= 6:
-        if _is_page_break(text, lines[other][0]):
-            break
         line = lines[other][2]
         other -= 1
         if _PAGE_ONLY.match(line) or _TOC_LINK.match(line) or _is_furniture(line, text):
@@ -4822,6 +4820,9 @@ def page_break_run_on(text, end, core=None, seen=None, next_note=None):
             return line  # the next page opens with a sub-heading of the same topic
         if seen is not None:
             seen.append(line)
+            if following:
+                seen.append(following)
+                seen.append(f'{line} {following}')
         return None
     return None
 
@@ -4833,6 +4834,7 @@ _ITEM_OF_KEY = {('10-K', 'business'): '1', ('10-K', 'risk_factors'): '1A', ('10-
 _RUN_INTO = {
     'summary_compensation_table': re.compile(
         r"(?i)^(?:(?:fiscal\s+)?(?:20\d\d\s+)?grants? of plan[- ]based awards|outstanding equity awards|"
+        r"outstanding (?:option|share)[- ]based|"
         r"(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested|potential payments|(?:ceo\s+)?pay ratio|"
         r"pay versus performance|director compensation|compensation discussion (?:and|&) analysis)\b.{0,80}$"),
     'beneficial_ownership': re.compile(

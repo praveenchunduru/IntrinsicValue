@@ -325,5 +325,52 @@ class SafeGapRecoveryTests(unittest.TestCase):
         self.assertTrue(D._TOPIC_OWN['long_term_incentive'].match('Equity-Based Compensation'))
 
 
+class CrossSetWarningHonestyTests(unittest.TestCase):
+    """Additional warning-honesty checks found during cross-set audit."""
+
+    COMPANY = {'cik': 1234, 'ticker': 'ZZZ', 'issuer': 'Zed Co'}
+    ROW = {'accessionNumber': '0000001234-26-000001', 'form': '10-K', 'filingDate': '2026-02-01', 'reportDate': '2025-12-31',
+           'primaryDocument': 'main.htm'}
+
+    def test_option_and_share_based_awards_table_follows_sct_with_no_warning(self):
+        self.assertTrue(D._RUN_INTO['summary_compensation_table'].match('Outstanding Option-Based and Share-Based Awards'))
+
+    def test_wrapped_next_section_heading_or_banner_over_grants_after_break_carries_no_warning(self):
+        footer = 'Acme Widgets Corporation 2026 Proxy Statement 47'
+        table = '\n'.join(['Summary Compensation Table', 'Name Year Salary Total', 'Jane Roe 2025 500,000 900,000'])
+        for after in (
+            ['Other Executive Compensation Information and Tables', '2025 Grants of Plan-Based Awards', PROSE],
+            ['COMPENSATION', 'DISCUSSION AND ANALYSIS', PROSE],
+        ):
+            text = '\n'.join([table, footer] + after)
+            end = text.index(after[0])
+            found = collector(StubCache(text))
+            doc = {'doc_id': 'D1', 'role': 'proxy', 'ticker': 'ZZZ', 'form': 'DEF 14A', 'sections': []}
+            found.texts['D1'] = text
+            entry = found.section(doc, 'summary_compensation_table', 0, end, 'Summary Compensation Table',
+                                  'a heading', check_content=False, check_kind=False)
+            self.assertIsNotNone(entry)
+            self.assertNotIn('warnings', entry, entry.get('warnings'))
+
+    def test_segment_and_other_revenue_information_note_carries_no_unmatched_revenue_warning(self):
+        body = ' '.join([PROSE] * 8)
+        rows = [
+            'Notes to Consolidated Financial Statements',
+            'Note 1. Summary of Significant Accounting Policies', body,
+            'Note 2. Leases', body,
+            'Note 3. Debt', body,
+            'Note 4. Segment, Geographic and Other Revenue Information', body,
+            'Item 9. Changes in and Disagreements with Accountants',
+        ]
+        text = '\n'.join(rows)
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ', 'form': '10-K', 'sections': [], 'url': 'u'}
+        found.texts['D1'] = text
+        found.notes(doc, text, {}, 'annual_report', self.COMPANY, self.ROW, ['segment_note', 'revenue_note'])
+        rev = next(s for s in doc['sections'] if s['key'] == 'revenue_note')
+        self.assertEqual(rev.get('same_as'), 'segment_note')
+        self.assertNotIn('warnings', rev, rev.get('warnings'))
+
+
 if __name__ == '__main__':
     unittest.main()
