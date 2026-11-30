@@ -1196,5 +1196,90 @@ class RenderFourTests(unittest.TestCase):
         shown, href = rh._excel_link({'name': '/Users/someone/Private Folder/model.xlsx', 'href': 'https://example.com/m.xlsx'})
         self.assertEqual((shown, href), ('model.xlsx', 'https://example.com/m.xlsx'))
 
+
+class RenderFiveLayoutTests(unittest.TestCase):
+    """Review render-5, MAJOR 1: medium tables (8 to LONG_TABLE_ROWS rows) flow with 3 rows on each side when moving them
+    whole leaves a page over NEAR_BLANK empty; the print loop tightens near-miss exhibits after a near-blank mid-section page."""
+    PAGE = 1000.0
+
+    def test_medium_table_flows_only_when_keeping_it_whole_leaves_over_a_third_empty(self):
+        h2 = lambda: block('h2', 40, mt=27, mb=12)
+        # 10 rows (530 px) after 580 px of text, followed by a heading (cannot float, compact saves 40 px -> 490 > 420): flows.
+        plan = rh.plan_layout([para(29), table_block(10, row_h=45.0), h2(), para(10)], self.PAGE)
+        self.assertIn(1, plan['flow'])
+        self.assertEqual([g for _, g in plan['empty'] if g > rh.NEAR_BLANK], [])
+        # 7 rows (< MEDIUM_TABLE_ROWS = 8) in the same spot: never split.
+        plan7 = rh.plan_layout([para(29), table_block(7, row_h=65.0), h2(), para(10)], self.PAGE)
+        self.assertNotIn(1, plan7['flow'])
+        # 10 rows when compacting alone makes it fit whole (430 px - 40 px = 390 <= 405 px): kept whole, compacted.
+        plan_fit = rh.plan_layout([para(29), table_block(10, row_h=35.0), h2(), para(10)], self.PAGE)
+        self.assertNotIn(1, plan_fit['flow'])
+        self.assertIn(1, plan_fit['compact'])
+        # Moving it whole leaves only 28% empty (<= 1/3): kept whole.
+        plan_28 = rh.plan_layout([para(36), table_block(10, row_h=35.0), h2(), para(10)], self.PAGE)
+        self.assertNotIn(1, plan_28['flow'])
+
+    def test_flowing_table_keeps_three_rows_on_each_side(self):
+        # 8 rows (20 px each) starting at y=760: 7 rows would fit (760 + 60 + 140 = 960), leaving 1 row for page 2;
+        # put_flow breaks before row 5 instead so rows 5..7 (3 rows) move together to page 2.
+        tbl = table_block(8, row_h=20.0, head=60.0, tail=20.0)
+        sim = rh.simulate([para(38), tbl], self.PAGE, flow={1})
+        self.assertEqual(sim['flow_pages'][1], (1, 2))
+        # Page 2 has thead (22) + 3 rows (60) + tail (20) = 102 px -> gap on page 2 is 898 px.
+        self.assertAlmostEqual(sim['gaps'][1], self.PAGE - (22.0 + 3 * 20.0 + 20.0), places=3)
+        page = str(render())
+        tbl_idx = next(i for i, ln in enumerate(rh._split_main(page)[1]) if ln.startswith('<figure class="exhibit tbl'))
+        out = rh.print_copy(page, {'order': list(range(len(rh._split_main(page)[1]))), 'floats': [], 'clears': [], 'shrink': {}, 'flow': [tbl_idx]})
+        self.assertIn('[data-pb="%d"] tbody>tr:nth-last-child(-n+%d):not(:last-child){break-after:avoid}' % (tbl_idx, rh.FLOW_MIN_ROWS), out)
+
+    def test_print_loop_tightens_near_miss_and_ignores_large_miss(self):
+        page_h = rh._page_size()[1]
+        page = ('<html><head></head><body><main>\n<p>a</p>\n'
+                '<figure class="exhibit chart" id="exhibit-1" data-minh="180.0"><svg></svg></figure>\n'
+                '<figure class="exhibit chart" id="exhibit-2" data-minh="200.0"><svg></svg></figure>\n'
+                '<p>b</p>\n</main></body></html>')
+        blocks = [para(20), fig(260, id='exhibit-1', svg=210.0, minh=180.0),
+                  fig(int(0.43 * page_h), id='exhibit-2', svg=300.0, minh=200.0), para(10)]
+        plan = rh.plan_layout(blocks, page_h)
+        plan = dict(plan, shrink={}, compact=[], flow=[])
+        read = {'empty': [(1, 0.40)], 'opens_exhibit': {2: 2}, 'exhibits': {1: 1, 2: 2}, 'first_lines': {2: 'EXHIBIT 2'}}
+        tried = set()
+        tight = rh._tighten_near_blanks(blocks, plan, page, read, tried)
+        self.assertIsNotNone(tight)
+        self.assertIn(2, tight['shrink'])
+        self.assertGreaterEqual(tight['shrink'][2], max(300.0 * (1 - rh.MAX_SHRINK), 200.0) - 1e-6)
+        # Calling again with the same tried set does not repeat the same tighten.
+        self.assertIsNone(rh._tighten_near_blanks(blocks, tight, page, read, tried))
+        # A chart that missed by 15% of a page (> NEAR_MISS = 8%) is not tightened here.
+        far_blocks = [para(20), fig(260, id='exhibit-1', svg=210.0, minh=180.0),
+                      fig(int(0.55 * page_h), id='exhibit-2', svg=400.0, minh=200.0), para(10)]
+        self.assertIsNone(rh._tighten_near_blanks(far_blocks, plan, page, read, set()))
+
+    def test_appendix_two_line_heading_counts_as_opening_a_section(self):
+        bottom = rh.PAGE['bottom_mm'] / 25.4 * 72
+        text = lambda y, size=10.4, t='Text': {'y': y, 'size': size, 'text': t, 'x': 50.0}
+
+        class Fake:
+            def __init__(self, path):
+                pass
+
+            def pages(self):
+                return [1, 2]
+
+            def dests(self):
+                return {}
+
+            def lines(self, p):
+                return [text(500)] if p == 1 else [text(720, 8.6, 'APPENDIX B'), text(704, 13.0, 'Debt and leases'), text(680)]
+        real = rh._PrintedPDF
+        rh._PrintedPDF = Fake
+        try:
+            read = rh.read_print('x.pdf')
+        finally:
+            rh._PrintedPDF = real
+        self.assertEqual(read['opens_section'], [False, True])
+        self.assertEqual(read['empty'], [])
+
+
 if __name__ == '__main__':
     unittest.main()

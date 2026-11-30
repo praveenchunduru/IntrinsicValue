@@ -184,10 +184,12 @@ class Printed:
         return [ln for ln in self.lines[k] if ln['y'] > MARGIN_BOTTOM_PT - 2]
 
     def opens_section(self, k):
-        """The page opens a section: its first line is a section heading, or the contents list's label (house style v0.10
-        fixes a page break before the contents list, so the page before it is the front matter's last)."""
+        """The page opens a section: its first line is a section heading, an appendix label over its title, or the
+        contents list's label (house style v0.10 fixes a page break before the contents list, so the page before it is
+        the front matter's last)."""
         top = self.body_lines(k)
-        return bool(top) and (top[0]['size'] >= 12.5 or top[0]['text'] == 'CONTENTS')
+        app = len(top) > 1 and bool(re.match(r'^appendix [a-z]$', top[0]['text'], re.I)) and top[1]['size'] >= 12.5
+        return bool(top) and (top[0]['size'] >= 12.5 or app or top[0]['text'] == 'CONTENTS')
 
     def label_pages(self):
         label_page = {}
@@ -589,6 +591,147 @@ class FontPrintTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+def _build_catalog_exhibit(prim, args):
+    import copy
+    fn = getattr(rc, prim)
+    a = copy.deepcopy(args)
+    if prim in ('line_chart', 'mini_line'):
+        return fn(a['x_labels'], a['series'], a.get('spec'))
+    if prim == 'column_chart':
+        return fn(a['categories'], a['series'], a.get('spec'))
+    if prim == 'waterfall':
+        return fn(a['items'], a.get('spec'))
+    if prim == 'scatter':
+        return fn(a['points'], a.get('spec'))
+    if prim == 'small_multiples':
+        return fn(a['panels'], a.get('spec'))
+    if prim == 'heat_grid':
+        return fn(a['row_labels'], a['col_labels'], a['values'], a.get('spec'))
+    return fn(a['rows'], a.get('spec'))
+
+
+class CatalogLongPrintTests(unittest.TestCase):
+    """Review render-5, MAJOR 1: on the five long reports built with the current exhibit catalog, no page is more than a
+    third empty mid-section (a section's last page and the page before a forced section break excluded), contents page
+    numbers match, no heading ends a page, type is at least 7 pt, and medium tables / near-miss tightening hold in print."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.exe = rh.find_chrome()
+        if not cls.exe:
+            raise unittest.SkipTest('no Chrome or Chromium on this machine')
+
+    def test_no_page_over_a_third_empty_mid_section_on_the_five_long_reports(self):
+        import gzip
+        import json
+        from investmentideas import exhibits
+        fix_dir = Path(__file__).resolve().parent / 'fixtures'
+        with gzip.open(fix_dir / 'report_long_bodies.json.gz', 'rt', encoding='utf-8') as fh:
+            bundle = json.load(fh)
+        tiles = bundle['tiles']
+        content_h = 792.0 - MARGIN_TOP_PT - MARGIN_BOTTOM_PT
+        with tempfile.TemporaryDirectory() as tmp:
+            for ticker in ('WMT', 'MSFT', 'KO', 'GOOGL', 'AAPL'):
+                data = json.loads((fix_dir / 'exhibits' / ('%s.json' % ticker)).read_text(encoding='utf-8'))
+                cat = exhibits.catalog(exhibits.Inputs(**data), cases=True)
+                ex = {}
+                for r in cat.available():
+                    if r.primitive == 'table':
+                        ex['table:' + r.key] = dict(getattr(r, 'table_spec', None) or {}, head=r.args['head'], rows=r.args['rows'])
+                        ex[r.key] = ex['table:' + r.key]
+                    else:
+                        ex[r.key] = _build_catalog_exhibit(r.primitive, r.args)
+                spec = bundle['reports'][ticker]
+                for k, v in spec['evidence'].items():
+                    ex.setdefault(k, v)
+                d = Path(tmp) / ticker
+                d.mkdir()
+                (d / 'model.xlsx').write_bytes(b'PK')
+                rep = rh.write_report(d / 'report.html', spec['body'], ex, tiles=tiles, excel='model.xlsx',
+                                      appendix=spec['appendix'], title=spec['title'], kicker='%s: valuation research' % ticker, strict=False)
+                res = rh.print_pdf(d / 'report.html', d / 'report.pdf', chrome=self.exe, timeout=240)
+                if not res.ok and 'sandbox' in (res.note or '').lower():
+                    self.skipTest('Chrome cannot start its sandbox here: ' + res.note)
+                self.assertTrue(res.ok, (ticker, res.note))
+                self.assertLessEqual(res.printed['prints'], rh.MAX_PRINTS, ticker)
+                self.assertTrue(res.printed['numbered'], (ticker, res.note))
+                self.assertEqual(res.printed['stranded'], [], ticker)
+                self.assertEqual([t for t in res.printed['empty'] if t[1] > rh.NEAR_BLANK], [], (ticker, res.printed['empty']))
+                pdf = pdf_probe.PDF(res.pdf)
+                pages = pdf.pages()
+                lines = [pdf.lines(p) for p in pages]
+                sizes = [r['size'] for p in pages for r in pdf.runs(p)]
+                self.assertGreaterEqual(min(sizes), rh.MIN_PRINT_PT - 0.05, ticker)
+                self.assertFalse([u for u in pdf.uris() if u.lower().startswith('file:')], ticker)
+                for k in range(len(pages) - 1):
+                    body = [ln for ln in lines[k] if ln['y'] > MARGIN_BOTTOM_PT - 2]
+                    last = min(body, key=lambda ln: ln['y'])
+                    self.assertLess(last['size'], 10.6, (ticker, k + 1, last['text']))
+                    nxt = [ln for ln in lines[k + 1] if ln['y'] > MARGIN_BOTTOM_PT - 2]
+                    app = len(nxt) > 1 and bool(re.match(r'^appendix [a-z]$', nxt[0]['text'], re.I)) and nxt[1]['size'] >= 12.5
+                    opens = bool(nxt) and (nxt[0]['size'] >= 12.5 or app or nxt[0]['text'] == 'CONTENTS')
+                    if not opens:
+                        lowest = min(ln['y'] - 0.25 * ln['size'] for ln in body)
+                        gap = (lowest - MARGIN_BOTTOM_PT) / content_h
+                        self.assertLessEqual(gap, rh.NEAR_BLANK, '%s page %d is %.1f%% empty mid-section' % (ticker, k + 1, 100 * gap))
+
+    def test_medium_table_flows_in_print_with_repeated_header_and_three_rows_each_side(self):
+        rows = [['FY%d' % (2015 + i), 'Operating division %d: stores, online fulfilment and regional distribution' % (i + 1),
+                 '%.1f' % (100 + 5 * i), '%.1f%%' % (12 + 0.3 * i)] for i in range(12)]
+        md = ('# Medium Table Co\n\n## 1. Record\n\n' + ('The operating record covers twelve fiscal years in full detail. ' * 34) + '\n\n'
+              '**Exhibit {twelve}. Twelve years of sales and margin**\n\n*Sales $B and margin*\n\n[[table:twelve]]\n\nSource: filings.\n\n'
+              '## 2. Next section\n\nAfter the table.\n')
+        rep = rh.render_report(md, {'table:twelve': {'head': ['Period', 'Division and scope', 'Sales', 'Margin'], 'rows': rows}}, contents=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / 'r.html'
+            html.write_text(str(rep), encoding='utf-8')
+            res = rh.print_pdf(html, Path(tmp) / 'r.pdf', chrome=self.exe, timeout=240)
+            self.assertTrue(res.ok, res.note)
+            self.assertTrue(res.layout['flow'], res.note)
+            self.assertEqual([t for t in res.printed['empty'] if t[1] > rh.NEAR_BLANK], [])
+            pdf = pdf_probe.PDF(res.pdf)
+            pages = pdf.pages()
+            lines = [pdf.lines(p) for p in pages]
+            on_page = {k: [i for i in range(12) if any(('FY%d' % (2015 + i)) in ln['text'] for ln in lns)] for k, lns in enumerate(lines, 1)}
+            spanned = [k for k, idxs in sorted(on_page.items()) if idxs]
+            self.assertEqual(len(spanned), 2, on_page)
+            for k in spanned:
+                self.assertGreaterEqual(len(on_page[k]), 3, (k, on_page))
+                self.assertTrue(any('Period' in ln['text'] and 'Sales' in ln['text'] for ln in lines[k - 1]), (k, lines[k - 1][:4]))
+            self.assertEqual(sum(len(on_page[k]) for k in spanned), 12, on_page)   # no row split across pages
+
+    def test_near_miss_chart_is_shrunk_in_the_print_loop_when_measurement_drifts(self):
+        ch1 = rc.column_chart(['A', 'B', 'C', 'D'], [{'name': 'S', 'values': [10, 20, 15, 25]}], {'height': 240})
+        ch2 = rc.column_chart(['A', 'B', 'C', 'D'], [{'name': 'S', 'values': [12, 18, 22, 28]}], {'height': 310})
+        md = ('# Near Miss Co\n\n## 1. Section\n\n' + ('Operating profit and revenue moved together over the period. ' * 16) + '\n\n'
+              '**Exhibit {c1}. First chart**\n\n[[chart:c1]]\n\nSource: filings.\n\n'
+              '**Exhibit {c2}. Second chart**\n\n[[chart:c2]]\n\nSource: filings.\n\n'
+              '## 2. Second section\n\nClosing remarks.\n')
+        rep = rh.render_report(md, {'c1': ch1, 'c2': ch2}, contents=False)
+        real_measure = rh.measure_blocks
+
+        def optimistic_measure(*a, **kw):
+            blocks = real_measure(*a, **kw)
+            for b in blocks or []:
+                if b.get('id') == 'exhibit-2':
+                    b['h'] -= 45.0
+                    b['svg'] -= 45.0
+            return blocks
+
+        rh.measure_blocks = optimistic_measure
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                html = Path(tmp) / 'r.html'
+                html.write_text(str(rep), encoding='utf-8')
+                res = rh.print_pdf(html, Path(tmp) / 'r.pdf', chrome=self.exe, timeout=240)
+        finally:
+            rh.measure_blocks = real_measure
+        self.assertTrue(res.ok, res.note)
+        self.assertEqual([t for t in res.printed['empty'] if t[1] > rh.NEAR_BLANK], [], res.note)
+        self.assertGreaterEqual(res.printed['prints'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()
