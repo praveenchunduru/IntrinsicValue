@@ -28,6 +28,7 @@ SMALL_SEGMENT = 0.02     # a segment under 2% of segment sales, or with a margin
 NOISE_BAND = 0.005       # signposts: paths closer than half a point of operating margin cannot be told apart in a year's results
 
 
+BASIS_JUMP = 0.25   # a segment line that moves by more than a quarter at a change of basis is not told across it
 SEGMENT_REVENUE_TOLERANCE = 0.05   # the segments' revenue may differ from consolidated revenue by eliminations and the like, not by a segment
 
 
@@ -557,10 +558,25 @@ def segment_history(inp, ctx):
             (y0, v0), (y1, v1) = known[0], known[-1]
             crossed = len([b for b in breaks if y0 <= b[0] < y1])
             caveat = f'across {crossed} change{"s" if crossed > 1 else ""} of segment basis' if crossed else None
-            facts.append(change(f'{word}', v0, v1, 'usd', f'segment note, {inp.fy(y0)} to {inp.fy(y1)}' + (f', across {crossed} changes of basis' if crossed else ''),
-                                s['label'], inp.fy(y0), inp.fy(y1), fid=re.sub(r'[^a-z0-9]+', '_', f'{s["label"]} {word} change'.lower()).strip('_'),
-                                caveat=caveat, **({'conditions': ['before corporate costs']} if line == 'operating_income' else {})))
-            if line == 'revenue' and float(v0) > 0 and float(v1) > 0 and y1 > y0:
+            # A line that jumps at a change of basis (its earlier years not restated) is not told across the jump: the change is
+            # of the years on the current basis, the only like-for-like ones.
+            value_at = dict(known)
+            jumps = [b for b in breaks if y0 <= b[0] < y1 and value_at.get(b[0]) and value_at.get(b[1])
+                     and abs(float(value_at[b[1]]) / float(value_at[b[0]]) - 1) > BASIS_JUMP]
+            current = [(y, v) for y, v in known if y >= max(b[1] for b in jumps)] if jumps else known
+            if len(current) >= 2:
+                if jumps:
+                    (y0, v0), (y1, v1) = current[0], current[-1]
+                    crossed = len([b for b in breaks if y0 <= b[0] < y1])
+                    caveat = 'on one segment basis' if not crossed else f'across {crossed} change{"s" if crossed > 1 else ""} of segment basis'
+                emit = True
+            else:
+                emit = False
+            if emit:
+                facts.append(change(f'{word}', v0, v1, 'usd', f'segment note, {inp.fy(y0)} to {inp.fy(y1)}' + (f', across {crossed} changes of basis' if crossed else ''),
+                                    s['label'], inp.fy(y0), inp.fy(y1), fid=re.sub(r'[^a-z0-9]+', '_', f'{s["label"]} {word} change'.lower()).strip('_'),
+                                    caveat=caveat, **({'conditions': ['before corporate costs']} if line == 'operating_income' else {})))
+            if emit and line == 'revenue' and float(v0) > 0 and float(v1) > 0 and y1 > y0:
                 facts.append(level(f'{word} growth a year', cagr(v0, v1, y1 - y0), 'pct', f'compound, {inp.fy(y0)} to {inp.fy(y1)}', s['label'], inp.fy(y1),
                                    window=(inp.fy(y0), inp.fy(y1)), measure='rate', noun='revenue', caveat=caveat,
                                    fid=re.sub(r'[^a-z0-9]+', '_', f'{s["label"]} revenue growth a year'.lower()).strip('_')))

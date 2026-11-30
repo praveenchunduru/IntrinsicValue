@@ -144,6 +144,14 @@ class CrossingsSayWhatThePathDoes(unittest.TestCase):
             self.assertFalse(exhibits.compose_title([bare], {'type': 'crossing', 'facts': [f['id']]}).ok, key)
 
 
+def _number(cell):
+    text = str(cell.text() if hasattr(cell, 'text') else cell).replace('**', '').replace(',', '')
+    try:
+        return -float(text.strip('()')) if text.startswith('(') else float(text)
+    except ValueError:
+        return None
+
+
 def prints_at(unit, value, places):
     return f'{r3.half_up(abs(float(value)), places, 100):.{places}f}%'
 
@@ -509,6 +517,35 @@ class Grammar(unittest.TestCase):
                                 bad.append((ticker, record.key, text))
         self.assertEqual(bad, [])
         self.assertGreater(count, 20)
+
+
+    def test_a_segment_change_is_not_told_across_a_jump_at_a_change_of_basis(self):
+        checked = 0
+        for ticker in TICKERS:
+            data = r3.records(ticker)
+            seg = data['history']['segments']
+            breaks = {tuple(b['between']) for b in seg.get('breaks') or [] if b.get('line') in ('revenue', 'operating_income')
+                      and b.get('kind') in ('restatement', 'reorganization', 'unverified')}
+            record = catalog(ticker).by_key['segment_history']
+            rows = {row[0]: row[1:] for row in record.data['rows']}
+            labels = [str(c) for c in record.data['columns'][1:]]
+            for f in record.facts:
+                if f['kind'] != 'change' or f['noun'] not in ('revenue', 'operating profit'):
+                    continue
+                line = rows.get(f'{f["entity"]}, {f["noun"]}')
+                if line is None or f['span'] is None:
+                    continue
+                first, last = labels.index(f['span'][0]), labels.index(f['span'][1])
+                values = {y: _number(c) for y, c in zip(labels, line)}
+                years = {int(re.search(r'\d{4}', l).group()): l for l in labels}
+                for a, b in breaks:
+                    if a in years and b in years and labels.index(years[a]) >= first and labels.index(years[b]) <= last:
+                        va, vb = values[years[a]], values[years[b]]
+                        if va and vb:
+                            checked += 1
+                            # the builder tests the raw values at 25%; the table is at one decimal, so a little slack
+                            self.assertLessEqual(abs(vb / va - 1), 0.30, (ticker, f['id'], a, b, va, vb))
+        self.assertGreater(checked, 5)
 
 
 if __name__ == '__main__':
