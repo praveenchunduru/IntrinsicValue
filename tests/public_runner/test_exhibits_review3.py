@@ -459,9 +459,9 @@ class GrammarByConstruction(unittest.TestCase):
             text = compose(vbm, kind, a['id'], b['id']).text
             self.assertEqual(grammar(text), [], text)                                              # a
         steps = cat['value_steps']
-        generous = [f for f in steps.facts if f['metric'] in ('price not reached on this path', 'highest-value case above the price by')][0]
+        generous = [f for f in steps.facts if f['metric'] in ('price not reached on this path', 'value after every step above the price by')][0]
         text = compose(steps, 'level', generous['id'], variant=0).text
-        self.assertTrue(text.startswith(('The shortfall of the highest-value case', 'The excess of the highest-value case')), text)   # b
+        self.assertTrue(text.startswith(('The shortfall of the value after every step', 'The excess of the value after every step')), text)   # b
         self.assertEqual(grammar(text), [], text)
         conv = cat['convention_steps']
         low = fact(conv, kind='extreme', which='lowest')
