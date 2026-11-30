@@ -2381,7 +2381,7 @@ def report_checks(material):
 # about every one of the model's cases, and the v0.15 rules on source keys, navigation, quotations and headings.
 _VAL_TERM = re.compile(r"\b(?:(?:the\s+)?(?:base|pessimistic|optimistic|bear|bull)\s+(?:case|scenario)(?:'s)?(?:\s+value)?|"
                        r"(?:the\s+)?standard\s+method(?:'s)?(?:\s+value)?|our\s+value|the\s+model(?:'s)?(?:\s+value)?|the\s+value(?:\s+per\s+share)?|"
-                       r"value\s+per\s+share|intrinsic\s+value|the\s+forecast(?:'s)?\s+value)\b", re.I)
+                       r"value\s+per\s+share|intrinsic\s+value|the\s+forecast(?:'s)?\s+value|(?:the\s+)?(?:shares?|stock)\s+(?:is|are)\s+worth)\b", re.I)
 _PRICE_TERM = re.compile(r"\b(?:(?:the\s+)?(?:share|stock|market)\s+price|the\s+price|the\s+shares?\s+(?:trade|sell|cost|are\s+quoted)|"
                          r"the\s+quote|what\s+the\s+market\s+pays)\b", re.I)
 _UP = re.compile(r"\b(?:more\s+than|above|exceeds?|exceeding|higher\s+than|greater\s+than|worth\s+more|ahead\s+of|beats?|surpass\w*|"
