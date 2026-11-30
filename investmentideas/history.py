@@ -1968,6 +1968,38 @@ MIXED_CONCEPT = re.compile(r'(?:AccountsPayable|Accrued|Payables|OtherLiabilitie
                            r'Debt\w*(?:and|And|Plus)\w*(?:AccountsPayable|Accrued|Payables|OtherLiabilities)')
 
 
+# A face line whose label says the debt is due within a year is current debt whatever its concept: Goodyear tags 'Long Term Debt
+# and Capital Leases Due Within One Year' with the maturity-schedule concept
+# us-gaap:LongTermDebtAndCapitalLeaseObligationsRepaymentsOfPrincipalInNextTwelveMonths (2014 to 2017).
+LABEL_CURRENT_DEBT = re.compile(r'\b(?:due|payable|maturing|repayable) (?:with)?in (?:one|1|a|the next (?:12|twelve)) (?:year|months)|'
+                                r'\bcurrent (?:portion|maturit\w*|installments?)|\bcurrently maturing|'
+                                r'\bdue within one year', re.I)
+# 'Long-term debt, net of current portion' is the noncurrent part, not current debt.
+LABEL_NET_OF_CURRENT = re.compile(r'\b(?:net of|less|excluding|exclusive of|other than|after)\b[\w\s,-]{0,25}\b(?:current|short.term)\b|'
+                                  r'\bnon-?current\b', re.I)
+CURRENT_DEBT_CONCEPT_NOT = re.compile(r'Interest|Deferred|Dividend|Tax|Equity|Capitalization|Premium|Discount|Issuance|Unamortized|'
+                                      r'Receivable|Asset|Derivative|OperatingLease')
+
+
+def lease_only_label(line):
+    """A line that is a lease liability and not debt with leases: 'Finance lease obligations, current' is, 'Long Term Debt and Capital
+    Leases due Within One Year' is not. Finance leases presented on their own lines are not in total debt."""
+    text = line.get('text') or ''
+    return bool(re.search(r'\b(?:finance|capital)\s+leases?\b|\blease (?:liabilit|obligation)', text, re.I) and
+                not re.search(r'\b(?:debt|borrowings?|notes?|loans?)\b', text, re.I))
+
+
+def current_debt_by_label(line):
+    """Whether a liabilities-section face line is current debt by its label and position, not its concept: the label names
+    debt, borrowings or notes and says they are due within a year or are the current portion."""
+    text = line.get('text') or ''
+    local = _identity(_local(line['concept']))
+    return bool(text and DEBT_LABEL.search(text) and LABEL_CURRENT_DEBT.search(text) and not LABEL_NOT_DEBT.search(text) and
+                not LABEL_NET_OF_CURRENT.search(text) and
+                not MIXED_LABEL.search(text) and not CURRENT_DEBT_CONCEPT_NOT.search(local) and
+                not FACE_EQUITY_LINE.search(_local(line['concept'])) and line.get('section') in (None, 'liabilities'))
+
+
 def debt_line_kind(line):
     """'debt' | 'mixed' | None for one balance-sheet line, by its concept and its label together."""
     local = _identity(_local(line['concept']))
@@ -1978,6 +2010,8 @@ def debt_line_kind(line):
     if MIXED_CONCEPT.search(_local(line['concept'])):
         return 'mixed'
     if by_concept:
+        return 'debt'
+    if current_debt_by_label(line):
         return 'debt'
     if text and DEBT_LABEL.search(text) and not FACE_EQUITY_LINE.search(_local(line['concept'])) and \
             not LABEL_DEBT_CONCEPT_NOT.search(local):
@@ -2030,6 +2064,14 @@ FACE_CASH_FAMILY = re.compile(r'Cash|(?i:ShortTerm)\w*Investment|Investments?Cur
                               r'TimeDeposit|CertificatesOfDeposit|AvailableForSale|HeldToMaturity|TradingSecurities')
 FACE_INVESTMENT_EXCLUDE = re.compile(r'Noncurrent|LongTerm|Restricted|Receivable|EquityMethod|Derivative|Collateral|Pledged|Payable|'
                                      r'EquitySecurities')
+# What a presented security's label says about its holder's freedom to use it: retained or required-to-hold interests
+# (Carvana's 'Beneficial interests in securitizations', Level 3 securities it must hold under the risk retention rules, tagged
+# us-gaap:AvailableForSaleSecuritiesDebtSecurities), restricted, pledged or collateral holdings. Not cash or short-term
+# investments whatever their concept.
+RESTRICTED_HOLDING_LABEL = re.compile(r'beneficial interests?|retained (?:interests?|securit\w+|portion|tranches?)|residual interests?|'
+                                      r'restricted|pledged|risk.retention|escrow|segregated|collateral|encumbered|'
+                                      r'interests? in (?:the )?securiti[sz]ations?|securiti[sz]ation (?:interests?|trusts?|certificates)|'
+                                      r'held (?:as|in) (?:a )?trust|set aside|not available for', re.I)
 FACE_PREFERRED = re.compile(r'^PreferredStock(?:Value|ValueOutstanding|IncludingAdditionalPaidInCapital\w*|Amount)?$|'
                             r'^\w*PreferredStock\w*(?:Value|Amount|Equity)$')
 FACE_PREFERRED_EXCLUDE = re.compile(r'Shares|Dividend|ParOrStated|PerShare|Authorized|Redemption|Liquidation|Conversion|'
@@ -2378,6 +2420,13 @@ def face_debt(face, day, *, leases=True):
     inside = presented_total > 0 and any(
         found and abs(Decimal(str(found[0])) - presented_total) <= max(Decimal('0.0005') * presented_total, Decimal(1))
         for found in note_totals)
+    # The presented current debt lines together (Carvana's revolving facilities and its current portion line, which also
+    # hold the finance leases the note leaves out): a note amount of current maturities that fits inside their sum is in
+    # them, though no single line equals it.
+    current_lines_sum = sum((Decimal(str(item['value'])) for item in record['lines']
+                             if FACE_SHORT_COVER.search(_local(item['concept'])) or FACE_CURRENT_COVER.search(_local(item['concept']))
+                             or any(current_debt_by_label(line) and line['concept'] == item['concept'] for line in lines)),
+                            Decimal(0))
 
     def add(concept, value):
         amount = abs(Decimal(str(value)))
@@ -2400,6 +2449,9 @@ def face_debt(face, day, *, leases=True):
                 if short is not None and short >= Decimal(str(found[0])):
                     refused.append(f'us-gaap:{concept} {_plain(found[0]):,} (within the presented short-term debt line of '
                                    f'{_plain(short):,})')
+                elif current_lines_sum and current_lines_sum >= Decimal(str(found[0])):
+                    refused.append(f'us-gaap:{concept} {_plain(found[0]):,} (within the presented current debt lines, '
+                                   f'{_plain(current_lines_sum):,} together, which also hold items the note leaves out)')
                 else:
                     add('us-gaap:' + concept, found[0])
                 break
@@ -2529,6 +2581,17 @@ def face_cash(face, day):
                    FACE_CURRENT_INVESTMENT.search(_local(line['concept'])) and
                    not FACE_INVESTMENT_EXCLUDE.search(_local(line['concept'])) and line not in cash and
                    line['parent'] not in covered]
+    # Investments whose label says they are restricted, retained, pledged or held for a regulatory purpose are not cash or
+    # short-term investments, whatever their concept: left out, and named on the figure.
+    holdings_left_out = []
+    for line in [line for line in investments if RESTRICTED_HOLDING_LABEL.search(line.get('text') or '')]:
+        try:
+            value, _ = _face_read(face, 'balance', line['concept'], (None, day))
+        except ValueError:
+            value = None
+        if value:
+            holdings_left_out.append({'concept': line['concept'], 'label': line.get('text'), 'value': _plain(value)})
+        investments.remove(line)
     record = _face_sum(face, 'balance', cash + investments, (None, day), 'cash', FACE_CASH_FAMILY,
                        _cash_standard_line)
     if record['status'] != 'read':
@@ -2546,6 +2609,19 @@ def face_cash(face, day):
     record['classified'] = classified
     if cash_left_out:
         record['cash_lines_left_out'] = cash_left_out
+    if holdings_left_out:
+        record['restricted_holdings_left_out'] = holdings_left_out
+        record['restricted_holdings_basis'] = (
+            'These current-asset lines are labelled as restricted, retained, pledged or required to be held (' +
+            '; '.join(f'{item["label"]!r} {item["value"]:,}' for item in holdings_left_out) + '): not cash or short-term '
+            'investments, so they are not added.')
+    # A cash or investment line in the figure whose own label says restricted, retained or pledged, with no separate line
+    # to leave out: the parts cannot be seen, so the figure carries it and the line warns.
+    labelled = {line['concept']: line.get('text') or '' for line in lines}
+    inside = [item['concept'] for item in record['lines'] if not item.get('subtracted') and
+              RESTRICTED_HOLDING_LABEL.search(labelled.get(item['concept'], ''))]
+    if inside:
+        record['restricted_parts_in_figure'] = inside
     if any('Restricted' in _local(item['concept']) for item in record['lines']):
         # The one cash line includes restricted cash (GE: 'Cash, cash equivalents and restricted cash'); the restricted
         # part the notes tag on the date is taken out, as cash that cannot settle claims.
@@ -2571,7 +2647,7 @@ def face_cash(face, day):
 
 FACE_NONCONTROLLING = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest\w*|TemporaryEquity\w*Noncontrolling\w*|'
                                  r'\w*NoncontrollingInterest\w*(?:Amount|Value|Equity))$')
-NONCONTROLLING_LABEL = re.compile(r'noncontrolling|non-controlling|minority interest|redeemable preferred units|'
+NONCONTROLLING_LABEL = re.compile(r'noncontrolling|non-controlling|minorit(?:y|ies)\b|redeemable preferred units|'
                                   r'preferred (?:units|interests?) (?:of|in) (?:a )?subsidiar', re.I)
 NONCONTROLLING_NOT = re.compile(r'Shares|PerShare|Dividend|Distribution|Income|Loss|Ownership|Percent|Units?Outstanding')
 
@@ -3902,6 +3978,7 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _face_revenue(lines, calendar, faces, gaps, cik)
     _check_revenue(lines, calendar, faces, by_year, gaps, cik)
     _check_net_income(lines, calendar, faces, gaps, cik)
+    _face_pretax(lines, calendar, faces, gaps, cik)
     _check_restatements(lines, restatements, all_readings, splits, gaps)
     _derive(lines, calendar)
     _face_diluted_shares(lines, calendar, faces, cik)
@@ -3910,7 +3987,8 @@ def annual_record(payload, *, cik, calendar, as_of=None, predecessors=(), issuer
     _apply_jev_annual_checks(lines, calendar, faces, gaps)
     face_checks = _face_balance(lines, calendar, faces, records[0][1], as_of, currency,
                                 ((payload or {}).get('facts') or {}).get('dei') or {}, splits, cik, issuer)
-    _check_totals(lines, calendar)
+    _check_totals(lines, calendar, faces)
+    _check_debt(lines, calendar, faces)
     _check_basis_mix(lines, calendar, faces, restatements)
     annual_breaks = _annual_breaks(lines, calendar, all_readings, splits)
     for name, kind, unit_kind, concepts, rule in ANNUAL_LINES + DERIVED_LINES:
@@ -4251,6 +4329,59 @@ def _check_net_income(lines, calendar, faces, gaps, cik):
         gaps[:] = [gap for gap in gaps if not (gap.get('line') == 'net_income' and str(gap.get('fiscal_year')) == year)]
 
 
+PRETAX_LABEL = re.compile(r'\bbefore (?:the )?(?:provision for |benefit from |provision \(benefit\) for |\(?benefit\)? ?(?:for|from) )?'
+                          r'(?:income )?tax(?:es)?\b', re.I)
+PRETAX_LABEL_NOT = re.compile(r'attributable|per share|discontinued|equity.method|noncontrolling|non-controlling', re.I)
+
+
+def _face_pretax(lines, calendar, faces, gaps, cik):
+    """Pretax income for a year with no figure, from a face income-statement line the filer labels as income before taxes
+    though it tags it with another concept (Carvana tags its 'Net (loss) income before income taxes' with
+    us-gaap:IncomeLossIncludingPortionAttributableToNoncontrollingInterest, net income including noncontrolling interests).
+    The line is carried only where it ties to the statement: its figure less the statement's income tax line is the
+    statement's net income line (us-gaap:ProfitLoss), to the statement's rounding, and the statement has no discontinued
+    operation. The concept is stated."""
+    line = lines['pretax_income']
+    ordered = sorted((face for face in (faces or {}).values() if (face.get('statements') or {}).get('income')),
+                     key=lambda face: (face.get('filed') or '', face['accession']), reverse=True)
+    for entry in calendar:
+        year = str(entry['fiscal_year'])
+        if line['values'].get(year) is not None:
+            continue
+        period = (entry['start'], entry['end'])
+        for face in ordered:
+            statement = face['statements']['income']
+            concepts = [item['concept'] for item in statement['lines']]
+            if any('DiscontinuedOperation' in _local(concept) for concept in concepts):
+                continue
+            candidates = [item for item in statement['lines'] if PRETAX_LABEL.search(item.get('text') or '') and
+                          not PRETAX_LABEL_NOT.search(item.get('text') or '') and
+                          item['concept'] in ('us-gaap:IncomeLossIncludingPortionAttributableToNoncontrollingInterest', 'us-gaap:ProfitLoss')]
+            if len(candidates) != 1:
+                continue
+            item = candidates[0]
+            pretax = _income_value(face, item['concept'], period)
+            tax = _income_value(face, 'us-gaap:IncomeTaxExpenseBenefit', period)
+            net = _income_value(face, 'us-gaap:ProfitLoss', period) if item['concept'] != 'us-gaap:ProfitLoss' else None
+            if pretax is None or tax is None or net is None:
+                continue
+            rounding = max(Decimal(1), _half_unit(pretax) * 2)
+            if abs(Decimal(str(pretax)) - Decimal(str(tax)) - Decimal(str(net))) > rounding:
+                continue
+            _set(line, year, _plain(pretax), {
+                'concept': item['concept'], 'accession': face['accession'], 'form': face.get('form'), 'filed': face.get('filed'),
+                'filing_url': filing_index_url(cik, face['accession']),
+                'face_lines': [{'concept': item['concept'], 'value': _plain(pretax)}],
+                'basis': (f'The income statement line {item["text"]!r}, tagged {item["concept"]} (the filer\'s tag of net income including '
+                          f'noncontrolling interests): its figure less income tax expense {_plain(tax):,} is net income {_plain(net):,}, so it is '
+                          'income before income taxes.'),
+                'face_check': {'status': 'face_only', 'filing': face['accession'], 'statement': statement['title']}})
+            for key in ('not_carried',):
+                (line.get(key) or {}).pop(year, None)
+            gaps[:] = [gap for gap in gaps if not (gap.get('line') == 'pretax_income' and str(gap.get('fiscal_year')) == year)]
+            break
+
+
 def _face_revenue(lines, calendar, faces, gaps, cik):
     """Revenue for a year no listed concept supplies, read from the income statement's own revenue line.
 
@@ -4470,10 +4601,43 @@ def outstanding_shares(gaap, day, as_of, face=None, references=None, splits=()):
     statement = None if (by_class or classes) else equity_statement_shares(face, day) if face is not None else None
     result = share_count({name: item[:3] for name, item in found.items()}, references=references, rounding=rounding,
                          statement=statement)
+    if result is None and statement and references and not (set(found) & {'outstanding', 'issued'}):
+        # No balance-sheet count: the parenthetical states none and the record tags none undimensioned (Archer-Daniels-Midland
+        # tags us-gaap:CommonStockSharesOutstanding only in its equity statement's common stock column). That column's ending
+        # count is the filing's own, carried where the cover count or the weighted basic shares agree with it; its rounding is stated.
+        near = _nearest(statement['value'], {name: ref for name, ref in references.items()
+                                             if name in ('cover', 'weighted_basic', 'weighted_basic_and_diluted')})
+        if near is not None and near <= SHARE_BRACKET_MARGIN:
+            half = statement['half_unit']
+            result = {'value': _plain(statement['value']), 'status': 'read', 'source': 'face',
+                      'parts': {'equity_statement': {'concept': statement['concept'], 'value': _plain(statement['value'])}},
+                      'equity_statement': dict(_statement_note(statement, statement['value']), outcome='passed'),
+                      'basis': (f'Shares outstanding as the equity statement presents them ({_plain(statement["value"]):,}, '
+                                f'{statement["concept"]} on the common stock column of {statement["statement"]}): the balance sheet and '
+                                'the record state no count. The count is rounded to the statement\'s unit '
+                                f'(+/-{_plain(half):,} shares, {float(half / statement["value"]):.2%} of the count) and lies '
+                                f'{near:.1%} from the nearest of the cover count and the weighted basic shares.')}
+    if result is None and references and face is not None and not (set(found) & {'outstanding', 'issued'}) and \
+            not (by_class or classes) and (references.get('cover') or {}).get('value'):
+        # Still no count: the filing states none at the balance-sheet date anywhere in its statements (the equity statement's
+        # shares are not tagged either). The cover count, dated within COVER_DAYS after the date, is the filing's own count
+        # of the same shares; it is carried, stated as a later date's, only where the year's weighted basic shares agree
+        # with it within SHARE_BRACKET_MARGIN, so a class missing from the cover or a different class cannot pass.
+        cover = references['cover']
+        near = _nearest(cover['value'], {name: ref for name, ref in references.items()
+                                         if name in ('weighted_basic', 'weighted_basic_and_diluted')})
+        if near is not None and near <= SHARE_BRACKET_MARGIN:
+            result = {'value': _plain(Decimal(str(cover['value']))), 'status': 'cover_count', 'source': 'face',
+                      'parts': {'cover': {'concept': 'dei:EntityCommonStockSharesOutstanding', 'value': _plain(Decimal(str(cover['value'])))}},
+                      'source_date': cover.get('date'),
+                      'basis': (f'The cover count ({_plain(Decimal(str(cover["value"]))):,}' + (f' on {cover["date"]}' if cover.get('date') else '') +
+                                f'), a later date than the balance sheet\'s, not the balance-sheet-date count: the filing tags no shares '
+                                f'outstanding on {day} in its balance sheet, its record or its equity statement. The year\'s weighted basic '
+                                f'shares lie {near:.1%} from it.')}
     if result and precision:
         result['label_precision'] = precision
     if result:
-        result['source'] = 'face' if any(item[2] == 'face' for item in found.values()) else 'companyfacts'
+        result['source'] = 'face' if any(item[2] == 'face' for item in found.values()) or result.get('source') == 'face' else 'companyfacts'
         dates = [item[3] for item in found.values() if len(item) > 3] + ([face['filed']] if face is not None else [])
         result['filed'] = max(dates) if dates else None
     return result
@@ -4545,6 +4709,49 @@ def _class_count(face, day, found, classes, references, splits=()):
             'statements\' tags state no conversion ratio, so the classes are not added into one count.')}
     total = Decimal(str(item[1]))
     basis = f'Sum of the {len(members)} classes of common stock presented by class'
+    silent = [member for member in members if eps and member not in eps]
+    if silent:
+        # Earnings per share is tagged for some classes and not for others (Carvana's Class A has it, its Class B does not): the
+        # classes without it are voting stock paired with a subsidiary's units (an Up-C structure) or hold no earnings claim,
+        # and the filing gives no per-share figure that makes them share-for-share with the others. They are not inferred
+        # to earn the same. Where the balance sheet carries a noncontrolling interest, that is the claim of those units'
+        # holders: the shares are left out of the count, which keeps their claim counted once, and the basis says so.
+        nci = face_noncontrolling(face, day) if face else None
+        carried = nci and nci.get('status') == 'read' and nci.get('value') and Decimal(str(nci['value'])) != 0
+        names = ', '.join(_local(member) for member in silent)
+        if not carried:
+            return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
+                f'Shares outstanding are presented only by class; earnings per share are tagged for {", ".join(_local(m) for m in eps)} '
+                f'and not for {names}, and the balance sheet carries no noncontrolling interest that could hold their claim: '
+                'whether those shares earn like the others is not given, so no count is carried.')}
+        total = sum((Decimal(str(value)) for member, value in members.items() if member not in silent), Decimal(0))
+        if total <= 0:
+            return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
+                f'The classes with earnings per share add up to {_plain(total):,} shares: a count of zero is not the number '
+                'of shares outstanding.')}
+        left = {member: value for member, value in members.items() if member in silent}
+        parts = {key: value for key, value in parts.items() if not any(key.endswith(_local(member)) for member in silent)}
+        parts['left_out'] = {_local(member): _plain(value) for member, value in left.items()}
+        basis = (f'Shares of the classes that have an earnings per share figure ({", ".join(_local(m) for m in eps)}), one share each; '
+                 f'{names} ({", ".join(f"{_plain(Decimal(str(v))):,}" for v in left.values())} shares) has none and is left out of the '
+                 f'count: its holders\' economic claim is the noncontrolling interest the balance sheet carries '
+                 f'({_plain(Decimal(str(nci["value"]))):,}), so that claim is counted once, there, and not again as shares')
+        eps = {member: value for member, value in eps.items() if member not in silent}
+        # The count of the classes that earn ties to the weighted shares (which count only them), or the sum of every class
+        # ties to the cover count (which lists every class): either shows the presented counts are read right.
+        weighted = {name: ref for name, ref in (references or {}).items() if name != 'cover'}
+        cover = {name: ref for name, ref in (references or {}).items() if name == 'cover'}
+        full = sum((Decimal(str(value)) for value in members.values()), Decimal(0))
+        miss = (share_tie(total, weighted, splits) if weighted else 'no weighted shares') and \
+               (share_tie(full, cover, splits) if cover else 'no cover count')
+        if miss or not references:
+            return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
+                f'Shares outstanding are presented only by class; the classes with earnings per share add up to {_plain(total):,}, ' +
+                ('which does not tie to the cover count or the weighted shares: ' + miss if miss else
+                 'which cannot be checked against a cover count or weighted shares') + '.')}
+        return {'value': _plain(total), 'status': 'classes', 'basis': basis + '. The count ties to the weighted shares, or the sum of every class to the cover count.',
+                'parts': parts, 'source': 'face', 'filed': face.get('filed') if face else None,
+                'classes_left_out': {_local(member): _plain(value) for member, value in left.items()}}
     if total <= 0:
         return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
             f'The classes of common stock presented by class add up to {_plain(total):,} shares: a count of zero is not '
@@ -4739,8 +4946,11 @@ def share_anchor_check(count, references, prior=None, splits=(), from_cover=Fals
         f'the year\'s {name.replace("_", " ")} shares ({value:,.0f}) are {ratio - 1:+.1%} from the count ({count:,.0f})' +
         (f', outside the range from the prior year-end count ({prior:,.0f}) to this one' if prior else
          f', more than {loose:.0%} apart') +
-        ': buybacks and issuance do not explain it, so a class of shares that earns in the EPS may be missing from the count '
-        'or the count is not the year-end count.'))
+        ': buybacks and issuance do not explain it, ' + (
+            'so a class of shares that earns in the EPS may be missing from the count, or the count is not the year-end count.'
+            if ratio > 1 else
+            'so the count may hold a class that is not in the EPS denominator (voting-only or paired shares, or shares that '
+            'do not earn), or it is not the year-end count.')))
 
 
 EXCHANGEABLE_CLASS = re.compile(r'Exchangeable|ExchangeableEquivalent', re.I)
@@ -5005,6 +5215,7 @@ def _face_noncontrolling_line(line, year, day, face, faces):
     # labelled 'Temporary equity' (Salesforce's convertible notes in 2012) is not one.
     labels = {item['concept']: item.get('text') or '' for item in _balance_lines(face)}
     kept = [item for item in record.get('lines', []) if re.match(r'^(?:MinorityInterest$|RedeemableNoncontrollingInterest)', _local(item['concept']))
+            or (re.search(r'Noncontrolling|Minority', _local(item['concept'])) and 'IncludingPortion' not in _local(item['concept']))
             or NONCONTROLLING_LABEL.search(labels.get(item['concept'], ''))]
     if len(kept) != len(record.get('lines', [])):
         if not kept:
@@ -5119,9 +5330,15 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             if record['status'] == 'read':
                 source = _face_source(record, 'face balance sheet: ' + ' + '.join(line['concept'] for line in record['lines']))
                 for key in ('cash_line_basis', 'latest_face_unreadable', 'segment_details_left_out', 'totals_over_lines_left_out',
-                            'cash_lines_left_out'):
+                            'cash_lines_left_out', 'restricted_holdings_left_out', 'restricted_holdings_basis',
+                            'restricted_parts_in_figure'):
                     if record.get(key):
                         source[key] = record[key]
+                if source.get('restricted_parts_in_figure') and not any(item.get('subtracted') for item in record['lines']):
+                    _warn(cash, year, 'restricted_in_cash', (
+                        'The figure includes ' + ', '.join(source['restricted_parts_in_figure']) + ', which the balance sheet labels '
+                        'restricted, retained or pledged, and no separate line shows the part to leave out: cash and current '
+                        'investments may include money that cannot settle claims.'))
                 before = lines['cash']['values'].get(year)
                 own = (lines['cash_and_short_term_investments']['values'].get(year) if
                        lines['cash_and_short_term_investments']['values'].get(year) is not None else
@@ -5330,7 +5547,10 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             status = 'gap'
         elif counted and counted.get('value') is not None:
             value = counted['value']
-            miss = share_tie(value, references, splits) or share_bracket(value, references, splits)
+            # A count that leaves out classes with no earnings per share (an Up-C's paired class) is not the cover count's
+            # (which lists every class): it is tied to the weighted shares by _class_count, and checked here against them only.
+            miss = None if counted.get('classes_left_out') else share_tie(value, references, splits) or \
+                share_bracket(value, references, splits)
             changed = before is not None and not _close(before, value)
             status = ('replaced' if changed else 'face_only' if before is None else 'tied') if face else 'unavailable'
             if not changed and before is not None and _trailing_zeros(value) < _trailing_zeros(before):
@@ -5376,6 +5596,14 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             shares.get('values_split_adjusted', {}).pop(year, None)
         summary['shares_outstanding'][status] += 1
     _share_anchors(lines['shares_outstanding'], calendar, splits)
+    for year, source in lines['shares_outstanding']['sources'].items():
+        left = (source.get('parts') or {}).get('left_out')
+        nci = lines['noncontrolling_interest']
+        if left and nci['values'].get(year) is not None:
+            nci['sources'].setdefault(year, {})['holders_not_in_share_count'] = {
+                'shares_left_out': left, 'basis': (
+                    'These shares have no earnings per share and are left out of the shares outstanding line; their holders\' claim '
+                    'is this noncontrolling interest, so a per-share bridge that subtracts it divides by the count without them.')}
     return {line: dict(counts) for line, counts in summary.items()}
 
 
@@ -5423,9 +5651,11 @@ def _share_anchors(line, calendar, splits):
         if value is None or not source or not source.get('share_checks'):
             continue
         checks = source['share_checks']
+        # A count without a class that has no earnings per share (an Up-C's paired class) is not the cover count's.
+        left_out = bool((source.get('parts') or {}).get('left_out'))
         references = {name: {'value': item['value']} for name, item in checks.items()
                       if isinstance(item, dict) and name in ('cover', 'weighted_basic', 'weighted_basic_and_diluted', 'weighted_diluted')
-                      and item.get('value')}
+                      and item.get('value') and not (left_out and name == 'cover')}
         prior_value = line['values'].get(str(int(year) - 1))
         prior_source = line['sources'].get(str(int(year) - 1)) or {}
         if prior_value and prior_source.get('split_factor_to_latest_basis') != source.get('split_factor_to_latest_basis'):
@@ -5450,7 +5680,7 @@ TOTALS_OVER_PARTS = (('operating_lease_liability', ('operating_lease_current', '
 PARTS_TOLERANCE = .002
 
 
-def _check_totals(lines, calendar):
+def _check_totals(lines, calendar, faces=None):
     """A total carried beside its own parts for the same date must equal their sum. Where the parts come from one later
     filing than the total's (a restatement that moved a discontinued business out: Dollar Tree's 2024-02-03 lease
     liability, 6,960.6m in its own 10-K, 899.8m + 3,042.3m in the next), the restated basis stands: the total is the sum
@@ -5514,6 +5744,21 @@ def _check_totals(lines, calendar):
                        f'noncontrolling interests {_plain(Decimal(str(figures[2]))):,} (difference {_plain(gap):,}; filings {", ".join(str(item) for item in sources)}): '
                        'temporary equity, or lines read from different filings or bases.')
             _warn(lines['equity_including_noncontrolling'], year, 'balance_identity', message)
+            # Where the gap is a temporary-equity line the balance sheet presents between liabilities and equity (a redeemable
+            # minority interest or preferred stock), the claim is missing from the noncontrolling interest or preferred line:
+            # the warning goes on those lines too, where a reader of a valuation bridge would look.
+            face = _face_for(faces, entry['end']) if faces else None
+            claims = face_temporary_claims(face, entry['end']) if face else {}
+            matching = [item for item in claims.get('lines', []) if abs(Decimal(str(item['value'])) - abs(gap)) <=
+                        max(Decimal(1), Decimal('0.005') * Decimal(str(figures[0])))]
+            if matching:
+                names = ', '.join(f'{item["concept"]} ({item.get("text")!r}) {_plain(Decimal(str(item["value"]))):,}' for item in matching)
+                note = (message + f' The balance sheet presents a temporary-equity line of that amount, {names}, that this line may leave out.')
+                for name, pattern in (('noncontrolling_interest', r'Noncontrolling|Minority|noncontrolling|minority'),
+                                      ('preferred_stock', r'Preferred|preferred')):
+                    if year in lines[name]['values'] and any(re.search(pattern, f'{item["concept"]} {item.get("text") or ""}')
+                                                              for item in matching):
+                        _warn(lines[name], year, 'balance_identity', note)
     cash, combined = lines['cash'], lines['cash_and_current_investments']
     for entry in calendar:
         year = str(entry['fiscal_year'])
@@ -5557,14 +5802,82 @@ def history_change(old, new):
     return change_kind({'value': Decimal(str(old)), 'filed': ''}, {'value': Decimal(str(new)), 'filed': ' '}, 'money', [])
 
 
+def _check_debt(lines, calendar, faces):
+    """Total debt against the balance sheet it was read from, by a count that does not use the collector's own debt rule.
+    Every liabilities-section line the face presents with a debt concept or a label naming debt is a part. The carried
+    figure may not exceed the sum of those parts (an amount counted twice, or a note amount added that a presented line
+    already holds: Carvana's current portion, which its revolving facilities and current portion lines hold with their
+    finance leases), and every nonzero line whose label names debt, borrowings or notes must be in the figure or left out
+    by a rule the source names (a mixed line, a finance lease on its own line). A disagreement is a warning on the line."""
+    debt = lines['total_debt']
+    for entry in calendar:
+        year, day = str(entry['fiscal_year']), entry['end']
+        value, source = debt['values'].get(year), debt['sources'].get(year) or {}
+        if not value or not source.get('face_lines'):
+            continue
+        face = (faces or {}).get(source.get('filing')) or (_face_for(faces, day) if faces else None)
+        if not face or not _has_values(face, day):
+            continue
+        carried = {item['concept'] for item in source['face_lines']}
+        left_out = {item['concept'] for item in source.get('mixed_lines_left_out') or ()}
+        covered = set(source.get('lines_covered_by_a_total') or ()) | {item['concept'] for item in source.get('totals_over_lines_left_out') or ()}
+        parts, missing, current = Decimal(0), [], Decimal(0)
+        for line in _balance_lines(face):
+            if line['section'] != 'liabilities':
+                continue
+            try:
+                found, _ = _face_read(face, 'balance', line['concept'], (None, day))
+            except ValueError:
+                continue
+            if not found:
+                continue
+            amount = Decimal(str(found))
+            text = line.get('text') or ''
+            if debt_line_kind(line) == 'debt':
+                parts += amount
+                if _debt_standard_line(line) == 'short_term_debt':
+                    current += amount
+            if line['concept'] in carried or line['concept'] in left_out or line['concept'] in covered:
+                continue
+            named = text and DEBT_LABEL.search(text) and not LABEL_NOT_DEBT.search(text) and not MIXED_LABEL.search(text) and \
+                not lease_only_label(line) and not FACE_EQUITY_LINE.search(_local(line['concept'])) and \
+                not re.search(r'Equity|Capitalization|Interest|Deferred|Dividend|Tax|Premium|Discount|Issuance|Unamortized',
+                              _identity(_local(line['concept']))) and \
+                not (re.search(r'Lease', _local(line['concept'])) and not re.search(r'Debt', _local(line['concept'])))
+            if named and debt_line_kind(line) is not None:
+                missing.append((line['concept'], text, _plain(amount)))
+        total = Decimal(str(value))
+        if missing:
+            _warn(debt, year, 'debt_parts', (
+                f'The balance sheet of {face["accession"]} presents ' + '; '.join(f'{concept} ({text!r}) {amount:,}' for concept, text, amount in missing) +
+                f' on {day}, a line naming debt that is neither in the carried total debt of {_plain(total):,} nor left out by a stated rule: the figure may be short.'))
+        elif parts and total > parts * Decimal('1.0005') + 1 and total - parts <= current * Decimal('1.0005') + 1:
+            # The excess is no larger than the current debt the statement already presents: a current portion added from the
+            # notes that a presented current line holds. (An excess no presented line could hold is a note amount from inside
+            # another line, stated on the figure.)
+            _warn(debt, year, 'debt_parts', (
+                f'Total debt {_plain(total):,} exceeds the sum of the debt lines the balance sheet of {face["accession"]} presents on {day} '
+                f'({_plain(parts):,}) by {_plain(total - parts):,}: a component may be counted twice, or a note amount added that a presented line holds.'))
+
+
+# Instant lines no change of scope recasts: counts of shares and preferred stock are not moved by a recast of the income
+# statement or by a business sold or spun off.
+BASIS_UNMOVED_LINES = re.compile(r'^(?:shares\w*|preferred\w*)$')
+
+
 def _check_basis_mix(lines, calendar, faces, restatements):
     """A balance line read from a filing earlier than the filing whose restated figures the same year's income lines use
     is on the pre-restatement basis (Conagra's FY2014 goodwill, 7,828.5m as its own 10-K presented it, beside income lines
-    recast for a discontinued operation): the line carries a warning naming both filings."""
+    recast for a discontinued operation): the line carries a warning naming both filings and what was restated.
+
+    The warning fires only where the restatement plausibly changed the balance sheet: revenue moved by at least
+    BASIS_MATERIAL (a business sold or spun off, or a recast of the accounting). A reclassification that moves operating or
+    pretax income (the 2017 pension-cost standard) and less than 1% of revenue leaves the balance sheet as it was. It goes
+    only on lines a change of scope can move, not on share counts or preferred stock."""
     for entry in calendar:
         year = str(entry['fiscal_year'])
         for name, line in lines.items():
-            if line.get('kind') != 'instant' or year not in line['values']:
+            if line.get('kind') != 'instant' or year not in line['values'] or BASIS_UNMOVED_LINES.match(name):
                 continue
             source = line['sources'].get(year) or {}
             accession = source.get('filing') or source.get('accession')
@@ -5572,12 +5885,21 @@ def _check_basis_mix(lines, calendar, faces, restatements):
             if not accession or not filed:
                 continue
             restated = income_restated_after(restatements, year, filed)
-            if restated:
-                what = restated[0]
-                _warn(line, year, 'basis_mix', (
-                    f'{name} for fiscal {year} is read from {accession} (filed {filed}), earlier than {what[3]}, whose restated figures '
-                    f'the same year\'s income lines use ({what[0]} {_plain(Decimal(str(what[1]))):,} as filed then, {_plain(Decimal(str(what[2]))):,} restated): '
-                    'the balance figure is on the pre-restatement basis.'), balance_filing=accession, income_filing=what[3])
+            if not restated:
+                continue
+            # Revenue is the test of a changed scope: a business sold, spun off or reported as discontinued moves revenue by
+            # a good deal more than 1%. A restated operating, pretax or net income alone is a reclassification (the 2017
+            # pension-cost standard moved operating income 1% and left revenue and the balance sheet as they were).
+            by_revenue = [item for item in restated if item[0] == 'revenue']
+            if not by_revenue:
+                continue
+            what = by_revenue[0]
+            _warn(line, year, 'basis_mix', (
+                f'{name} for fiscal {year} is read from {accession} (filed {filed}), earlier than {what[3]}, which restated the year\'s '
+                f'revenue from {_plain(Decimal(str(what[1]))):,} to {_plain(Decimal(str(what[2]))):,} '
+                f'({float(Decimal(str(what[2])) / Decimal(str(what[1])) - 1):+.1%}): a business sold, spun off or discontinued, or a '
+                'change of accounting that recasts the balances. The balance figure is on the pre-restatement basis.'),
+                balance_filing=accession, income_filing=what[3])
 
 
 def _warn(line, year, invariant, message, **detail):
