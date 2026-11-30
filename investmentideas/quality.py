@@ -2748,6 +2748,9 @@ def _voice_issues(material, draft, units, evidence_units):
     for section, kind, text, _ in list(units) + list(evidence_units):
         for check, fragment in style_problems(text):
             seen.append((check, f'{fragment} ({section}, {kind}): {text[:100]}'))
+        if kind in ('p', 'item', 'quote'):
+            # A letter is a number in disguise: "Appendix B lists the debt" points the reader somewhere (rule 11).
+            seen += [('prose-navigation', f'{m.group(0)} ({section}, {kind}): {text[:100]}') for m in re.finditer(r'\bAppendix\s+[A-Z]\b(?!\.\s)', text)]
     meanings = {
         'banned-labels': ('major', 'A label stands in for the conclusion (owner, 29 November 2026: "super AI-written").',
                           'State the conclusion plainly in the prose, with its figures; no "the read", "my read", "bottom '
