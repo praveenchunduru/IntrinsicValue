@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -155,6 +156,53 @@ class DebtByLabelAndConcept(unittest.TestCase):
                              ('us-gaap:LongTermDebtNoncurrent', D, 0, {axis: 'us-gaap:RelatedPartyMember'})],
                             members={axis: {'us-gaap:NonrelatedPartyMember', 'us-gaap:RelatedPartyMember'}})
         self.assertEqual(history.face_debt(statement, D, leases=False)['value'], 77323e6)
+
+
+class JevSecondSignal(unittest.TestCase):
+    def statement(self, concept='us-gaap:LongTermDebtNoncurrent', label='Long-term debt'):
+        return balance([(concept, LIAB, None, label)], [(concept, D, 20e9, None)])
+
+    def map_as(self, statement, standard_line, confidence=1.0):
+        # The balance helper prepends three asset rows, so use the row id Jev receives for the debt line.
+        with mock.patch('investmentideas.jev.map_statement_rows') as classify:
+            classify.side_effect = lambda rows, *, client: [
+                {'row_id': row['row_id'], 'standard_line': (standard_line if row['row_label'].lower().startswith('long-term debt')
+                 else 'none'), 'role': None, 'confidence': confidence}
+                for row in rows]
+            history._map_face_rows(statement['statements'], statement['_index'], object())
+            classify.assert_called_once()
+
+    def test_agreement_keeps_the_figure_and_notes_two_signals(self):
+        statement = self.statement()
+        self.map_as(statement, 'long_term_debt')
+        found = history.face_debt(statement, D, leases=False)
+        self.assertEqual(found['value'], 20e9)
+        self.assertEqual(found['jev_check']['status'], 'agree')
+
+    def test_valuation_line_disagreement_is_a_stated_gap(self):
+        statement = self.statement('us-gaap:DueToAffiliateNoncurrent', 'Long-term debt to affiliates')
+        self.map_as(statement, 'related_party_debt')
+        found = history.face_debt(statement, D, leases=False)
+        self.assertEqual(found['status'], 'gap')
+        self.assertIn('rules: long-term debt; Jev: related-party debt', found['reason'])
+
+    def test_below_threshold_and_no_client_keep_the_rules(self):
+        statement = self.statement()
+        baseline = history.face_debt(statement, D, leases=False)
+        self.map_as(statement, None, .89)
+        self.assertEqual(history.face_debt(statement, D, leases=False), baseline)
+        untouched = self.statement()
+        history._map_face_rows(untouched['statements'], untouched['_index'], None)
+        self.assertEqual(history.face_debt(untouched, D, leases=False), baseline)
+
+    def test_scope_disagreement_refuses_with_both_readings(self):
+        gaap = IndustryFromWhatIsReported().gaap(Liabilities=12e9, Assets=60e9, AssetsCurrent=5e9,
+                                                  StockholdersEquity=48e9, CommonStockSharesOutstanding=280e6)
+        with mock.patch('investmentideas.jev.classify_filer', return_value={
+                'category': 'utility', 'confidence': .97, 'probabilities': {'utility': .97}}):
+            found = history.filer_scope(gaap, forms=['10-K'], business_text='We sell products.', jev_client=object())
+        self.assertFalse(found['supported'])
+        self.assertIn('rules: operating; Jev: utility', found['reasons'][0])
 
 
 class TotalsOverLinesLeftOut(unittest.TestCase):
