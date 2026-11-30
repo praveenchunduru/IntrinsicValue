@@ -295,6 +295,7 @@ FORMATS = {
     'usdB1': (1e-9, {'fmt': '${:,.1f}B', 'sign': 'neg_parens'}),
     'usdB1_signed': (1e-9, {'fmt': '${:,.1f}B', 'sign': 'parens'}), 'usdB0_signed': (1e-9, {'fmt': '${:,.0f}B', 'sign': 'parens'}),
     'B1': (1e-9, {'fmt': '{:,.1f}', 'sign': 'neg_parens'}), 'B0': (1e-9, {'fmt': '{:,.0f}', 'sign': 'neg_parens'}),
+    'B2': (1e-9, {'fmt': '{:,.2f}', 'sign': 'neg_parens'}), 'B3': (1e-9, {'fmt': '{:,.3f}', 'sign': 'neg_parens'}),
     'B1_neg': (1e-9, {'fmt': '{:,.1f}', 'sign': 'neg_parens'}),
     'x0': (1, 'x0'), 'x1': (1, 'x1'), 'x2': (1, '{:.2f}x'), 'num0': (1, 'int'), 'num1': (1, 'num1'), 'num2': (1, 'num2'),
     'usd_per2': (1, '${:,.2f}'), 'sh_B1': (1e-9, '{:,.1f}B'), 'num3': (1, '{:.3f}'),
@@ -432,12 +433,14 @@ MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'ef
 #               change ("rose 25 bp"), never as a level
 #   spread      the figure is a difference between two levels of a percent line, in points (a range of error); a level
 #   link        'be' when a share reads "is 27% of" rather than "accounts for 27% of"
+#   path        for a figure on a path that moves by the same amount each year: 'up', 'down', 'mixed' (the paths it is
+#               made from differ in sign) or 'flat'. The direction word of its time phrase comes from this sign, never from the shape
 #   beyond      for a record over the years shown, the latest year held before them at or beyond it, with
 #               beyond_value (rule 10: a record is checked against the full record held)
 # Every phrase is a closed unit: no comma outside a date in a time phrase or a condition (so a sentence never has
 # to close a parenthesis it did not open), no noun ending in a preposition or a comma. ``_check_frame`` holds it.
 FRAME = ('noun', 'measure', 'subject', 'when', 'at', 'span', 'conditions', 'part', 'of', 'on', 'caveat', 'tense', 'suffix', 'delta', 'link',
-         'items', 'singular', 'spread', 'beyond', 'beyond_value', 'places')
+         'items', 'singular', 'spread', 'beyond', 'beyond_value', 'places', 'path')
 _PERIOD_LABEL = re.compile(r'^(?:FY)?\d{4}$|^(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$|'
                            r'^(?:Q[1-4]|[12]H|H[12]|9M|6M) (?:FY)?\d{4}$|^(?:(?:Q[1-4]|[12]H|H[12]|9M|6M) )?FY\d{2}$')
 _HALF = {'1H': 'the first half of', 'H1': 'the first half of', '2H': 'the second half of', 'H2': 'the second half of',
@@ -503,7 +506,7 @@ def _frame(fact, frame, entity, period, window=None):
     fact['at'], fact['span'] = at, (list(span) if span else None)
     fact['when'] = frame['when'] if 'when' in frame else when_phrase(at, span)
     fact['conditions'] = list(frame.get('conditions') or ())
-    for key in ('part', 'of', 'on', 'caveat', 'suffix', 'delta', 'link', 'items', 'singular', 'spread', 'beyond'):
+    for key in ('part', 'of', 'on', 'caveat', 'suffix', 'delta', 'link', 'items', 'singular', 'spread', 'beyond', 'path'):
         if frame.get(key):
             fact[key] = frame[key]
     if frame.get('beyond_value') is not None:
@@ -1052,10 +1055,33 @@ def _points(value, places, signed=True):
     return ('negative ' if signed and v < 0 and not _zero(text) else '') + text + word
 
 
+def _loss_kind(f):
+    """'amount' or 'margin' for a line whose negative figure is a loss (an operating profit, an operating margin), else None."""
+    noun = f.get('noun') or ''
+    if f.get('delta') or f.get('spread'):
+        return None
+    if f.get('unit') in ('usd', 'usdB') and re.search(r'\bprofit\b', noun):
+        return 'amount'
+    if f.get('unit') == 'pct' and re.search(r'\boperating margin$', noun):
+        return 'margin'
+    return None
+
+
+def _loss_text(f, shown, size):
+    """A negative profit or operating margin told as a loss ("a loss of $21.4B", "a loss of 3.0% of revenue"), never as a
+    negative figure; ``shown(size)`` prints a positive figure. The same figure when it is not a loss, or rounds to nothing."""
+    text = shown(size)
+    if _zero(text):
+        return text
+    return 'a loss of ' + text + (' of revenue' if _loss_kind(f) == 'margin' else '')
+
+
 def _fv(f, value, p=None):
     """A fact's figure: a change or spread of a percent line is in points, with its sign; anything else as its unit."""
     if (f.get('delta') or f.get('spread')) and f.get('unit') == 'pct':
         return _points(value, 1 if p is None else p)
+    if float(value) < 0 and _loss_kind(f):
+        return _loss_text(f, lambda v: figure(f['unit'], v, p), abs(float(value)))
     return figure(f['unit'], value, p)
 
 
@@ -1085,7 +1111,7 @@ def _size(unit, value, p=None, like=()):
     return None if _zero(out) else out
 
 
-_PRINTED = re.compile(r'(?:negative )?\$?(\d[\d,]*(?:\.\d+)?)\s*(T|B|M|K|%|x| bp| points?| million| billion)?(?![A-Za-z])')
+_PRINTED = re.compile(r'(?:negative |a loss of )?\$?(\d[\d,]*(?:\.\d+)?)\s*(T|B|M|K|%|x| bp| points?| million| billion)?(?: of revenue)?(?![A-Za-z])')
 
 
 def printed_value(text):
@@ -1098,7 +1124,7 @@ def printed_value(text):
     scale = {'T': 1e12, 'B': 1e9, 'M': 1e6, 'K': 1e3, '%': .01, 'x': 1, ' bp': 1e-4, ' million': 1e6, ' billion': 1e9}.get(m.group(2) or '')
     if scale is None:
         scale = .01 if (m.group(2) or '').strip().startswith('point') else 1
-    return -n * scale if str(text).strip().startswith(('negative', '-', '(')) else n * scale
+    return -n * scale if str(text).strip().startswith(('negative', 'a loss of', '-', '(')) else n * scale
 
 
 def relative_agrees(gap, end_a, end_b):
@@ -1155,6 +1181,9 @@ def _fig_fn(f):
     unit = f['unit']
     if (f.get('delta') or f.get('spread')) and unit == 'pct':
         return lambda v, s: _points(v, _at_places('pct', v, s))
+    if _loss_kind(f):
+        return lambda v, s: (_loss_text(f, lambda a: figure(unit, a, _at_places(unit, a, s)), abs(float(v))) if float(v) < 0
+                             else figure(unit, v, _at_places(unit, v, s)))
     return lambda v, s: figure(unit, v, _at_places(unit, v, s))
 
 
@@ -1253,7 +1282,7 @@ def _join_conditions(items):
     out = []
     for c in items:
         c = str(c).strip().rstrip(',')
-        if out and (c.startswith('at ') or c.startswith('on the share price')):
+        if out and (c.startswith('at ') or c.startswith('on the path the share price requires')):
             out[-1] = out[-1] + ' ' + c
         else:
             out.append(c)
@@ -1522,7 +1551,11 @@ def _t_level(fs, p):
     if f.get('unit') == 'index' and float(f['value']) < 0:
         raise ClaimError(f'{f["id"]} is an index of a loss; an index is not told for a loss, state the loss itself')
     v, np_, be, when, cond = _fv(f, f['value'], p), _np(f), _be(f), f['when'], _cond(f)
-    if float(f['value']) < 0 and f.get('unit') in ('usd', 'usdB', 'usd_per_share', 'pct') and re.search(r'\bprofit\b', f.get('noun') or ''):
+    if float(f['value']) < 0 and _loss_kind(f) == 'margin':
+        # A negative operating margin is a loss too: "operating loss was 3.0% of revenue".
+        np_ = _np(f, re.sub(r'operating margin$', 'operating loss', f['noun']))
+        v = _fv(f, abs(float(f['value'])), p) + ' of revenue'
+    elif float(f['value']) < 0 and f.get('unit') in ('usd', 'usdB', 'usd_per_share', 'pct') and re.search(r'\bprofit\b', f.get('noun') or ''):
         # A negative profit is a loss, told by its size: "operating loss per $100 of revenue was $3.00", not "profit ... was negative $3.00".
         np_ = _np(f, re.sub(r'\bprofit\b', 'loss', f['noun'], count=1))
         v = _fv(f, abs(float(f['value'])), p)
@@ -1651,7 +1684,7 @@ def _t_change(fs, p):
     if not f.get('when'):
         raise ClaimError(f'{f["id"]} names no period, so no change can be claimed on it')
     np_, when, cond, cav = _np(f), f['when'], _cond(f), f.get('caveat')
-    end = figure(f['unit'], f['end'], p)
+    end = _fv(f, f['end'], p)
     size = _size(f['unit'], f['value'], p, like=(f['start'], f['end']))
     tail = (', ' + cav) if cav else ''
     if size is None or _level(f['start'], f['end']):
@@ -2306,6 +2339,62 @@ def _record_facts(exhibit):
     return list(exhibit), '', None
 
 
+_CELL = re.compile(r'^\(?[+-]?\$?([\d,]+(?:\.(\d+))?)(B|M|%|x| pts| bp)?\)?$')
+
+
+def _exhibit_data(exhibit):
+    if isinstance(exhibit, Exhibit):
+        return exhibit.data
+    return exhibit.get('data') if isinstance(exhibit, dict) else None
+
+
+def table_decimals(exhibit, f):
+    """The decimals the exhibit's table prints a fact's figure at, when a title printed at the house default would read as
+    another figure beside that cell (a cell 23.5x with a title 23x: the reader rounds the cell to 24x); else None.
+
+    A title is never finer than its table, and it is never coarser where coarsening changes the reading: the figure is
+    then printed at the table's decimals. Found from the cells that print this very value."""
+    data = _exhibit_data(exhibit)
+    value = f.get('value')
+    unit = f.get('unit')
+    if not data or f.get('kind') not in ('level', 'extreme') or not isinstance(value, (int, float)) or f.get('places') is not None or f.get('delta') or f.get('spread'):
+        return None
+    if unit not in ('pct', 'x', 'usd', 'usd_per_share'):
+        return None
+    v = abs(float(value))
+    if unit == 'usd' and v >= 1e9:
+        q0 = 1
+    elif unit == 'usd' and v >= 1e6:
+        q0 = 0
+    else:
+        q0 = _default_places(unit, v)
+    columns = [str(c) for c in data.get('columns') or []]
+    need = None
+    for row in data.get('rows') or []:
+        for j, cell in enumerate(row):
+            text = (cell.text() if hasattr(cell, 'text') else str(cell)).replace('*', '').strip()
+            m = _CELL.match(text)
+            if not m:
+                continue
+            num, dec, suffix = float(m.group(1).replace(',', '')), len(m.group(2) or ''), m.group(3) or ''
+            head = columns[j] if j < len(columns) else ''
+            if unit == 'usd':
+                scale = 1e9 if (suffix == 'B' or '$B' in head or '$B' in (columns[0] if columns else '')) else (1e6 if suffix == 'M' else None)
+            elif unit == 'pct':
+                scale = 0.01 if suffix == '%' else None
+            elif unit == 'x':
+                scale = 1.0 if suffix == 'x' else None
+            else:
+                scale = 1.0 if '$' in text else None
+            if not scale or not num or dec <= q0:
+                continue
+            if round_half(v, dec, 1 / scale) != decimal.Decimal(str(num)).quantize(decimal.Decimal(1).scaleb(-dec)):
+                continue   # this cell does not print this value
+            if round_half(num, q0) != round_half(v, q0, 1 / scale):
+                need = dec if need is None else max(need, dec)
+    return need
+
+
 def compose_title(exhibit, claim):
     """Write a takeaway title from a claim (see ``TITLE_DOC``). Returns a ``Title``; nothing in it is the writer's words."""
     title = Title(claim)
@@ -2348,6 +2437,10 @@ def compose_title(exhibit, claim):
         return title
     # A table that quotes amounts in billions has its figures told in billions ("$0.3B", as the cell says), whatever the size.
     cited = [dict(f, unit=f['figure_unit']) if f.get('figure_unit') and f.get('unit') == 'usd' else f for f in cited]
+    # Where the house default would print a figure coarser than its cell and the cell, rounded to that, reads as another figure
+    # (cell 23.5x, title 23x), the figure is printed at the table's decimals.
+    exact = {f['id']: table_decimals(exhibit, f) for f in cited}
+    cited = [dict(f, places=exact[f['id']]) if exact[f['id']] is not None else f for f in cited]
     if precision is None:
         # Each figure is printed at the precision its own table prints (the facts carry it), never at more.
         placed = [f['places'] for f in cited if f.get('places') is not None]

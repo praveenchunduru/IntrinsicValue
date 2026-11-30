@@ -512,7 +512,7 @@ class ReviewOneFixes(unittest.TestCase):
         cat = build('KO', cases=True)
         facts = {f['metric']: f.get('value') for f in cat['value_steps'].facts}
         self.assertNotIn('price not reached on this path', facts)
-        self.assertGreater(facts['highest-value case above the price by'], 0)
+        self.assertGreater(facts['value after every step above the price by'], 0)
         self.assertTrue(any(r[1].startswith('($') for r in cat['value_steps'].data['rows'] if r[1]))
         turn = next(f for f in build('GOOGL')['margin_turnover'].facts if f['metric'] == 'capital turnover' and f['kind'] == 'change')
         self.assertEqual(turn['from'], '10 years earlier')
