@@ -3001,8 +3001,8 @@ def share_count(found, filing=None, references=None, rounding=None, statement=No
                 # The balance sheet's count is rounded coarser than a valuation needs; the equity statement's is the exact one.
                 return dict(base, value=_plain(ours), status='read', equity_statement=note, basis=(
                     f'Shares outstanding as the equity statement presents them ({_plain(ours):,}, {statement["concept"]} on the common '
-                    f'stock column): the balance sheet\'s count ({_plain(carried):,}) is rounded to {_plain(half * 2):,} shares and '
-                    'lies within that rounding of it.'))
+                    f'stock column): the balance sheet\'s count ({_plain(carried):,}) carries a rounding of +/-{_plain(half):,} shares '
+                    '(its parts are tagged to that precision), and the statement\'s count lies within it.'))
             return dict(base, equity_statement=note)
         for factor in SPLIT_FACTORS:
             if abs(carried * factor / ours - 1) <= Decimal('0.02') or abs(carried / factor / ours - 1) <= Decimal('0.02'):
