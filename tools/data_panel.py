@@ -309,7 +309,7 @@ DEBT_WORDS = re.compile(r'Debt|Borrow|Loans?(?!Receivable|AndLeasesReceivable|sR
                         r'FinanceLease(?:Liabilit|Obligation)|CapitalLease(?:Obligation|Liabilit)|Convertible|SecuredFinancing|'
                         r'Securitization|FederalHomeLoan|TermLoan|Overdraft')
 DEBT_RULES = (  # (name, pattern on the concept's local name): presented lines left out of total debt on purpose
-    ('operating leases are not debt', re.compile(r'OperatingLease')),
+    ('operating leases, alone or combined with finance leases, are not debt', re.compile(r'Operating\w*Lease')),
     ('interest accrued or payable is not principal', re.compile(r'Interest')),
     ('receivables and assets are not debt', re.compile(r'Receivable|Asset|Investment|Securities(?!Sold)|Deposit')),
     ('finance leases are reported apart from total debt (history; peers include them)', re.compile(r'^(?:FinanceLease|CapitalLease)')),
@@ -477,7 +477,15 @@ def check_history(ticker, result, faces):
             checks.ok()
     # Version 1 scope: refused exactly where the owner's list says (from what the company files and reports).
     scope = result.get('filer_scope') or {}
-    if scope.get('supported') is not None:
+    if scope.get('supported') is False and scope.get('category') in history.SCOPE_SHAPES:
+        # SPAC-born, merger successor or Up-C (owner decision, 30 November 2026): refused on signals the reading lists, whatever the
+        # company's layout.
+        evidence = scope.get('evidence') or {}
+        if (evidence.get('filings') or any((evidence.get('company_facts') or {}).values())):
+            checks.ok()
+        else:
+            checks.fail('filer_scope', None, None, f'refused as {scope["category"]} with no signal listed')
+    elif scope.get('supported') is not None:
         if scope['supported'] == (expected in OUT_OF_SCOPE):
             checks.fail('filer_scope', None, None, f'supported={scope["supported"]} ({scope.get("category")}) for a {expected} '
                                                    f'company: {(scope.get("reasons") or [""])[0]}')
@@ -546,6 +554,7 @@ def check_history(ticker, result, faces):
             else:
                 checks.fail('captive_finance', 'total_debt', year, 'consolidated debt of a captive-finance manufacturer is not flagged')
     check_self_consistency(checks, calendar, lines, read, payload_gaap, annual.get('restatements'))
+    check_second_reading(checks, calendar, lines, read, payload_gaap, annual)
     # One cash tax rate for ROIC: history's deferred tax is the one the run's reported history (evidence_tables) reads, so
     # a workbook's Historicals and the run's median return tie (Apple: 1.531 against 1.484 before the parts were summed).
     from investmentideas import evidence_tables
@@ -603,7 +612,7 @@ ARM_DEBT_NAMES = re.compile(r'NonRecourse|Securitiz|AssetBacked|ReceivablesBacke
 # Lines read from the statement that presents them (an equity statement's opening balance is a presentation of equity).
 STATEMENT_CHOSEN = frozenset({'equity', 'equity_including_noncontrolling', 'noncontrolling_interest', 'preferred_stock',
                               'preferred_stock_liquidation_preference', 'shares_outstanding'})
-SPLIT_RATIOS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100)
+SPLIT_RATIOS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100, 1.25, 1.5, 4 / 3, 5 / 3, 2.5)
 
 
 def _warned(lines, name, year, *invariants):
@@ -660,6 +669,17 @@ def check_self_consistency(checks, calendar, lines, read, gaap, restatements=())
         if count:
             faces = [face for face in read.values() if 'balance' in (face.get('statements') or {}) and history.face_has_period(face, day)]
             extra, common = Decimal(0), None
+            # Exchangeable classes tagged by class of stock (Molson Coors' Class A and Class B exchangeable shares) are in the count, or the
+            # line says why not.
+            for face in sorted(faces, key=lambda item: item.get('filed') or '', reverse=True)[:1]:
+                by_class = sum((_dec(value) for concept, value in history.exchangeable_shares(face, day) if '#' in concept), Decimal(0))
+                parts = source.get('parts') or {}
+                if by_class and not any(key.startswith('exchangeable_') for key in parts) and not source.get('exchangeable_not_added') and \
+                        not _warned(lines, 'shares_outstanding', year, 'share_anchor', 'unit_claim', 'share_class'):
+                    checks.fail('share_class', 'shares_outstanding', year,
+                                f'{count:,} leaves out the {by_class:,} exchangeable shares the balance sheet presents by class, and the line states no reason')
+                elif by_class:
+                    checks.ok()
             for face in sorted(faces, key=lambda item: item.get('filed') or '', reverse=True):
                 index = face.get('_index')
                 for kind in ('balance_parenthetical', 'balance'):
@@ -742,7 +762,9 @@ def check_self_consistency(checks, calendar, lines, read, gaap, restatements=())
             for item in restated:
                 before = [version for version in item.get('versions') or () if (version.get('filed') or '9') <= filed]
                 after = [version for version in item.get('versions') or () if (version.get('filed') or '') > filed]
-                if before and after and abs(_dec(before[-1]['value']) - _dec(item['value_used'])) >= abs(_dec(item['value_used'])) * Decimal('0.01'):
+                used, have = item['value_used'], values('revenue').get(year) if item['line'] == 'revenue' else None
+                if before and after and abs(_dec(before[-1]['value']) - _dec(used)) >= abs(_dec(used)) * Decimal('0.01') and \
+                        not (have is not None and abs(_dec(before[-1]['value']) - _dec(have)) <= abs(_dec(have)) * Decimal('0.01')):
                     moved.append(item['line'])
             if moved and not _warned(lines, name, year, 'basis_mix'):
                 checks.fail('basis_mix', name, year, f'read from {accession} (filed {filed}), before the filing whose restated {", ".join(moved)} '
@@ -765,6 +787,219 @@ def check_self_consistency(checks, calendar, lines, read, gaap, restatements=())
                             'line carries no value for it')
             else:
                 checks.ok()
+
+
+LEASE_CONCEPT = re.compile(r'Lease')
+LEASE_DEBT_WORDS = re.compile(r'Debt|Borrowing|Notes|Loans?|CommercialPaper|Bonds|Debentures|CreditFacilit|LineOfCredit')
+SHORT_LINE = re.compile(r'^(?:ShortTermBorrowings|ShortTermDebt|DebtCurrent|ShortTermBankLoansAndNotesPayable|CommercialPaper|'
+                        r'OtherShortTermBorrowings|NotesPayableCurrent|LinesOfCreditCurrent)$')
+NOTE_CURRENT = re.compile(r'^(?:LongTermDebtCurrent|LongTermDebtAndCapitalLeaseObligationsCurrent|LongTermNotesPayableCurrent|'
+                          r'DebtInstrumentCarryingAmountCurrent)$')
+
+
+def _filed_key(item):
+    return (item.get('filed') or '', item.get('accession') or '')
+
+
+def _latest_presenting(read, entry):
+    """The latest face whose income statement presents the fiscal year as a column (history.income_presents), or None."""
+    period = (entry['start'], entry['end'])
+    faces = [face for face in read.values() if (face.get('statements') or {}).get('income') and history.income_presents(face, period)]
+    return max(faces, key=_filed_key) if faces else None
+
+
+def check_second_reading(checks, calendar, lines, read, gaap, annual):
+    """The invariants review 8 found missing: each of its blockers would have failed one of them.
+
+      lease_not_debt      no lease-only line (an operating or a combined operating-and-finance lease) is in total debt, whose basis
+                          leaves leases out
+      pretax_on_face      pretax income is the income statement's line labelled income before taxes (a concept that adds
+                          equity-method earnings is another figure)
+      latest_statement    an income line is the latest statement presenting the year, or the line carries a warning
+      revenue_total       revenue is the statement's revenue total, not the gross line it takes excise taxes or allowances from
+      same_entity         a balance line is not read from a filing whose balance sheet presents the date with other totals than a
+                          later filing's (a reverse merger's shell), and no noncontrolling interest is the filer's own stock
+      split_ratio         every split the record applies is a stock split's ratio, and a share figure filed before a recast that
+                          is no split carries a warning
+      treasury_net        a count the balance sheet labels net of treasury shares has none taken off
+      share_pairing       classes the weighted shares leave out are not counted while their noncontrolling interest is deducted
+      captive_member      a captive arm's member is an entity, not a debt instrument
+    """
+    values = lambda name: (lines.get(name) or {}).get('values') or {}
+    sources = lambda name, year: ((lines.get(name) or {}).get('sources') or {}).get(year) or {}
+    for entry in calendar:
+        year, day = str(entry['fiscal_year']), entry['end']
+        period = (entry['start'], entry['end'])
+        # lease_not_debt
+        debt = sources('total_debt', year)
+        if values('total_debt').get(year) is not None and debt.get('face_lines'):
+            bad = [item['concept'] for item in debt['face_lines']
+                   if LEASE_CONCEPT.search(_local(item['concept'])) and not LEASE_DEBT_WORDS.search(_local(item['concept']))]
+            # A finance or capital lease line the figure says it includes (CarMax's 'finance and capital lease obligations') is stated; an
+            # operating lease, or a lease line the figure does not say it includes, is not debt.
+            stated = bool(debt.get('includes_finance_leases')) and not any(re.search(r'Operating', _local(c)) for c in bad)
+            if bad and not stated and not _warned(lines, 'total_debt', year, 'lease_in_debt'):
+                checks.fail('lease_not_debt', 'total_debt', year, f'{bad} is a lease line in a total that leaves leases out, and the line '
+                                                                    'carries no warning')
+            else:
+                checks.ok()
+        # captive_member
+        captive = debt.get('captive_finance_debt') or {}
+        for item in debt.get('face_lines') or []:
+            axis = (item.get('members') or {}).get('axis') or ''
+            if captive.get('members') and set((item.get('members') or {}).get('members') or {}) & set(captive['members']) and \
+                    history.INSTRUMENT_AXES.search(_local(axis)):
+                checks.fail('captive_member', 'total_debt', year, f'{sorted(captive["members"])} on {axis} is a debt instrument, not an entity')
+        # pretax_on_face and latest_statement
+        latest = _latest_presenting(read, entry)
+        pretax = values('pretax_income').get(year)
+        if latest is not None and pretax is not None:
+            source = sources('pretax_income', year)
+            candidates = history._pretax_candidates(latest, period) if _filed_key(latest) >= (source.get('filed') or '', source.get('accession') or '') else []
+            figures = {value for _, value in candidates}
+            if figures and not any(history._same_figure(pretax, value) for value in figures) and \
+                    not _warned(lines, 'pretax_income', year, 'pretax_on_face'):
+                checks.fail('pretax_on_face', 'pretax_income', year,
+                            f'{pretax:,} is not the income statement line labelled income before taxes of {latest["accession"]} '
+                            f'({sorted(figures)}), and the line carries no warning')
+            elif figures:
+                checks.ok()
+        for name in ('operating_income', 'income_tax_expense'):
+            value, source = values(name).get(year), sources(name, year)
+            if latest is None or value is None or not source.get('concept') or latest['accession'] == source.get('accession') or \
+                    _filed_key(latest) <= (source.get('filed') or '', source.get('accession') or ''):
+                continue
+            if source['concept'] not in (history._face_concepts(latest, 'income') or ()):
+                continue
+            found = history._income_value(latest, source['concept'], period)
+            if found is None:
+                continue
+            if history._same_figure(value, found) or _warned(lines, name, year, 'latest_statement'):
+                checks.ok()
+            else:
+                checks.fail('latest_statement', name, year, f'{value:,} from {source.get("accession")}; the latest statement presenting the '
+                                                            f'year, {latest["accession"]}, presents {_dec(found):,}, and the line carries no warning')
+        # revenue_total
+        revenue, source = values('revenue').get(year), sources('revenue', year)
+        if revenue is not None:
+            for face in sorted((f for f in read.values() if history.income_presents(f, period)), key=_filed_key, reverse=True)[:1]:
+                statement = (face.get('statements') or {}).get('income') or {}
+                ordered = sorted(statement.get('lines') or [], key=lambda line: line['position'])
+                net = history._net_of_deductions(face, ordered, period)
+                if net is None:
+                    continue
+                if history._same_figure(revenue, net['value']) or _warned(lines, 'revenue', year, 'revenue_total'):
+                    checks.ok()
+                else:
+                    checks.fail('revenue_total', 'revenue', year, f'{revenue:,} against the statement\'s revenue total {net["value"]:,} '
+                                                                f'({net["basis"]}) in {face["accession"]}')
+        # same_entity
+        later = None
+        for name in ('total_debt', 'cash_and_current_investments', 'preferred_stock'):
+            source = sources(name, year)
+            accession = source.get('filing') or source.get('accession')
+            faces_for = sorted((f for f in read.values() if (f.get('statements') or {}).get('balance') and history.face_has_period(f, day)),
+                               key=_filed_key, reverse=True)
+            if not accession or not faces_for or values(name).get(year) is None:
+                continue
+            later = faces_for[0]
+            used = read.get(accession)
+            if used is None or used['accession'] == later['accession']:
+                continue
+            if history._basis_changed(later, used, day) and not _warned(lines, name, year, 'recast_basis', 'unpresented_balance', 'basis_mix'):
+                checks.fail('same_entity', name, year, f'read from {accession}, whose balance sheet presents {day} with other totals than '
+                                                      f'{later["accession"]}\'s (a change of reporting entity), and the line carries no warning')
+            else:
+                checks.ok()
+        source = sources('noncontrolling_interest', year)
+        face = read.get(source.get('filing') or source.get('accession'))
+        labels = {line['concept']: line.get('text') or '' for line in _face_lines_of(face)} if face else {}
+        for item in source.get('face_lines') or []:
+            text = labels.get(item['concept'], '')
+            if text and history.OWN_STOCK_LABEL.search(text) and not history.NONCONTROLLING_LABEL.search(text):
+                checks.fail('same_entity', 'noncontrolling_interest', year, f'{item["concept"]} is labelled {text!r}: the filer\'s own stock, not '
+                                                                          'a noncontrolling interest')
+        # treasury_net
+        shares = sources('shares_outstanding', year)
+        face = read.get(shares.get('filing')) if shares.get('filing') else None
+        if face and re.search(r'Issued less treasury', shares.get('derived') or ''):
+            net = [line.get('text') for kind in ('balance', 'balance_parenthetical')
+                   for line in ((face.get('statements') or {}).get(kind) or {}).get('lines', [])
+                   if history.NET_OF_TREASURY.search(line.get('text') or '') and re.search(r'outstanding|issued', line.get('text') or '', re.I)]
+            if net and not _warned(lines, 'shares_outstanding', year, 'treasury_choice'):
+                checks.fail('treasury_net', 'shares_outstanding', year, f'treasury shares are taken off a count the balance sheet labels {net[0]!r}')
+            else:
+                checks.ok()
+        _check_share_classes(checks, year, day, lines, read, annual.get('splits') or ())
+    # split_ratio
+    for item in annual.get('splits') or []:
+        if history.exact_split_ratio(item['factor']) is None:
+            checks.fail('split_ratio', 'shares_outstanding', None, f'a split of {item["factor"]:.4f} first filed {item["first_filed_on_new_basis"]} '
+                                                                  'is not a stock split\'s ratio: a restatement applied as a split')
+        else:
+            checks.ok()
+    # split_missed: a restatement of one period by a split's ratio, between two filings, is a split the record applies: some split event
+    # of the annual record lies between the two filings (HEICO's five-for-four of 2017 was missed).
+    events = [item['first_filed_on_new_basis'] for item in annual.get('splits') or []]
+    seen = set()
+    for earlier, filed, factor, old, new, _ in (history._restatement_pairs(gaap) if gaap else []):
+        if history.exact_split_ratio(factor, old, new) and (earlier, filed) not in seen:
+            seen.add((earlier, filed))
+            if any(earlier < date <= filed for date in events):
+                checks.ok()
+            else:
+                checks.fail('split_missed', 'shares_outstanding', None,
+                            f'a restatement by {factor:.4f} (a split\'s ratio) between the filings of {earlier} and {filed} has no split event of the record between them')
+    recasts = history.recast_events(gaap) if gaap else []
+    if recasts:
+        for name in ('shares_outstanding', 'diluted_shares'):
+            for year, source in ((lines.get(name) or {}).get('sources') or {}).items():
+                filed = source.get('filed')
+                if filed and any(date > filed for date, _ in recasts) and not _warned(lines, name, year, 'share_basis', 'recast_basis'):
+                    checks.fail('split_ratio', name, year, f'filed {filed}, before a recast of share counts by {recasts[0][1]:g} that is no stock '
+                                                           f'split ({recasts[0][0]}), and the line carries no warning')
+                else:
+                    checks.ok()
+
+
+def _check_share_classes(checks, year, day, lines, read, splits=()):
+    """share_pairing for a count of classes with no earnings per share by class: the weighted basic shares say which classes
+    earn; a class they leave out is counted as converted (and the noncontrolling line says its claim is in the count), left out
+    (and the line says so), or the lines warn."""
+    source = ((lines.get('shares_outstanding') or {}).get('sources') or {}).get(year) or {}
+    parts = source.get('parts') or {}
+    classes = {key[len('outstanding_'):]: value['value'] for key, value in parts.items() if key.startswith('outstanding_') and isinstance(value, dict)}
+    classes.update({key: value for key, value in (parts.get('left_out') or {}).items()})
+    if len(classes) < 2:
+        return
+    face = read.get(source.get('filing'))
+    if face is None or history.class_earnings_per_share(face, day):
+        return
+    if any(item['first_filed_on_new_basis'] > (face.get('filed') or '') for item in splits):
+        return      # the weighted shares are on a later split's basis than the count: they cannot say which classes earn
+    nci = ((lines.get('noncontrolling_interest') or {}).get('values') or {}).get(year)
+    if not nci:
+        return
+    references = {name: {'value': ref['value']} for name, ref in ((source.get('share_checks') or {}).items())
+                  if name in ('weighted_basic', 'weighted_basic_and_diluted') and isinstance(ref, dict) and ref.get('value')} or None
+    decided = history._earning_classes({name: Decimal(str(value)) for name, value in classes.items()}, references or {},
+                                       sum((Decimal(str(value)) for _, value in history.exchangeable_shares(face, day)), Decimal(0)))
+    marked = (((lines.get('noncontrolling_interest') or {}).get('sources') or {}).get(year) or {}).get('units_claim_in_share_count')
+    held = (((lines.get('noncontrolling_interest') or {}).get('sources') or {}).get(year) or {}).get('holders_not_in_share_count')
+    if _warned(lines, 'shares_outstanding', year, 'unit_claim', 'share_anchor') and _warned(lines, 'noncontrolling_interest', year, 'unit_claim'):
+        checks.ok()
+    elif decided and decided[0] == 'classes' and decided[1] != set(classes):
+        if (parts.get('units_counted_as_converted') and marked) or (parts.get('left_out') and held):
+            checks.ok()
+        else:
+            checks.fail('share_pairing', 'shares_outstanding', year,
+                        f'the weighted basic shares count only {sorted(decided[1])} of {sorted(classes)}, and the count and the noncontrolling '
+                        f'interest of {nci:,} do not say whether the other classes are counted as converted or left out')
+    elif decided and decided[0] == 'ambiguous':
+        checks.fail('share_pairing', 'noncontrolling_interest', year,
+                    f'{decided[1]} A noncontrolling interest of {nci:,} is carried, and the line carries no unit_claim warning')
+    else:
+        checks.ok()
 
 
 def _check_cash_parts(checks, year, day, lines, read):
@@ -920,7 +1155,10 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
         concept = source.get('concept')
         statement = face['statements'].get('income') or {}
         presented = {line['concept'] for line in statement.get('lines') or []}
-        if concept and concept.split(' ')[0] not in presented and 'ProfitLoss' not in concept:
+        # A statement that presents 'Net income' as net income available to common stockholders (SiriusXM's) presents the line.
+        as_common = concept == 'us-gaap:NetIncomeLoss' and 'us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic' in presented and \
+            not presented & {'us-gaap:NetIncomeLoss', 'us-gaap:ProfitLoss'}
+        if concept and concept.split(' ')[0] not in presented and 'ProfitLoss' not in concept and not as_common:
             checks.fail('face_value', name, year, f'{concept} is not on the income statement of {filing}')
         else:
             own = face['_index'].plain.get((concept, (entry['start'], entry['end'])))
@@ -975,7 +1213,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
     # the balance sheet's, or is under a tenth of it, is a mis-tagged row (Allstate's -298 for 2020 against 30,217).
     earlier = (source.get('restates_earlier_face') or {}).get('value')
     if name == 'equity' and earlier:
-        if (_dec(earlier) < 0) != (_dec(value) < 0) or abs(_dec(value)) < abs(_dec(earlier)) / 10:
+        if ((_dec(earlier) < 0) != (_dec(value) < 0) or abs(_dec(value)) < abs(_dec(earlier)) / 10) and \
+                not _warned(lines, 'equity', year, 'recast_basis'):
             checks.fail('latest_value', name, year, f'{value:,} from the equity statement of {filing} restates the balance '
                                                      f'sheet\'s {earlier:,}: a change of sign or of order of size')
         else:
@@ -1023,6 +1262,8 @@ def _check_noncontrolling_complete(checks, year, day, lines, faces):
         seen.add(line['concept'])      # one concept presented on two lines (Prologis) is one balance
         labelled = line['concept'].split(':')[-1].startswith(('TemporaryEquity', 'Redeemable')) and \
             NONCONTROLLING_LABEL_PANEL.search(line.get('text') or '') and line.get('section') in ('equity', 'liabilities')
+        if history.own_stock_line(line):
+            continue      # a SPAC's redeemable Class A stock is the filer's own stock, not a noncontrolling interest
         if NONCONTROLLING_CLAIM.search(_local(line['concept'])) or labelled:
             value, members = _read(face, line['concept'], day)
             if value not in (None, 'error') and not members and _dec(value):
@@ -1288,7 +1529,12 @@ def _check_face_lines(checks, name, year, day, value, source, face, faces):
             checks.ok()
         for member_detail in [item.get('members') or {}]:
             axis = member_detail.get('axis') or ''
-            if OF_WHICH.search(axis) or any(OF_WHICH.search(axis_) for axis_ in (member_detail.get('with') or {})):
+            names = {_local(member) for member in (member_detail.get('members') or {})}
+            # Related and nonrelated parties (and named parties beside them) together are the whole line, not an "of which" amount.
+            status_partition = 'NonrelatedPartyMember' in names and 'RelatedPartyMember' in names and \
+                _local(axis) == 'RelatedPartyTransactionsByRelatedPartyAxis'
+            if (OF_WHICH.search(axis) and not status_partition) or \
+                    any(OF_WHICH.search(axis_) for axis_ in (member_detail.get('with') or {})):
                 checks.fail('complete', name, year, f'{concept} read on an "of which" axis {axis}')
     financial = COMPANIES[checks.ticker]['category'] in ('bank', 'insurer', 'broker_dealer')
     if name == 'preferred_stock':
@@ -1441,6 +1687,22 @@ def _check_complete(checks, name, year, day, source, face, words, rules, section
                                             f'the figure, covered by a total, or left out by a named rule ({face["accession"]})')
 
 
+def _check_peer_debt_once(checks, ticker, figure):
+    """counted_once for a peer's debt: no note-level current maturities beside a presented short-term line that holds them (the line
+    is the same debt net of its issuance costs, within 1%)."""
+    facts = [item for item in ((figure.get('source') or {}).get('facts') or []) if item.get('value')]
+    # Only an amount the collector took from the notes (inside another line of the balance sheet) can be a second count of a presented line.
+    notes = [item for item in facts if NOTE_CURRENT.search(_local(item.get('concept'))) and item.get('within_another_line')]
+    shorts = [item for item in facts if SHORT_LINE.search(_local(item.get('concept')))]
+    for note in notes:
+        holder = next((item for item in shorts if _dec(item['value']) * Decimal('1.01') >= _dec(note['value'])), None)
+        if holder:
+            checks.fail('counted_once', ticker, 'debt', f'{note["concept"]} {note["value"]:,} is added beside {holder["concept"]} '
+                                                      f'{holder["value"]:,}, a presented line that holds it')
+            return
+    checks.ok()
+
+
 def check_peers(subject, basis, result, histories):
     checks = Checks(f'{subject}_{basis}', 'peers')
     if result.get('error'):
@@ -1488,6 +1750,7 @@ def check_peers(subject, basis, result, histories):
                 checks.fail('captive_finance', ticker, None, 'EV multiples of a captive-finance manufacturer are not marked')
             else:
                 checks.ok()
+        _check_peer_debt_once(checks, ticker, figures.get('debt') or {})
         agreement = record.get('history_agreement') or {}
         if agreement.get('unexplained'):
             checks.fail('same_basis', ticker, 'history_agreement', agreement['unexplained'][:3])
