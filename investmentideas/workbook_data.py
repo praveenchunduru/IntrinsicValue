@@ -451,6 +451,12 @@ def bridge_lines(b):
     refs = plan.get('source_refs') or {}
     out = []
     used = set()
+    b.bridge_concepts = {}
+
+    def concept(item):
+        facts = (item.get('facts') if isinstance(item, dict) else None) or []
+        names = [f.get('concept') for f in facts if f.get('concept')]
+        return names[0] if names and all(n == names[0] for n in names) else None
 
     def key_for(name, kind):
         key = BRIDGE_KEYS.get(name) or ('br_' + re.sub(r'[^a-z0-9]+', '_', name)[:24])
@@ -460,9 +466,11 @@ def bridge_lines(b):
         return key
     for name, item in (nb.get('cash_components') or {}).items():
         out.append((key_for(name, 'cash'), _component_label(name), mm(item['value']), _srcs(item, refs.get('net_debt')), 'cash'))
+        b.bridge_concepts[out[-1][0]] = concept(item)
     for name, item in (nb.get('debt_components') or {}).items():
         out.append((key_for(name, 'debt'), _component_label(name), -mm(item['value'] if isinstance(item, dict) else item),
                     _srcs(item, refs.get('net_debt')), 'debt'))
+        b.bridge_concepts[out[-1][0]] = concept(item)
     if not nb.get('finance_leases_included_in_net_debt') and (ob.get('finance_lease_claim') or 0):
         key = 'leases'
         used.add(key)
@@ -470,11 +478,13 @@ def bridge_lines(b):
     for name, item in (ob.get('components') or {}).items():
         value = item['value'] if isinstance(item, dict) else item
         out.append((key_for(name, 'claim'), _component_label(name), -mm(value), _srcs(item, refs.get('other_equity_claims')), 'claim'))
+        b.bridge_concepts[out[-1][0]] = concept(item)
     extra = ob.get('additional_unidentified_claims') or 0
     if extra:
         out.append(('br_unidentified', 'Further claims, by assumption', -mm(extra), 'HA', 'claim'))
     for name, item in (nab.get('components') or {}).items():
         out.append((key_for(name, 'nonop'), _component_label(name), mm(item['value']), _srcs(item, refs.get('nonoperating_assets')), 'nonop'))
+        b.bridge_concepts[out[-1][0]] = concept(item)
     if not (nab.get('components') or {}):
         out.append(('nonop', 'Non-operating investments', 0.0, 'HA', 'nonop'))
     # The engine's totals: the lines must reproduce them exactly.
@@ -607,8 +617,9 @@ def _figure(ws, ref):
 
 def link_repeats(b, s, years):
     """Replace a typed figure by a link to the row that already holds it: the returns rows that repeat the
-    balance sheet, the engine's bridge lines that repeat a balance-sheet line, and, when the latest quarter is
-    the base-year end, the latest quarter's figures that repeat the base year's."""
+    balance sheet and the engine's bridge lines that repeat a balance-sheet line. When the latest quarter is the
+    base-year end, its figures stay the peer pull's own reading, and each bridge line the pull reads under the same
+    concept is typed beside it in the latest column, so the two collectors are tested against each other."""
     k, ws = s.k, s.ws
     b.repeats_linked = []
     for key, other, sign in REPEATS:
@@ -632,38 +643,27 @@ def link_repeats(b, s, years):
             ws['D%d' % k[key]].value = None
             s.note(k[key], 'The balance-sheet figure above, from the same filing')
             b.repeats_linked.append((key, 'S'))
+    # When the latest quarter is the base-year end, its figures stay typed as the peer pull reads them: a second
+    # collector's reading of the same balance sheet, tested against the first (review 2, M2). A link here would
+    # make every test of the two compare a figure with itself.
+    b.same_day_ties = []
     lt = getattr(b, 'latest', None)
     if not lt or 'o_sh' not in k:
         return
     asof = (b.run.plan.get('net_debt_bridge') or {}).get('as_of')
-    same_day = bool(asof and lt['when'] and str(lt['when'])[:10] == str(asof)[:10])
-    if not same_day:
+    b.latest_same_day = bool(asof and lt['when'] and str(lt['when'])[:10] == str(asof)[:10])
+    if not b.latest_same_day:
         return
-    if _same(ws['%s%d' % (LATEST, k['o_sh'])].value, ws['S%d' % k['sh_out']].value):
-        s.v(LATEST, k['o_sh'], '=S%d' % k['sh_out'], F_SH)
-        ws['D%d' % k['o_sh']].value = None
-        b.repeats_linked.append(('o_sh', LATEST))
-    kinds = {}
+    facts = getattr(b, 'latest_facts', None) or {}
     for key, label, value, src, kind in b.bridge:
-        kinds.setdefault(kind, []).append(key)
-    for key, label, value, cls in lt['lines']:
-        here = ws['%s%d' % (LATEST, k[key])].value
-        candidates = []
-        if key == 'o_cash' and 'ic_cashsec' in k:
-            candidates.append(['ic_cashsec'])
-        if key == 'o_nci' and 'nci' in k:
-            candidates.append(['nci'])
-        if key == 'o_debt':
-            candidates.append(kinds.get('debt', []) + (['leases'] if 'leases' in k else []))
-        if key == 'o_nonop':
-            candidates.append(kinds.get('nonop', []))
-        for keys in candidates:
-            vals = [_figure(ws, 'S%d' % k[x]) for x in keys]
-            if keys and all(v is not None for v in vals) and _same(here, sum(vals)):
-                s.v(LATEST, k[key], '=' + '+'.join('S%d' % k[x] for x in keys), F_M)
-                ws['D%d' % k[key]].value = None
-                b.repeats_linked.append((key, LATEST))
-                break
+        got = facts.get((getattr(b, 'bridge_concepts', None) or {}).get(key))
+        if got is None or kind == 'nonop' or got[1] != kind:
+            continue
+        s.v(LATEST, k[key], got[0] if kind == 'cash' else -got[0], F_M)
+        note = ws['%s%d' % (s.notecol, k[key])].value
+        s.note(k[key], ((note + '. ') if note else '') + 'Latest column: the same fact as the peer pull reads it (HQ)')
+        b.cite('HQ')
+        b.same_day_ties.append(key)
 
 
 def latest_block(b, s, years, signs):
@@ -691,6 +691,12 @@ def latest_block(b, s, years, signs):
             shares = mm(f['shares_outstanding']['value'])
             shares_label = 'Shares outstanding, %s' % _long_date(subject['balance_sheet'].get('shares_date'))
             b.latest_source = subject
+            # The facts each total is built from, by concept: a second reading of each balance (review 2, M2).
+            b.latest_facts = {}
+            for field, kind in (('cash', 'cash'), ('debt', 'debt'), ('noncontrolling_interests', 'claim'), ('preferred_stock', 'claim')):
+                for fact in ((f.get(field) or {}).get('source') or {}).get('facts') or []:
+                    if fact.get('concept') and isinstance(fact.get('value'), (int, float)) and fact.get('instant') == when:
+                        b.latest_facts.setdefault(fact['concept'], (mm(fact['value']), kind))
     if not lines:
         b.latest = None
         return
@@ -936,6 +942,9 @@ def extras_rows(b, s, years, signs, blocks=None, cols=None):
                 unit = '$'
             r = s.row(row['key'], row['label'], unit, row.get('source'), row.get('note'), bold=row.get('bold', False),
                       italic=row.get('italic', False))
+            if s.name == 'Inputs':
+                # A company's own readings typed on Inputs: each takes the bound on the figures that define a case.
+                b.extras_input_rows = getattr(b, 'extras_input_rows', []) + [r]
             if row.get('formula'):
                 for c in row.get('columns', cols):
                     s.v(c, r, template(b, s, row['formula'], c, cols), fmt, italic=row.get('italic', False),

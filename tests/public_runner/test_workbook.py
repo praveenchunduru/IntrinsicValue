@@ -28,6 +28,7 @@ from investmentideas import history as history_module
 from investmentideas import workbook as W
 from investmentideas import workbook_eval as E
 from investmentideas import workbook_gaps as G
+from investmentideas import workbook_integrity as WI
 from investmentideas import workbook_report as R
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +93,190 @@ def is_formula(cell):
     return cell.data_type == 'f'
 
 
+# ---------------------------------------------------------------- review 2, M2: no check compares a figure with itself
+STRUCTURAL = {'COUNTA', 'COUNT', 'ISFORMULA'}     # read whether a cell holds something, never its value
+
+
+def _value_refs(tree):
+    out, stack = [], [tree]
+    while stack:
+        n = stack.pop()
+        if n[0] in ('cell', 'range'):
+            out.append(n)
+        elif n[0] == 'neg':
+            stack.append(n[1])
+        elif n[0] == 'bin':
+            stack.extend((n[2], n[3]))
+        elif n[0] == 'call' and n[1] not in STRUCTURAL:
+            stack.extend(n[2])
+    return out
+
+
+class Leaves(object):
+    """The typed cells each cell's value depends on, as bit sets, through every formula (structural reads aside)."""
+
+    def __init__(self, b):
+        self.b, self.bit, self.memo, self.trees = b, {}, {}, b.graph.trees
+        I, H = b.s['Inputs'], b.s['Historicals']
+        # Check settings, bounds, the pass and nil values: the stated bounds a test compares against, never evidence.
+        self.settings = {('Inputs', r, c) for r in b.settings_rows for c in range(5, 10)}
+        self.settings |= {('Historicals', r, 5) for r in getattr(b, 'hist_settings', [])}
+
+    def cells(self, ref):
+        if ref[0] == 'cell':
+            return [(ref[1], ref[2], ref[3])]
+        ws = self.b.wb[ref[1]]
+        return [(ref[1], r, c) for (r, c) in ws._cells if ref[2] <= r <= ref[4] and ref[3] <= c <= ref[5]]
+
+    def refs(self, key):
+        cell = self.b.wb[key[0]]._cells[(key[1], key[2])]
+        cached = self.trees.get(key)
+        tree = cached[1] if cached is not None and cached[0] == cell.value else E.parse(cell.value, key[0])
+        return [x for ref in _value_refs(tree) for x in self.cells(ref)]
+
+    def of(self, key):
+        stack = [key]
+        while stack:
+            k = stack[-1]
+            if k in self.memo:
+                stack.pop()
+                continue
+            cell = self.b.wb[k[0]]._cells.get((k[1], k[2]))
+            if cell is None or cell.data_type != 'f':
+                if cell is None or cell.value is None or k in self.settings:
+                    self.memo[k] = 0
+                else:
+                    self.memo[k] = 1 << self.bit.setdefault(k, len(self.bit))
+                stack.pop()
+                continue
+            todo = [x for x in self.refs(k) if x not in self.memo]
+            if todo:
+                stack.extend(todo)
+                continue
+            bits = 0
+            for x in self.refs(k):
+                bits |= self.memo[x]
+            self.memo[k] = bits
+            stack.pop()
+        return self.memo[key]
+
+    def of_tree(self, tree, sheet):
+        bits = 0
+        for ref in _value_refs(tree):
+            for x in self.cells(ref):
+                bits |= self.of(x)
+        return bits
+
+
+def _terminal(b, key):
+    """Follow pure links to the cell they end at."""
+    seen = set()
+    while key not in seen:
+        seen.add(key)
+        cell = b.wb[key[0]]._cells.get((key[1], key[2]))
+        if cell is None or cell.data_type != 'f' or not W.LINK_RE.match(cell.value):
+            return key
+        sheet, ref = cell.value[1:].rsplit('!', 1)
+        m = re.match(r'\$?([A-Z]+)\$?(\d+)$', ref)
+        key = (sheet.strip("'"), int(m.group(2)), W.col(m.group(1)))
+    return key
+
+
+def self_comparisons(b):
+    """Every Checks test that compares a figure with itself, directly or through cells built from it: the two sides
+    end at the same cell; or, for a test of typed figures or of the engine, both sides reach a typed cell in common;
+    or a comparison, difference or ratio in the formula a side ends at has the same typed cells on both its sides."""
+    lv = Leaves(b)
+    ws = b.s['Checks'].ws
+    bad = []
+    for r, kind in sorted(b.test_kind.items()):
+        a, z = _terminal(b, ('Checks', r, 5)), _terminal(b, ('Checks', r, 6))
+        label = ws['B%d' % r].value
+        if a == z:
+            bad.append('%s: both sides end at %s!%s%d' % (label, a[0], W.L(a[2]), a[1]))
+            continue
+        if kind in ('input', 'engine') and lv.of(a) & lv.of(z):
+            bad.append('%s: both sides read the same typed cell' % label)
+        for side in (a, z) if kind == 'input' else ():
+            # A flag or count that tests typed figures: no comparison, difference or ratio inside it may set two
+            # different cells against each other when both are built from the same typed figures.
+            cell = b.wb[side[0]]._cells.get((side[1], side[2]))
+            if cell is None or cell.data_type != 'f':
+                continue
+            stack = [E.parse(cell.value, side[0])]
+            while stack:
+                n = stack.pop()
+                if n[0] == 'bin':
+                    if n[1] in ('/', '-', '<', '>', '<=', '>=', '=', '<>'):
+                        x, y = lv.of_tree(n[2], side[0]), lv.of_tree(n[3], side[0])
+                        direct = [{c for ref in _value_refs(t) for c in lv.cells(ref)} for t in (n[2], n[3])]
+                        if x and x == y and direct[0] != direct[1]:
+                            bad.append('%s: %s!%s%d compares cells built from the same typed figures' % (label, side[0], W.L(side[2]), side[1]))
+                    stack.extend((n[2], n[3]))
+                elif n[0] == 'neg':
+                    stack.append(n[1])
+                elif n[0] == 'call' and n[1] not in STRUCTURAL:
+                    stack.extend(n[2])
+    return bad
+
+
+def formulas_without_cover(b):
+    """{sheet: (formulas no ISFORMULA count covers, formulas no row test recomputes)}."""
+    iso, rt = set(), set()
+    for ws in b.wb.worksheets:
+        for (r, c), cell in ws._cells.items():
+            if cell.data_type != 'f':
+                continue
+            if 'ISFORMULA(' in cell.value:
+                for node in E.references(E.parse(cell.value, ws.title)):
+                    if node[0] == 'cell':
+                        iso.add((node[1], node[2], node[3]))
+                    else:
+                        iso.update((node[1], rr, cc) for rr in range(node[2], node[4] + 1) for cc in range(node[3], node[5] + 1))
+            for m in re.finditer(r'\(\$?([A-Z]{1,3})\$?(\d+)<>\(', cell.value):
+                rt.add((ws.title, int(m.group(2)), W.col(m.group(1))))
+    out = {}
+    for ws in b.wb.worksheets:
+        f = {(ws.title, r, c) for (r, c), cell in ws._cells.items() if cell.data_type == 'f'}
+        plain = {x for x in f if not W.LINK_RE.match(ws._cells[(x[1], x[2])].value)
+                 and not ws._cells[(x[1], x[2])].value.startswith('=0+(')}
+        out[ws.title] = (f - iso, plain - rt)
+    return out
+
+
+def cover_after(b, values, edits):
+    """Cover's six lines after ``edits`` [(sheet, ref, value or function of the old value)], evaluated again from the
+    cells they reach; the workbook is restored after."""
+    wb, saved, touched = b.wb, [], set()
+    for sheet, ref, value in edits:
+        cell = wb[sheet][ref]
+        saved.append((cell, cell.value, cell.data_type))
+        if callable(value):
+            value = value(values[(sheet, cell.row, cell.column)] if cell.data_type == 'f' else cell.value)
+        if isinstance(value, str) and not value.startswith('='):
+            cell.set_text(value)
+        else:
+            cell.value = value
+        touched.add((sheet, cell.row, cell.column))
+    try:
+        for key in touched:
+            cell = wb[key[0]]._cells[(key[1], key[2])]
+            if cell.data_type == 'f':
+                b.graph.add(key, cell.value)
+        got, _ = E.evaluate(wb, known=values, stale=touched | b.graph.downstream(touched), trees=b.graph.trees)
+    finally:
+        for cell, value, kind in reversed(saved):
+            if kind == 's':
+                cell.set_text(value)
+            else:
+                cell.value = value
+        for key in touched:
+            cell = wb[key[0]]._cells[(key[1], key[2])]
+            if cell.data_type == 'f':
+                b.graph.add(key, cell.value)
+    return tuple(got.get(('Cover', b.cover_rows[k], 3)) for k in ('master', 'master2', 'typed', 'settings', 'engine', 'changed'))
+
+
 class FiveRunsTest(unittest.TestCase):
     """Engine parity and the structural rules on every fixture run."""
 
@@ -138,7 +323,7 @@ class FiveRunsTest(unittest.TestCase):
                 for ws in b.wb.worksheets:
                     for (r, c), cell in cells(ws):
                         if is_formula(cell):
-                            W.lint(cell.value)
+                            W.lint(cell.value, ws.title)
                             self.assertIsNotNone(cell.cached_value, '%s!%s%d' % (ws.title, W.L(c), r))
                             n += 1
                 self.assertEqual(n, len([k for k in values if k[0] in W.SHEETS]))
@@ -256,6 +441,143 @@ class FiveRunsTest(unittest.TestCase):
                                 cell.cached_value = cached
                     self.assertEqual(got[('Cover', b.cover_rows['master'], 3)], 'ERROR')
 
+    def test_no_check_compares_a_figure_with_itself(self):
+        # Review 2, M2: walk the dependency graph of every check on all five runs.
+        for t, (summary, b, values, out) in self.built.items():
+            with self.subTest(t):
+                self.assertEqual(self_comparisons(b), [])
+
+    def test_case_labels_are_unique_and_carry_their_figure(self):
+        # Review 2, m3: four repeated labels in every workbook; levels and steps named by number only.
+        for t, (summary, b, values, out) in self.built.items():
+            with self.subTest(t):
+                labels = [c['label'] for c in b.cases['cases']]
+                self.assertEqual(len(labels), len(set(labels)))
+                self.assertFalse([x for x in labels if re.search(r'level \d|step \d|first level|second level|: shorter|: longer', x)])
+                keys = {c['key']: c['label'] for c in b.cases['cases']}
+                if 'terminal_return_15_percent' in keys:
+                    self.assertIn('15%', keys['terminal_return_15_percent'])
+
+    def test_every_formula_has_a_count_and_a_row_test(self):
+        # Review 2, M4: a formula typed over shows on some count, a formula edited on some row test. The few left
+        # out are the sinks: the typed-over line and its displays, the sums of the row tests, and the sums Checks'
+        # link tests compare (a change to either side of those shows in the test itself).
+        for t, (summary, b, values, out) in self.built.items():
+            with self.subTest(t):
+                ch = b.s['Checks'].k
+                lay = b.check_layout
+                sinks_iso = {('Cover', b.cover_rows['typed'], 3), ('Cover', b.cover_rows['typed'], 4),
+                             ('Summary', b.s['Summary'].k['typed'], 5), ('Summary', b.s['Summary'].k['typed'], 6),
+                             ('Checks', ch['rt_b'], 5), ('Checks', lay['typed_all'], 5), ('Checks', lay['typed_status'], 5)}
+                sinks_rt = set(sinks_iso) - {('Cover', b.cover_rows['typed'], 3), ('Summary', b.s['Summary'].k['typed'], 5)}
+                for name in W.SHEETS:
+                    sh = b.s[name]
+                    if name != 'Checks':
+                        vc = W.col(sh.k.get('errors_col', 'E'))
+                        sinks_rt |= {(name, sh.k['recalc_int'], vc)} | {(name, r, vc) for r in b.no_int_tests.get(name, set())}
+                for name, (no_iso, no_rt) in formulas_without_cover(b).items():
+                    left = {x for x in no_iso if x not in sinks_iso and not (x[0] == 'Checks' and x[2] == W.col('L'))}
+                    self.assertEqual(sorted(left), [], name + ': no ISFORMULA count')
+                    self.assertEqual(sorted(x for x in no_rt if x not in sinks_rt), [], name + ': no row test')
+
+    def test_margins_the_price_requires_are_exact_or_na(self):
+        # Review 2, M3: every margin Summary and Sensitivity show is a number only where its solve is exact and
+        # inside the engine's search; Apple's base margin, which the engine cannot reach, shows n.a.
+        for t, (summary, b, values, out) in self.built.items():
+            with self.subTest(t):
+                flag = {'req_x': 'lin_s', 'y10_x': 'lin_r'}
+                for key, field in b.shown_margins:
+                    blk = b.blocks[key]
+                    v = values[('Cases', blk[field], 5)]
+                    if isinstance(v, float):
+                        self.assertEqual(values[('Cases', blk[flag[field]], 5)], 1.0, (key, field))
+                        self.assertLessEqual(v, 1.0)
+                S = b.s['Summary']
+                cells = [values[('Summary', S.k[k], c)] for k in ('s_req', 's_y10') for c in (5, 6, 7)]
+                self.assertTrue(all(isinstance(x, float) or x == 'n.a.' for x in cells))
+                pr = {x['input']: x for x in (b.run.val.get('price_requirements') or {}).get('rows') or []}
+                if (pr.get('ebit_margin') or {}).get('status') == 'not_reachable':
+                    self.assertEqual(values[('Summary', S.k['s_req'], 6)], 'n.a.')
+                proofs = {c['proof_of'] for c in b.cases['cases'] if c.get('proof_of')}
+                self.assertTrue({'scenario_bear', 'scenario_base', 'scenario_bull'} <= proofs)
+
+    def test_review2_slips_that_shrink_or_sit_in_the_case_table_read_error(self):
+        # Review 2, M1: the debt lines a tenth or a thousandth of themselves, the part due in a year ten times over,
+        # a fixed return typed as a whole number or a tenth, a gross margin path a tenth of itself, a diagnostic ratio
+        # ten times over: each reads ERROR on the Cover.
+        for t in ('AAPL', 'WMT'):
+            summary, b, values, out = self.built[t]
+            I, H = b.s['Inputs'].k, b.s['Historicals'].k
+            edits = [[('Historicals', 'S%d' % H['st_ltd'], lambda v: v * 0.1)],
+                     [('Historicals', 'S%d' % H['st_ltd'], lambda v: v * 0.001)],
+                     [('Historicals', 'S%d' % H['st_ltdc'], lambda v: v * 10)],
+                     [('Inputs', 'L%d' % I['cb_terminal_return_15_percent'], lambda v: v * 100)],
+                     [('Inputs', 'L%d' % I['cb_terminal_return_15_percent'], lambda v: v * 0.1)],
+                     [('Inputs', '%s%d' % (c, I['sm1_0']), lambda v: v * 0.1) for c in 'GHIJKLMNOP']]
+            flat = sorted(x for x in I if x.startswith('flat_capital'))
+            if flat:
+                edits.append([('Inputs', 'E%d' % I[flat[0]], lambda v: v * 10)])
+            # A company's own reading typed on Inputs by the extras (Walmart's share of fee income kept, say).
+            ws = b.s['Inputs'].ws
+            for r in sorted(set(getattr(b, 'extras_input_rows', []))):
+                typed = [c for c in 'EFGHIJKLMNOP' if ws._cells.get((r, W.col(c))) is not None
+                         and ws['%s%d' % (c, r)].data_type != 'f' and isinstance(ws['%s%d' % (c, r)].value, float) and ws['%s%d' % (c, r)].value]
+                if typed:
+                    edits += [[('Inputs', '%s%d' % (typed[0], r), lambda v: v * 10)], [('Inputs', '%s%d' % (typed[0], r), lambda v: v * 0.1)]]
+                    break
+            # A reported figure Inputs links from Historicals in a unit of its own (Walmart's change in its gross
+            # profit rate, in percent), ten times over and a tenth.
+            from investmentideas.workbook_integrity import MONEY_FORMATS
+            for sh, r, c in sorted(b.register_cells):
+                cell = ws._cells[(r, c)]
+                m = re.fullmatch(r"=Historicals!\$?([A-Z]+)\$?(\d+)", cell.value) if cell.data_type == 'f' else None
+                if m and cell.number_format not in MONEY_FORMATS and values.get((sh, r, c)):
+                    ref = m.group(1) + m.group(2)
+                    edits += [[('Historicals', ref, lambda v: v * 10)], [('Historicals', ref, lambda v: v * 0.1)]]
+                    break
+            for e in edits:
+                with self.subTest(t, edit=e[0][1]):
+                    self.assertIn('ERROR', cover_after(b, values, e)[:4])
+
+    def test_review2_whatifs_stay_inputs_changed(self):
+        for t in ('KO', 'WMT'):
+            summary, b, values, out = self.built[t]
+            I, H = b.s['Inputs'].k, b.s['Historicals'].k
+            sg = 'sg1_0' if 'sg1_0' in I else 'g1'
+            for e in ([('Inputs', 'E%d' % I['set1'], lambda v: v + 0.03)], [('Inputs', 'K%d' % I[sg], lambda v: v + 0.02)],
+                      [('Historicals', 'S%d' % H['st_cash'], lambda v: v * 1.1)], [('Inputs', 'E%d' % I['kd'], lambda v: v + 0.01)]):
+                with self.subTest(t, edit=e[0][1]):
+                    got = cover_after(b, values, e)
+                    self.assertEqual(got[:4], ('OK', 'OK', 'OK', 'OK'))
+
+    def test_review2_integrity_layer_cannot_be_switched_off_unseen(self):
+        # Review 2, M4: a count typed over, both masters edited, a register flag and the no-change test edited, a
+        # tolerance changed in all four of its cells, the Cover's master typed over: each shows on the Cover.
+        for t in ('AAPL', 'WMT'):
+            summary, b, values, out = self.built[t]
+            I, H, D = b.s['Inputs'].k, b.s['Historicals'].k, b.dcf.k
+            lay = b.check_layout
+            sg = 'sg1_0' if 'sg1_0' in I else 'g1'
+            ws = b.s['Inputs'].ws
+            reg = next(r for kind, r in b.register if kind == 'n' and ('G%d:P%d' % (I[sg], I[sg])) in (ws['F%d' % r].value or ''))
+            cases = {
+                'count typed 0, then a formula typed over': [('DCF', 'E%d' % b.s['DCF'].k['typed_over'], 0),
+                                                             ('DCF', 'K%d' % D['ebit'], lambda v: v)],
+                'both masters edited, then a growth x100': [('Checks', 'I%d' % lay['master'], '="OK"'),
+                                                            ('Checks', 'I%d' % lay['master2'], '="OK"'),
+                                                            ('Inputs', 'I%d' % I[sg], lambda v: v * 100)],
+                'register flag and the no-change test edited, then a growth moved': [
+                    ('Inputs', 'K%d' % reg, '=0'), ('Checks', 'E%d' % lay['m5'], '=0'), ('Inputs', 'K%d' % I[sg], lambda v: v + 0.02)],
+                'a tolerance in all four cells, then a return formula edited': [('Inputs', '%s%d' % (c, I['tol_r']), 0.5) for c in 'EFGH'] + [
+                    ('Historicals', 'S%d' % H['roic'], '=(%s)*1.2' % b.s['Historicals'].ws['S%d' % H['roic']].value[1:])],
+                'Cover master typed OK': [('Cover', 'C%d' % b.cover_rows['master'], 'OK')],
+                'Cover error count edited, then an error value there': [
+                    ('Cover', 'C%d' % b.s['Cover'].k['errors'], '=0'), ('Cover', 'C%d' % (b.cover_rows['changed'] + 3), '=1/0')],
+            }
+            for name, e in cases.items():
+                with self.subTest(t, case=name):
+                    self.assertIn('ERROR', cover_after(b, values, e)[:4])
+
     def test_every_cited_source_is_listed(self):
         for t, (summary, b, values, out) in self.built.items():
             with self.subTest(t):
@@ -306,6 +628,11 @@ class WalmartExtrasTest(unittest.TestCase):
             if value is not None:
                 self.assertAlmostEqual(self.vps(key), value, delta=0.005, msg=key)
         self.assertEqual(self.keys['case_keys'][:3], ['scenario_base', 'scenario_bear', 'scenario_bull'])
+
+    def test_no_cached_text_passes_the_cell_limit_and_the_big_joins_split(self):
+        longest = max(WI._len16(v) for v in self.values.values() if isinstance(v, str))
+        self.assertLess(longest, 32767)
+        self.assertTrue([k for k in self.b.s['Checks'].k if k.startswith('lk_t_Checks_')])
 
     def test_cases_report_v38_cites(self):
         # Base case at other shares kept and the fee paths, section 8 of v3.8; on the base case rebased for report v4.3
@@ -675,21 +1002,39 @@ class IntegrityLayerTest(unittest.TestCase):
             s = b.s[name]
             ws = s.ws
             covered = set()
-            parts = [(r, c) for (r, c), cell in ws._cells.items() if cell.data_type == 'f' and 'ISFORMULA(' in cell.value]
-            for r, c in parts:
-                for ref in E.references(E.parse(ws._cells[(r, c)].value, name)):
-                    if ref[0] == 'cell':
-                        covered.add((ref[2], ref[3]))
-                    else:
-                        covered.update((rr, cc) for rr in range(ref[2], ref[4] + 1) for cc in range(ref[3], ref[5] + 1))
+            # The sheet's own count, and Checks' count across sheets (review 2, M4).
+            for other in {name, 'Checks'}:
+                ows = b.s[other].ws
+                parts = [(r, c) for (r, c), cell in ows._cells.items() if cell.data_type == 'f' and 'ISFORMULA(' in cell.value]
+                for r, c in parts:
+                    for ref in E.references(E.parse(ows._cells[(r, c)].value, other)):
+                        if ref[1] != name:
+                            continue
+                        if ref[0] == 'cell':
+                            covered.add((ref[2], ref[3]))
+                        else:
+                            covered.update((rr, cc) for rr in range(ref[2], ref[4] + 1) for cc in range(ref[3], ref[5] + 1))
             count = (name, s.k['typed_over'], W.col(s.k.get('errors_col', 'E')) if name != 'Checks' else 5)
             down = {(r, c) for sh, r, c in b.graph.downstream([count]) if sh == name}
             formulas = {(r, c) for (r, c), cell in ws._cells.items() if cell.data_type == 'f'}
-            missing = formulas - covered - down - {(count[1], count[2])}
+            missing = formulas - covered
+            if name == 'Checks':
+                missing -= {(s.k['rt_b'], 5), (s.k['typed_all'], 5), (s.k['typed_status'], 5)}
+                missing -= {(r, W.col('L')) for r in {s.k['typed_over']} | set(b.checks_to_parts)}
+            elif name in ('Cover', 'Summary'):
+                row = b.cover_rows['typed'] if name == 'Cover' else s.k['typed']
+                missing -= {(row, 3), (row, 4)} if name == 'Cover' else {(row, 5), (row, 6)}
             self.assertEqual(missing, set(), name)
+        # Checks' count covers, across sheets, what each sheet's own count cannot: the count itself among them
+        # (review 2, M4); only the typed-over line and its displays read Checks' count.
         ch = b.s['Checks']
-        uncovered = {(r, c) for sh, r, c in b.graph.downstream([('Checks', ch.k['typed_over'], 5)]) if sh == 'Checks'}
-        self.assertEqual({r for r, c in uncovered}, {ch.k['typed_all'], ch.k['typed_status']})
+        uncovered = {(sh, r) for sh, r, c in b.graph.downstream([('Checks', ch.k['typed_over'], 5)])}
+        self.assertEqual(uncovered, {('Checks', ch.k['typed_all']), ('Checks', ch.k['typed_status']), ('Checks', ch.k['rt_b']),
+                                     ('Checks', ch.k['typed_over']),
+                                     ('Summary', b.s['Summary'].k['typed']), ('Cover', b.cover_rows['typed'])})
+        dcf = b.s['DCF']
+        self.assertNotIn(('DCF', dcf.k['typed_over'], 5), formulas_without_cover(b)['DCF'][0])
+        self.assertNotIn(('Cover', b.cover_rows['master'], 3), formulas_without_cover(b)['Cover'][0])
 
     def test_every_formula_has_a_row_test(self):
         b = self.b
@@ -704,8 +1049,7 @@ class IntegrityLayerTest(unittest.TestCase):
             for (r, c), cell in ws._cells.items():
                 if cell.data_type != 'f' or r <= 4 or r in skip or W.col(first) <= c <= W.col(last) or W.LINK_RE.match(cell.value):
                     continue
-                self.assertIn('ABS(%s%d-' % (W.L(c), r) if not isinstance(self.values.get((name, r, c)), str) else '(%s%d<>' % (W.L(c), r),
-                              tests.get(r, ''), '%s!%s%d' % (name, W.L(c), r))
+                self.assertIn('(%s%d<>(' % (W.L(c), r), tests.get(r, ''), '%s!%s%d' % (name, W.L(c), r))
 
     def test_typed_over_anywhere_reads_error(self):
         alt = self.alt()
@@ -796,6 +1140,172 @@ class IntegrityLayerTest(unittest.TestCase):
         self.assertTrue(self.b.s['DCF'].ws['E%d' % D['tv']].value.startswith('=IF('))
         self.assertEqual(self.b.s['DCF'].ws['E%d' % D['rf2']].number_format, W.F_S2C)
         self.assertNotIn('+0+', self.b.s['DCF'].ws['E%d' % D['mfin']].value)
+
+
+class SplitTextJoinTest(unittest.TestCase):
+    """A text join that would pass Excel's 32,767 characters to a cell is split into measured parts, each compared on
+    its own: here the part size is lowered so the saved Coca-Cola run's joins split, as Walmart's 170 cases do."""
+    LIMIT = 3000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        with mock.patch.object(WI, 'TEXT_CHARS', cls.LIMIT):
+            cls.summary, cls.b, cls.values, cls.out = build('KO', cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    cover = IntegrityLayerTest.cover
+
+    def join_cells(self):
+        """(sheet, row, label) of every joined-text cell of the integrity layer, split or not."""
+        out = []
+        for name, sh in self.b.s.items():
+            out += [(name, r, key) for key, r in sh.k.items() if key.startswith(('lk_t_', 'lks_t_'))]
+        return out
+
+    def text(self, sheet, row):
+        sh = self.b.s[sheet]
+        return self.values.get((sheet, row, W.col(sh.k.get('errors_col', 'E'))), '')
+
+    def parts(self, sheet, prefix):
+        """Rows of ``sheet`` whose key starts with ``prefix`` and that hold text, in part order."""
+        sh = self.b.s[sheet]
+        keys = sorted((k for k in sh.k if k.startswith(prefix)), key=lambda k: int(k.rsplit('_', 1)[1]))
+        return [sh.k[k] for k in keys if self.text(sheet, sh.k[k])]
+
+    def first_ref(self, sheet, row):
+        sh = self.b.s[sheet]
+        formula = sh.ws['%s%d' % (sh.k.get('errors_col', 'E'), row)].value
+        return formula[1:].split('&"|"&')[0].split('&IF(')[0]
+
+    def test_the_build_passes_and_no_join_passes_the_limit(self):
+        self.assertEqual((self.summary['master'], self.summary['master2'], self.summary['engine']), ('OK', 'OK', 'OK'))
+        for sheet, row, key in self.join_cells():
+            self.assertLessEqual(WI._len16(self.text(sheet, row)), self.LIMIT, (sheet, key))
+        for row, label in self.checks_part_rows():
+            self.assertLessEqual(WI._len16(self.values[('Checks', row, 5)]), self.LIMIT, label)
+
+    def checks_part_rows(self):
+        C = self.b.s['Checks']
+        return [(r, k) for k, r in C.k.items() if k.startswith('lk_t_Checks_')]
+
+    def test_the_joins_really_split(self):
+        self.assertGreaterEqual(len(self.parts('Cases', 'lk_t_Inputs_')), 2)
+        self.assertGreaterEqual(len(self.parts('Inputs', 'lks_t_Cases_')), 2)
+        self.assertGreaterEqual(len(self.parts('Inputs', 'lks_t_Checks_')), 2)
+        self.assertTrue(self.checks_part_rows())
+        # Both sides in the same parts: the part on one sheet equals its counterpart on the other.
+        for (a, b_) in zip(self.parts('Cases', 'lk_t_Inputs_'), self.parts('Inputs', 'lks_t_Cases_')):
+            self.assertEqual(self.text('Cases', a), self.text('Inputs', b_))
+
+    def test_text_typed_over_in_any_part_reads_error(self):
+        edits = []
+        for sheet, sh in self.b.s.items():
+            for src in {k[len('lk_t_'):].rsplit('_', 1)[0] for k in sh.k if k.startswith('lk_t_') and sheet != 'Checks'}:
+                rows = self.parts(sheet, 'lk_t_%s_' % src)
+                if len(rows) > 1:
+                    edits += [(sheet, self.first_ref(sheet, r)) for r in rows]
+        for row, label in self.checks_part_rows():
+            edits.append(('Checks', self.first_ref('Checks', row)))
+        # The first part of a split Checks join sits on its test row (E there): its first cell, too.
+        C = self.b.s['Checks']
+        for src, (num_row, txt_row) in self.b.checks_link_tests.items():
+            if 'lk_t_Checks_%s_1' % src in C.k:
+                edits.append(('Checks', self.first_ref('Checks', txt_row)))
+        self.assertGreater(len(edits), 3)
+        self.assertEqual(self.cover([]), ('OK', 'OK', 'OK', 'OK', 'OK', 0))
+        for sheet, ref in edits:
+            with self.subTest(sheet=sheet, ref=ref):
+                got = self.cover([(sheet, ref, lambda v: v + 'x')])
+                self.assertEqual(got[0], 'ERROR', got)
+
+    def test_a_text_link_in_a_later_part_pointed_elsewhere_reads_error(self):
+        rows = self.parts('Cases', 'lk_t_Inputs_')
+        ws = self.b.s['Cases'].ws
+        sh = self.b.s['Cases']
+        refs0 = ws['%s%d' % (sh.k.get('errors_col', 'E'), rows[0])].value[1:].split('&"|"&')
+        self.assertEqual(self.cover([]), ('OK', 'OK', 'OK', 'OK', 'OK', 0))
+        for r in rows[1:]:
+            ref = self.first_ref('Cases', r)
+            now = self.values[('Cases', ws[ref].row, ws[ref].column)]
+            # Another text link on the sheet that reads a different text, so the join must change.
+            other = next(x for x in refs0 if self.values[('Cases', ws[x].row, ws[x].column)] != now)
+            with self.subTest(ref=ref):
+                self.assertEqual(self.cover([('Cases', ref, ws[other].value)])[0], 'ERROR')
+
+    def test_a_later_checks_part_pointed_elsewhere_reads_error(self):
+        for row, label in self.checks_part_rows():
+            with self.subTest(label):
+                got = self.cover([('Checks', 'F%d' % row, '=Inputs!$E$%d' % self.b.s['Inputs'].k['erp'])])
+                self.assertEqual(got[0], 'ERROR', got)
+
+
+class SplitRegisterRowTest(unittest.TestCase):
+    """A register row of inputs with several text cells splits the same way: each part has its saved copy and its test."""
+    LIMIT = 60
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        with mock.patch.object(WI, 'TEXT_CHARS', cls.LIMIT):
+            cls.summary, cls.b, cls.values, cls.out = build('KO', cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    cover = IntegrityLayerTest.cover
+
+    def part_rows(self):
+        ws = self.b.s['Inputs'].ws
+        return [r for kind, r in self.b.register if kind == 't' and re.search(r', text, part \d+$', ws['B%d' % r].value)]
+
+    def test_rows_split_in_parts_that_fit_and_the_build_passes(self):
+        ws = self.b.s['Inputs'].ws
+        rows = self.part_rows()
+        self.assertTrue(any(ws['B%d' % r].value.endswith('part 2') for r in rows))
+        self.assertEqual((self.summary['master'], self.summary['master2']), ('OK', 'OK'))
+        for r in rows:
+            cells = ws['F%d' % r].value[1:].split('&"|"&')
+            if len(cells) > 1:
+                self.assertLessEqual(WI._len16(self.values[('Inputs', r, 6)]), self.LIMIT)
+
+    def test_text_changed_in_any_part_counts_as_an_input_changed(self):
+        ws = self.b.s['Inputs'].ws
+        rows = self.part_rows()
+        self.assertEqual(self.cover([])[5], 0)
+        for r in rows:
+            ref = ws['F%d' % r].value[1:].split('&"|"&')[-1]
+            with self.subTest(row=r, ref=ref):
+                self.assertGreaterEqual(self.cover([('Inputs', ref, lambda v: v + 'x')])[5], 1)
+
+
+class TextPartsTest(unittest.TestCase):
+    """The split of one join into parts (workbook_integrity._text_parts)."""
+
+    def test_what_fits_is_one_part(self):
+        self.assertEqual(WI._text_parts([(10, 5)] * 20), [(0, 20)])
+        self.assertEqual(WI._text_parts([]), [])
+
+    def test_parts_stay_inside_the_character_limit_with_their_separators(self):
+        runs = WI._text_parts([(10, 5)] * 7, max_chars=32)
+        self.assertEqual(runs, [(0, 3), (3, 6), (6, 7)])
+        for a, z in runs:
+            self.assertLessEqual(10 * (z - a) + (z - a - 1), 32)
+
+    def test_a_cell_longer_than_the_limit_is_a_part_of_its_own(self):
+        self.assertEqual(WI._text_parts([(5, 5), (50, 5), (5, 5)], max_chars=20), [(0, 1), (1, 2), (2, 3)])
+
+    def test_count_and_formula_limits(self):
+        self.assertEqual(WI._text_parts([(1, 5)] * 5, max_count=2), [(0, 2), (2, 4), (4, 5)])
+        self.assertEqual(WI._text_parts([(1, 5)] * 4, max_formula=17), [(0, 2), (2, 4)])
+
+    def test_length_is_counted_in_utf16_units(self):
+        self.assertEqual(WI._len16('ab'), 2)
+        self.assertEqual(WI._len16('a\U0001F600'), 3)
 
 
 class EvaluatorTest(unittest.TestCase):

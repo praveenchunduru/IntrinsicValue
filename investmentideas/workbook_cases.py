@@ -59,6 +59,29 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def pct(x):
+    """A rate in plain words, with no more decimals than it carries ('15%', '16.5%')."""
+    return '%s%%' % _short(x * 100)
+
+
+def points(x):
+    """A change in rate in points ('1 point', '0.5 points')."""
+    v = _short(abs(x) * 100)
+    return '%s point%s' % (v, '' if v == '1' else 's')
+
+
+def _short(v):
+    text = ('%.4f' % round(v, 4)).rstrip('0').rstrip('.')
+    return text or '0'
+
+
+def moved(x, what='lower', other='higher'):
+    """'1 point lower', '2 points higher' or 'as in the run' for a change in rate."""
+    if abs(x) < 1e-12:
+        return 'as in the run'
+    return '%s %s' % (points(x), what if x < 0 else other)
+
+
 def catalog(b):
     """{'variants', 'paths', 'cases', 'not_covered'} for the builder's run."""
     run = b.run
@@ -207,18 +230,18 @@ def catalog(b):
         'tax_to_marginal_rate': 'Tax after the forecast at the marginal rate',
         'terminal_return_equals_terminal_rate': 'Return on new capital at the terminal rate',
         'terminal_return_earlier_house_rule': 'Return on new capital: the earlier house rule',
-        'terminal_return_rate_plus_4_points': 'Return on new capital at the terminal rate plus a margin',
+        'terminal_return_rate_plus_4_points': 'Return on new capital at the terminal rate plus 4 points',
         'base_margin_held_at_reported_peak': 'Margin never above the reported peak',
-        'terminal_return_15_percent': 'Return on new capital fixed: first level',
-        'terminal_return_25_percent': 'Return on new capital fixed: second level',
+        'terminal_return_15_percent': 'Return on new capital fixed at 15%',
+        'terminal_return_25_percent': 'Return on new capital fixed at 25%',
         'terminal_reinvestment_continues_forecast': 'Reinvestment after the forecast at the forecast efficiency',
         'terminal_rnd_expensed': 'R&D left expensed after the forecast',
-        'required_return_minus_1_point': 'Every discount rate lower',
-        'required_return_plus_1_point': 'Every discount rate higher',
-        'competitive_advantage_period_5_years': 'Competitive advantage period: shorter',
-        'competitive_advantage_period_15_years': 'Competitive advantage period: longer',
-        'competitive_advantage_period_20_years': 'Competitive advantage period: longest',
-        'competitive_advantage_period_industry_fade': 'Competitive advantage period: industry fade',
+        'required_return_minus_1_point': 'Every discount rate 1 point lower',
+        'required_return_plus_1_point': 'Every discount rate 1 point higher',
+        'competitive_advantage_period_5_years': 'Competitive advantage period of 5 years',
+        'competitive_advantage_period_15_years': 'Competitive advantage period of 15 years',
+        'competitive_advantage_period_20_years': 'Competitive advantage period of 20 years',
+        'competitive_advantage_period_industry_fade': 'Competitive advantage period by the industry fade',
         'rate_history_lowest': 'Rates of the lowest-value month',
         'rate_history_highest': 'Rates of the highest-value month',
         valuation.COUNTRY_RISK_ROW: 'Country risk premium on the cost of equity',
@@ -269,6 +292,8 @@ def catalog(b):
             years = row.get('horizon_years')
             if name.endswith('industry_fade'):
                 years = run.explicit + fade['extension_years'] if fade.get('status') == 'mapped' else years
+                if years:
+                    c['label'] = 'Competitive advantage period by the industry fade, %d years' % years
             if not years:
                 out['not_covered'].append(name)
                 continue
@@ -291,12 +316,13 @@ def catalog(b):
             continue
         if run.glide:
             shift, growth = row['rate_shift'], row['terminal_growth']
-            add(Case('sensitivity_%d' % i, 'Rates %+.0f point, growth after the forecast %s' % (
-                shift * 100, 'as in the run' if abs(growth - base['terminal_growth']) < 1e-12 else 'lower'),
+            add(Case('sensitivity_%d' % i, 'Rates %s, growth after the forecast %s' % (
+                moved(shift), moved(growth - base['terminal_growth'])),
                 shift=shift, growth_rule=GROWTH_RULES[2], stated_growth={'offset': growth - base['terminal_growth']},
                 engine=row['per_share_value'], engine_path='sensitivity[%d].per_share_value' % i, group='sensitivity'))
         else:
-            add(Case('sensitivity_%d' % i, 'Discount rate and growth moved', method=RATE_METHODS[1],
+            add(Case('sensitivity_%d' % i, 'One rate of %s, growth after the forecast of %s' % (pct(row['wacc']), pct(row['terminal_growth'])),
+                     method=RATE_METHODS[1],
                      flat=row['wacc'], growth_rule=GROWTH_RULES[2], stated_growth=row['terminal_growth'],
                      engine=row['per_share_value'], engine_path='sensitivity[%d].per_share_value' % i, group='sensitivity'))
 
@@ -375,7 +401,7 @@ def catalog(b):
             continue
         for s in SCN:
             tt = {'value': row['tax_rate']} if 'terminal_tax_rate' in defs[s] else None
-            add(Case('uniform_tax_%d_%s' % (j, s), '%s: one tax rate for all scenarios, level %d' % (NAME[s], j + 1),
+            add(Case('uniform_tax_%d_%s' % (j, s), '%s: one tax rate of %s for all scenarios' % (NAME[s], pct(row['tax_rate'])),
                      scenario=s, tax=row['tax_rate'], terminal_tax=tt, group='diagnostic',
                      engine=row['scenario_per_share_values'][s],
                      engine_path='computed_diagnostics.uniform_tax.changes[%d].scenario_per_share_values.%s' % (j, s)))
@@ -383,9 +409,9 @@ def catalog(b):
         if row.get('status') != 'calculated':
             continue
         key = 'capital_efficiency_%d' % j
-        path('s2c', 'flat:' + key, 'One ratio in every year, level %d' % (j + 1), kind='flat', value=row['sales_to_capital'],
+        path('s2c', 'flat:' + key, 'One ratio in every year: %.2fx' % row['sales_to_capital'], kind='flat', value=row['sales_to_capital'],
              engine_path='computed_diagnostics.base_capital_efficiency.changes[%d].sales_to_capital' % j)
-        add(Case(key, 'Sales-to-capital at one ratio, level %d' % (j + 1), s2c='flat:' + key, group='diagnostic',
+        add(Case(key, 'Sales-to-capital held at %.2fx' % row['sales_to_capital'], s2c='flat:' + key, group='diagnostic',
                  engine=row['per_share_value'],
                  engine_path='computed_diagnostics.base_capital_efficiency.changes[%d].per_share_value' % j))
     for s in SCN:
@@ -416,11 +442,11 @@ def catalog(b):
             continue
         alias = 'required_return_%s_1_point' % ('minus' if row['wacc_change_percentage_points'] < 0 else 'plus')
         if alias in [c['key'] for c in cases]:
-            add(Case('base_wacc_%d' % j, 'Base: every rate moved, as a diagnostic', kind='alias', alias=alias,
+            add(Case('base_wacc_%d' % j, 'Base: every rate %s, as a diagnostic' % moved(row['wacc_change_percentage_points'] / 100), kind='alias', alias=alias,
                      engine=row['per_share_value'], group='diagnostic',
                      engine_path='computed_diagnostics.base_wacc.changes[%d].per_share_value' % j))
         else:
-            add(Case('base_wacc_%d' % j, 'Base: every rate moved', shift=row['wacc_change_percentage_points'] / 100,
+            add(Case('base_wacc_%d' % j, 'Base: every rate %s' % moved(row['wacc_change_percentage_points'] / 100), shift=row['wacc_change_percentage_points'] / 100,
                      engine=row['per_share_value'], group='diagnostic',
                      engine_path='computed_diagnostics.base_wacc.changes[%d].per_share_value' % j))
     # ---------------------------------------------------------- beta checks and rate comparisons
@@ -442,7 +468,10 @@ def catalog(b):
         fields.setdefault('group', 'extra')
         fields.setdefault('source', 'HC')
         add(Case(item['key'], item['label'], **fields))
-    proofs = b.extras.get('margin_proofs') or ['scenario_base']
+    # Every scenario's margin the price requires is shown on Summary, so each gets its own proof (review 2, M3); the
+    # extras may add cases of their own.
+    proofs = list(b.extras.get('margin_proofs') or ['scenario_base'])
+    proofs += [key for key in ('scenario_base', 'scenario_bear', 'scenario_bull') if key not in proofs]
     for key in proofs:
         src = next((c for c in cases if c['key'] == key), None)
         if src is None:
@@ -455,6 +484,11 @@ def catalog(b):
             add(Case('proof_%s_%s' % (path_kind, key), src['label'] + ': margin the price requires, ' + label, **fields))
     numbered(out)
     decide_shapes(out, run)
+    seen = {}
+    for c in out['cases']:
+        if c['label'] in seen:
+            raise ValueError('cases %d and %d share the label %r' % (seen[c['label']], c['number'], c['label']))
+        seen[c['label']] = c['number']
     return out
 
 
