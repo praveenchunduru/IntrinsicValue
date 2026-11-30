@@ -592,9 +592,11 @@ def series_facts(metric, items, unit, basis, entity, missing=(), before=(), **fr
                 held = [name for name, v in before if beyond(float(v), float(value))]
                 since = held[-1] if held else None
             if since:
+                # The years after ``since`` are all short of the latest value; the one nearest it must print apart from it.
+                after = [v for _, v in (list(before) + items)[[name for name, _ in list(before) + items].index(since) + 1:-1]]
                 fact = {'kind': 'since', 'id': _fid(f'{which} since', None, metric), 'metric': metric, 'which': which,
                         'entity': last, 'value': value, 'since': since, 'unit': unit, 'basis': basis,
-                        'first': items[0][0]}
+                        'first': items[0][0], 'closest_value': lift(max(after, key=float) if which == 'highest' else min(after, key=float))}
                 out.append(_frame(fact, dict(frame, measure='since', at=last, span=span), entity, None))
         steps = [float(items[i][1]) - float(items[i - 1][1]) for i in range(1, len(items))]
         claims = []
@@ -632,7 +634,8 @@ def rank(metric, items, name, unit, basis, among, **frame):
         return None
     fact = {'kind': 'rank', 'id': _fid(f'{name} rank {metric}', None, among), 'metric': metric, 'entity': name,
             'value': value, 'position': position, 'count': len(items), 'leader': ordered[0][0], 'leader_value': ordered[0][1],
-            'unit': unit, 'basis': basis, 'among': among}
+            'unit': unit, 'basis': basis, 'among': among,
+            'neighbour_values': [ordered[i][1] for i in (position - 2, position) if 0 <= i < len(ordered)]}
     return _frame(fact, dict(frame, measure='rank'), name, None)
 
 
@@ -1055,6 +1058,18 @@ def _apart(fmt_one, values, unit, p, what='the two figures', ok=None):
     if not clash:
         raise ClaimError(f'{what} round to nothing at this precision')
     raise ClaimError(f'{what} differ but tie at this precision ({texts[clash[0][0]]}), so no relation between them can be stated')
+
+
+def _apart_from(fmt_one, value, others, unit, p, what):
+    """(the value's text, the others' texts, step): the value printed at the first step of the ladder at which it differs
+    from every one of ``others`` that is not level with it. Raises ClaimError when it ties one at every step."""
+    values = [float(value)] + [float(o) for o in others]
+    texts = []
+    for step in _ladder(unit, values, p):
+        texts = [fmt_one(v, step) for v in values]
+        if all(texts[0] != t or _level(values[0], v) for t, v in zip(texts[1:], values[1:])):
+            return texts[0], texts[1:], step
+    raise ClaimError(f'{what} differs from a neighbouring figure but ties it at this precision ({texts[0]}), so no record or rank can be stated on it')
 
 
 def _pair_texts(a, b, p, va=None, vb=None):
@@ -1858,10 +1873,13 @@ def _t_rank(fs, p):
     if f['kind'] == 'rank':
         where = f'of the {f["count"]} {_AMONG_WORDS.get(f["among"], f["among"])}'
         when = (', each ' + f['when']) if ' its ' in f' {f["when"]} ' else f['when']
+        if f.get('neighbour_values') is None:
+            raise ClaimError(f'{f["id"]} does not carry its neighbours, so its rank cannot be checked')
         if f['position'] == 1:
-            v = figure(f['unit'], f['value'], p)
+            v, _, _ = _apart_from(_fig_fn(f), f['value'], f['neighbour_values'], f['unit'], p, f'{f["entity"]}')
             return [_s(_np(f), 'of', v, _verb(f, 'ranked', 'ranks'), _ordinal(f['position']), where, when, _cond(f))]
-        (v, lv), _ = _apart(_fig_fn(f), [float(f['value']), float(f['leader_value'])], f['unit'], p, f'{f["entity"]} and {f["leader"]}')
+        others = [f['leader_value']] + [n for n in f['neighbour_values'] if not _level(n, f['leader_value'])]
+        v, (lv, *_), _ = _apart_from(_fig_fn(f), f['value'], others, f['unit'], p, f'{f["entity"]} and its neighbours')
         behind = f', behind {_poss(f["leader"])} {lv}'
         return [_s(_np(f), 'of', v, _verb(f, 'ranked', 'ranks'), _ordinal(f['position']), where, when, _cond(f)) + behind]
     _need(f, ('extreme',), None, 'rank')
@@ -1955,7 +1973,10 @@ def _t_range(fs, p):
 def _t_since(fs, p):
     f = _one(fs)
     _need(f, ('since',), None, 'since')
-    v, np_, be = figure(f['unit'], f['value'], p), _np(f), _be(f)
+    if f.get('closest_value') is None:
+        raise ClaimError(f'{f["id"]} does not carry the nearest value between its years, so its "{f["which"]} since" cannot be checked')
+    v, _, _ = _apart_from(_fig_fn(f), f['value'], [f['closest_value']], f['unit'], p, f'the latest figure ({f["entity"]})')
+    np_, be = _np(f), _be(f)
     return [_s(np_, 'in', f['entity'] + ',', v + ',', be, 'the', f['which'], 'since', f['since']),
             _s('At', v + ',', np_, 'in', f['entity'], be, 'the', f['which'], 'since', f['since'])]
 

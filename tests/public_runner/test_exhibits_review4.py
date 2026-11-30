@@ -148,5 +148,45 @@ def prints_at(unit, value, places):
     return f'{r3.half_up(abs(float(value)), places, 100):.{places}f}%'
 
 
+# ---------------------------------------------------------------- B3
+class RecordsAndRanksPrintApart(unittest.TestCase):
+    """B3: "the highest since" and "ranked 2nd" print the figure apart from the nearest figure they beat or trail."""
+
+    def test_no_since_or_rank_title_prints_a_figure_that_ties_a_neighbour(self):
+        count, bad = 0, []
+        for ticker, record in every_record():
+            for f in record.facts:
+                if f['kind'] not in ('since', 'rank'):
+                    continue
+                neighbours = [f['closest_value']] if f['kind'] == 'since' else list(f['neighbour_values'])
+                kind = 'since' if f['kind'] == 'since' else 'rank'
+                for p in (None, 0, 1):
+                    claim = {'type': kind, 'facts': [f['id']]}
+                    if p is not None:
+                        claim['precision'] = p
+                    for text in texts_of(record, claim):
+                        count += 1
+                        tokens = set(r3._TOKEN.findall(text))
+                        own = prints(f['unit'], f['value'])
+                        for n in neighbours:
+                            clash = tokens & own & prints(f['unit'], n)
+                            if clash and not r3.tie(f['value'], n):
+                                bad.append((ticker, record.key, p, sorted(clash), text))
+        self.assertEqual(bad, [])
+        self.assertGreater(count, 50)
+
+    def test_the_reviewers_examples(self):
+        wmt = catalog('WMT').by_key['margin_structure']
+        f = next(f for f in wmt.facts if f['kind'] == 'since' and f['noun'] == 'gross margin')
+        text = texts_of(wmt, {'type': 'since', 'facts': [f['id']]})[0]
+        self.assertNotIn('24.9%', text)
+
+    def test_a_fact_without_its_neighbours_is_refused(self):
+        msft = catalog('MSFT').by_key['peer_multiples']
+        f = next(f for f in msft.facts if f['kind'] == 'rank')
+        bare = {k: v for k, v in f.items() if k != 'neighbour_values'}
+        self.assertFalse(exhibits.compose_title([bare], {'type': 'rank', 'facts': [f['id']]}).ok)
+
+
 if __name__ == '__main__':
     unittest.main()
