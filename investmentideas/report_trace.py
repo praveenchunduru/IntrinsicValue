@@ -967,6 +967,63 @@ def trace_text(pool, text, *, refs=(), around='', where=''):
     return out
 
 
+# ---------------------------------------------------------------- provenance: figures code printed from a known source
+# Text that code writes knows where each figure came from (a tile's fact, an exhibit's grid bound). A claim names the
+# printed figure, the value of its source and the source's unit; the figure is then read against that one source (same
+# value at the printed rounding, in the source's unit) and not searched among the run's facts. A figure that does not
+# match its own source is a problem, so a wrong field or a wrong scale still shows. The search stays for every figure
+# a claim does not name, and prose never has a claim.
+_CLAIM_UNITS = {'pct': (('pct', 'pts'), _PCT), 'pts': (('pts', 'pct'), _PCT), 'bp': (('bp',), 1e4), 'usd': (('usd', 'usd_ps'), 1.0),
+                'usd_ps': (('usd_ps', 'usd'), 1.0), 'x': (('x', 'number'), 1.0), 'count': (('count', 'number'), 1.0),
+                'years': (('years', 'count'), 1.0), 'number': (('number', 'x', 'usd_ps', 'count'), 1.0)}
+
+
+def claim_mismatch(figure, value, unit):
+    """None when the printed ``figure`` (a Figure) shows ``value`` (the source's own, in its canonical unit: a fraction
+    for a percentage, dollars for an amount) at the printed rounding and in that unit; else the plain reason."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 'its source holds no number'
+    if unit not in _CLAIM_UNITS:
+        return f'its source has an unknown unit ({unit})'
+    allowed, factor = _CLAIM_UNITS[unit]
+    if figure.units[0] not in allowed and not set(figure.units) & set(allowed):
+        return f'it prints a {figure.units[0]} where its source is a {unit}'
+    expected = abs(float(value)) * factor / figure.scale
+    if abs(expected - figure.number) > 0.5 * 10 ** -figure.decimals + 1e-9 * max(1.0, abs(figure.number)):
+        return f'it prints {figure.display} where its source is {expected:,.{figure.decimals + 2}f}'
+    return None
+
+
+def apply_claims(text, claims):
+    """(text with the claimed figures blanked, [problem]) for the figures code printed from a known source.
+
+    A claim is {'figure': the printed figure as it reads in the text, 'value': its source's value, 'unit': its unit,
+    'source': a plain name of the source, 'every': True to claim each place the figure is printed, 'optional': True
+    when the text need not print it}. A claim whose figure is not in the text (unless optional), or does not match
+    its source, is a problem; the figures no claim names stay in the text
+    for the trace.
+    """
+    problems, taken = [], set()
+    out = text or ''
+    found = list(figures(out))
+    for claim in claims or ():
+        shown = str(claim.get('figure') or '').strip()
+        where = [f for f in found if f.display == shown and f.start not in taken]
+        source = claim.get('source') or 'its source'
+        if not where:
+            if not claim.get('optional'):
+                problems.append(f'{shown or "(none)"}: the text does not print the figure that {source} gave')
+            continue
+        for fig in where if claim.get('every') else where[:1]:
+            taken.add(fig.start)
+            why = claim_mismatch(fig, claim.get('value'), claim.get('unit'))
+            if why:
+                problems.append(f'{fig.display}: does not match {source}: {why}')
+    for fig in sorted((f for f in found if f.start in taken), key=lambda f: -f.start):
+        out = out[:fig.start] + ' ' * (fig.end - fig.start) + out[fig.end:]
+    return out, problems
+
+
 # ---------------------------------------------------------------- building the pool
 _FACT_UNITS = {'pct': 'pct', 'usd': 'usd', 'usd_per_share': 'usd_ps', 'x': 'x', 'ratio': 'x', 'bp': 'bp', 'count': 'count',
                'number': 'number', 'index': 'number', 'years': 'years'}

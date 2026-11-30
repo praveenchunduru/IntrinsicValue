@@ -441,7 +441,7 @@ def rejoin_wrapped_lines(text):
 WRAPPED_RATIO = 0.3
 
 
-def clean_document(document, structure=False):
+def clean_document(document, structure=False, problems=None):
     """(cleaned text, cleaned_by) of a decoded filing: the offset basis of every section.
 
     HTML goes through ``research.html_to_text``. When three in ten of its long
@@ -452,6 +452,8 @@ def clean_document(document, structure=False):
     With ``structure``, returns (cleaned text, cleaned_by, FilingStructure or None): the filing's own structure
     (contents links and their anchors, table cells, page breaks, heading style; ``filing_structure``) read in the
     same pass, its offsets into the same cleaned text. Rejoining wrapped lines and mapping hyphens change no offset.
+    When the structure cannot be parsed the text is still returned, with no structure, and the cause is appended to
+    ``problems`` (a list) when one is given: the collector turns it into a warning that names the document.
     """
     if _is_plain_text(document):
         text = plain_text_to_text(document).translate(_HYPHENS)
@@ -460,8 +462,10 @@ def clean_document(document, structure=False):
     if structure:
         try:
             text, found = filing_structure.parse(document)
-        except (ValueError, IndexError, KeyError, AssertionError):  # the structure is an aid; the text is what counts
+        except (ValueError, IndexError, KeyError, AssertionError) as error:  # the structure is an aid; the text is what counts
             text, found = html_to_text(document), None
+            if problems is not None:
+                problems.append(f'{type(error).__name__}: {error}'.strip(': ')[:300])
     else:
         text = html_to_text(document)
     text = text.translate(_HYPHENS)
@@ -911,6 +915,19 @@ def _item_heading(line, form, following=()):
     return match.group('part'), item, [value.upper() for value in also], toc
 
 
+_ITEM_SEQUENCE = ('1', '1A', '1B', '1C', '2', '3', '4', '5', '6', '7', '7A', '8', '9', '9A', '9B', '9C', '10')
+
+
+def _next_items(mine, other):
+    """True when item ``other`` is one of the next few items of the form after the item (or items) ``mine``: a short item
+    ("Item 1A. Risk Factors" / "Not required.") is followed by its successor, which is no list of references."""
+    places = [_ITEM_SEQUENCE.index(value) for value in mine if value in _ITEM_SEQUENCE]
+    return other in _ITEM_SEQUENCE and bool(places) and 0 < _ITEM_SEQUENCE.index(other) - max(places) <= 3
+
+
+_RUN_IN_ONLY_TITLES = {'8': r'(?i)financial\s+statements\s+(?:and|&)\s+supplementary\s+data\b'}
+
+
 def _run_in_item(line, form):
     """(part, item, also, toc) of an item heading run in before its first sentence on a long line (a 10-K:
     "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK. ..."), or None: the label, the item's own
@@ -923,6 +940,8 @@ def _run_in_item(line, form):
     item = match.group('num') + (match.group('sfx') or '').upper()
     title = _CANONICAL_TITLES.get(item if form != '10-Q' else {'2': '7', '3': '7A'}.get(item, '')) \
         if form in ('10-K', '10-Q') else None
+    if title is None and form == '10-K':
+        title = _RUN_IN_ONLY_TITLES.get(item)  # an item run in before its text is read by its title here only
     rest = match.group('rest') if match else ''
     lead = re.match(title, rest) if title else None
     if lead and re.match(r'\s*[.:]\s+[A-Z“"(]', line[match.start('rest') + lead.end():match.start('rest') + lead.end() + 6]):
@@ -2840,11 +2859,49 @@ def _page_ranges(value):
     return ranges
 
 
-def cross_reference_pages(text):
+def _text_cross_reference(text):
+    """The same map as ``cross_reference_pages`` from the text's lines alone, for a document with no parsed table
+    structure: an item's label opens a row (alone on its line or followed by its caption and pages), a lone letter opens
+    a sub-row, and a page list closes it. {} when the lines hold fewer than five rows with pages."""
+    lines = [' '.join(line.split()) for line in text.split('\n')]
+    result, item, sub, caption, rows = {}, None, '', '', 0
+    for line in lines:
+        if not line:
+            continue
+        match = _ROW_ITEM.match(line)
+        if match:
+            item = match.group(1) + (match.group(2) or '').upper()
+            sub, caption = '', ''
+            rest = re.sub(r'^[.:\s–—-]+', '', line[match.end():]).strip()
+            tail = re.search(r'[\s.…]((?:pages?\s+)?\d{1,3}(?:\s*[-–—]\s*\d{1,3})?(?:\s*,\s*\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)*)$', rest)
+            if tail and _PAGE_LIST.match(tail.group(1)):
+                caption = re.sub(r'[\s.…]+$', '', rest[:tail.start()]).strip()
+                result.setdefault(item, []).append(('', caption, _page_ranges(tail.group(1))))
+                rows += 1
+            elif rest:
+                caption = rest
+            continue
+        if item is None:
+            continue
+        if _ROW_SUB.match(line):
+            sub, caption = line.rstrip('.'), ''
+        elif _PAGE_LIST.match(line.strip('.… ')) and not re.fullmatch(r'(?:19|20)\d\d', line):
+            result.setdefault(item, []).append((sub, caption, _page_ranges(line.strip('.… '))))
+            rows += 1
+            caption = ''
+        elif re.search(r'[A-Za-z]{3}', line) and len(line) <= 120:
+            caption = line
+        else:
+            item, sub, caption = None, '', ''
+    return result if rows >= 5 else {}
+
+
+def cross_reference_pages(text, problems=None):
     """{item: [(sub-row letter or '', caption, [(low, high)])]} from the filing's Form 10-K or 20-F cross-reference
     table: each item's rows and the pages they name (a topical 10-K: "15 - 29,40 - 48" / "ITEM 7"; a 20-F: "Item 5." /
     "A." / "Operating results" / "23-30, 36-41, 45-88, 276-288"). Read from the table's own rows when the filing's
-    structure is known, else from the text's lines."""
+    structure is known, else from the text's lines (``_text_cross_reference``). When the text names a cross-reference
+    and no table could be read either way, the cause is appended to ``problems`` (a list), so the caller can state it."""
     structure = filing_structure.structure_of(text)
     tables = []
     if structure is not None:
@@ -2873,6 +2930,11 @@ def cross_reference_pages(text):
                 result.setdefault(item, []).append((sub, caption, [pair for cell in pages for pair in _page_ranges(cell)]))
         if result:
             break
+    if not result and structure is None and _XREF_TITLE.search(text):
+        result = _text_cross_reference(text)
+        if not result and problems is not None:
+            problems.append('the document names a cross-reference to the form\'s items, but its table structure is not '
+                            'available and no table of item rows with page lists could be read from its text')
     return result
 
 
@@ -4576,6 +4638,9 @@ def page_break_run_on(text, end, core=None):
     contents link), the next line is a heading when the section ended rightly. A footnote, a sentence in lower case
     or a paragraph of prose there is the section's own text."""
     position, broke = end, False
+    before = text[:end].rstrip().rsplit('\n', 1)[-1].strip()
+    if len(before.split()) >= 3 and re.fullmatch(r'[^\d$%,]*(?:20\d\d)?[^\d$%,]*?\s*\|?\s*\d{1,3}', before):
+        broke = True  # the section's last line is a footer with its page number: the page broke at ``end``
     for _ in range(10):
         while position < len(text) and text[position] in ' \t\n':
             position += 1
@@ -4729,6 +4794,89 @@ def _structural(lines, index, text, form):
     return None
 
 
+# The three pay topics whose boundaries cannot yet be read reliably: each carries a plain warning unless both of its
+# ends are confirmed by a strong signal (``topic_boundary_doubts``).
+BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'annual_incentive', 'long_term_incentive', 'beneficial_ownership')
+_TOPIC_NAMES = {
+    'annual_incentive': r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|aip|stip",
+    'long_term_incentive': r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|ltip?|"
+                           r"(?:long[- ]term\s+)?equity\s+(?:incentive\s+)?(?:awards?|compensation)",
+}
+_TOPIC_PLAIN_TAIL = r"(?:\s+(?:plans?|programs?|awards?|compensation|design|grants?))*"
+_TOPIC_OWN = {topic: re.compile(r"(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?" + _TOPIC_YEAR + r"(?:the\s+|our\s+)?(?:" + names + r")" +
+                                _TOPIC_PLAIN_TAIL + r"(?:\s*\([^()]{1,40}\))?\s*[:.]?$")
+              for topic, names in _TOPIC_NAMES.items()}
+# What follows an ownership section when it ends rightly: the Section 16(a) report (run in or not), the equity plan table,
+# related-person transactions, an item heading of the form, the meeting's questions and answers or its list of items.
+_OWNERSHIP_NEXT = re.compile(
+    r"(?i)^(?:delinquent|delinqu|section\s+16\(a\)|(?:securities\s+authorized|equity\s+compensation\s+plans?)|certain\s+relationships|"
+    r"(?:review|approval|policy|policies)\b.{0,60}related|related[- ](?:person|party)|frequently\s+asked|items?\s+to\s+be\s+voted|"
+    r"code\s+of\s+(?:ethics|business|conduct)|(?:audit\s+matters|report\s+of\s+the\s+audit)|items?\s+(?:1[0-4]|[5-9])\b)")
+BOUNDARY_START_WARNING = ('the start of this section could not be confirmed as the section\'s own heading, so it may begin '
+                          'too early or too late')
+BOUNDARY_END_WARNING = ('the end of this section could not be confirmed against a following heading, so it may run short '
+                        'or long')
+BOUNDARY_CUT_WARNING = ('this section was cut short at a word limit before its following heading, so it ends before the '
+                        'topic does')
+
+
+def topic_boundary_doubts(text, lines, key, first, after, bounded, last=None):
+    """Warnings for a CD&A or incentive section whose ends are not both confirmed by a strong signal.
+
+    Start: the section opens on its own canonical heading (the CD&A title, or the topic's plan name with at most a year
+    and generic words), not on a sub-part (a payout, a single award vehicle) or a figure label. End (``after`` is the
+    first line past the section's full end, page furniture skipped): a following heading that closes it for sure (the pay
+    table's title, a committee report, another canonical proxy section, another canonical part of a CD&A or another
+    pay topic's own heading), not a running header, a table row, a page break or a sub-part of the same topic.
+    ``bounded`` means the text was cut at a word limit before that heading. A heading of the next part among the
+    section's last lines (the pay section's own title, wrapped over two lines, with its introduction) means the end is
+    too late.
+    """
+    doubts = []
+    head = lines[first][2] if first < len(lines) else ''
+    joined = _wrapped_heading(lines, first) if first < len(lines) else ''
+    if key == 'compensation_discussion':
+        own = any(_CDNA_HEAD.match(candidate) for candidate in (head, joined))
+    elif key == 'beneficial_ownership':
+        own = any(_OWNERSHIP_HEAD.match(' '.join(candidate.split())) for candidate in (head, joined))
+    else:
+        own = any(_TOPIC_OWN[key].match(' '.join(candidate.split())) for candidate in (head, joined))
+    if not own:
+        doubts.append(BOUNDARY_START_WARNING)
+    if bounded:
+        doubts.append(BOUNDARY_CUT_WARNING)
+        return doubts
+    if after >= len(lines):
+        doubts.append(BOUNDARY_END_WARNING)
+        return doubts
+    following = lines[after][2]
+    strong = bool(_PROXY_BOUNDARY.match(following) or _CDNA_END.match(following) or _OWNERSHIP_HEAD.match(following))
+    if key == 'beneficial_ownership':
+        strong = bool(_RUN_INTO[key].match(following) or _PROXY_BOUNDARY.match(following) or _OWNERSHIP_NEXT.match(following))
+        strong = strong and not _OWNERSHIP_HEAD.match(following)
+    elif not strong and key != 'compensation_discussion':
+        others = [topic for topic in _TOPIC_OWN if topic != key]
+        strong = bool(_CDNA_OTHER.match(following) or any(_TOPIC_OWN[topic].match(following) for topic in others) or
+                      _topic_heading(following, CDNA_TOPICS[0][1]))
+    if strong and key == 'compensation_discussion' and _CDNA_HEAD.match(following):
+        strong = False  # the title again, as a running header
+    if strong and (_is_furniture(following, text) or (key in _TOPIC_OWN or key == 'compensation_discussion') and
+                   _TOPIC_OWN.get(key, _CDNA_HEAD).match(following)):
+        strong = False
+    if strong and after + 1 < len(lines) and re.match(r'^\$?\s*\(?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$', lines[after + 1][2]):
+        strong = False  # a row label over its figures, not a heading
+    if strong and last is not None:
+        tail = [line for _, _, line in lines[max(first + 1, last - 8):last]]
+        pairs = tail + [f'{one} {two}' for one, two in zip(tail, tail[1:])]
+        if any((_PROXY_BOUNDARY.match(line) or _CDNA_END.match(line) or
+                (key not in ('compensation_discussion', 'beneficial_ownership') and _CDNA_OTHER.match(line))) and len(line) <= 80 and
+               not (key == 'beneficial_ownership' and _OWNERSHIP_HEAD.match(line)) for line in pairs):
+            strong = False
+    if not strong:
+        doubts.append(BOUNDARY_END_WARNING)
+    return doubts
+
+
 def boundary_guard(text, key, start, end, full_end, context):
     """(failures, evidence) for a located section: does it start at a heading that names it and end at the
     next structural heading of the same document?
@@ -4829,6 +4977,22 @@ def boundary_guard(text, key, start, end, full_end, context):
             names = _heading_like(head, 200) or bool(named and head == named) or bool(_run_in_head(head, figures=True))
         if not names:
             failures.append(f'it does not start at a heading that names it (it starts at {_quote(head)})')
+        elif family == 'item' and key in ('business', 'risk_factors', 'mdna', 'market_risk') and form != '10-Q':
+            # A heading with another item's heading right under it and no text of its own between them is one entry of a
+            # list of references inside an earlier item ("Risks of our business:" / "Item 1A. Risk Factors" / "Results of
+            # operations:" / "Item 7. ..."), not the item's own heading.
+            parsed_own = _item_heading_at(lines, first, form)
+            mine = ({parsed_own[1]} | set(parsed_own[2])) if parsed_own else set(context.get('items') or ())
+            for index in range(first + 1, min(first + 8, len(lines))):
+                if lines[index][0] - start > 800:
+                    break
+                other = _item_heading_at(lines, index, form)
+                if other and not other[3] and other[1] not in mine and not (set(other[2]) & mine):
+                    if _words(text[start:lines[index][0]]) < 40 and not _next_items(mine, other[1]):
+                        failures.append(f'its heading is followed at once by the heading of another item, '
+                                        f'{_quote(lines[index][2], 60)}, with no text of its own between them, so it may be an '
+                                        'entry in a list of references')
+                    break
         # A running page header: a heading that repeats (page furniture, or three times or more outside the
         # contents) seen earlier with no structural heading between (one MD&A began at its thirteenth
         # page header; its first heads the MD&A 40,000 characters earlier).
@@ -4897,6 +5061,17 @@ def boundary_guard(text, key, start, end, full_end, context):
                     not (set(candidate['also']) & own_items):
                 failures.append(f'it holds the heading of another item, {_quote(candidate["line"])} at offset '
                                 f'{candidate["start"]}')
+                break
+    # A run-in heading of another item inside (an Item 8 whose first paragraph opens "Item 8. Financial Statements and
+    # Supplementary Data. We ..."): the section ran on into that item. The lines above are skipped for their length.
+    if family in ('item', 'overview') and own_items and not failures and form != '10-Q':
+        for index in range(first + 1, last):
+            if index in contents or lines[index][0] - start < 200 or len(lines[index][2]) < 200:
+                continue
+            parsed = _run_in_item(lines[index][2], form)
+            if parsed and parsed[1] not in own_items and not (set(parsed[2]) & own_items):
+                failures.append(f'it holds the run-in heading of another item, {_quote(lines[index][2], 60)} at offset '
+                                f'{lines[index][0]}')
                 break
     # A contents page inside that lists items or notes.
     if family not in ('proxy', 'whole', 'statement'):
@@ -5027,6 +5202,10 @@ def boundary_guard(text, key, start, end, full_end, context):
         else:
             evidence['end'] = (f'{"cut at a paragraph end; the full section ends before" if bounded else "the next heading"} '
                                f'{_quote(following)}' + (f' ({kind})' if kind else ''))
+    if family == 'proxy' and key in BOUNDARY_WARNED_KEYS and not failures and begins_line:
+        for doubt in topic_boundary_doubts(text, lines, key, first, after, bounded, last):
+            if doubt not in context.setdefault('doubts', []):
+                context['doubts'].append(doubt)
     return failures, evidence
 
 
@@ -5075,6 +5254,7 @@ class _Collector:
         self.exhibits = {}
         self.profile = None
         self.signals, self.disagreements = {}, {}
+        self.index_failures = {}
 
     # -- helpers ----------------------------------------------------------
     def gap(self, role, ticker, reason, section=None, doc=None, span=None):
@@ -5178,31 +5358,51 @@ class _Collector:
         return f"https://www.sec.gov/Archives/edgar/data/{company['cik']}/{row['accessionNumber'].replace('-', '')}/"
 
     def filing_index(self, company, row):
-        """[{type, name, description}] of a filing's documents (index table, else index-headers page)."""
+        """[{type, name, description}] of a filing's documents (index table, else index-headers page).
+
+        A fetch that fails is never read as "the filing has no such document": when no document could be listed and a
+        fetch failed, the collector's warning names the filing and the cause, and ``index_failures`` keeps it for the
+        caller's own gap.
+        """
         folder = self.folder(company, row)
+        accession = row['accessionNumber']
         index_html = headers_html = None
+        errors = []
         try:
-            index_html = self.cache.fetch_text(f"{folder}{row['accessionNumber']}-index.htm")
+            index_html = self.cache.fetch_text(f"{folder}{accession}-index.htm")
         except SECContactRequired:
             raise
-        except (RuntimeError, OSError):
-            pass
-        documents = filing_documents(index_html, None, company['cik'], row['accessionNumber'].replace('-', ''))
+        except (RuntimeError, OSError, ValueError) as error:
+            errors.append(f'{accession}-index.htm: {_reason(error)}')
+        documents = filing_documents(index_html, None, company['cik'], accession.replace('-', ''))
         if not documents:
             try:
-                headers_html = self.cache.fetch_text(f"{folder}{row['accessionNumber']}-index-headers.html")
+                headers_html = self.cache.fetch_text(f"{folder}{accession}-index-headers.html")
             except SECContactRequired:
                 raise
-            except (RuntimeError, OSError):
-                pass
-            documents = filing_documents(None, headers_html, company['cik'], row['accessionNumber'].replace('-', ''))
+            except (RuntimeError, OSError, ValueError) as error:
+                errors.append(f'{accession}-index-headers.html: {_reason(error)}')
+            documents = filing_documents(None, headers_html, company['cik'], accession.replace('-', ''))
+        if not documents and errors:
+            cause = '; '.join(errors)
+            self.index_failures[accession] = cause
+            note = (f"the document list of the {row.get('form') or 'SEC'} filing {accession} (filed {row.get('filingDate') or 'on an unknown date'}) could not be "
+                    f'fetched ({cause}), so its exhibits were not looked for')
+            if note not in self.warnings:
+                self.warnings.append(note)
         return documents
 
     def read(self, company, row, name):
         """(cleaned text, manifest entry, decoded_as, cleaned_by, url) of one filing document, unregistered."""
         url = self.folder(company, row) + name
         text_raw, entry, decoded_as = self.cache.text(url)
-        cleaned, cleaned_by, structure = clean_document(text_raw, structure=True)
+        parse_problems = []
+        cleaned, cleaned_by, structure = clean_document(text_raw, structure=True, problems=parse_problems)
+        if parse_problems:
+            note = (f"the layout (contents links, table cells, page breaks) of {url} could not be parsed ({parse_problems[0]}); "
+                    'its sections were located from the text alone, so more of them may be wrong or stated as gaps')
+            if note not in self.warnings:
+                self.warnings.append(note)
         filing_structure.register(cleaned, structure)
         if any(marker in cleaned[:2000].lower() for marker in ACCESS_MARKERS):
             raise DossierFetchError('sec.gov returned an access-control page instead of the document')
@@ -5309,6 +5509,9 @@ class _Collector:
                  'bounded': end < full_end, 'full_end_char': full_end, 'full_words': words}
         if evidence is not None:
             entry['boundary'] = evidence
+        if entry['bounded'] and BOUNDARY_CUT_WARNING not in notes:
+            # A section cut at its word limit is text that stops before its topic does: never silent, whatever its key.
+            notes = notes + [BOUNDARY_CUT_WARNING]
         if notes:
             entry['warnings'] = notes
         if extra:
@@ -5384,10 +5587,17 @@ class _Collector:
             keyed['financial_statements'] = spans['17']
         return keyed
 
+    def exhibit_gap(self, role, company, row, parent, cause):
+        self.gap(role, company['ticker'], f"the document list of the {row.get('form') or 'SEC'} filing {row['accessionNumber']} could not be "
+                                          f'fetched ({cause}), so its exhibit 13 annual report was not looked for; a section '
+                                          'that is not in the main document may be there', doc=parent)
+
     def exhibit_13_docs(self, role, company, row, parent):
         """[(doc, text)] of the filing's exhibit 13 annual report documents (at most three), fetched once."""
         accession = row['accessionNumber']
         if accession in self.exhibits:
+            if accession in self.index_failures:
+                self.exhibit_gap(role, company, row, parent, self.index_failures[accession])
             return self.exhibits[accession]
         found = []
         try:
@@ -5396,6 +5606,9 @@ class _Collector:
             if isinstance(error, SECContactRequired):
                 raise
             documents = []
+            self.index_failures[accession] = _reason(error)
+        if accession in self.index_failures and not documents:
+            self.exhibit_gap(role, company, row, parent, self.index_failures[accession])
         candidates = [document for document in documents
                       if re.fullmatch(r'EX-13(?:\.\d{1,2})?', document['type']) and
                       re.search(r'\.(?:htm|html|txt)$', document['name'], re.I)]
@@ -5615,7 +5828,10 @@ class _Collector:
             # "15 - 29,40 - 48"): each range the topic does not already hold is a further part, from the first heading
             # the filing lists on its first page (past another item's topic: Item 7A opens page 40) to the first
             # heading after its last page.
-            xref = cross_reference_pages(text)
+            xref_problems = []
+            xref = cross_reference_pages(text, xref_problems)
+            for problem in xref_problems:
+                self.gap(role, ticker, f"{doc['form']} cross-reference not read: {problem}", doc=doc)
             for key in list(locations):
                 location = locations[key]
                 item = ITEM_KEYS[form].get(key)
@@ -5640,7 +5856,10 @@ class _Collector:
             # An annual report filed as the 20-F: no item headings, only a "cross reference to Form
             # 20-F" table of page lists. Each item is the pages its row names (3.D risk factors, 4.B business overview,
             # 5.A operating results when the table has those rows), each range from the first heading on its first page.
-            xref = cross_reference_pages(text)
+            xref_problems = []
+            xref = cross_reference_pages(text, xref_problems)
+            for problem in xref_problems:
+                self.gap(role, ticker, f"{doc['form']} cross-reference not read: {problem}", doc=doc)
             preferred = {'risk_factors': 'D', 'business': 'B', 'mdna': 'A'}
             captions = frozenset(_title_key(caption) for rows in xref.values() for _, caption, _ in rows if caption)
             for key in wanted:

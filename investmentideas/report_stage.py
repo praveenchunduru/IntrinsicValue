@@ -674,34 +674,103 @@ def _fact(catalog, key, predicate):
     return next((f for f in record.facts if predicate(f)), None)
 
 
+class Tiles(list):
+    """The key-figure row, a list of (value, label, note); ``claims`` holds, for each tile, the figures code printed in it
+    from a known source: [{'figure', 'value', 'unit', 'source', 'ref'}] (see report_trace.apply_claims). ``ref`` names
+    the source (``('v', path)`` the valuation, ``('cf', case, year, line)`` the forecast, ``('fact', record, id)`` an
+    exhibit's fact) so the check reads it afresh (``_resolve_claim``) instead of trusting the value the tile was made from."""
+
+    claims = ()
+
+
+def _claim(figure, value, unit, source, ref):
+    return {'figure': figure.lstrip('-'), 'value': value, 'unit': unit, 'source': source, 'ref': ref}
+
+
+def _money_claim(value, source, ref):
+    return _claim(_fmt_money(value), value, 'usd_ps', source, ref) if isinstance(value, (int, float)) else None
+
+
+def _pct_tile(value, source, ref):
+    text = f'{100 * value:.1f}%'
+    return text, _claim(text, value, 'pct', source, ref)
+
+
+def _resolve_claim(claim, material):
+    """The claim with its value read again from the source it names; a source that cannot be read gives no value, so
+    the figure is a problem."""
+    ref = claim.get('ref')
+    if not ref:
+        return claim
+    try:
+        if ref[0] == 'v':
+            value = material.inputs.v.num(*ref[1:])
+        elif ref[0] == 'cf':
+            value = material.inputs.cf(*ref[1:])
+        else:
+            record = material.catalog[ref[1]]
+            value = next((f.get('value') for f in record.facts if f.get('id') == ref[2]), None)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+        value = None
+    return dict(claim, value=float(value) if isinstance(value, (int, float)) else None)
+
+
 def tiles(inputs, catalog):
     """The key-figure row (one row of six): the share price, our value and its range on the standard method, the margin
-    reported, the base case's margin in its last year, and the floor the price needs on the most generous terms."""
+    reported, the base case's margin in its last year, and the floor the price needs on the most generous terms.
+
+    Each tile knows where its figures came from (``Tiles.claims``): the check reads a figure against that one source."""
     v = inputs.v
     price = v.num('market_price')
     base, bear, bull = (v.num('scenarios', s, 'per_share_value') for s in ('base', 'bear', 'bull'))
     day = str(inputs.price_date or '')
     when = f'{exhibits.MONTHS[int(day[5:7]) - 1][:3]} {int(day[8:10])}, {day[:4]} close' if len(day) >= 10 else 'close'
-    out = [(_fmt_money(price), 'Share price', when),
-           (_fmt_money(base), 'Our value', 'standard method')]
+    out = Tiles()
+    claims = []
+
+    def add(text, label, note, *given):
+        out.append((text, label, note))
+        claims.append([c for c in given if c])
+
+    add(_fmt_money(price), 'Share price', when, _money_claim(price, 'the valuation\'s market price', ('v', 'market_price')))
+    add(_fmt_money(base), 'Our value', 'standard method',
+        _money_claim(base, 'the valuation\'s base-case value per share', ('v', 'scenarios', 'base', 'per_share_value')))
     if bear is not None and bull is not None:
-        out.append((f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'standard method'))
+        add(f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'standard method',
+            _money_claim(bear, 'the valuation\'s pessimistic-case value per share', ('v', 'scenarios', 'bear', 'per_share_value')),
+            _money_claim(bull, 'the valuation\'s optimistic-case value per share', ('v', 'scenarios', 'bull', 'per_share_value')))
     last = inputs.cf('base', inputs.horizon, 'ebit_margin') if inputs.horizon else None
     reported = v.num('forecast_continuity', 'reported_operating_margin')
     first = inputs.cf('base', 1, 'ebit_margin') if inputs.horizon else None
     if reported is not None:
-        out.append((f'{100 * reported:.1f}%', 'Operating margin', f'{inputs.fy(inputs.base_fy)}, reported' if inputs.base_fy else 'reported'))
+        text, claim = _pct_tile(reported, 'the valuation\'s reported operating margin', ('v', 'forecast_continuity', 'reported_operating_margin'))
+        add(text, 'Operating margin', f'{inputs.fy(inputs.base_fy)}, reported' if inputs.base_fy else 'reported', claim)
     elif first is not None:
-        out.append((f'{100 * first:.1f}%', 'Operating margin', f'{inputs.forecast_fy(1)}, base case'))
+        text, claim = _pct_tile(first, f'the base case\'s EBIT margin in {inputs.forecast_fy(1)}', ('cf', 'base', 1, 'ebit_margin'))
+        add(text, 'Operating margin', f'{inputs.forecast_fy(1)}, base case', claim)
     if last is not None:
-        out.append((f'{100 * last:.1f}%', 'Operating margin', f'{inputs.forecast_fy(inputs.horizon)}, base case'))
+        text, claim = _pct_tile(last, f'the base case\'s EBIT margin in {inputs.forecast_fy(inputs.horizon)}',
+                                ('cf', 'base', inputs.horizon, 'ebit_margin'))
+        add(text, 'Operating margin', f'{inputs.forecast_fy(inputs.horizon)}, base case', claim)
     # The floor on the most generous terms credited: the lowest margin the price requires at a 15% return on new
     # capital, reached in equal steps by the last forecast year (house style rule 9).
     floor = _fact(catalog, 'required_margin_steps', lambda f: f.get('id') == 'lowest_operating_margin_the_price_requires_at_a_15_return_cells') \
         or _fact(catalog, 'required_margin_steps', lambda f: f.get('kind') == 'extreme' and f.get('which') == 'lowest')
     if floor is not None and isinstance(floor.get('value'), (int, float)):
-        out.append((f'{100 * floor["value"]:.1f}%', 'Price needs', f'margin by {inputs.forecast_fy(inputs.horizon)}, at least'))
-    return out[:6]
+        year = inputs.forecast_fy(inputs.horizon)
+        text, claim = _pct_tile(floor['value'], f'fact required_margin_steps.{floor.get("id")} (its value)',
+                                ('fact', 'required_margin_steps', floor.get('id')))
+        # The note prints the year the fact is reached by: a fact that names another year is not the tile's source.
+        add(text, 'Price needs', f'margin by {year}, at least', claim if floor.get('at') in (None, year) else None)
+    out.claims = claims
+    return _trim(out, 6)
+
+
+def _trim(row, n):
+    """The first ``n`` tiles with their claims."""
+    out = Tiles(row[:n])
+    out.claims = list(row.claims)[:n]
+    return out
 
 
 def market_line(inputs, valuation=None):
@@ -1282,30 +1351,45 @@ def _record_span(material):
     return record
 
 
+def _param_claims(record):
+    """The figures an exhibit's own text prints that are parameters of the exhibit (the top of a grid of margins tried,
+    carried as ``bound`` by the facts that print it): each is read against its own value wherever the title, subtitle
+    or source line prints it."""
+    bounds = {float(f['bound']) for f in getattr(record, 'facts', None) or [] if isinstance(f.get('bound'), (int, float))}
+    return [{'figure': f'{100 * b:g}%', 'value': b, 'unit': 'pct', 'every': True, 'optional': True,
+             'source': 'the exhibit\'s own grid bound (the highest margin tried)'} for b in sorted(bounds)]
+
+
 def code_texts(material, info, appendix, tiles_row):
-    """[(where, text)] of everything code writes into the reading copy, for the same checks as the writer's text."""
+    """[(where, text)] or [(where, text, claims)] of everything code writes into the reading copy, for the same checks as
+    the writer's text. ``claims`` are the figures code printed from a known source (a tile's fact, an exhibit's own
+    parameter); the check reads each against that source and searches only the figures no claim names."""
     out = []
     records = material.records(evidence_records(material.inputs, []))
     for title in info.get('titles') or []:
         if title.get('ok') and title.get('text'):
             # A composed title prints its facts' figures and what the composer computes from them (a gap between two
             # facts, a change in points): read it against its own facts, then like any other code text for the rest.
-            out.append((f'title of Exhibit {{{title["key"]}}}', _title_unexplained(records.get(title['key']), title)))
+            record = records.get(title['key'])
+            out.append((f'title of Exhibit {{{title["key"]}}}', _title_unexplained(record, title), _param_claims(record)))
     for key in dict.fromkeys(info.get('placed') or []):
         record = records.get(key)
         if record is not None:
-            out += [(f'subtitle of Exhibit {{{key}}}', record.subtitle or ''), (f'source line of Exhibit {{{key}}}', record.source or '')]
+            out += [(f'subtitle of Exhibit {{{key}}}', record.subtitle or '', _param_claims(record)),
+                    (f'source line of Exhibit {{{key}}}', record.source or '', _param_claims(record))]
     out.append(('meta line', meta_line(material.inputs, material.state)))
     if info.get('market_line'):
         out.append(('market-data line', info['market_line'].strip('*')))
-    for value, label, note in tiles_row or []:
-        out.append((f'tile "{label}"', f'{label} {value} ({note})'))
+    given = getattr(tiles_row, 'claims', None) or []
+    for index, (value, label, note) in enumerate(tiles_row or []):
+        out.append((f'tile "{label}"', f'{label} {value} ({note})',
+                    [_resolve_claim(c, material) for c in given[index]] if index < len(given) else []))
     for table in (appendix or {}).get('tables') or []:
         out.append((table['number'] + ' title', table['title']))
         out.append((table['number'] + ' source', table.get('source', '')))
     if (appendix or {}).get('note'):
         out.append(('financial appendix note', appendix['note']))
-    return [(where, text) for where, text in out if text]
+    return [(entry[0], entry[1]) + ((entry[2],) if len(entry) > 2 and entry[2] else ()) for entry in out if entry[1]]
 
 
 def _title_unexplained(record, title):

@@ -2091,7 +2091,7 @@ def report_checks(material):
     evidence       [{'key', 'status', 'problems'}] for every evidence table the writer supplied
     evidence_text  [(key, field, text)] of the writer's words in its evidence tables (name, subtitle, columns, labels,
                    source line); text cells are verbatim quotes and are checked against their sources instead
-    code_texts     [(where, text)] of what code writes (titles, subtitles, source lines, the tiles, the meta and
+    code_texts     [(where, text) or (where, text, claims)] of what code writes (titles, subtitles, source lines, the tiles, the meta and
                    market lines, the disclosure, the financial appendix): checked the same way, routed to the code
     placed         exhibit keys placed in the body; available: keys the catalog holds
     sections       [(number, kind, heading)] of the numbered sections; required: kinds the outline requires, in order
@@ -2561,18 +2561,30 @@ def _reference_issues(material, draft, prose):
     return []
 
 
+_DISPLAY_RULE = re.compile(
+    r'\b(?:exceeds?|above|below|under|over|more than|less than|at least|at most|beyond)\s+'
+    r'(?:(?:plus or minus|\+/-|\u00b1)\s*)?\$?\d[\d,.]*\s?(?:x|%|bp|points?)?')
+
+
 def _code_text_issues(material, pool):
     """What code writes, read like the writer's text: bans and internal words, dashes, and every figure traced."""
     from . import report_trace as RT
     items = []
-    for where, text in material.get('code_texts') or []:
+    for entry in material.get('code_texts') or []:
+        where, text = entry[0], entry[1]
+        claims = entry[2] if len(entry) > 2 else ()
         b, d, _ = _text_checks(text)
         items += [f'{where}: {x}' for x in b]
         items += [f'{where}: dash "{x}"' for x in d]
         if pool is not None:
-            # A display rule in a source line ("n.m.: the multiple exceeds 100x") states a threshold, not a figure.
-            rules = re.sub(r'\b(?:exceeds?|above|below|under|over|more than|less than|at least|at most)\s+\$?\d[\d,.]*\s?(?:x|%|bp|points?)?',
-                           ' ', text)
+            # A figure code printed from a known source (a tile's fact, an exhibit's grid bound) is read against that
+            # source alone: it must be the source's value at the printed rounding and unit, or it is a problem here.
+            # The search of the run's facts is for every figure no claim names.
+            text, wrong = RT.apply_claims(text, claims)
+            items += [f'{where}: {x}' for x in wrong]
+            # A display rule in a source line ("n.m.: the multiple exceeds 100x", "a margin beyond plus or minus
+            # 100%") states a threshold, not a figure. "Up to" is not one: a grid bound it introduces is a claim.
+            rules = _DISPLAY_RULE.sub(' ', text)
             items += [f'{where}: {row["figure"]}: {row["reason"]}' for row in RT.trace_text(pool, rules, where=where)
                       if row['status'] == 'untraced']
     out = []
@@ -2581,7 +2593,7 @@ def _code_text_issues(material, pool):
                                  'meta line or the financial appendix) breaks a rule or prints a figure that traces to '
                                  'nothing.', 'A code fix (the writer cannot answer this).', items))
     # One name for each line (rule 10), across what code writes and the prose: graded as the prose's own check is.
-    code = '\n'.join(text for _, text in material.get('code_texts') or [])
+    code = '\n'.join(entry[1] for entry in material.get('code_texts') or [])
     prose = report_prose(material.get('reading') or '')
     names = []
     for a, b in REPORT_SYNONYMS + (('operating profit', 'ebit'), ('operating margin', 'ebit margin')):

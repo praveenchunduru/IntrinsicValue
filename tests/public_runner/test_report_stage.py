@@ -794,6 +794,127 @@ class WriterDialectTests(unittest.TestCase):
             self.assertIsNone(W.parse_claim(bad))
 
 
+class CodeTextProvenanceTests(unittest.TestCase):
+    """What code writes carries the source of each figure it prints: a tile's fact, an exhibit's grid bound. Each is read
+    against its own source (a wrong one is still a major); the display thresholds of a source line are not figures."""
+
+    FLOOR_ID = 'lowest_operating_margin_the_price_requires_at_a_15_return_cells'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.inputs = exhibits.Inputs(load('valuation'), load('assumptions'), load('sources'), load('history'),
+                                     load('peers-latest'), load('prices'), load('dossier'))
+        cls.year = cls.inputs.forecast_fy(cls.inputs.horizon)
+
+    def catalog(self, value=0.268, at='same', kind='extreme'):
+        from types import SimpleNamespace
+        fact = {'id': self.FLOOR_ID, 'kind': kind, 'which': 'lowest', 'value': value, 'unit': 'pct'}
+        if at is not None:
+            fact['at'] = self.year if at == 'same' else at
+        return {'required_margin_steps': SimpleNamespace(available=True, facts=[fact])}
+
+    def tile(self, row, label):
+        index = next(i for i, t in enumerate(row) if t[1] == label and 'Price needs' == label)
+        return row[index], row.claims[index]
+
+    def issues(self, code_texts, *facts):
+        m = material('', code_texts=code_texts, pool=acme_pool(*facts))
+        found = quality._code_text_issues(m, m['pool'])
+        return next((i for i in found if i['id'] == 'code-text'), None)
+
+    def test_the_price_needs_tile_prints_a_fact_with_no_year_in_the_pool(self):
+        """MSFT, GOOGL and AAPL: the tile's fact is a figure of no placed exhibit; the tile is read against the fact itself."""
+        row = R.tiles(self.inputs, self.catalog(0.268))
+        (value, label, note), claims = self.tile(row, 'Price needs')
+        self.assertEqual((value, note), ('26.8%', f'margin by {self.year}, at least'))
+        self.assertEqual([(c['figure'], c['value'], c['unit']) for c in claims], [('26.8%', 0.268, 'pct')])
+        where = ('tile "Price needs"', f'{label} {value} ({note})', claims)
+        self.assertIsNone(self.issues([where]))                      # the pool holds no such margin, and none is needed
+
+    def test_a_tile_that_does_not_match_its_fact_is_still_a_major(self):
+        row = R.tiles(self.inputs, self.catalog(0.268))
+        (value, label, note), claims = self.tile(row, 'Price needs')
+        for wrong in ('2.7%', '268.0%', '18.3%', '26.9%'):          # the value over ten, times ten, another fact's value, a rounding off
+            where = ('tile "Price needs"', f'{label} {wrong} ({note})', [dict(c, figure=wrong) for c in claims])
+            found = self.issues([where], (0.183, 'pct', {'subject': 'Acme', 'noun': 'operating margin', 'origin': 'other fact'}))
+            self.assertIsNotNone(found, wrong)
+            self.assertIn('does not match', ' '.join(found['items']), wrong)
+        # a text whose figure is not the claimed one (the claim says 26.8%, the tile prints a figure of the pool)
+        where = ('tile "Price needs"', f'{label} 4.2% ({note})', claims)
+        self.assertIn('does not print', ' '.join(self.issues([where])['items']))
+
+    def test_a_tile_whose_fact_names_another_year_is_not_claimed(self):
+        row = R.tiles(self.inputs, self.catalog(0.268, at='FY1999'))
+        self.assertEqual(self.tile(row, 'Price needs')[1], [])      # so the search reads it, and finds nothing for the year
+
+    def test_the_other_tiles_are_read_against_their_own_values(self):
+        row = R.tiles(self.inputs, {})
+        self.assertEqual(row.claims[0][0]['value'], self.inputs.v.num('market_price'))
+        checked = 0
+        for (value, label, note), claims in zip(row, row.claims):
+            if len(claims) == 1:
+                self.assertIsNone(RT.claim_mismatch(next(iter(RT.figures(value))), claims[0]['value'], claims[0]['unit']), (label, value))
+                checked += 1
+        self.assertGreaterEqual(checked, 3)
+
+    def test_a_tile_is_read_against_its_source_read_again(self):
+        """The check does not trust the value the tile was made from: a tile printing a wrong figure of its source (the
+        right fact's value times ten, or another fact's value) is a major, whatever value the tile kept."""
+        from types import SimpleNamespace
+        stage = SimpleNamespace(inputs=self.inputs, catalog=self.catalog(0.268))
+        row = R.tiles(self.inputs, stage.catalog)
+        for (value, label, note), claims in zip(row, row.claims):
+            for claim in claims:                                     # every claim resolves to the value it was made from
+                self.assertAlmostEqual(R._resolve_claim(claim, stage)['value'], claim['value'], places=9, msg=label)
+        (value, label, note), claims = self.tile(row, 'Price needs')
+        lost = R._resolve_claim(claims[0], SimpleNamespace(inputs=self.inputs, catalog={}))
+        self.assertIsNone(lost['value'])
+        for printed in ('2.7%', '268.0%', '18.3%'):
+            where = ('tile "Price needs"', f'{label} {printed} ({note})', [dict(R._resolve_claim(claims[0], stage), figure=printed)])
+            self.assertIn('does not match', ' '.join(self.issues([where])['items']), printed)
+        # the source moved on (the fact now holds 18.3%): the tile that kept 26.8% no longer matches it
+        moved = SimpleNamespace(inputs=self.inputs, catalog=self.catalog(0.183))
+        where = ('tile "Price needs"', f'{label} {value} ({note})', [R._resolve_claim(claims[0], moved)])
+        self.assertIn('does not match', ' '.join(self.issues([where])['items']))
+        where = ('tile "Price needs"', f'{label} {value} ({note})', [R._resolve_claim(claims[0], SimpleNamespace(inputs=self.inputs, catalog={}))])
+        self.assertIn('its source holds no number', ' '.join(self.issues([where])['items']))
+
+    def test_source_line_thresholds_are_display_rules_not_figures(self):
+        for text in ('Other Bets left out of the chart: under 2% of segment sales, or a margin beyond plus or minus 100%',
+                     'n.m.: the denominator is not positive or the multiple exceeds 100x',
+                     'a margin beyond +/-100%'):
+            self.assertIsNone(self.issues([('source line of Exhibit {x}', text)]), text)
+        # "up to" is not a display rule: a grid bound printed after it is read against the exhibit's own bound (below),
+        # so a wrong "up to 59%" with no claim behind it is still a figure that traces to nothing.
+        self.assertIsNotNone(self.issues([('source line of Exhibit {x}', 'no margin up to 59% reaches the price')]))
+        found = self.issues([('source line of Exhibit {x}', 'a margin beyond plus or minus 100%, and 37% of sales')])
+        self.assertIn('37%', ' '.join(found['items']))              # the threshold is blanked, the figure beside it is not
+
+    def test_a_grid_bound_the_exhibit_prints_is_read_against_the_bound(self):
+        from types import SimpleNamespace
+        record = SimpleNamespace(facts=[{'id': 'a', 'bound': 0.95}, {'id': 'b'}])
+        claims = R._param_claims(record)
+        self.assertEqual([(c['figure'], c['value']) for c in claims], [('95%', 0.95)])
+        subtitle = 'no margin up to 95% reaches the price, and the data table gives the value at 95%'
+        self.assertIsNone(self.issues([('subtitle of Exhibit {x}', subtitle, claims)]))
+        self.assertIsNone(self.issues([('source line of Exhibit {x}', 'Source: the model', claims)]))   # optional
+        wrong = 'the data table gives the value at 94%'
+        self.assertIsNotNone(self.issues([('subtitle of Exhibit {x}', wrong, claims)]))
+        self.assertEqual(R._param_claims(SimpleNamespace(facts=[{'id': 'a'}])), [])
+
+    def test_a_title_prints_its_grid_bound_against_the_bound(self):
+        from types import SimpleNamespace
+        record = SimpleNamespace(facts=[{'id': 'f', 'kind': 'level', 'value': 309.0, 'bound': 0.95}])
+        claims = R._param_claims(record)
+        title = {'text': 'Value is $309 at a 95% operating margin (the highest tried)', 'facts': ['f']}
+        unexplained = R._title_unexplained(record, title)
+        self.assertNotIn('309', unexplained)
+        self.assertIn('95%', unexplained)
+        self.assertIsNone(self.issues([('title of Exhibit {x}', unexplained, claims)]))
+        bad = dict(title, text=title['text'].replace('95%', '59%'))
+        self.assertIsNotNone(self.issues([('title of Exhibit {x}', R._title_unexplained(record, bad), claims)]))
+
+
 class KOCatalogTests(unittest.TestCase):
     """Claims, assembly and edits on Coca-Cola's catalog (no cases: fast)."""
 
