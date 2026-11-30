@@ -2071,7 +2071,8 @@ FACE_INVESTMENT_EXCLUDE = re.compile(r'Noncurrent|LongTerm|Restricted|Receivable
 RESTRICTED_HOLDING_LABEL = re.compile(r'beneficial interests?|retained (?:interests?|securit\w+|portion|tranches?)|residual interests?|'
                                       r'restricted|pledged|risk.retention|escrow|segregated|collateral|encumbered|'
                                       r'interests? in (?:the )?securiti[sz]ations?|securiti[sz]ation (?:interests?|trusts?|certificates)|'
-                                      r'held (?:as|in) (?:a )?trust|set aside|not available for', re.I)
+                                      r'held (?:as|in) (?:a )?trust|set aside|not available for|required to (?:be )?(?:held|maintain\w*)|'
+                                      r'held (?:to|for) (?:satisfy|meet|comply)|regulatory deposits?|statutory deposits?', re.I)
 FACE_PREFERRED = re.compile(r'^PreferredStock(?:Value|ValueOutstanding|IncludingAdditionalPaidInCapital\w*|Amount)?$|'
                             r'^\w*PreferredStock\w*(?:Value|Amount|Equity)$')
 FACE_PREFERRED_EXCLUDE = re.compile(r'Shares|Dividend|ParOrStated|PerShare|Authorized|Redemption|Liquidation|Conversion|'

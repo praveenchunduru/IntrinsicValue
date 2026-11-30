@@ -187,7 +187,8 @@ class RestrictedHoldingsAreNotCash(unittest.TestCase):
         self.assertEqual(history.face_cash(securitized('Marketable securities'), D)['value'], 755e6)
 
     def test_other_restricted_labels_are_left_out_too(self):
-        for label in ('Pledged securities', 'Securities held in escrow', 'Restricted investments', 'Retained interest in securitized receivables'):
+        for label in ('Pledged securities', 'Securities held in escrow', 'Restricted investments', 'Retained interest in securitized receivables',
+                      'Securities required to be held under regulation', 'Statutory deposits'):
             self.assertEqual(history.face_cash(securitized(label), D)['value'], 434e6, label)
 
     def test_the_record_carries_the_cash_only_and_the_face_check_ties_to_the_filing_facts(self):
