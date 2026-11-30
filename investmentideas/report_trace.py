@@ -222,8 +222,8 @@ def _stated_years(text, fye_month=None):
 # The length of a period a sentence names when it is not a year: a quarter, a half or nine months. An annual figure is
 # never the figure of one of these, and a figure of one of these is never the figure of a year.
 _SUB_PERIODS = (('quarter', re.compile(r'\b(?:quarter|Q[1-4]|three\s+months|3\s+months|13\s+weeks)\b', re.I)),
-                ('half', re.compile(r'\b(?:(?:first|second|1st|2nd)\s+half|half[- ]year|H[12]|six\s+months|6\s+months|26\s+weeks)\b', re.I)),
-                ('nine', re.compile(r'\b(?:nine\s+months|9\s+months|year[- ]to[- ]date|YTD)\b', re.I)))
+                ('half', re.compile(r'\b(?:(?:first|second|1st|2nd)\s+half|half[- ]year|H[12]|six\s+months|6\s+months|26\s+weeks|first\s+two\s+quarters|two\s+quarters\s+of)\b', re.I)),
+                ('nine', re.compile(r'\b(?:nine\s+months|9\s+months|first\s+three\s+quarters|three\s+quarters\s+of\s+(?:FY|fiscal)|year[- ]to[- ]date|YTD)\b', re.I)))
 
 
 def sub_periods(text):
