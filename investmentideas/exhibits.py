@@ -1213,9 +1213,15 @@ def _dims(a, b):
 _REFERENCE = ('level', 'average', 'median')
 
 
+# What is set against the share price: a value per share, or the price paid for shares. A residual of the bridge (the
+# shortfall or excess of a case from the price) is already a gap to the price, not a level to set against it.
+PRICE_LINES = ('value per share', 'average price paid for its own shares')
+
+
 def _against_price(a, b):
-    """A value per share set against the share price: the comparison the method exists to make."""
-    return a.get('unit') == b.get('unit') == 'usd_per_share' and b.get('noun') == 'share price' and a.get('measure') == b.get('measure') == 'level'
+    """A value per share set against the share price of the same company: the comparison the method exists to make."""
+    return (a.get('unit') == b.get('unit') == 'usd_per_share' and b.get('noun') == 'share price' and a.get('measure') == b.get('measure') == 'level'
+            and a.get('noun') in PRICE_LINES and a.get('subject') == b.get('subject'))
 
 
 def _against_reference(a, b):

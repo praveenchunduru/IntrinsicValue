@@ -188,5 +188,32 @@ class RecordsAndRanksPrintApart(unittest.TestCase):
         self.assertFalse(exhibits.compose_title([bare], {'type': 'rank', 'facts': [f['id']]}).ok)
 
 
+# ---------------------------------------------------------------- B4
+class ResidualsAreNotSetAgainstThePrice(unittest.TestCase):
+    """B4: the shortfall or excess of a case is a gap to the price; it is never compared with the price itself."""
+
+    def test_compare_and_gap_refuse_a_residual_against_the_share_price_in_both_orders(self):
+        seen = 0
+        for ticker in TICKERS:
+            record = r3.build(ticker, cases=True).by_key['value_steps']
+            price = next(f for f in record.facts if f['noun'] == 'share price' and f['kind'] == 'level')
+            residuals = [f for f in record.facts if f.get('noun', '').startswith(('shortfall', 'excess'))]
+            self.assertTrue(residuals, ticker)
+            for f in residuals:
+                for kind in ('compare', 'gap'):
+                    for ids in ((f['id'], price['id']), (price['id'], f['id'])):
+                        seen += 1
+                        self.assertEqual(texts_of(record, {'type': kind, 'facts': list(ids)}), [], (ticker, kind, ids))
+        self.assertGreaterEqual(seen, 20)
+
+    def test_a_value_per_share_is_still_set_against_the_price(self):
+        for ticker in TICKERS:
+            record = r3.build(ticker, cases=True).by_key['equity_bridge']
+            price = next(f for f in record.facts if f['noun'] == 'share price' and f['kind'] == 'level')
+            value = next(f for f in record.facts if f['noun'] == 'value per share' and f['kind'] == 'level' and f['id'] != price['id'])
+            texts = texts_of(record, {'type': 'gap', 'facts': [value['id'], price['id']]})
+            self.assertTrue(texts and 'share price of' in texts[0], (ticker, texts))
+
+
 if __name__ == '__main__':
     unittest.main()
