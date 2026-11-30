@@ -96,5 +96,57 @@ class MeasureWordsAndSuffixes(unittest.TestCase):
         self.assertGreater(seen, 3)
 
 
+# ---------------------------------------------------------------- B2
+class CrossingsSayWhatThePathDoes(unittest.TestCase):
+    """B2: "stays below X" is true of the path at X as printed, and X prints apart from the record's runner-up."""
+
+    MARK = re.compile(r'(?:stays below|stayed below|reaches|reached) (\d+(?:\.(\d+))?)%')
+
+    def test_every_crossing_title_is_true_of_its_path_and_prints_apart_from_the_runner_up(self):
+        count, bad = 0, []
+        for ticker in TICKERS:
+            record = r3.build(ticker, cases=True).by_key['margin_paths']
+            for f in (f for f in record.facts if f['kind'] == 'crossing'):
+                for p in (None, 0, 1):
+                    claim = {'type': 'crossing', 'facts': [f['id']]}
+                    if p is not None:
+                        claim['precision'] = p
+                    for text in texts_of(record, claim):
+                        count += 1
+                        m = self.MARK.search(text)
+                        shown, places = float(m.group(1)) / 100, len(m.group(2) or '')
+                        if f['year'] is None and not float(f['path_max']) < shown:
+                            bad.append((ticker, p, 'path reaches the printed mark', text))
+                        if f['year'] is not None and float(f['year_value']) < shown - 1e-12:
+                            bad.append((ticker, p, 'path falls short of the printed mark', text))
+                        for other in (f['runner_up_value'], f.get('beyond_value')):
+                            if other is not None and prints_at('pct', other, places) == m.group(1) + '%':
+                                bad.append((ticker, p, 'a year of the record prints the same', text))
+        self.assertEqual(bad, [])
+        self.assertGreater(count, 20)
+
+    def test_the_reviewers_examples(self):
+        apple = r3.build('AAPL', cases=True).by_key['margin_paths']
+        base = next(f for f in apple.facts if f['kind'] == 'crossing' and f['year'] is None)
+        self.assertGreaterEqual(float(base['path_max']), 0.35)
+        text = texts_of(apple, {'type': 'crossing', 'facts': [base['id']], 'precision': 0})[0]
+        self.assertNotIn('below 35%', text)
+        walmart = r3.build('WMT', cases=True).by_key['margin_paths']
+        for f in (f for f in walmart.facts if f['kind'] == 'crossing'):
+            for text in texts_of(walmart, {'type': 'crossing', 'facts': [f['id']]}):
+                self.assertNotRegex(text, r'(below|reaches) 5\.9%,')
+
+    def test_a_fact_without_its_path_or_runner_up_is_refused(self):
+        walmart = r3.build('WMT', cases=True).by_key['margin_paths']
+        f = next(f for f in walmart.facts if f['kind'] == 'crossing')
+        for key in ('path_max', 'runner_up_value'):
+            bare = {k: v for k, v in f.items() if k != key}
+            self.assertFalse(exhibits.compose_title([bare], {'type': 'crossing', 'facts': [f['id']]}).ok, key)
+
+
+def prints_at(unit, value, places):
+    return f'{r3.half_up(abs(float(value)), places, 100):.{places}f}%'
+
+
 if __name__ == '__main__':
     unittest.main()

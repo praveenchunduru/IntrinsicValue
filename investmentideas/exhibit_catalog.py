@@ -2999,7 +2999,8 @@ def margin_paths(inp, ctx):
         if not gaps:
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, f'{SCENARIO_NAMES[s].lower()} case',
                                   subject=inp.name, noun='operating margin', conditions=[SCENARIO_PHRASE[s]], tense='present', when='',
-                                  beyond=record.get('beyond'), beyond_value=record.get('beyond_value')))
+                                  beyond=record.get('beyond'), beyond_value=record.get('beyond_value'),
+                                  runner_up=(record['runner_up'], record['runner_up_value'])))
     base = _base_margins(inp)
     for label, (method, k), d in _price_paths(inp, ctx):
         path = [m + d * (t / float(max(n - 1, 1))) for t, m in enumerate(base)]
@@ -3010,7 +3011,8 @@ def margin_paths(inp, ctx):
         if not gaps:
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, label, subject=inp.name,
                                   noun='operating margin', conditions=path_conditions(ctx, method, k), tense='present', when='',
-                                  beyond=record.get('beyond'), beyond_value=record.get('beyond_value')))
+                                  beyond=record.get('beyond'), beyond_value=record.get('beyond_value'),
+                                  runner_up=(record['runner_up'], record['runner_up_value'])))
     top = max(range(len(reported)), key=lambda i: float(reported[i]))
     refs = [{'value': pc(reported[top]), 'label': Txt('Highest reported, {}: {}', inp.fy(years[top]), F(reported[top], 'pct1'))}]
     return Exhibit('margin_paths', 'Operating margin: reported, our scenarios, and the price\'s paths', primitive='line_chart',

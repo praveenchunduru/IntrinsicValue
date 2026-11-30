@@ -636,13 +636,21 @@ def rank(metric, items, name, unit, basis, among, **frame):
     return _frame(fact, dict(frame, measure='rank'), name, None)
 
 
-def crossing(metric, path, mark, basis, **frame):
-    """The first year a path [(period, value)] reaches ``mark`` (value, words), or None within the path."""
+def crossing(metric, path, mark, basis, runner_up=None, **frame):
+    """The first year a path [(period, value)] reaches ``mark`` (value, words), or None within the path.
+
+    The fact carries what its words assert: the path's maximum (a path that "stays below" the mark must stay below it as
+    printed), the value in the year it reaches the mark, and the record's runner-up (``runner_up``: (label, value)), so
+    the mark is printed apart from it."""
     value, words = lift(mark[0]), mark[1]
-    hit = next((label for label, v in path if float(v) >= float(value)), None)
+    hit = next(((label, v) for label, v in path if float(v) >= float(value)), None)
     fact = {'kind': 'crossing', 'id': _fid(f'{metric} crosses', None, words), 'metric': metric, 'value': value,
-            'mark': words, 'year': hit, 'first': path[0][0], 'last': path[-1][0], 'unit': 'pct', 'basis': basis,
-            'start_value': path[0][1], 'end_value': path[-1][1]}
+            'mark': words, 'year': hit[0] if hit else None, 'first': path[0][0], 'last': path[-1][0], 'unit': 'pct', 'basis': basis,
+            'start_value': path[0][1], 'end_value': path[-1][1], 'path_max': lift(max(float(v) for _, v in path))}
+    if hit:
+        fact['year_value'] = lift(hit[1])
+    if runner_up:
+        fact['runner_up'], fact['runner_up_value'] = runner_up[0], lift(runner_up[1])
     return _frame(fact, dict(frame, measure='crossing'), None, None)
 
 
@@ -2010,13 +2018,38 @@ def _t_requirement(fs, p):
     return [_s(head + ',', rel, ref)]
 
 
+def _crossing_mark(f, p):
+    """(the mark printed, the precision step): printed apart from the record's runner-up and the year before the record,
+    and true of the path as printed: a path that stays below the mark stays below it at the printed figure, and one that
+    reaches it reaches the printed figure."""
+    for k in ('path_max', 'runner_up_value'):
+        if f.get(k) is None:
+            raise ClaimError(f'{f["id"]} does not carry its {k.replace("_", " ")}, so the mark cannot be checked against the path and the record')
+    v, runner = float(f['value']), float(f['runner_up_value'])
+    if _level(v, runner):
+        raise ClaimError(f'the record ties with {f.get("runner_up") or "another year"}, so it is not the highest')
+    values = [v, runner] + ([float(f['beyond_value'])] if f.get('beyond') and not _level(v, f['beyond_value']) else [])
+    for step in _ladder('pct', values, p):
+        text = figure('pct', v, step)
+        if any(figure('pct', o, step) == text for o in values[1:]):
+            continue
+        shown = float(text.rstrip('%').replace(',', '')) / 100
+        if f.get('year'):
+            if float(f['year_value']) < shown - 1e-12:
+                continue
+        elif float(f['path_max']) >= shown - 1e-12:
+            continue
+        return text, step
+    raise ClaimError(f'the mark cannot be printed apart from the years of the record and true of the path at this precision ({figure("pct", v, p)})')
+
+
 def _t_crossing(fs, p):
     f = _one(fs)
     _need(f, ('crossing',), None, 'crossing')
-    mark = figure('pct', f['value'], p)
+    mark, step = _crossing_mark(f, p)
     words = f['mark']
     if f.get('beyond'):
-        words = words.rstrip(')') + _beyond_tail(f, p) + ')' if words.endswith(')') else words + _beyond_tail(f, p)
+        words = words.rstrip(')') + _beyond_tail(f, p, step) + ')' if words.endswith(')') else words + _beyond_tail(f, p, step)
     lead = _lead(_cond(f))
     if f.get('year'):
         return [_s(lead, _np(f), _verb(f, 'reached', 'reaches'), mark + ',', words + ',', 'in', f['year'])]
