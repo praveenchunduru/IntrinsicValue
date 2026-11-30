@@ -119,6 +119,24 @@ def _saved_documents(runs_root, scratch_root, ticker):
     return saved, required, documents
 
 
+def _with_scope(documents):
+    """The saved histories were collected before the scope read existed, and the scope gate stops a history that holds
+    none. The five filers are US domestic 10-K operating companies, so the harness states that scope for a saved history
+    that has no reading of its own (a reading it holds is kept, so a fixture can plant an out-of-scope one)."""
+    documents = dict(documents)
+    history = documents.get("history")
+    if isinstance(history, (str, Path)):
+        history = _load(history)
+    if isinstance(history, dict) and "filer_scope" not in history:
+        history = dict(history, filer_scope={
+            "supported": True, "category": "operating",
+            "reasons": ["Saved run from before the scope read existed; the offline harness states a US domestic 10-K operating "
+                        "company."], "evidence": {}})
+    if history is not None:
+        documents["history"] = history
+    return documents
+
+
 def _copy_run_inputs(paths, target):
     for name in ("valuation", "assumptions", "sources"):
         value = _load(paths[name])
@@ -479,6 +497,7 @@ def run_one(ticker, out, *, fixtures=None, runs_root=RUNS_ROOT, scratch_root=SCR
         _copy_run_inputs(paths, target)
         state = {"ticker": ticker, "plan_peers": [{"ticker": peer, "reason": "saved comparable company"}
                                                     for peer in PEERS[ticker]]}
+        documents = _with_scope(documents)
         collector = report_stage.SavedCollector(documents, directory=_directory(ticker))
         report_stage.collect_before_plan(target, state, ticker, collector=collector, progress=progress)
         call = FakeCall(target, ticker)

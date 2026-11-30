@@ -6718,7 +6718,8 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
         issuer = issuer_kind(gaap, identity['sic'], as_of, face=latest_face)
         result['issuer_kind'] = issuer
     try:
-        # Version 1's scope, from what the company files and reports (the pipeline refuses before any paid call).
+        # Version 1's scope, from what the company files and reports. report_stage.scope_gate refuses a filer whose
+        # 'supported' is False, and stops on None, before any paid call (collect_before_plan and pipeline._run).
         submissions = retriever.json(f'{SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
         result['filer_scope'] = scope_from_submissions(gaap, submissions, as_of=as_of, business_text=business_text,
                                                        jev_client=jev_client)
