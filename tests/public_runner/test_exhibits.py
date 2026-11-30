@@ -319,7 +319,7 @@ class ComposedTitles(unittest.TestCase):
             (pe, 'rank', [fact(pe, kind='extreme', metric='roic', which='highest')['id']], 0,
              "Costco Wholesale had the highest ROIC of the 6 companies in its latest fiscal year, 29%, ahead of Amazon's 18%"),
             (cat['cash_uses'], 'share', [fact(cat['cash_uses'], metric='dividends as a share of operating cash flow')['id']], 0,
-             "Dividends accounted for 20.7% of Walmart's operating cash flow from FY2012 to FY2026"),
+             "Dividends accounted for 21% of Walmart's operating cash flow from FY2012 to FY2026"),
             (cat['scenarios'], 'values', [fact(cat['scenarios'], metric='value per share', entity=e)['id'] for e in ('Pessimistic', 'Base', 'Optimistic')], 0,
              "Walmart's value per share is $21 in the pessimistic case, $36 in the base case and $44 in the optimistic case on the standard method at November 2026 rates"),
         ]
@@ -484,7 +484,7 @@ class ReviewOneFixes(unittest.TestCase):
     def test_unreached_margin_is_explained(self):   # M4
         cat = build('AAPL', cases=True)
         row = cat['required_margin_steps'].data['rows'][0]
-        self.assertTrue(row[1].startswith('n.r.: $'), row)
+        self.assertTrue(row[1].startswith('n.r. ($'), row)      # the grid's cell prints the same words (review 8)
         self.assertIn('n.r.: no margin up to 95%', cat['required_margin_steps'].subtitle)
         fact = next(f for f in cat['required_margin_steps'].facts if f['metric'] == 'value per share at the highest margin tried')
         self.assertLess(fact['value'], float(cat.inputs.price))
@@ -583,7 +583,7 @@ class ReviewTwoFixes(unittest.TestCase):
         self.assertTrue(all(len(r) == len(columns) for r in rows))
         us = next(r for r in rows if r[0] == 'Walmart U.S.')
         self.assertEqual(us[columns.index('Segment operating margin')], '5.2%')
-        self.assertEqual(us[columns.index('Share of segment sales')], '68.4%')
+        self.assertEqual(us[columns.index('Share of segment sales')], '68%')      # the table prints what the bars label (review 8)
         self.assertEqual(us[columns.index('Operating profit')], '')
         company = rows[0]
         self.assertEqual(company[columns.index('Segment operating margin')], '')

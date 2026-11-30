@@ -384,8 +384,8 @@ class NoFigureFinerThanItsTable(unittest.TestCase):
         shares = wmt['segment_shares']
         f = next(x for x in shares.facts if x['id'] == 'walmart_u_s_share_of_sales_fy2026')
         title = exhibits.compose_title(shares, {'type': 'share', 'facts': [f['id']], 'precision': 2})
-        self.assertIn('68.4%', title.text)
-        self.assertNotIn('68.37', title.text)
+        self.assertIn('68%', title.text)          # the bars label it 68% (review 8): a precision of two decimals is cut back to the label
+        self.assertNotIn('68.4', title.text)
         peers = wmt['peer_economics']
         title = exhibits.compose_title(peers, {'type': 'level', 'facts': ['walmart_revenue_latest_fiscal_year']})
         self.assertIn('$713B', title.text)
