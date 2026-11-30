@@ -143,7 +143,7 @@ def ratio(a, c):
 
 # ---------------------------------------------------------------- claim frames: the phrases the title composer uses
 PRESENT = {'tense': 'present'}
-SCENARIO_PHRASE = {'bear': 'in our pessimistic case', 'base': 'in our base case', 'bull': 'in our optimistic case'}
+SCENARIO_PHRASE = {'bear': 'in the pessimistic case', 'base': 'in the base case', 'bull': 'in the optimistic case'}
 LATEST = {'at': 'latest fiscal year', 'when': 'in its latest fiscal year'}
 
 
@@ -167,7 +167,7 @@ def held_before(inp, value):
 
 def method_phrase(ctx, method):
     if method is None:
-        return 'on the standard method' if ctx.standard_rule == 'terminal_rate' else "with our forecast's own return on new capital"
+        return 'on the standard method' if ctx.standard_rule == 'terminal_rate' else "with the forecast's own return on new capital"
     return f'with new capital earning {pct_text(method)} after the forecast'
 
 
@@ -215,7 +215,7 @@ class Context:
         rule = (inp.records.get('assumptions') or {}).get('scenarios', {}).get('base', {}).get('terminal_roic_basis')
         self.standard_rule = rule
         self.standard_label = ('Return on new capital equals the cost of capital (standard method)' if rule == 'terminal_rate'
-                               else "Our forecast's own return on new capital")
+                               else "The forecast's own return on new capital")
 
     def need_cases(self):
         if self.cases is None:
@@ -246,7 +246,7 @@ def _rate_sets(inp, ctx):
     sets = {}
     plan_rf = inp.a.num('discount_rate', 'risk_free_rate', 'value') if inp.a else None
     observed = (inp.a.raw('discount_rate', 'equity_risk_premium', 'observed_at') if inp.a else None) or inp.v.raw('valuation_date')
-    sets['plan'] = {'label': f'{month_label(observed)} rates' if observed else 'Our rates', 'spec': None, 'short': 'plan'}
+    sets['plan'] = {'label': f'{month_label(observed)} rates' if observed else 'Model rates', 'spec': None, 'short': 'plan'}
     months = inp.a.raw('rate_history', 'months') if inp.a else None
     if plan_rf is None or not months or ctx.cases is None or ctx.cases.rate_spec is None:
         return sets
@@ -816,8 +816,8 @@ def capex_depreciation(inp, ctx):
         spec_extra = {'forecast_from': len(years), 'forecast_label': 'Base case'}
         facts.append(level('depreciation implied as a share of revenue', implied, 'pct',
                            f'{inp.forecast_fy(n)}: capex held at the {f1} share of revenue less the base case\'s net new investment', inp.name, inp.forecast_fy(n),
-                           tense='present', conditions=['in our base case', f'with capital expenditure held at its {f1} share of revenue']))
-        note = (f"{inp.forecast_fy(n)}: our arithmetic, capex held at its {f1} share of revenue less the base case's net new investment, "
+                           tense='present', conditions=['in the base case', f'with capital expenditure held at its {f1} share of revenue']))
+        note = (f"{inp.forecast_fy(n)}: arithmetic, capex held at its {f1} share of revenue less the base case's net new investment, "
                 "which counts working capital too")
     if any((inp.hd.raw('annual', 'lines', 'depreciation_amortization', 'sources', str(y)) or {}).get('depreciation_only') for y in years):
         note = ((note + '. ') if note else '') + 'Some years report depreciation only, without amortization'
@@ -827,7 +827,7 @@ def capex_depreciation(inp, ctx):
                                        'label': f"{inp.possessive()} capital expenditure and depreciation as shares of revenue"}, **spec_extra)},
                    data={'columns': ['', 'Capital expenditure / revenue', 'Depreciation and amortization / revenue'],
                          'rows': [[inp.fy(y), F(c, 'pct2') if c is not None else NA, F(d, 'pct2') if d is not None else NA] for y, c, d in zip(years, cap, da)]},
-                   subtitle='Capital expenditure and depreciation and amortization as a share of revenue' + ('; the last point is our arithmetic from the base case' if annotations else '') + missing_text,
+                   subtitle='Capital expenditure and depreciation and amortization as a share of revenue' + ('; the last point is arithmetic from the base case' if annotations else '') + missing_text,
                    source=source_line(inp, ['filings'] + (['model'] if annotations else []), ['Historicals'] + (['DCF'] if annotations else []), note),
                    sheets=['Historicals'] + (['DCF'] if annotations else []), units='% of revenue', facts=facts)
 
@@ -1086,18 +1086,18 @@ def debt_leases(inp, ctx):
     bridge_note = ''
     if nd is not None:
         net_cash = float(nd) < 0
-        label = 'Net cash in our bridge to equity' if net_cash else 'Net debt in our bridge to equity'
+        label = 'Net cash in the bridge to equity' if net_cash else 'Net debt in the bridge to equity'
         rows.append([label] + [''] * (len(years) - 1) + [F(-nd if net_cash else nd, 'B1_neg')])
         facts.append(level('net debt in the bridge to equity', -nd if net_cash else nd, 'usd', _net_debt_note(inp), inp.name, inp.fy(y),
-                           noun='net cash in our bridge to equity' if net_cash else 'net debt in our bridge to equity', when=f'at {long_date(inp.ends[y])}'))
-        bridge_note = '; the last row is the net debt of our bridge to equity: ' + _net_debt_note(inp)[0].lower() + _net_debt_note(inp)[1:]
+                           noun='net cash in the bridge to equity' if net_cash else 'net debt in the bridge to equity', when=f'at {long_date(inp.ends[y])}'))
+        bridge_note = '; the last row is the net debt of the bridge to equity: ' + _net_debt_note(inp)[0].lower() + _net_debt_note(inp)[1:]
     return Exhibit('debt_leases', 'Debt, leases and working capital', form='table', primitive='table',
                    args={'head': ['$B unless stated'] + [f'{long_date(inp.ends[x])}' for x in years], 'rows': rows},
                    table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
                    data={'columns': ['$B'] + [inp.fy(x) for x in years], 'rows': rows},
                    subtitle=f'Balance sheet at the end of {inp.fy(years[0])} and {inp.fy(y)}, $B; liabilities as positive amounts, a negative working capital in parentheses'
                    + ('; n.m.: no ratio to an operating loss' if any(c.get('Debt / operating profit') is NM for c in cols) else ''),
-                   source=source_line(inp, ['filings'], ['Historicals'], 'Operating leases stay in operating costs in our valuation; finance leases are deducted in the bridge to equity'
+                   source=source_line(inp, ['filings'], ['Historicals'], 'Operating leases stay in operating costs in the valuation; finance leases are deducted in the bridge to equity'
                                       + ('' if cols[-1]['Finance lease liabilities'] is not None else
                                          '; no finance lease figure was found in the tagged data of the filings, so debt including finance leases is n.a.')
                                       + bridge_note, span=years),
@@ -1192,7 +1192,7 @@ def pe_history(inp, ctx):
         ours.append(('relaxed', ctx.value(0.15, 'median'), 0.15, 'median'))
     for key, v, method, rates in ours:
         refs.append({'value': v / eps_last, 'label': Txt('At {}: {}', F(v, 'usd0'), F(v / eps_last, 'x0'))})
-        facts.append(level('multiple of earnings at our value', v / eps_last, 'x', f'{"standard value" if key == "standard" else "15% return at median rates"} over {fy_last} diluted EPS',
+        facts.append(level('multiple of earnings at the model value', v / eps_last, 'x', f'{"standard value" if key == "standard" else "15% return at median rates"} over {fy_last} diluted EPS',
                            inp.name, key, measure='ratio', noun='value per share', of=f'its {eps_words}', when='', tense='present',
                            conditions=case_conditions(ctx, method, rates)))
     fyends = [(l, p) for l, p in zip(labels[:-1], pes) if p is not None]
@@ -1220,7 +1220,7 @@ def pe_history(inp, ctx):
                                   + [F(p, 'x1') if p is not None else (NA if y in missing else NM)] for y, p in zip(years, pes)]
                                  + [[labels[-1], F(inp.price, 'usd2'), F(eps_last, 'usd2'), F(now, 'x1')]]},
                    subtitle=(f"Share price over the fiscal year's diluted EPS at each fiscal year end, and the {long_date(inp.price_date)} close over {fy_last} diluted EPS; "
-                             'dashed lines show the multiple at our values' + missing_phrase(inp, missing)),
+                             'dashed lines show the multiple at the model values' + missing_phrase(inp, missing)),
                    source=source_line(inp, ['filings', 'prices', 'model'], ['Historicals'], 'Earnings per share are split-adjusted to the current share count; n.m.: earnings not positive',
                                       span=[years[0], years[-1]]),
                    sheets=['Historicals'], units='x', facts=facts)
@@ -1553,13 +1553,13 @@ def peer_return_on_capital_added(inp, ctx):
         a5, z5 = point(-5), point(0)
         if a5 and z5:
             facts += [change('after-tax operating profit', a5[0], z5[0], 'usd', 'five fiscal years to the latest, at the base case tax rate', name, 'five years earlier', 'latest fiscal year',
-                             when=over_years(5), conditions=["at our base case's tax rate"]),
+                             when=over_years(5), conditions=["at the base case's tax rate"]),
                       change('invested capital', a5[1], z5[1], 'usd', 'five fiscal years to the latest', name, 'five years earlier', 'latest fiscal year', when=over_years(5))]
         for value, label, when in ((r5, 'five years', over_years(5)), (r3, 'three years', over_years(3)),
                                    (r3b, 'three years to a year earlier', 'over the 3 fiscal years to the year before its latest')):
             if value is not None:
                 facts.append(level(f'return on capital added, {label}', value, 'pct', f'change in NOPAT at the base case tax rate over the change in invested capital, {label}', name, label,
-                                   noun='return on capital added', when=when, conditions=["with NOPAT at our base case's tax rate"]))
+                                   noun='return on capital added', when=when, conditions=["with NOPAT at the base case's tax rate"]))
         if r5 is not None:
             five.append((name, r5))
     if len(data) < 2:
@@ -1567,7 +1567,7 @@ def peer_return_on_capital_added(inp, ctx):
     facts.append(level('tax rate applied', tax, 'pct', "the base case's cash operating tax rate", inp.name, noun='tax rate applied to every company', subject=None,
                        tense='present', when='', places=0))
     facts += [extreme('return on capital added, five years', five, which, 'pct', 'five years', 'companies', noun='return on capital added', when=over_years(5),
-                      conditions=["with NOPAT at our base case's tax rate"]) for which in ('highest', 'lowest')]
+                      conditions=["with NOPAT at the base case's tax rate"]) for which in ('highest', 'lowest')]
     head = ['', 'Capital added, five years ($B)', 'Revenue added per $1', 'Return on capital added: five years', 'Three years', 'Three years to a year earlier']
     return Exhibit('peer_return_on_capital_added', 'Return on the capital added', form='table', primitive='table',
                    args={'head': head, 'rows': data}, table_spec={'bold_rows': [i for i, r in enumerate(data) if r[0].startswith('**')]},
@@ -1729,7 +1729,7 @@ MULTIPLE_RANK_NOUNS = {'price_to_earnings': 'market value over net income', 'ev_
                        'ev_with_leases_to_average_invested_capital': 'enterprise value with operating leases over average invested capital'}
 
 
-# The company's own multiples, at the price or at a value of ours, from one place: our bridge to equity (diluted
+# The company's own multiples, at the price or at a value of ours, from one place: the bridge to equity (diluted
 # shares, the bridge's net debt and other claims, less nonoperating assets) over the base year's reported figures.
 # Exhibit ev_ebitda and the company's rows of peer_multiples both print them from here, so the two cannot disagree.
 def subject_ev_at_price(inp, scenario='base'):
@@ -1740,7 +1740,7 @@ def subject_ev_at_price(inp, scenario='base'):
 
 
 def subject_ev(inp, ctx, method=None, rates='plan'):
-    """Our enterprise value on a version of the method, base forecast: the model's own, or a recalculated case."""
+    """The enterprise value on a version of the method, base forecast: the model's own, or a recalculated case."""
     if method is None and rates == 'plan':
         return inp.v.num('scenarios', 'base', 'enterprise_value')
     return ctx.cases.value(ctx.spec(method, rates), 'enterprise_value')
@@ -1790,7 +1790,7 @@ def peer_multiple(inp, c, key):
     return num / den
 
 
-@builder('peer_multiples', 'Peer multiples, and what our values imply', 'peers')
+@builder('peer_multiples', 'Peer multiples, and what the model values imply', 'peers')
 def peer_multiples(inp, ctx):
     rows = _peer_rows(inp)
     cols = list(MULTIPLE_COLUMNS)
@@ -1824,7 +1824,7 @@ def peer_multiples(inp, ctx):
         om, _ = _om_latest(inp, c)
         line.append(F(om, 'pct1', mine) if om is not None else NA)
         data.append(line)
-    ours = [('our standard value', ctx.standard, None, 'plan')]
+    ours = [('the standard value', ctx.standard, None, 'plan')]
     if ctx.cases:
         ours.append((f'15% return, {lc(ctx.rates["plan"]["label"])}', ctx.value(0.15), 0.15, 'plan'))
         if 'median' in ctx.rates:
@@ -1839,13 +1839,13 @@ def peer_multiples(inp, ctx):
                 continue
             line.append(F(multiple, 'x1' if 'invested' in key else 'x0'))
             noun, of = MULTIPLE_WORDS[key]
-            facts.append(level(col.lower().replace('operating profit', 'operating income') + ' at our value', multiple, 'x',
-                               f'{label} on our bridge to equity', inp.name, label,
-                               measure='ratio', noun=noun + ' at our value', of=of, when='', tense='present',
+            facts.append(level(col.lower().replace('operating profit', 'operating income') + ' at the model value', multiple, 'x',
+                               f'{label} on the bridge to equity', inp.name, label,
+                               measure='ratio', noun=noun + ' at the model value', of=of, when='', tense='present',
                                conditions=case_conditions(ctx, method, rates, 'base')))
         data.append(line + [''] * (len(data[0]) - len(line)))
     # The company's figure is on our bridge, each peer's on its own balance sheet: the same measure, ranked together,
-    # at each one's latest close (the company's is the price of our valuation, the peers' that of the comparison).
+    # at each one's latest close (the company's is the price of the valuation, the peers' that of the comparison).
     group_close = close if price_close == close else f'{close} ({inp.possessive()} {price_close})'
     for label, key in cols:
         words = MULTIPLE_RANK_NOUNS[key]
@@ -1857,14 +1857,14 @@ def peer_multiples(inp, ctx):
     head = [''] + [c[0] for c in cols] + ([] if inp.is_financial() else ['ROIC, five-year average']) + ['Operating margin']
     note = (f"Each peer on its latest balance sheet: enterprise value includes debt, finance leases, temporary equity claims and noncontrolling interests, less cash, and operating "
             f"leases in the invested-capital column only, since operating profit bears the lease cost and invested capital holds the leased assets; "
-            f"operating profit before the one-time items a filing separates. {inp.possessive()} rows are on our bridge to equity (its diluted shares, the "
+            f"operating profit before the one-time items a filing separates. {inp.possessive()} rows are on the bridge to equity (its diluted shares, the "
             f"bridge's net debt and other claims) over its {inp.fy(inp.base_fy)} figures, as in the exhibit of enterprise value over EBITDA"
             + (f", at its price at the {long_date(inp.price_date)} close" if price_close != close else '')
             + ". n.m.: the denominator is not positive or the multiple exceeds 100x")
     if inp.is_financial():
         note = (f'A financial company: enterprise value and invested capital are not meaningful, so only the earnings multiple is shown. '
                 f'{inp.possessive()} rows are at its diluted shares over its {inp.fy(inp.base_fy)} net income. n.m.: the denominator is not positive or the multiple exceeds 100x')
-    return Exhibit('peer_multiples', 'What the market pays, and what our values imply', form='table', primitive='table',
+    return Exhibit('peer_multiples', 'What the market pays, and what the model values imply', form='table', primitive='table',
                    args={'head': head, 'rows': data}, table_spec={'bold_rows': [i for i, r in enumerate(data) if isinstance(r[0], str) and r[0].startswith('**')]},
                    data={'columns': head, 'rows': data},
                    subtitle=f'Latest fiscal year; prices at the {day} close',
@@ -1990,7 +1990,7 @@ def scenarios(inp, ctx):
         facts += [level('operating margin', inp.cf(s, n, 'ebit_margin'), 'pct', f'{SCENARIO_NAMES[s].lower()} case, {fn}', SCENARIO_NAMES[s], fn, **sc(s)),
                   level('value per share', inp.v.num('scenarios', s, 'per_share_value'), 'usd_per_share', f'{SCENARIO_NAMES[s].lower()} case', SCENARIO_NAMES[s], **value_case),
                   level('value as a share of the price', inp.v.num('scenarios', s, 'per_share_value') / inp.price, 'pct', f'{SCENARIO_NAMES[s].lower()} case', SCENARIO_NAMES[s],
-                        **dict(value_case, measure='share', part='our value per share', of=f'the {long_date(inp.price_date)} share price', link='be'))]
+                        **dict(value_case, measure='share', part='the value per share', of=f'the {long_date(inp.price_date)} share price', link='be'))]
     facts.append(level('share price', inp.price, 'usd_per_share', f'{long_date(inp.price_date)} close', inp.name, tense='present', when=f'at the {long_date(inp.price_date)} close'))
     return Exhibit('scenarios', 'The three scenarios', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, table_spec={'bold_rows': [i for i, r in enumerate(rows) if r[0].startswith('**')]},
@@ -1998,7 +1998,7 @@ def scenarios(inp, ctx):
                    subtitle=f'Three scenarios in {inp.forecast_fy(n)}, and where each margin comes from' if of else f'Three scenarios in {inp.forecast_fy(n)}',
                    source=source_line(inp, ['model', 'filings'], ['Inputs', 'Cases', 'Historicals'],
                                       ('Gross margins by segment are on segment revenue and the company\'s on total revenue; n.m.: operating expenses fall as a share of revenue, '
-                                       'so the added operating profit is more than the gross profit gain (or there is no gain); we put no odds on the scenarios') if of else 'We put no odds on the scenarios'),
+                                       'so the added operating profit is more than the gross profit gain (or there is no gain); the scenarios carry no odds') if of else 'The scenarios carry no odds'),
                    sheets=['Inputs', 'Cases', 'Historicals'], units='mixed', facts=facts)
 
 
@@ -2107,7 +2107,7 @@ def _added_profit_company(inp, ctx):
                    data={'columns': ['', 'Effect ($B)'], 'rows': data},
                    subtitle=f'Operating profit from {f0} to {f1} in the base case: revenue growth at the {f0} margin, then the margin change, $B',
                    source=source_line(inp, ['model', 'filings'], ['Inputs', 'Historicals'],
-                                      'Our forecast is of the operating margin of the whole company, not segment gross margins and expenses, so the split is at company level',
+                                      'The forecast is of the operating margin of the whole company, not segment gross margins and expenses, so the split is at company level',
                                       span=[inp.base_fy]),
                    sheets=['Inputs', 'Historicals'], units='$B', facts=facts)
 
@@ -2243,12 +2243,12 @@ def ev_by_period(inp, ctx):
     evp = _ev_price(inp)
     n = inp.horizon
     first = f'Cash flows, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}'
-    rows = [{'label': 'Our base case', 'parts': [{'name': first, 'value': b(pvf), 'role': 'subject'}, {'name': 'Terminal value', 'value': b(pvt), 'role': 'context'}],
+    rows = [{'label': 'The base case', 'parts': [{'name': first, 'value': b(pvf), 'role': 'subject'}, {'name': 'Terminal value', 'value': b(pvt), 'role': 'context'}],
              'total': F(ev, 'usdB0')}]
     if float(evp) > float(ev):
         rows.append({'label': 'At the share price', 'parts': [{'name': first, 'value': b(pvf), 'role': 'subject', 'label': False},
                                                               {'name': 'Terminal value', 'value': b(pvt), 'role': 'context', 'label': False},
-                                                              {'name': 'Beyond our forecast', 'value': b(evp - ev), 'role': 'contrast'}], 'total': F(evp, 'usdB0')})
+                                                              {'name': 'Beyond the forecast', 'value': b(evp - ev), 'role': 'contrast'}], 'total': F(evp, 'usdB0')})
     else:
         rows.append({'label': 'At the share price', 'parts': [{'name': 'Enterprise value at the price', 'value': b(evp), 'role': 'contrast'}], 'total': F(evp, 'usdB0')})
     base = dict(conditions=case_conditions(ctx, None, 'plan', 'base'), tense='present')
@@ -2260,14 +2260,14 @@ def ev_by_period(inp, ctx):
                    of=f"{inp.possessive()} enterprise value", **base),
              level('present value of the forecast cash flows', pvf, 'usd', 'base case', inp.name, subject=None,
                    noun=f"present value of {inp.possessive()} cash flows from {inp.forecast_fy(1)} to {inp.forecast_fy(n)}", **base),
-             level('our enterprise value as a share of the price\'s', ev / evp, 'pct', 'base case', inp.name, measure='share', part='our enterprise value',
+             level('the base-case enterprise value as a share of the price\'s', ev / evp, 'pct', 'base case', inp.name, measure='share', part='the base-case enterprise value',
                    of=f'the enterprise value at the share price {close}', link='be', **base),
              level('forecast cash flows as a share of the price\'s enterprise value', pvf / evp, 'pct', 'base case', inp.name, measure='share',
                    part=f'the present value of the cash flows from {inp.forecast_fy(1)} to {inp.forecast_fy(n)}', of=f'the enterprise value at the share price {close}', link='be', **base)]
     return Exhibit('ev_by_period', 'Enterprise value by period', primitive='stacked_bars',
                    args={'rows': rows, 'spec': {'fmt': '${:,.0f}B', 'label_once': True, 'label': f"{inp.possessive()} enterprise value in the base case, by period, against enterprise value at the share price, in billions of dollars"}},
                    data={'columns': ['', 'Forecast cash flows', 'Terminal value', 'Enterprise value'],
-                         'rows': [['Our base case', F(pvf, 'B1'), F(pvt, 'B1'), F(ev, 'B1')], ['At the share price', '', '', F(evp, 'B1')]]},
+                         'rows': [['The base case', F(pvf, 'B1'), F(pvt, 'B1'), F(ev, 'B1')], ['At the share price', '', '', F(evp, 'B1')]]},
                    subtitle='Enterprise value by period, base case, against enterprise value at the share price, $B',
                    source=source_line(inp, ['model'], ['DCF'], 'Enterprise value at the price adds net debt and other claims to the market value of the diluted shares'),
                    sheets=['DCF'], units='$B', facts=facts)
@@ -2299,7 +2299,7 @@ def equity_bridge(inp, ctx):
                   level('equity value', s(x, 'equity_value'), 'usd', f'{SCENARIO_NAMES[x].lower()} case', SCENARIO_NAMES[x], **case),
                   level('enterprise value', s(x, 'enterprise_value'), 'usd', f'{SCENARIO_NAMES[x].lower()} case', SCENARIO_NAMES[x], **case),
                   level('value as a share of the price', s(x, 'per_share_value') / inp.price, 'pct', f'{SCENARIO_NAMES[x].lower()} case', SCENARIO_NAMES[x],
-                        **dict(case, measure='share', part='our value per share', of=f'the share price {close}', link='be'))]
+                        **dict(case, measure='share', part='the value per share', of=f'the share price {close}', link='be'))]
     end = long_date(inp.ends[inp.base_fy]) if inp.base_fy in inp.ends else None
     claims = s('base', 'net_debt') + s('base', 'other_equity_claims')
     facts += [(level('net debt and other claims', claims, 'usd', 'the bridge to equity', inp.name, tense='present', when=f'at {end}' if end else '',
@@ -2363,7 +2363,7 @@ def _other_claims_words(inp):
     return ', '.join(found[:-1]) + (' and ' if len(found) > 1 else '') + found[-1]
 
 
-@builder('ev_ebitda', 'Enterprise value over EBITDA, at the share price and at our values', 'valuation')
+@builder('ev_ebitda', 'Enterprise value over EBITDA, at the share price and at the model values', 'valuation')
 def ev_ebitda(inp, ctx):
     if inp.is_financial():
         raise Skip('a financial company: enterprise value is not meaningful')
@@ -2378,7 +2378,7 @@ def ev_ebitda(inp, ctx):
     columns = ['', 'Enterprise value ($B)', f'EBITDA, {fy} ($B)', 'EV / EBITDA', 'EV / operating profit']
     close = f'at the {long_date(inp.price_date)} close'
     versions = [('At the share price', subject_ev_at_price(inp), inp.price, [], close)]
-    versions.append((f'At our standard value, {ctx.rates["plan"]["label"]}', subject_ev(inp, ctx), ctx.standard, case_conditions(ctx, None, 'plan', 'base'), ''))
+    versions.append((f'At the standard value, {ctx.rates["plan"]["label"]}', subject_ev(inp, ctx), ctx.standard, case_conditions(ctx, None, 'plan', 'base'), ''))
     if ctx.cases:
         versions.append((f'At a 15% return, {ctx.rates["plan"]["label"]}', subject_ev(inp, ctx, 0.15), ctx.value(0.15), case_conditions(ctx, 0.15, 'plan', 'base'), ''))
         if 'median' in ctx.rates:
@@ -2401,7 +2401,7 @@ def ev_ebitda(inp, ctx):
                                conditions=conds, tense='present'))
     return Exhibit('ev_ebitda', 'Enterprise value over EBITDA', form='table', primitive='table',
                    args={'head': columns, 'rows': rows}, data={'columns': columns, 'rows': rows},
-                   subtitle=f'Enterprise value at the share price and at our values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss else ''),
+                   subtitle=f'Enterprise value at the share price and at the model values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss else ''),
                    source=source_line(inp, ['filings', 'model'], ['DCF', 'Historicals'],
                                       'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt, '
                                       'temporary equity claims and other claims to the market value of the diluted shares, as in the bridge to equity; '
@@ -2466,15 +2466,15 @@ def cost_of_capital(inp, ctx):
              level('equity weight', we, 'pct', 'market equity over market equity plus debt', inp.name, measure='share', part='equity',
                    of=f"{inp.possessive()} capital at market value", when='', tense='present'),
              level('Treasury rate', rf, 'pct', 'the rate used', None, subject=None, when='', conditions=[rates_phrase(ctx, 'plan')], tense='present',
-                   noun='Treasury rate we use'),
+                   noun='Treasury rate used'),
              level('equity risk premium', erp, 'pct', 'the premium used', None, subject=None, when='', conditions=[rates_phrase(ctx, 'plan')], tense='present',
-                   noun='equity risk premium we use')]
+                   noun='equity risk premium used')]
     if terminal:
         tw = f'from forecast year {glide} and in the terminal value' if glide else 'in the terminal value'
         facts += [level('cost of equity', terminal[2], 'pct', tw, inp.name, fid='terminal_cost_of_equity', when=tw, **pres),
                   level('cost of capital', terminal[3], 'pct', tw, inp.name, fid='terminal_cost_of_capital', when=tw, noun='weighted average cost of capital', **pres)]
     note = (f'Beta: {ub_words}, relevered at market debt over equity and the marginal tax rate; cost of equity is the Treasury rate plus beta times the premium'
-            + (f'. The rate holds for forecast years 1 to {hold}, then moves in equal steps to the terminal rate by year {glide}, where the business carries the market\'s average risk'
+            + (f'. The rate holds for forecast years 1 to {hold}, then moves by the same amount each year to the terminal rate by year {glide}, where the business carries the market\'s average risk'
                if hold and glide and terminal else ''))
     return Exhibit('cost_of_capital', 'The cost of capital', form='table', primitive='table',
                    args={'head': columns, 'rows': rows}, table_spec={'bold_rows': [i for i, r in enumerate(rows) if str(r[0]).startswith('**')]},
@@ -2484,7 +2484,7 @@ def cost_of_capital(inp, ctx):
 
 
 # ---------------------------------------------------------------- the value tested
-@builder('value_steps', 'From our standard value to the share price, one change at a time', 'valuation')
+@builder('value_steps', 'From the standard value to the share price, one change at a time', 'valuation')
 def value_steps(inp, ctx):
     ctx.need_cases()
     steps, facts = [], []
@@ -2508,9 +2508,9 @@ def value_steps(inp, ctx):
     # forecast at base-case margins, then its margins.
     v12 = ctx.value(0.15, last_rates, scenario='bull', margins_from='base')
     v14 = ctx.value(0.15, last_rates, scenario='bull')
-    steps.append({'label': 'Our optimistic forecast, at base-case margins', 'value': v12 - last,
-                  'noun': 'our optimistic forecast of revenue and investment at base-case margins'})
-    steps.append({'label': 'Our optimistic margins', 'value': v14 - v12, 'noun': "replacing the base case's operating margins with our optimistic ones"})
+    steps.append({'label': 'The optimistic forecast, at base-case margins', 'value': v12 - last,
+                  'noun': 'the optimistic forecast of revenue and investment at base-case margins'})
+    steps.append({'label': 'The optimistic margins', 'value': v14 - v12, 'noun': "replacing the base case's operating margins with the optimistic ones"})
     gap = inp.price - v14
     steps.append({'label': 'Not reached on this path' if float(gap) > 0 else 'Above the price on this path', 'value': gap, 'kind': 'gap' if float(gap) > 0 else 'delta',
                   'text': F(gap, 'usd0') if float(gap) > 0 else None, 'noun': None})
@@ -2526,21 +2526,21 @@ def value_steps(inp, ctx):
         elif noun:
             facts.append(level('value per share step', st['value'], 'usd_per_share', st['label'], inp.name, st['label'], measure='effect', subject=None,
                                noun=noun, on=on, when='', tense='present'))
-    facts += [level('value per share, most generous case on this path', v14, 'usd_per_share', f'optimistic forecast, 15% return, {lc(ctx.rates[last_rates]["label"])}', inp.name,
+    facts += [level('value per share, highest-value case on this path', v14, 'usd_per_share', f'optimistic forecast, 15% return, {lc(ctx.rates[last_rates]["label"])}', inp.name,
                     noun='value per share', conditions=generous, when='', tense='present'),
-              (level('price not reached on this path', gap, 'usd_per_share', 'share price less the most generous case', inp.name, tense='present', when='',
-                     noun='shortfall of our most generous case from the share price', subject=None, conditions=generous) if float(gap) > 0 else
-               level('most generous case above the price by', -gap, 'usd_per_share', 'the most generous case less the share price', inp.name, tense='present', when='',
-                     noun='excess of our most generous case over the share price', subject=None, conditions=generous)),
+              (level('price not reached on this path', gap, 'usd_per_share', 'share price less the highest-value case', inp.name, tense='present', when='',
+                     noun='shortfall of the highest-value case from the share price', subject=None, conditions=generous) if float(gap) > 0 else
+               level('highest-value case above the price by', -gap, 'usd_per_share', 'the highest-value case less the share price', inp.name, tense='present', when='',
+                     noun='excess of the highest-value case over the share price', subject=None, conditions=generous)),
               level('method and rate steps', last - v1, 'usd_per_share', 'from the standard value to the last rate step, base forecast', inp.name, measure='effect',
                     subject=None, noun=f'moving from the standard method to new capital earning 15% after the forecast {rates_phrase(ctx, last_rates)}', on=on,
                     when='', tense='present', conditions=[SCENARIO_PHRASE['base']]),
               level('optimistic margin step', v14 - v12, 'usd_per_share', 'the optimistic margins against base-case margins on the optimistic revenue path', inp.name,
-                    measure='effect', subject=None, noun="replacing the base case's operating margins with our optimistic ones", on=on, when='', tense='present',
+                    measure='effect', subject=None, noun="replacing the base case's operating margins with the optimistic ones", on=on, when='', tense='present',
                     fid='optimistic_margin_step')]
-    return Exhibit('value_steps', 'From our standard value to the share price', primitive='waterfall',
+    return Exhibit('value_steps', 'From the standard value to the share price', primitive='waterfall',
                    args={'items': steps, 'spec': {'fmt': {'fmt': '${:,.0f}', 'sign': 'parens'}, 'tip_fmt': '${:,.2f}',
-                                                  'label': f"From our standard value of {inp.name}'s shares to the share price, one change at a time"}},
+                                                  'label': f"From the standard value of {inp.name}'s shares to the share price, one change at a time"}},
                    data={'columns': ['Step', 'Change ($ a share)', 'Value after the step ($ a share)'],
                          'rows': _running(steps)},
                    subtitle='Value per share: each step is a full recalculation that adds one change to the last; the optimistic forecast is split into its revenue path and its margins',
@@ -2548,7 +2548,7 @@ def value_steps(inp, ctx):
 
 
 CONVENTION_NAMES = {
-    'constant_initial_rate': 'Our first-year discount rate held in every year and in the terminal value',
+    'constant_initial_rate': 'The first-year discount rate held in every year and in the terminal value',
     'damodaran_default_terminal_rate': 'Terminal rate: Treasury rate plus premium, whatever the leverage',
     'terminal_growth_at_risk_free_rate': 'Terminal growth at the Treasury rate',
     'tax_to_marginal_rate': 'Steady-state tax at the marginal rate',
@@ -2612,10 +2612,10 @@ def index_benchmark(inp, ctx):
     if not isinstance(ib, dict) or ib.get('status') != 'calculated' or ib.get('value_to_price') is None:
         raise Skip('the run holds no index benchmark')
     g = lambda *path: inp.v.num('index_benchmark', *path)
-    rows = [['The S&P 500 under our conventions', F(g('value_to_price'), 'pct0')]]
-    ours = f'on our conventions {rates_phrase(ctx, "plan")}'
+    rows = [['The S&P 500 under the conventions of the standard method', F(g('value_to_price'), 'pct0')]]
+    ours = f'on the conventions of the standard method {rates_phrase(ctx, "plan")}'
     share = dict(measure='share', link='be', tense='present', when='')
-    facts = [level('index value as a share of its price', g('value_to_price'), 'pct', 'the S&P 500 under our conventions', 'S&P 500',
+    facts = [level('index value as a share of its price', g('value_to_price'), 'pct', 'the S&P 500 under the conventions of the standard method', 'S&P 500',
                    part='the value of a stylized S&P 500', of='its price', conditions=[ours], **share)]
     if g('value_to_price_with_no_excess_return_years') is not None:
         rows.append(['The S&P 500 with no years of excess return on new capital', F(g('value_to_price_with_no_excess_return_years'), 'pct0')])
@@ -2623,20 +2623,20 @@ def index_benchmark(inp, ctx):
                            noun='index value as a share of its price',
                            part='the value of a stylized S&P 500', of='its price', conditions=[ours, 'with new capital earning the cost of capital from the start'], **share))
     rows.append([f'{inp.name}, base case', F(g('company_base_value_to_price'), 'pct0')])
-    facts.append(level('value as a share of the price', g('company_base_value_to_price'), 'pct', 'base case', inp.name, part=f'our value per share of {inp.name}',
+    facts.append(level('value as a share of the price', g('company_base_value_to_price'), 'pct', 'base case', inp.name, part=f'the value per share of {inp.name}',
                        of='its share price', conditions=case_conditions(ctx, None, 'plan', 'base'), **share))
     if g('relative_value_to_price', 'base') is not None:
         rows.append([f'{inp.name} against the index (the two ratios divided)', F(g('relative_value_to_price', 'base'), 'pct0')])
         facts.append(level('value to price relative to the index', g('relative_value_to_price', 'base'), 'pct', "the company's value-to-price over the index's", inp.name,
                            noun="value-to-price ratio as a share of the index's", tense='present', when='', conditions=[ours]))
     month = ctx.rates['plan']['label'].replace(' rates', '')
-    facts += [level('Treasury rate', g('risk_free_rate'), 'pct', 'our rates', None, tense='past', when=f'in {month}' if month.split(' ')[0] in MONTHS else ''),
-              level('equity risk premium', g('equity_risk_premium'), 'pct', 'our rates', None, tense='past', when=f'in {month}' if month.split(' ')[0] in MONTHS else ''),
+    facts += [level('Treasury rate', g('risk_free_rate'), 'pct', 'the model rates', None, tense='past', when=f'in {month}' if month.split(' ')[0] in MONTHS else ''),
+              level('equity risk premium', g('equity_risk_premium'), 'pct', 'the model rates', None, tense='past', when=f'in {month}' if month.split(' ')[0] in MONTHS else ''),
               level('return on new capital, index', g('market_return_on_new_capital'), 'pct', 'the market return on new capital in the benchmark', 'S&P 500',
                     noun='return on new capital in the stylized index', subject=None, tense='present', when='')]
     return Exhibit('index_benchmark', 'What the method does to an ordinary business', form='table', primitive='table',
                    args={'head': ['', 'Value as a share of the price'], 'rows': rows}, data={'columns': ['', 'Value as a share of the price'], 'rows': rows},
-                   subtitle=f'Value as a share of the price under our conventions at {lc(ctx.rates["plan"]["label"])}: a stylized S&P 500 and {inp.name}',
+                   subtitle=f'Value as a share of the price under the conventions of the standard method at {lc(ctx.rates["plan"]["label"])}: a stylized S&P 500 and {inp.name}',
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity'],
                                       'A stylized index: earnings grow at the Treasury rate and new capital earns 15% for ten years, then the cost of capital; '
                                       'not a reproduction of the cash flows behind the premium'),
@@ -2722,7 +2722,7 @@ def wacc_growth_grid(inp, ctx):
             v = num(item[0], 'per_share_value')
             line.append(v)
             cells.append(F(v, 'usd2'))
-            shift_words = ('at our discount rates' if not sh else f'with the discount rate {abs(sh) * 100:.0f} point{"s" if abs(sh) > 0.01 else ""} '
+            shift_words = ('at the model discount rates' if not sh else f'with the discount rate {abs(sh) * 100:.0f} point{"s" if abs(sh) > 0.01 else ""} '
                            + ('higher' if sh > 0 else 'lower') + ' in every year')
             facts.append(level('value per share', v, 'usd_per_share', f'{label.text()}, terminal growth {pct_text(g, 2)}', inp.name, col, when='', tense='present',
                                conditions=[SCENARIO_PHRASE['base'], method_phrase(ctx, None), shift_words, f'with terminal growth of {pct_text(g, 2)}'],
@@ -2880,8 +2880,8 @@ def _required_grid(inp, ctx, shape):
     keys = ctx.rate_keys()
     margins = _base_margins(inp)
     f1, fn = inp.forecast_fy(1), inp.forecast_fy(inp.horizon)
-    when = (f'in {fn} on a path rising in equal steps from our {f1} forecast' if shape == 'ramp' else
-            f'on average from {f1} to {fn} with the same points added to every year of our forecast')
+    when = (f'in {fn} on a path rising by the same amount each year from the {f1} forecast' if shape == 'ramp' else
+            f'on average from {f1} to {fn} with the same amount added to every year of the forecast')
     values, cells, facts, texts = [], [], [], {}
     for label, method in _method_rows(ctx):
         row = []
@@ -2905,7 +2905,7 @@ def _required_grid(inp, ctx, shape):
             conds = case_conditions(ctx, method, k)
             cells.append((f'{label}, {ctx.rates[k]["label"]}', m, conds))
             facts.append(level('operating margin the price requires', m, 'pct', f'{label}, {ctx.rates[k]["label"]}, ' +
-                               (f'reached in {fn} in equal steps' if shape == 'ramp' else 'ten-year average, the same points added every year'),
+                               (f'reached in {fn} by the same amount each year' if shape == 'ramp' else 'ten-year average, the same amount added every year'),
                                label, ctx.rates[k]['label'], window=(f1, fn), measure='requirement', noun='operating margin', subject=inp.name, when=when,
                                conditions=conds, tense='present'))
         values.append(row)
@@ -2916,7 +2916,7 @@ def _required_grid(inp, ctx, shape):
     req = dict(subject=None, noun='operating margin the share price requires', when=when, tense='present',
                **({'at': fn} if shape == 'ramp' else {'span': [f1, fn]}))
     facts += [extreme('operating margin the price requires', cells, which, 'pct', 'method and rates', 'cells', **req) for which in ('highest', 'lowest')]
-    # The floor on the method the value steps and the price's paths use (15% after the forecast), so floor and gap match.
+    # The floor on the method the value steps and the paths the share price requires use (15% after the forecast), so floor and gap match.
     fifteen = [(name, v, c) for name, v, c in cells if name.startswith('15% after the forecast')]
     facts.append(extreme('operating margin the price requires at a 15% return', fifteen, 'lowest', 'pct', '15% return, by rates', 'cells', **req))
     peak = [(inp.fy(y), inp.h('operating_income', y) / inp.h('revenue', y)) for y in inp.years if inp.h('operating_income', y) is not None and inp.h('revenue', y) is not None]
@@ -2935,7 +2935,7 @@ def _grid_rows(rows, keys, values, texts, ctx):
 def _grid_note(texts):
     top = pct_text(CAP_MARGIN)
     return (f'; n.r.: no margin up to {top} reaches the price, and the data table gives the value at {top}' if texts else '') + \
-        "; the price's paths in the other exhibits use the 15% row"
+        "; the paths the share price requires in the other exhibits use the 15% row"
 
 
 
@@ -2949,7 +2949,7 @@ def required_margin_steps(inp, ctx):
                          'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast',
                                   'caption': f'Operating margin in {inp.forecast_fy(n)} that makes {inp.possessive()} value equal the share price'}},
                    data={'columns': ['Return on new capital'] + cols, 'rows': _grid_rows(rows, keys, values, texts, ctx)},
-                   subtitle=f'Operating margin in {inp.forecast_fy(n)} that makes value equal the share price; the margin rises in equal steps from our {inp.forecast_fy(1)} forecast and is then held' + _grid_note(texts),
+                   subtitle=f'Operating margin in {inp.forecast_fy(n)} that makes value equal the share price; the margin rises by the same amount each year from the {inp.forecast_fy(1)} forecast and is then held' + _grid_note(texts),
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each margin is solved and then proved by a full recalculation at the price'),
                    sheets=['Sensitivity', 'Cases'], units='% of revenue', facts=facts)
 
@@ -2959,12 +2959,12 @@ def required_margin_level(inp, ctx):
     keys, values, facts, texts = _required_grid(inp, ctx, 'level')
     cols, rows = [ctx.rates[k]['label'] for k in keys], [m[0] for m in _method_rows(ctx)]
     n = inp.horizon
-    return Exhibit('required_margin_level', 'Average operating margin the price requires, same points every year', form='grid', primitive='heat_grid',
+    return Exhibit('required_margin_level', 'Average operating margin the price requires, the same increase every year', form='grid', primitive='heat_grid',
                    args={'row_labels': rows, 'col_labels': cols, 'values': [[pc(v) if v is not None else None for v in row] for row in values],
                          'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast',
                                   'caption': f'Average operating margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, that makes {inp.possessive()} value equal the share price'}},
                    data={'columns': ['Return on new capital'] + cols, 'rows': _grid_rows(rows, keys, values, texts, ctx)},
-                   subtitle=f'Average operating margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, that makes value equal the share price, when the same points are added to every year of our forecast' + _grid_note(texts),
+                   subtitle=f'Average operating margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, that makes value equal the share price, when the same amount are added to every year of the forecast' + _grid_note(texts),
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each margin is solved and then proved by a full recalculation at the price'),
                    sheets=['Sensitivity', 'Cases'], units='% of revenue', facts=facts)
 
@@ -2986,11 +2986,11 @@ def margin_record(inp, peak):
 
 def path_conditions(ctx, method, rates):
     """The words for one of the share price's margin paths."""
-    return [f"on the share price's path {method_phrase(ctx, method)} {rates_phrase(ctx, rates)}"]
+    return [f"on the share path the share price requires {method_phrase(ctx, method)} {rates_phrase(ctx, rates)}"]
 
 
 def _price_paths(inp, ctx):
-    """[(label, key, added points)]: the price's path with new capital earning 15%, at the most generous rates first.
+    """[(label, key, added points)]: the path the share price requires with new capital earning 15%, at the most generous rates first.
 
     With a rate history these are the month that gives the highest value and the ten-year medians
     (the standard method's path, usually far above both, is in the required-margin grids); without
@@ -3014,8 +3014,8 @@ PRICE_REQUIREMENT_ROWS = {'revenue_growth': ('Revenue growth a year, every forec
                           'sales_to_capital': ('Sales-to-capital ratio, every forecast year', 'x1', None),
                           'terminal_growth': ('Terminal growth', 'pct2', None)}
 # How each requirement reads in a sentence: (noun, suffix, time phrase).
-PRICE_REQUIREMENT_WORDS = {'revenue_growth': ('revenue growth', 'a year', 'on average over the forecast with every year shifted by the same points'),
-                           'ebit_margin': ('operating margin', '', 'on average over the forecast with every year shifted by the same points'),
+PRICE_REQUIREMENT_WORDS = {'revenue_growth': ('revenue growth', 'a year', 'on average over the forecast with every year shifted by the same amount'),
+                           'ebit_margin': ('operating margin', '', 'on average over the forecast with every year shifted by the same amount'),
                            'terminal_roic': ('return on new capital after the forecast', '', ''),
                            'sales_to_capital': ('sales-to-capital ratio', '', 'in every forecast year'),
                            'terminal_growth': ('terminal growth rate', '', '')}
@@ -3027,7 +3027,7 @@ def price_requirements(inp, ctx):
     if not rows_in:
         raise Skip('the run holds no price requirements')
     rows, facts = [], []
-    others = ['with every other input as in our base case'] + case_conditions(ctx, None, 'plan')
+    others = ['with every other input as in the base case'] + case_conditions(ctx, None, 'plan')
     for i, r in enumerate(rows_in):
         name, form, path_key = PRICE_REQUIREMENT_ROWS.get(r.get('input'), (r.get('label', r.get('input')), 'num2', None))
         noun, suffix, when = PRICE_REQUIREMENT_WORDS.get(r.get('input'), (name.lower(), '', ''))
@@ -3066,7 +3066,7 @@ def price_requirements(inp, ctx):
         win = (inp.fy(inp.base_fy), inp.forecast_fy(inp.horizon))
         facts += [level('revenue growth a year the price requires, one rate for every year', g, 'pct', 'reverse DCF, the margin path of the base case', inp.name,
                         measure='requirement', noun='revenue growth', suffix='a year', when='at one rate in every forecast year',
-                        conditions=['on the margin path of our base case'] + others[1:], tense='present'),
+                        conditions=['on the margin path of the base case'] + others[1:], tense='present'),
                   level('revenue growth a year, base case', house, 'pct', 'compound over the forecast', 'Base', subject=inp.name, window=win, measure='rate', noun='revenue',
                         conditions=[SCENARIO_PHRASE['base']], tense='present')]
     ir = inp.v.raw('implied_return_at_price', 'scenarios', 'base') or {}
@@ -3076,7 +3076,7 @@ def price_requirements(inp, ctx):
         facts += [level('return the price implies', inp.v.num('implied_return_at_price', 'scenarios', 'base', 'implied_return'), 'pct', 'base case, a flat rate', 'Base',
                         subject=None, noun='return the share price implies', when='', conditions=[SCENARIO_PHRASE['base'], 'as one flat rate'], tense='present'),
                   level('required return, flat equivalent', inp.v.num('implied_return_at_price', 'scenarios', 'base', 'required_return_flat_equivalent'), 'pct', 'base case', 'Base',
-                        subject=None, noun='return our discount rates require', when='', conditions=[SCENARIO_PHRASE['base'], 'as one flat rate'], tense='present')]
+                        subject=None, noun='return the model discount rates require', when='', conditions=[SCENARIO_PHRASE['base'], 'as one flat rate'], tense='present')]
     if len(rows) < 2:
         raise Skip('fewer than two price requirements were solved or bounded')
     head = ['Input changed, all others as in the base case', 'Base case', 'What the price requires']
@@ -3089,7 +3089,7 @@ def price_requirements(inp, ctx):
                    sheets=['Sensitivity'], units='mixed', facts=facts)
 
 
-@builder('margin_paths', 'Operating margin: reported, our scenarios, and the paths the price requires', 'valuation')
+@builder('margin_paths', 'Operating margin: reported, the scenarios, and the paths the price requires', 'valuation')
 def margin_paths(inp, ctx):
     ctx.need_cases()
     years = [y for y in inp.years if inp.h('operating_income', y) is not None and inp.h('revenue', y) is not None]
@@ -3120,8 +3120,8 @@ def margin_paths(inp, ctx):
     for label, (method, k), d in _price_paths(inp, ctx):
         path = [m + d * (t / float(max(n - 1, 1))) for t, m in enumerate(base)]
         series.append({'name': label, 'values': [None] * len(years) + [pc(v) for v in path], 'role': 'contrast', 'width': 2, 'dash': None if not series[-1]['name'].startswith('The price') else '4 3'})
-        facts.append(level('operating margin the price requires', path[-1], 'pct', f'{label}, {fn}, rising in equal steps', label, fn, measure='requirement',
-                           subject=inp.name, noun='operating margin', when=f'in {fn} on a path rising in equal steps from our {inp.forecast_fy(1)} forecast',
+        facts.append(level('operating margin the price requires', path[-1], 'pct', f'{label}, {fn}, rising by the same amount each year', label, fn, measure='requirement',
+                           subject=inp.name, noun='operating margin', when=f'in {fn} on a path rising by the same amount each year from the {inp.forecast_fy(1)} forecast',
                            conditions=case_conditions(ctx, method, k), tense='present'))
         if not gaps:
             facts.append(crossing('operating margin', [(inp.forecast_fy(t), path[t - 1]) for t in range(1, n + 1)], mark, label, subject=inp.name,
@@ -3130,13 +3130,13 @@ def margin_paths(inp, ctx):
                                   runner_up=(record['runner_up'], record['runner_up_value']), base_value=reported[-1]))
     top = max(range(len(reported)), key=lambda i: float(reported[i]))
     refs = [{'value': pc(reported[top]), 'label': Txt('Highest reported, {}: {}', inp.fy(years[top]), F(reported[top], 'pct1'))}]
-    return Exhibit('margin_paths', 'Operating margin: reported, our scenarios, and the price\'s paths', primitive='line_chart',
+    return Exhibit('margin_paths', 'Operating margin: reported, the scenarios, and the price\'s paths', primitive='line_chart',
                    args={'x_labels': labels, 'series': series,
                          'spec': {'fmt': 'pct0', 'value_fmt': 'pct1', 'tick_every': 4, 'forecast_from': len(years), 'refs': refs, 'height': 320,
-                                  'label': f"{inp.possessive()} operating margin: reported, our three scenarios, and the paths the share price requires"}},
+                                  'label': f"{inp.possessive()} operating margin: reported, the three scenarios, and the paths the share price requires"}},
                    data={'columns': ['', 'Reported'] + [s['name'] for s in series[1:]],
                          'rows': [[labels[i]] + [F(s['values'][i] / 100, 'pct1') if s['values'][i] is not None else '' for s in series] for i in range(len(labels))]},
-                   subtitle='Operating margin: reported, our three scenarios, and the paths the share price requires; the price\'s paths rise in equal steps and are then held',
+                   subtitle='Operating margin: reported, the three scenarios, and the paths the share price requires; the price\'s paths rise by the same amount each year and are then held',
                    source=source_line(inp, ['filings', 'model'], ['Historicals', 'Inputs', 'Cases']), sheets=['Historicals', 'Inputs', 'Cases'], units='% of revenue', facts=facts)
 
 
@@ -3168,19 +3168,19 @@ def value_by_margin(inp, ctx):
     for j, (name, method, k) in enumerate(cols):
         conds = case_conditions(ctx, method, k)
         slope = (values[-1][j] - values[0][j]) / ((levels[-1] - levels[0]) * 100)
-        facts.append(level('value per point of year-ten margin', slope, 'usd_per_share', f'{name}; the margin path moved in equal steps', name, subject=inp.name,
-                           noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved in equal steps'] + conds,
+        facts.append(level('value per point of year-ten margin', slope, 'usd_per_share', f'{name}; the margin path moved by the same amount each year', name, subject=inp.name,
+                           noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved by the same amount each year'] + conds,
                            tense='present'))
         for lev, row in zip(levels, values):
             facts.append(level('value per share', row[j], 'usd_per_share', f'{name}; {fn} margin {lev:.0%}', name, f'{lev:.0%} margin', subject=inp.name, when='',
-                               conditions=[f'with the operating margin rising in equal steps to {fmt_level(lev)} in {fn}'] + conds, tense='present'))
+                               conditions=[f'with the operating margin rising by the same amount each year to {fmt_level(lev)} in {fn}'] + conds, tense='present'))
     rows = [fmt_level(lev) for lev in levels]
     return Exhibit('value_by_margin', 'Value per share by year-ten margin and method', form='grid', primitive='heat_grid',
                    args={'row_labels': rows, 'col_labels': [c[0] for c in cols], 'values': values,
                          'spec': {'fmt': 'usd0', 'corner': f'Operating margin in {inp.forecast_fy(inp.horizon)}', 'threshold': inp.price,
                                   'caption': f'{inp.possessive()} value per share by the operating margin reached in {inp.forecast_fy(inp.horizon)} and by method'}},
                    data={'columns': ['Margin'] + [c[0] for c in cols], 'rows': [[r] + [F(v, 'usd2') for v in row] for r, row in zip(rows, values)]},
-                   subtitle=f'Value per share at a given operating margin in {inp.forecast_fy(inp.horizon)}, the forecast path moved in equal steps; cells at or above the price in bold',
+                   subtitle=f'Value per share at a given operating margin in {inp.forecast_fy(inp.horizon)}, the forecast path moved by the same amount each year; cells at or above the price in bold',
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each cell is a full recalculation'),
                    sheets=['Sensitivity', 'Cases'], units='$ a share', facts=facts)
 
@@ -3199,13 +3199,13 @@ def value_by_terminal_margin(inp, ctx):
     values = [ctx.value(None, 'plan', margins={'shape': 'ramp', 'added': param(lift(lev) - base10)}) for lev in levels]
     fn = inp.forecast_fy(inp.horizon)
     conds = case_conditions(ctx, None, 'plan')
-    facts = [level('value per point of year-ten margin', (values[-1] - values[0]) / ((levels[-1] - levels[0]) * 100), 'usd_per_share', 'standard method; the margin path moved in equal steps',
-                   inp.name, noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved in equal steps'] + conds, tense='present')]
+    facts = [level('value per point of year-ten margin', (values[-1] - values[0]) / ((levels[-1] - levels[0]) * 100), 'usd_per_share', 'standard method; the margin path moved by the same amount each year',
+                   inp.name, noun=f'value per share for each point of {fn} operating margin', when='', conditions=['with the margin path moved by the same amount each year'] + conds, tense='present')]
     facts += [level('value per share', v, 'usd_per_share', f'standard method; {fn} margin {lev:.0%}', inp.name, f'{lev:.0%} margin', when='', tense='present',
-                    conditions=[f'with the operating margin rising in equal steps to {fmt_level(lev)} in {fn}'] + conds) for lev, v in zip(levels, values)]
+                    conditions=[f'with the operating margin rising by the same amount each year to {fmt_level(lev)} in {fn}'] + conds) for lev, v in zip(levels, values)]
     if d is not None:
-        facts.append(level('operating margin the price requires', base10 + d, 'pct', f'standard method, {fn}, rising in equal steps', inp.name, measure='requirement',
-                           noun='operating margin', when=f'in {fn} on a path rising in equal steps from our {inp.forecast_fy(1)} forecast', conditions=conds, tense='present',
+        facts.append(level('operating margin the price requires', base10 + d, 'pct', f'standard method, {fn}, rising by the same amount each year', inp.name, measure='requirement',
+                           noun='operating margin', when=f'in {fn} on a path rising by the same amount each year from the {inp.forecast_fy(1)} forecast', conditions=conds, tense='present',
                            places=0))   # read off a table whose rows step a whole point of margin
     annotations = [{'x': pc(base10), 'y': ctx.standard, 'dot': True, 'text': Txt('Base case: {} at {}', F(ctx.standard, 'usd0'), F(base10, 'pct1'))}]
     return Exhibit('value_by_terminal_margin', 'Value per share by the year-ten margin', primitive='line_chart',
@@ -3216,7 +3216,7 @@ def value_by_terminal_margin(inp, ctx):
                                   'label': f"{inp.possessive()} value per share by the operating margin reached in {inp.forecast_fy(inp.horizon)}, standard method"}},
                    data={'columns': [f'Operating margin in {inp.forecast_fy(inp.horizon)}', 'Value per share'],
                          'rows': [[fmt_level(lev), F(v, 'usd2')] for lev, v in zip(levels, values)]},
-                   subtitle=f'Value per share on the standard method at {lc(ctx.rates["plan"]["label"])}, by the operating margin reached in {inp.forecast_fy(inp.horizon)} in equal steps',
+                   subtitle=f'Value per share on the standard method at {lc(ctx.rates["plan"]["label"])}, by the operating margin reached in {inp.forecast_fy(inp.horizon)} by the same amount each year',
                    source=source_line(inp, ['model'], ['Sensitivity', 'Cases'], 'Each point is a full recalculation'),
                    sheets=['Sensitivity', 'Cases'], units='$ a share', facts=facts)
 
@@ -3227,8 +3227,8 @@ def signposts(inp, ctx):
     paths = _price_paths(inp, ctx) if ctx.cases else []
     base = _base_margins(inp)
     path_margin = lambda d, t: base[t - 1] + d * ((t - 1) / float(max(n - 1, 1)))
-    # Show only the years in which every path is at least the noise band from every other (rule 9): the base,
-    # optimistic and pessimistic cases and each of the price's paths, all pairs. A year where two paths sit within
+    # Show only the years in which every path is at least the range of error from every other (rule 9): the base,
+    # optimistic and pessimistic cases and each of the paths the share price requires, all pairs. A year where two paths sit within
     # the band cannot tell them apart in one year's results, so it is not a signpost.
     spreads = {}
     for t in range(1, n + 1):
@@ -3241,8 +3241,8 @@ def signposts(inp, ctx):
     years = sorted(dict.fromkeys(pick))[:5]
     head = ['Signal'] + [Txt('{} ({})', SCENARIO_NAMES[s], F(inp.v.num('scenarios', s, 'per_share_value'), 'usd0')) for s in SCENARIOS] + \
            [Txt('{} ({})', label, F(inp.price, 'usd0')) for label, _, _ in paths]
-    rows, facts = [], [level('noise band in operating margin', lift(NOISE_BAND), 'pct', 'paths closer than this in operating margin cannot be told apart in one year', None,
-                             fid='noise_band', subject=None, spread=True, noun='noise band', when='', tense='present'),
+    rows, facts = [], [level('range of error in operating margin', lift(NOISE_BAND), 'pct', 'paths closer than this in operating margin cannot be told apart in one year', None,
+                             fid='noise_band', subject=None, spread=True, noun='range of error', when='', tense='present'),
                        level('smallest gap between two paths in a year shown', tmin([lift(spreads[t]) for t in years]), 'pct', 'the closest two paths in the years shown',
                              None, fid='smallest_gap_shown', subject=None, spread=True, noun='smallest gap between two paths in the years shown', when='', tense='present')]
     for t in years:
@@ -3274,15 +3274,15 @@ def signposts(inp, ctx):
                            subject=inp.name, conditions=case_conditions(ctx, None, 'plan', s), when='', tense='present'))
     return Exhibit('signposts', 'Signposts: each path by year', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, data={'columns': head, 'rows': rows},
-                   subtitle=("The level each path reaches by year, and our value on each path; the years shown are those where every path, "
-                             + ("our three scenarios and each of the price's paths, " if paths else 'each of our three scenarios, ')
-                             + "is at least 0.5 points of operating margin from every other, the noise band within which one year's results cannot tell two paths apart"
-                             + ("; each price's path is worth the share price" if paths else '')),
-                   source=source_line(inp, ['model'], ['Inputs', 'Cases'], "Operating margins are operating profit over total revenue; the price's paths rise in equal steps from our first-year forecast"),
+                   subtitle=("The level each path reaches by year, and the model value on each path; the years shown are those where every path, "
+                             + ("the three scenarios and each of the paths the share price requires, " if paths else 'each of the three scenarios, ')
+                             + "is at least 0.5 points of operating margin from every other, the range of error, within which one year's results cannot tell two paths apart"
+                             + ("; each path the share price requires is worth the share price" if paths else '')),
+                   source=source_line(inp, ['model'], ['Inputs', 'Cases'], "Operating margins are operating profit over total revenue; the paths the share price requires rise by the same amount each year from the first-year forecast"),
                    sheets=['Inputs', 'Cases'], units='% of revenue', facts=facts)
 
 
-@builder('buybacks', 'The average price paid for repurchased shares, against our values', 'valuation')
+@builder('buybacks', 'The average price paid for repurchased shares, against the model values', 'valuation')
 def buybacks(inp, ctx):
     sources = inp.records.get('sources') or []
     src = next((s for s in sources if isinstance(s, dict) and s.get('kind') == 'sec_facts' and isinstance(s.get('data'), dict)
@@ -3296,9 +3296,9 @@ def buybacks(inp, ctx):
         raise Skip('fewer than two years with a stated average repurchase price')
     labels = [inp.fy(by_end.get(r['fiscal_year_end'], int(r['fiscal_year_end'][:4]))) for _, r in pts]
     prices = [sd.num({'id': src['id']}, 'data', 'historical_baseline', 'rows', i, 'average_repurchase_price') for i, _ in pts]
-    refs = [{'value': ctx.standard, 'label': Txt('Our standard value {}', F(ctx.standard, 'usd0'))}]
+    refs = [{'value': ctx.standard, 'label': Txt('The standard value {}', F(ctx.standard, 'usd0'))}]
     present = dict(tense='present', when='')
-    facts = [level('our standard value', ctx.standard, 'usd_per_share', 'base case, standard method', inp.name, noun='value per share',
+    facts = [level('the standard value', ctx.standard, 'usd_per_share', 'base case, standard method', inp.name, noun='value per share',
                    conditions=case_conditions(ctx, None, 'plan', 'base'), **present),
              level('share price', inp.price, 'usd_per_share', f'{long_date(inp.price_date)} close', inp.name, tense='present', when=f'at the {long_date(inp.price_date)} close')]
     if ctx.cases and 'median' in ctx.rates:
@@ -3311,20 +3311,20 @@ def buybacks(inp, ctx):
     facts += [level('average repurchase price', p, 'usd_per_share', f'{l}, stated in the 10-K', inp.name, l, noun=noun, tense='past') for l, p in zip(labels, prices)]
     facts += [change('average repurchase price', prices[0], prices[-1], 'usd_per_share', f'{labels[0]} to {labels[-1]}', inp.name, labels[0], labels[-1], noun=noun,
                      tense='past'),
-              level('latest repurchase price over our standard value', prices[-1] / ctx.standard, 'x', labels[-1], inp.name, labels[-1], measure='ratio',
-                    noun=f'{noun} in {labels[-1]}', of='our standard value per share', when='')]
+              level('latest repurchase price over the standard value', prices[-1] / ctx.standard, 'x', labels[-1], inp.name, labels[-1], measure='ratio',
+                    noun=f'{noun} in {labels[-1]}', of='the standard value per share', when='')]
     years_int = [by_end.get(r['fiscal_year_end'], int(r['fiscal_year_end'][:4])) for _, r in pts]
     missing = [inp.fy(y) for y in range(years_int[0], years_int[-1] + 1) if y not in years_int]
     facts += [f for f in series_facts('average repurchase price', list(zip(labels, prices)), 'usd_per_share', f'{labels[0]} to {labels[-1]}', inp.name,
                                       missing=missing, noun=noun, tense='past') if f['kind'] in ('extreme', 'all', 'since')]
-    return Exhibit('buybacks', 'Average price paid on share repurchases, against our values', primitive='column_chart',
+    return Exhibit('buybacks', 'Average price paid on share repurchases, against the model values', primitive='column_chart',
                    args={'categories': labels, 'series': [{'name': 'Average price paid', 'values': prices, 'role': 'subject'}],
                          'spec': {'fmt': 'usd0', 'label_fmt': 'usd2', 'labels': 'all', 'refs': refs, 'height': 240,
-                                  'label': f"Average price {inp.name} paid for its own shares by fiscal year, against our values and the share price"}},
+                                  'label': f"Average price {inp.name} paid for its own shares by fiscal year, against the model values and the share price"}},
                    data={'columns': ['', 'Average price paid', 'Shares repurchased (millions)', 'Amount ($B)'],
                          'rows': [[l, F(p, 'usd2'), F(sd.num({'id': src['id']}, 'data', 'historical_baseline', 'rows', i, 'shares_repurchased') / 1e6, 'num1') if r.get('shares_repurchased') else NA,
                                    F(sd.num({'id': src['id']}, 'data', 'historical_baseline', 'rows', i, 'repurchases'), 'B1') if r.get('repurchases') else NA] for (i, r), l, p in zip(pts, labels, prices)]},
-                   subtitle='Average price paid on share repurchases by fiscal year, against our values and the share price',
+                   subtitle='Average price paid on share repurchases by fiscal year, against the model values and the share price',
                    source=source_line(inp, ['buybacks', 'model'], ['Historicals', 'Cases'],
                                       f"Average prices from {src.get('title') or 'SEC company facts'}: for each year, the figure of the latest 10-K that reports it, "
                                       'so a year before a stock split is on the split-adjusted basis when a later 10-K restated it'),

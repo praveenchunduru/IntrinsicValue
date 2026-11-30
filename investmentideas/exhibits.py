@@ -430,7 +430,7 @@ MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'ef
 #   tense       'past' for what was reported, 'present' for the model and the price
 #   delta       the figure is a change of the line (a percent figure is then a number of points); it is told as a
 #               change ("rose 25 bp"), never as a level
-#   spread      the figure is a difference between two levels of a percent line, in points (a noise band); a level
+#   spread      the figure is a difference between two levels of a percent line, in points (a range of error); a level
 #   link        'be' when a share reads "is 27% of" rather than "accounts for 27% of"
 #   beyond      for a record over the years shown, the latest year held before them at or beyond it, with
 #               beyond_value (rule 10: a record is checked against the full record held)
@@ -943,7 +943,7 @@ CLAIM_KEYS = ('type', 'facts', 'variant', 'precision')
 _TIME_AMONG = ('years', 'fiscal year ends', 'months', 'two-year windows')
 _AMONG_WORDS = {'years': 'fiscal years', 'fiscal year ends': 'fiscal year ends', 'months': 'months', 'two-year windows': 'two-year windows',
                 'companies': 'companies', 'segments': 'segments', 'conventions': 'conventions changed one at a time',
-                'rows': 'lines', 'cells': 'versions of the method and rates', 'components': 'lines of our forecast'}
+                'rows': 'lines', 'cells': 'versions of the method and rates', 'components': 'lines of the forecast'}
 _MEASURE_TYPE = {'count': 'count', 'level': 'level', 'rate': 'growth_rate', 'share': 'share', 'ratio': 'ratio', 'average': 'average', 'median': 'median', 'total': 'total',
                  'effect': 'effect', 'requirement': 'requirement', 'change': 'change', 'since': 'since', 'all': 'streak', 'only': 'only',
                  'rank': 'rank', 'crossing': 'crossing'}
@@ -1266,7 +1266,7 @@ def _cond(f):
 
 def _mid(text):
     """Conditions that sit between a noun and its verb, set off on both sides when they hold a comma of their own:
-    "value per share in our pessimistic case, on the standard method at November 2026 rates, is below its share price"."""
+    "value per share in the pessimistic case, on the standard method at November 2026 rates, is below its share price"."""
     return text + ',' if text and ',' in text else text
 
 
@@ -1371,7 +1371,7 @@ def _against_reference(a, b):
 
 # The basis of a figure is part of its frame: a segment's margin before corporate costs, a margin before one-time
 # items, NOPAT at our tax rate, a total over the years with a figure. A comparison refuses figures on two bases.
-BASIS_TERMS = re.compile(r"^(before corporate costs|before one-time items|as reported|with NOPAT at our base case's tax rate|at our base case's tax rate|"
+BASIS_TERMS = re.compile(r"^(before corporate costs|before one-time items|as reported|with NOPAT at the base case's tax rate|at the base case's tax rate|"
                          r'in the years with a figure|in the \d+ of the \d+ (fiscal )?years with a figure|without .+ \(no figure found\)|as one flat rate)$')
 
 
@@ -1401,14 +1401,14 @@ def _versions(f):
 # margin against an expense ratio, both of revenue; a cost of equity against a cost of debt), never a margin against
 # a return on capital.
 _FAMILIES = (('return on capital', re.compile(r'\b(roic|return on invested capital|return on capital|return on new capital)\b', re.I)),
-             ('required return', re.compile(r'\b(return the share price implies|return our discount rates require)\b', re.I)),
+             ('required return', re.compile(r'\b(return the share price implies|return the model discount rates require)\b', re.I)),
              ('rate', re.compile(r'\b(cost of equity|cost of capital|cost of debt|treasury rate|equity risk premium|discount rate)\b', re.I)),
              ('share of revenue', re.compile(r'(\bmargin\b|as a share of revenue|per \$100 of (revenue|sales)|over revenue)', re.I)))
 
 
 def _family(f):
     if f.get('spread'):
-        return 'spread of a percent line'   # the noise band against the smallest gap between two paths
+        return 'spread of a percent line'   # the range of error against the smallest gap between two paths
     if f.get('measure') == 'rate':
         return 'compound growth'          # growth rates of two lines compare as rates ("slower than its revenue")
     noun = str(f.get('noun') or '')
@@ -1784,7 +1784,7 @@ def _t_compare(fs, p):
         rel = _rel(a['value'], b['value'], tie, rate=True)
         verb = _verb(a, 'grew', 'grows')
         if other in ('its', ''):
-            # The same line on another version or period: "slower than its 4.0% a year in our base case".
+            # The same line on another version or period: "slower than its 4.0% a year in the base case".
             return [_s(_np(a), verb, ta, 'a year', wa, ca, sw, sc + ',', rel, 'its', tb, 'a year', wb, cb)]
         return [_s(_np(a), verb, ta, 'a year', wa, ca, sw, sc + ',', rel, other + ',', 'at', tb, wb, cb),
                 _s(_lead(sw), _np(a), verb, ta, 'a year', wa, ca, sc + ',', rel, other, wb, cb, 'at', tb)]
@@ -2745,7 +2745,7 @@ def source_line(inp, documents, sheets, note=None, span=None):
                 text += f'; prices at the {long_date(day)} close from Yahoo Finance'
             phrases.append(text)
         elif item == 'model':
-            phrases.append(f"our model of {inp.name}, valued {long_date(inp.v.raw('valuation_date'))}")
+            phrases.append(f"the model of {inp.name}, valued {long_date(inp.v.raw('valuation_date'))}")
         elif item == 'rates':
             phrases.append("Damodaran's monthly implied equity risk premium and matched Treasury rate")
         elif item == 'prices':
@@ -2777,8 +2777,8 @@ class Cases:
 
     Rates move as the engine's own rate rows move them: the pretax debt cost moves with the
     Treasury rate, terminal growth follows the Treasury rate, and a terminal return that
-    follows the rate follows the new terminal rate. "level" adds the same points to every
-    year's margin; "ramp" adds them in equal steps, nothing in year 1 and all of it in the
+    follows the rate follows the new terminal rate. "level" adds the same amount to every
+    year's margin; "ramp" adds them by the same amount each year, nothing in year 1 and all of it in the
     last year (the margin is then held). Parameters are {"value", "trace"} so that every
     input of a case is traced too.
     """

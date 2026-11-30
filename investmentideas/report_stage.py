@@ -444,7 +444,7 @@ def workbook_extras(catalog, valuation, assumptions):
     """Extras that put every case the catalog shows into the workbook as a full recalculation.
 
     Each case the exhibits print (a fixed return on new capital, another set of rates, a margin
-    held, added in every year or in equal steps, growth added) becomes a workbook case whose value
+    held, added in every year or by the same amount each year, growth added) becomes a workbook case whose value
     the workbook's Checks test against the catalog's recalculation; each solved margin becomes the
     required-margin rows of its case, with the workbook's own proof at the price.
     """
@@ -527,7 +527,7 @@ def workbook_extras(catalog, valuation, assumptions):
             added = _param(margins.get('added'))
             fields['margin_add' if margins.get('shape') == 'level' else 'margin_ramp'] = added
             words.append(('margin %+.2f points in every year' if margins.get('shape') == 'level'
-                          else 'margin %+.2f points by the last year, in equal steps') % (100 * added))
+                          else 'margin %+.2f points by the last year, rising by the same amount each year') % (100 * added))
         if spec.get('growth_added') is not None:
             fields['growth_add'] = _param(spec['growth_added'])
             words.append('growth %+.0f point%s a year' % (100 * fields['growth_add'], '' if abs(fields['growth_add']) <= .01 else 's'))
@@ -716,7 +716,7 @@ def _resolve_claim(claim, material):
 
 
 def tiles(inputs, catalog):
-    """The key-figure row (one row of six): the share price, our value and its range on the standard method, the margin
+    """The key-figure row (one row of six): the share price, the model value and its range on the standard method, the margin
     reported, the base case's margin in its last year, and the floor the price needs on the most generous terms.
 
     Each tile knows where its figures came from (``Tiles.claims``): the check reads a figure against that one source."""
@@ -733,7 +733,7 @@ def tiles(inputs, catalog):
         claims.append([c for c in given if c])
 
     add(_fmt_money(price), 'Share price', when, _money_claim(price, 'the valuation\'s market price', ('v', 'market_price')))
-    add(_fmt_money(base), 'Our value', 'standard method',
+    add(_fmt_money(base), 'Value per share', 'standard method',
         _money_claim(base, 'the valuation\'s base-case value per share', ('v', 'scenarios', 'base', 'per_share_value')))
     if bear is not None and bull is not None:
         add(f'{_fmt_money(bear)} to {_fmt_money(bull)}', 'Range', 'standard method',
@@ -753,7 +753,7 @@ def tiles(inputs, catalog):
                                 ('cf', 'base', inputs.horizon, 'ebit_margin'))
         add(text, 'Operating margin', f'{inputs.forecast_fy(inputs.horizon)}, base case', claim)
     # The floor on the most generous terms credited: the lowest margin the price requires at a 15% return on new
-    # capital, reached in equal steps by the last forecast year (house style rule 9).
+    # capital, reached by the same amount each year by the last forecast year (house style rule 9).
     floor = _fact(catalog, 'required_margin_steps', lambda f: f.get('id') == 'lowest_operating_margin_the_price_requires_at_a_15_return_cells') \
         or _fact(catalog, 'required_margin_steps', lambda f: f.get('kind') == 'extreme' and f.get('which') == 'lowest')
     if floor is not None and isinstance(floor.get('value'), (int, float)):
@@ -899,8 +899,13 @@ def _form(kind, value, positive=False):
 
 _INTERNAL_CASE = re.compile(r'house|at the end of the search|as a diagnostic|weighted (?:price|house) rate|one rate that gives|'
                             r'one rate at which value equals|rate path moved|the price requires, recalculated|engine', re.I)
-_RENAME = ((r'^Report case:\s*', ''), (r'^Alternative:\s*', 'Our plan\'s alternative: '), (r'\bRates \+0 point', 'Rates as in the run'),
-           (r'\bmargin held at', 'operating margin held at'), (r'\bmargin ([+-]\d)', r'operating margin \1'))
+_RENAME = ((r'^Report case:\s*', ''), (r'^Alternative:\s*', 'The plan\'s alternative: '), (r'\bRates \+0 point', 'Rates as in the run'),
+           (r'\bmargin held at', 'operating margin held at'), (r'\bmargin ([+-]\d)', r'operating margin \1'),
+           # The workbook's case names keep the working's words; the report says the same things in plain ones.
+           (r'\ba rise in equal steps to year ten\b', 'a rise by the same amount each year to year ten'),
+           (r'\bin equal steps\b', 'by the same amount each year'), (r'\bequal steps\b', 'the same amount each year'),
+           (r'\b([Tt])he same points added\b', r'\1he same amount added'), (r'\bsame points\b', 'the same amount'),
+           (r'\bnoise band\b', 'range of error'), (r'\bmost generous\b', 'highest-value'))
 
 
 def _case_name(name):
@@ -914,7 +919,7 @@ def _case_group(name):
     if re.search(r'^(?:Base|Pessimistic|Optimistic) scenario$', name):
         return 'The three scenarios'
     if name.startswith('Alternative:'):
-        return 'Our plan\'s alternatives'
+        return 'The plan\'s alternatives'
     if name.startswith('Report case:'):
         return 'Cases the exhibits show'
     if re.search(r'Treasury rate|Rates |rates of the|month|discount rate', name, re.I):
@@ -977,7 +982,7 @@ def case_rows(keys, values, price=None):
             span = f'{moves[0]:+g} to {moves[-1]:+g} points' if moves else 'a range of points'
             text = family.replace('±N points', f'moved {span}') + f' ({len(found)} cases)'
         groups.setdefault(group, []).append([text, f'{min(values_):,.2f} to {max(values_):,.2f}'])
-    order = ('The three scenarios', 'Our plan\'s alternatives', 'The method\'s conventions, one at a time', 'Rates',
+    order = ('The three scenarios', 'The plan\'s alternatives', 'The method\'s conventions, one at a time', 'Rates',
              'Cases the exhibits show')
     rows = []
     for group in order:
@@ -1047,7 +1052,7 @@ def financial_appendix(keys, values, inputs):
     seg_rows = [row for row in seg_rows if any(cell not in ('n.a.', '0.0', '0.0%') for cell in row[1:])]
     if seg_rows:
         add('The forecast by segment, base case, $B unless stated', [''] + [labels[i] for i in show], seg_rows,
-            'Source: our model, base scenario: the plan\'s growth and gross margin for each part of the business. Model sheet: Inputs.')
+            'Source: the model, base scenario: the plan\'s growth and gross margin for each part of the business. Model sheet: Inputs.')
     if CK:
         base = CK[0]
         cols = list('GHIJKLMNOP')[:max(1, inputs.horizon or 10)]
@@ -1060,7 +1065,7 @@ def financial_appendix(keys, values, inputs):
             if key in base:
                 frows.append([label] + [_form(kind, _cell(values, cases, base[key], c), key == 'reinv') for c in cols])
         add('The base case forward, $B unless stated', [''] + flabels, frows,
-            'Source: our model, base scenario, recalculated in full; net new investment is shown as a positive use of cash. '
+            'Source: the model, base scenario, recalculated in full; net new investment is shown as a positive use of cash. '
             'Model sheet: Cases.')
     W_ = keys.get('W') or {}
     rate_rows = []
@@ -1073,7 +1078,7 @@ def financial_appendix(keys, values, inputs):
             value = _cell(values, 'WACC', W_[key], 'E')
             if isinstance(value, (int, float)):
                 rate_rows.append([label, _form(kind, value)])
-    add('The cost of capital at the run\'s rates', ['', 'Base case'], rate_rows, 'Source: our model. Model sheet: WACC.', 'narrow')
+    add('The cost of capital at the run\'s rates', ['', 'Base case'], rate_rows, 'Source: the model. Model sheet: WACC.', 'narrow')
     if CK:
         base = CK[0]
         bridge = []
@@ -1084,10 +1089,10 @@ def financial_appendix(keys, values, inputs):
             if key in base:
                 bridge.append([label, _form(kind, _cell(values, cases, base[key], 'E'))])
         add('From enterprise value to value per share, base case', ['', '$B unless stated'], bridge,
-            'Source: our model; claims on the business are in parentheses. Model sheet: Cases.', 'narrow')
+            'Source: the model; claims on the business are in parentheses. Model sheet: Cases.', 'narrow')
     rows, solved, left = case_rows(keys, values, inputs.price)
     if rows:
-        note = ['Source: our model; each case is a full recalculation on the Cases sheet, tested against the valuation on the '
+        note = ['Source: the model; each case is a full recalculation on the Cases sheet, tested against the valuation on the '
                 'Checks sheet.']
         if solved:
             note.append('The cases that solve for what the share price requires are on the Cases sheet; each is proved at '
@@ -1237,14 +1242,14 @@ def base_pool(material):
 
 
 def _gap_split(pool, material, valuation):
-    """Rule 9's split of the gap from our value to the share price, in dollars, from the value steps' own facts: the gap,
+    """Rule 9's split of the gap from the model value to the share price, in dollars, from the value steps' own facts: the gap,
     what the method and the rates carry (the steps' sums) and what is left for the margin."""
     price = (valuation or {}).get('market_price')
     base = (((valuation or {}).get('scenarios') or {}).get('base') or {}).get('per_share_value')
     if not isinstance(price, (int, float)) or not isinstance(base, (int, float)):
         return
-    pool.add(price - base, 'usd_ps', subject=pool.company, noun='gap between our value and the share price',
-             origin='valuation share price less our base-case value')
+    pool.add(price - base, 'usd_ps', subject=pool.company, noun='gap between the model value and the share price',
+             origin='valuation share price less the base-case value')
     try:
         steps = material.catalog['value_steps']
     except KeyError:
@@ -1392,6 +1397,39 @@ def code_texts(material, info, appendix, tiles_row):
     return [(entry[0], entry[1]) + ((entry[2],) if len(entry) > 2 and entry[2] else ()) for entry in out if entry[1]]
 
 
+def _string_leaves(node, out):
+    if isinstance(node, str):
+        if len(re.findall(r'[A-Za-z]{3,}', node)) >= 1:
+            out.append(node)
+    elif isinstance(node, dict):
+        for value in node.values():
+            _string_leaves(value, out)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            _string_leaves(value, out)
+
+
+def code_labels(material, info, appendix):
+    """[(where, text)] of the words code puts inside the exhibits and the appendix tables: row and column labels, series
+    names, steps and notes. They carry no figures to trace (the cells are the model's), but they are read under the voice
+    rules like every other line code writes."""
+    out = []
+    records = material.records(evidence_records(material.inputs, []))
+    for key in dict.fromkeys(info.get('placed') or []):
+        record = records.get(key)
+        if record is None:
+            continue
+        strings = [getattr(record, 'name', '') or '']
+        for part in (getattr(record, 'data', None), getattr(record, 'args', None), list(getattr(record, 'notes', None) or [])):
+            _string_leaves(part, strings)
+        out += [(f'label of Exhibit {{{key}}}', text) for text in dict.fromkeys(strings) if text]
+    for table in (appendix or {}).get('tables') or []:
+        strings = []
+        _string_leaves([table.get('head'), table.get('rows')], strings)
+        out += [(table['number'] + ' label', text) for text in dict.fromkeys(strings)]
+    return out
+
+
 def _title_unexplained(record, title):
     """The title with each figure its cited facts explain (a value, a start or end, or a difference or ratio of two)
     blanked out, so the trace reads only what the facts do not explain."""
@@ -1430,7 +1468,8 @@ def check_material(material, draft, info, evidence, printed=None, body_pages=Non
             'signposts': signposts, 'key_variable': draft.get('key_variable') or {}, 'printed': printed,
             'body_pages': body_pages, 'placement': placement or {},
             'tables': [t['number'] for t in (appendix or {}).get('tables') or []],
-            'code_texts': code_texts(material, info, appendix, tiles_row), 'headline': headline(material.inputs)}
+            'code_texts': code_texts(material, info, appendix, tiles_row), 'headline': headline(material.inputs),
+            'code_labels': code_labels(material, info, appendix)}
 
 
 def headline(inputs):

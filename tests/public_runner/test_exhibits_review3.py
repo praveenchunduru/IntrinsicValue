@@ -459,9 +459,9 @@ class GrammarByConstruction(unittest.TestCase):
             text = compose(vbm, kind, a['id'], b['id']).text
             self.assertEqual(grammar(text), [], text)                                              # a
         steps = cat['value_steps']
-        generous = [f for f in steps.facts if f['metric'] in ('price not reached on this path', 'most generous case above the price by')][0]
+        generous = [f for f in steps.facts if f['metric'] in ('price not reached on this path', 'highest-value case above the price by')][0]
         text = compose(steps, 'level', generous['id'], variant=0).text
-        self.assertTrue(text.startswith(('The shortfall of our most generous case', 'The excess of our most generous case')), text)   # b
+        self.assertTrue(text.startswith(('The shortfall of the highest-value case', 'The excess of the highest-value case')), text)   # b
         self.assertEqual(grammar(text), [], text)
         conv = cat['convention_steps']
         low = fact(conv, kind='extreme', which='lowest')
@@ -491,12 +491,12 @@ class GrammarByConstruction(unittest.TestCase):
         with self.assertRaises(exhibits.ExhibitError):
             exhibits.level('x', 1.0, 'pct', 'b', 'Walmart', 'FY2026', noun='gap by')
         with self.assertRaises(exhibits.ExhibitError):
-            exhibits.level('x', 1.0, 'pct', 'b', 'Walmart', 'FY2026', conditions=['with a margin of 4%, reached in equal steps'])
+            exhibits.level('x', 1.0, 'pct', 'b', 'Walmart', 'FY2026', conditions=['with a margin of 4%, reached by the same amount each year'])
         with self.assertRaises(exhibits.ExhibitError):
             exhibits.level('x', 1.0, 'pct', 'b', 'Walmart', 'FY2026', noun='long-term debt, including the part due within a year')
         exhibits.level('x', 1.0, 'pct', 'b', 'Walmart', 'FY2026', noun='selling, general and administrative expenses',
                        when='at the November 25, 2026 close', conditions=['with one convention changed (terminal rate: Treasury rate plus premium, whatever the leverage)'])
-        self.assertIsNotNone(exhibits.garbled('The our most generous case, above the share price by is $621'))
+        self.assertIsNotNone(exhibits.garbled('The the highest-value case, above the share price by is $621'))
         self.assertIsNone(exhibits.garbled("Walmart's operating margin was 4.2% in FY2026"))
 
 
@@ -531,7 +531,7 @@ class GapsAndLosses(unittest.TestCase):
                 self.assertTrue(ratios and all(v[-1] == 'n.m.' for v in ratios.values()), (ticker, ratios))
                 self.assertFalse(any(f['noun'] == 'net cash' for f in dl.facts), ticker)
                 for item in exhibits.candidate_claims(dl):
-                    self.assertNotIn('net cash', item['text'].replace('net cash in our bridge', ''), item['text'])
+                    self.assertNotIn('net cash', item['text'].replace('net cash in the bridge', ''), item['text'])
             rpi = cat['revenue_profit_indexed']
             self.assertTrue(rpi.available, (ticker, rpi.reason))
             self.assertFalse(any(f['metric'] == 'operating profit growth a year' for f in rpi.facts), ticker)

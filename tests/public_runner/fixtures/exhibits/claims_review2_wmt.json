@@ -526,7 +526,7 @@
    ]
   },
   "result": "impossible",
-  "text": "On the standard method at November 2026 rates, Walmart's value per share is $21 in our pessimistic case and $44 in our optimistic case"
+  "text": "On the standard method at November 2026 rates, Walmart's value per share is $21 in the pessimistic case and $44 in the optimistic case"
  },
  {
   "key": "scenarios",
@@ -540,7 +540,7 @@
    ]
   },
   "result": "impossible",
-  "text": "Walmart's value per share of $36 in our base case, on the standard method at November 2026 rates, is below its share price of $132 at the November 25, 2026 close"
+  "text": "Walmart's value per share of $36 in the base case, on the standard method at November 2026 rates, is below its share price of $132 at the November 25, 2026 close"
  },
  {
   "key": "scenarios",
@@ -553,7 +553,7 @@
    ]
   },
   "result": "impossible",
-  "text": "In our optimistic case, Walmart's operating margin is 5.7% in FY2036"
+  "text": "In the optimistic case, Walmart's operating margin is 5.7% in FY2036"
  },
  {
   "key": "value_grid",
@@ -566,7 +566,7 @@
    ]
   },
   "result": "impossible",
-  "text": "In our base case, with new capital earning 15% after the forecast at November 2026 rates, Walmart's value per share is $50"
+  "text": "In the base case, with new capital earning 15% after the forecast at November 2026 rates, Walmart's value per share is $50"
  },
  {
   "key": "value_grid",
@@ -579,7 +579,7 @@
    ]
   },
   "result": "impossible",
-  "text": "In our base case, with new capital earning 15% after the forecast at November 2026 rates, Walmart's value per share is $50"
+  "text": "In the base case, with new capital earning 15% after the forecast at November 2026 rates, Walmart's value per share is $50"
  },
  {
   "key": "pe_history",
@@ -713,7 +713,7 @@
    ]
   },
   "result": "impossible",
-  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising in equal steps from our FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising by the same amount each year from the FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
  },
  {
   "key": "required_margin_steps",
@@ -914,7 +914,7 @@
    ]
   },
   "result": "composed",
-  "text": "Our value per share is 27% of the November 25, 2026 share price in our base case, on the standard method at November 2026 rates"
+  "text": "The value per share is 27% of the November 25, 2026 share price in the base case, on the standard method at November 2026 rates"
  },
  {
   "key": "scenarios",
@@ -928,7 +928,7 @@
    ]
   },
   "result": "composed",
-  "text": "On the standard method at November 2026 rates, Walmart's value per share is $21 in our pessimistic case and $44 in our optimistic case"
+  "text": "On the standard method at November 2026 rates, Walmart's value per share is $21 in the pessimistic case and $44 in the optimistic case"
  },
  {
   "key": "scenarios",
@@ -941,7 +941,7 @@
    ]
   },
   "result": "composed",
-  "text": "Walmart's operating margin is 5.0% in FY2036 in our base case"
+  "text": "Walmart's operating margin is 5.0% in FY2036 in the base case"
  },
  {
   "key": "value_grid",
@@ -955,7 +955,7 @@
    ]
   },
   "result": "composed",
-  "text": "At $50, Walmart's value per share with new capital earning 15% after the forecast is above its $36 on the standard method in our base case at November 2026 rates"
+  "text": "At $50, Walmart's value per share with new capital earning 15% after the forecast is above its $36 on the standard method in the base case at November 2026 rates"
  },
  {
   "key": "value_grid",
@@ -968,7 +968,7 @@
    ]
   },
   "result": "composed",
-  "text": "In our base case, with new capital earning 15% after the forecast at the median rates of the last ten years, Walmart's value per share is $66"
+  "text": "In the base case, with new capital earning 15% after the forecast at the median rates of the last ten years, Walmart's value per share is $66"
  },
  {
   "key": "pe_history",
@@ -1050,7 +1050,7 @@
    ]
   },
   "result": "composed",
-  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036 on a path rising in equal steps from our FY2027 forecast"
+  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036 on a path rising by the same amount each year from the FY2027 forecast"
  },
  {
   "key": "required_margin_steps",
@@ -1063,7 +1063,7 @@
    ]
   },
   "result": "composed",
-  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising in equal steps from our FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on a path rising by the same amount each year from the FY2027 forecast is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
  },
  {
   "key": "segment_shares",

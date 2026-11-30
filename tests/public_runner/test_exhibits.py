@@ -320,7 +320,7 @@ class ComposedTitles(unittest.TestCase):
             (cat['cash_uses'], 'share', [fact(cat['cash_uses'], metric='dividends as a share of operating cash flow')['id']], 0,
              "Dividends accounted for 20.7% of Walmart's operating cash flow from FY2012 to FY2026"),
             (cat['scenarios'], 'values', [fact(cat['scenarios'], metric='value per share', entity=e)['id'] for e in ('Pessimistic', 'Base', 'Optimistic')], 0,
-             "Walmart's value per share is $21 in our pessimistic case, $36 in our base case and $44 in our optimistic case on the standard method at November 2026 rates"),
+             "Walmart's value per share is $21 in the pessimistic case, $36 in the base case and $44 in the optimistic case on the standard method at November 2026 rates"),
         ]
         for record, kind, ids, variant, text in cases:
             title = compose(record, kind, *ids, variant=variant)
@@ -512,7 +512,7 @@ class ReviewOneFixes(unittest.TestCase):
         cat = build('KO', cases=True)
         facts = {f['metric']: f.get('value') for f in cat['value_steps'].facts}
         self.assertNotIn('price not reached on this path', facts)
-        self.assertGreater(facts['most generous case above the price by'], 0)
+        self.assertGreater(facts['highest-value case above the price by'], 0)
         self.assertTrue(any(r[1].startswith('($') for r in cat['value_steps'].data['rows'] if r[1]))
         turn = next(f for f in build('GOOGL')['margin_turnover'].facts if f['metric'] == 'capital turnover' and f['kind'] == 'change')
         self.assertEqual(turn['from'], '10 years earlier')
@@ -529,7 +529,7 @@ class ReviewOneFixes(unittest.TestCase):
     def test_signposts_tell_the_paths_apart(self):   # M8
         cat = walmart()
         record = cat['signposts']
-        self.assertIn('noise band', record.subtitle)
+        self.assertIn('range of error', record.subtitle)
         band = next(f['value'] for f in record.facts if f['id'] == 'noise_band')
         first = record.data['rows'][0]
         base, price_paths = float(first[2].strip('%')), [float(c.strip('%')) for c in first[4:]]
@@ -633,7 +633,7 @@ class ReviewTwoFixes(unittest.TestCase):
         self.assertTrue(walmart()['equity_bridge'].data['rows'][1][1].startswith('('))   # a deduction, in parentheses
         # The debt table carries the bridge's own net debt, so the two exhibits cannot disagree.
         last = build('AAPL')['debt_leases'].data['rows'][-1]
-        self.assertEqual(last[0], 'Net cash in our bridge to equity')
+        self.assertEqual(last[0], 'Net cash in the bridge to equity')
         self.assertEqual(last[-1], '56.8')
         self.assertIn('long-term marketable securities', build('AAPL')['debt_leases'].source)
 
@@ -768,10 +768,10 @@ class ReviewTwoFixes(unittest.TestCase):
     def test_value_steps_split_the_optimistic_forecast(self):   # m11
         record = walmart()['value_steps']
         labels = [r[0] for r in record.data['rows']]
-        self.assertIn('Our optimistic forecast, at base-case margins', labels)
-        self.assertIn('Our optimistic margins', labels)
+        self.assertIn('The optimistic forecast, at base-case margins', labels)
+        self.assertIn('The optimistic margins', labels)
         step = fact(record, id='optimistic_margin_step')
-        self.assertIn('with our optimistic ones', compose(record, 'effect', step['id']).text)
+        self.assertIn('with the optimistic ones', compose(record, 'effect', step['id']).text)
 
     def test_expense_ratio_extremes_are_changes(self):   # m13
         record = walmart()['expense_ratio_change']

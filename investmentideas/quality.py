@@ -1439,6 +1439,7 @@ REPORT_BOLD_TARGET = (0.07, 0.18)      # the whole body (rule 12), widened with 
 REPORT_BOLD_MIN_WORDS = 4              # a shorter bold span is a label or a lone number, never a complete claim
 REPORT_BOLD_LABELS = ('The answer', 'Contents', 'TL;DR:', 'Key takeaways:', 'Notes:')   # the dialect's own labels
 REPORT_BULLET_LABEL_WORDS = (2, 5)     # a bold lead-in on an evidence bullet: "Fees are running ahead."
+REPORT_LENGTH = (4800, 6200)           # "What the report is": the body's words of prose; below or above is a major finding
 REPORT_PAGES = (20, 40)                # "about twenty-eight printed pages of body" (What the report is)
 REPORT_WORDS_PER_PAGE = (120, 260)     # "170 to 220 words of prose a page", with room for exhibit-heavy pages
 REPORT_EMPTY_SHARE = 0.20              # report_html.MAX_EMPTY: no page but a section's last more empty than this
@@ -1466,6 +1467,27 @@ REPORT_BANNED = (
      r'\b(?:base|bull|bear|optimistic|pessimistic)\s+(?:case|scenario|path)\s+(?:is\s+)?(?:weighted|has\s+an?\s+'
      r'(?:\d{1,3}\s?%\s+)?(?:probability|chance|likelihood))\b|\b\d{1,3}\s?%\s+(?:probability|chance|likelihood)\b',
      'a probability on a scenario (the scenarios carry none)'),
+    # Recommendation wording the list above does not name (owner: valuation research, no advice): a "Recommendation:"
+    # label, a short (or a long) as a thing to do, an attractive opportunity or entry, the shares called cheap or
+    # expensive, over- or undervalued, and a return buyers can expect.
+    (r'\brecommendations?\s*:|\b(?:our|my|the)\s+recommendation\b|\bwe\s+recommend\b|\bavoid\s+the\s+(?:shares|stock)\b',
+     'a recommendation (valuation research only)'),
+    (r'\b(?:is|are|was|were|be|as|remains?|looks?\s+like)\s+an?\s+(?:good\s+|clear\s+|obvious\s+|natural\s+)?(?:short|long)'
+     r'(?:\s+(?:at|here|now|candidate|position|opportunity|idea|trade)\b|\s*[.;,:]|\s*$)|'
+     r'\ban?\s+(?:short|long)\s+(?:candidate|position|opportunity|idea|trade)\b|\b(?:go|going|gone|stay|stays|staying)\s+(?:short|long)\b|'
+     r'\bshort\s+the\s+(?:stock|shares)\b', 'a short or long call (valuation research only)'),
+    (r'\battractive\s+(?:opportunit\w+|entry|buy|investment|purchase|setup)\b|\bbargain\b|\bsteal\b',
+     'an attractive opportunity or entry (valuation research only)'),
+    (r'\b(?:shares?|stock|equity|company|price|valuation)\b[^.;\n]{0,40}\b(?:cheap|cheaply|expensive|pricey|inexpensive)\b|'
+     r'\b(?:cheap|cheaply|expensive|pricey|inexpensive)\b[^.;\n]{0,40}\b(?:shares?|stock)\b',
+     'the shares called cheap or expensive (valuation research only: write value / price)'),
+    (r'\b(?:over|under)[- ]?valued\b|\b(?:over|under)[- ]?priced\b|\bundervaluation\b|\bovervaluation\b',
+     'overvalued or undervalued (valuation research only: write value / price)'),
+    (r'\b(?:buyers?|investors?|purchasers?|shareholders?)\b[^.;\n]{0,80}\b(?:can\s+expect|should\s+expect|expects?|would\s+earn|'
+     r'will\s+earn|earns?|stand\s+to\s+(?:earn|make|gain)|make|receive)\b[^.;\n]{0,50}\b(?:returns?|a\s+year|annually|per\s+year)\b|'
+     r'\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b[^.;\n]{0,60}\b(?:buy\w*|shares?|stock|investors?)\b|'
+     r'\b(?:buy\w*|shares?|stock|investors?)\b[^.;\n]{0,60}\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b',
+     'an expected return for buyers (valuation research only)'),
     (r'\bsaved\s+run\b|\bthe\s+engine\b|\bengine\'s\b|\bPython\b|\bthe\s+prompt\b|\bLLM\b|\blanguage\s+model\b|'
      r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b|\bhouse\s+rule\b|'
      r'\bat\s+the\s+end\s+of\s+the\s+search\b|\bone\s+rate\s+that\s+gives\s+the\s+house\s+value\b|\bgrid\s+point\b',
@@ -1498,7 +1520,7 @@ REPORT_NOT_CARRIED = (
 # of others are left out).
 REPORT_FIRST_PERSON = re.compile(
     r"(?<![\w.])(?:(?<!Item\s)(?<!Part\s)(?<!Class\s)(?<!Tier\s)(?<!Type\s)(?<!Appendix\s)(?<!War\s)(?-i:I)(?:'m|'d|'ve|'ll)?|"
-    r"my|mine|myself|we(?:'re|'ve|'ll|'d)?|our|ours|ourselves)(?![\w.])", re.I)
+    r"my|mine|myself|we(?:[\u2019'](?:re|ve|ll|d))?|our|ours|ourselves|(?-i:[Uu]s)(?!-)|let[\u2019']s|let\s+us)(?![\w.])", re.I)
 
 # ---- the report's voice, house style v0.14 (owner decisions of 29 November 2026): a neutral voice, long-form prose in the
 # manner of a research paper under plain descriptive headings, a short TL;DR and an abstract on page 1. Thresholds follow
@@ -1519,16 +1541,19 @@ REPORT_TAKEAWAYS_MAX = 4               # key takeaways are optional
 REPORT_ABSTRACT_WORDS = (90, 150)      # "an abstract-style summary paragraph of about 120 words"
 # Coined method terms: the report says these things in plain words (the posts use none of them).
 REPORT_BANNED_TERMS = (
-    (r'\bmost\s+generous\s+terms\b', 'most generous terms'), (r'\bequal\s+steps\b', 'equal steps'),
-    (r'\bsame\s+points\b', 'same points'), (r'\bnoise\s+bands?\b', 'noise band'), (r'\bfee\s+route\b', 'fee route'),
-    (r"\bthe\s+price[\u2019']s\s+path\b", "the price's path"),
-    (r"\bsignposts[\u2019']\s+measure\b", "signposts' measure"), (r'\breturn\s+convention\b', 'return convention'),
+    (r'\bmost[\s-]+generous[\s-]+terms\b', 'most generous terms'), (r'\bequal[\s-]+steps?\b', 'equal steps'),
+    (r'\bsame[\s-]+points\b', 'same points'), (r'\bnoise[\s-]+bands?\b', 'noise band'), (r'\bfee[\s-]+routes?\b', 'fee route'),
+    (r"\bthe\s+price[\u2019']s\s+paths?\b", "the price's path"),
+    (r"\bsignposts[\u2019']\s+measure\b", "signposts' measure"), (r'\breturn[\s-]+conventions?\b', 'return convention'),
     (r'\bgive[- ]?backs?\b', 'give-back'))
 # Conclusion labels and other stock labels (owner, 29 November 2026: "super AI-written"). The conclusion is stated plainly
 # in the prose; no phrase stands in as its label. "Key takeaways:" and "TL;DR:" are the page-1 labels the style asks for.
 REPORT_BANNED_LABELS = (
     (r'^\W*(?:the|my|our|an?)?\s*(?:read|assessment|bottom\s+line|take|verdict|key\s+insight|key\s+takeaway|takeaway|final\s+word|'
-     r'conclusion|summary|overall|in\s+short|in\s+sum)\s*(?::|$)', 'a label standing in for the conclusion'),
+     r'conclusion|summary|overall|in\s+short|in\s+sum|net|key\s+point|what\s+this\s+means|all\s+told)\s*(?::|$)',
+     'a label standing in for the conclusion'),
+    (r'(?:^|[.!?]\s+)\W*(?:all\s+told|in\s+short|in\s+sum|to\s+sum\s+up|to\s+summari[sz]e|what\s+this\s+means),',
+     'a stock phrase standing in for the conclusion'),
     (r'\b(?:my|our)\s+(?:read|take|assessment|verdict)\b', '"my read", "our take" and the like'),
     (r'\bthe\s+(?:read|verdict|key\s+insight|takeaway)\b(?!-)', '"the read", "the verdict", "the takeaway" and the like'),
     (r'\bbottom\s+line\b', '"bottom line"'),
@@ -1537,12 +1562,23 @@ REPORT_BANNED_LABELS = (
 REPORT_NAVIGATION = re.compile(
     r'\b(?:sections?|cases?|proofs?|versions?|rounds?)\s+\d+(?:\.\d+)?\b|\bv\d+(?:\.\d+)+\b|\btables?\s+[A-Z]\d+\b|'
     r'\b(?:Inputs|Cases|Checks|Historicals|Peers|Model)\s+(?:sheet|tab)\b|\bthis\s+(?:version|draft)\b|'
-    r'\b(?:previous|earlier|prior)\s+(?:version|draft)s?\b', re.I)
+    r'\b(?:previous|earlier|prior)\s+(?:version|draft)s?\b|\u00a7\s*\d+|'
+    r'\b(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+(?:section|appendix)\b|'
+    r'\bscenarios?\s+\d+\b', re.I)
 REPORT_NOTICE_PHRASES = ('an ai system wrote', 'public filings, market data and the attached model', 'valuation research',
                          'not investment advice', 'public information', 'check the source')
 REPORT_PROTOTYPE_LINE = re.compile(r'\bhand[- ]built\b|\bprototype\b', re.I)
 # Owner decision of 29 November 2026: the notice no longer claims an author's views or states a holding.
-REPORT_NOTICE_REMOVED = re.compile(r"\bviews\s+are\s+the\s+author'?s\s+own\b|\bposition\s+in\s+[^.]{1,60}\s+is\s+disclosed\b", re.I)
+REPORT_NOTICE_REMOVED = re.compile(
+    r"\bviews?\s+(?:expressed\s+)?(?:here\s+)?(?:are|is)\s+(?:solely\s+|entirely\s+)?(?:the\s+)?(?:author|writer)(?:'?s)?(?:\s+own)?\b|"
+    r"\bthe\s+(?:author|writer)(?:'?s)?\s+(?:own\s+)?(?:views?|opinions?|holdings?|positions?|interests?|disclosures?)\b|"
+    r"\b(?:author|writer)(?:'?s)?\s+(?:holds?|owns?|has|had|is|does\s+not\s+(?:hold|own)|doesn'?t\s+(?:hold|own)|"
+    r"discloses?|declares?)\b[^.;\n]{0,40}\b(?:position|shares?|stake|holdings?|long|short|interest)\b|"
+    r"(?:^|[.!?]\s+)\W*no\s+(?:position|stake|holdings?)\s+in\b|"
+    r"\bposition\s+in\s+[^.]{1,60}\s+is\s+disclosed\b|\bdisclosures?:\s*(?:the\s+)?(?:author|writer)\b|"
+    r"\b(?:the\s+)?author\s+(?:and|or)\s+(?:his|her|their)\s+(?:family|firm|clients?)\b|"
+    r"(?:^|(?<=[.!?*])[ \t]+)[\s*_>#-]*(?:written\s+|authored\s+|prepared\s+)?by\s+(?:(?-i:[A-Z])[\w.'\u2019-]*\s+){1,3}(?-i:[A-Z])[\w.'\u2019-]*"
+    r"(?:,?\s+(?:CFA|CPA|MBA|PhD|Ph\.D\.|Esq\.?|Jr\.?|Sr\.?))*[\s*_.]*$|(?:^|(?<=[.!?*])[ \t]+)[\s*_>#-]*author\s*:", re.I | re.M)
 
 # British spellings (rule 12: American spelling). A short, high-precision list.
 REPORT_BRITISH = re.compile(
@@ -2121,8 +2157,27 @@ def report_checks(material):
                if section != 'Opening' and not section.startswith('Appendix') and kind in ('p', 'item', 'quote')
                for m in re.finditer(r'\*\*(?=\S)(.+?)(?<=\S)\*\*', text)]
     if in_body:
-        issues.append(_report_issue('bold-use', 'minor', 'Bold in the body sections: the body is plain prose (rule 12).',
+        issues.append(_report_issue('bold-use', 'major', 'Bold in the body sections: the body is plain prose (rule 12).',
                                     'Remove the bold; the exhibits and the headings carry the emphasis.', in_body))
+    # Length (What the report is): 4,800 to 6,200 words of prose. A report outside it is not final; the fix call hears of it.
+    # A tool that runs a placeholder writer (tools/offline_e2e.py) or a unit test on a short body exempts itself by name,
+    # with ``material['length_range']`` or by setting REPORT_LENGTH; a real run does neither.
+    words = len(prose.split())
+    low_words, high_words = material.get('length_range') or REPORT_LENGTH
+    if not low_words <= words <= high_words:
+        issues.append(_report_issue('report-length', 'major', f'The body holds {words:,} words of prose; the report runs '
+                                    f'{low_words:,} to {high_words:,} (What the report is).',
+                                    ('Add analysis where the outline is thin: the evidence, the argument and the alternatives, '
+                                     'not padding.' if words < low_words else
+                                     'Cut repetition and what an exhibit already shows, section by section.'),
+                                    [f'{words:,} words against {low_words:,} to {high_words:,}']))
+    # A question-and-answer opener (rule 5: there is none; version 3.2 tried it and was turned down).
+    qa = [f'{section}: {text[:80]}' for section, kind, text in report_paragraphs(draft)
+          if kind in ('p', 'item', 'quote') and section != 'Sources' and
+          re.match(r'^\W{0,4}(?:Q|Question)\s*[:.]\s|^\W{0,4}(?:A|Answer)\s*:\s', text)]
+    if qa:
+        issues.append(_report_issue('qa-opener', 'major', 'A "Q:" or "A:" opener: the report has no question-and-answer '
+                                    'sections (rule 5).', 'Open with the claim; no question first.', qa))
     # Bans, dashes and the voice fails over everything the writer wrote: title, headings, prose, evidence-table text.
     banned, dashes, voice = [], [], []
     for section, kind, text, _ in units + evidence_units:
@@ -2342,6 +2397,18 @@ def style_problems(text):
     return out
 
 
+def code_style_problems(where, text):
+    """``style_problems`` for text that code writes. A source line names the model sheet it draws on ("Model sheet:
+    Inputs.", rule 11: each exhibit names its source and its sheet); that is a source, not navigation inside a sentence."""
+    if str(where).endswith(' title'):
+        text = re.sub(r'^\s*Table\s+[A-Z]\d+\.\s*', '', text)      # the appendix table's own number is its label
+    found = style_problems(text)
+    if 'source' in str(where) or 'note' in str(where):
+        found = [(check, fragment) for check, fragment in found
+                 if not (check == 'prose-navigation' and re.search(r'\bsheet\b', fragment, re.I))]
+    return found
+
+
 def _tldr_issues(draft):
     """Page 1 (v0.14): the answer box opens with a bold TL;DR of three short sentences; an abstract-style paragraph of about
     120 words follows; key takeaways are optional, at most four short bullets."""
@@ -2418,6 +2485,15 @@ def _tldr_issues(draft):
     return []
 
 
+_NOTICE_PARAGRAPH = re.compile(r'(?m)^\W*Notice\.[^\n]*(?:\n(?!\s*\n)[^\n]*)*')
+
+
+def closing_notice_text(reading):
+    """The closing notice's own paragraph in the reading copy ("Notice. An AI system wrote ..."), or ''."""
+    match = _NOTICE_PARAGRAPH.search(reading or '')
+    return match.group(0) if match else ''
+
+
 def _voice_issues(material, draft, units, evidence_units):
     """The published voice's free checks (house style v0.14): number density, sentence length, navigation, coined terms,
     conclusion labels, the first person, the headings, lists, page 1 and the disclosure."""
@@ -2452,6 +2528,14 @@ def _voice_issues(material, draft, units, evidence_units):
     sentences = [(section, s) for section, kind, text in body for s in report_sentences(text)]
     counts = [(section, s, _figure_count(s)) for section, s in sentences]
     over = [f'{n} figures ({section}): {s[:150]}' for section, s, n in counts if n > REPORT_FIGURES_PER_SENTENCE]
+    # Page 1 (the summary paragraph, which the body count leaves out) and every heading are held to the same limit.
+    front = draft.split('\n## ', 1)[0]
+    front = front[:front.find('[[contents]]')] if '[[contents]]' in front else front
+    over += [f'{_figure_count(s)} figures (page 1): {s[:150]}' for section, kind, text in report_paragraphs(front)
+             if kind == 'p' and not text.startswith(('*', '[[', '#')) for s in report_sentences(strip_citations(text))
+             if _figure_count(s) > REPORT_FIGURES_PER_SENTENCE]
+    over += [f'{_figure_count(text)} figures (heading): {text[:150]}' for section, kind, text, _ in units
+             if kind == 'heading' and _figure_count(text) > REPORT_FIGURES_PER_SENTENCE]
     if over:
         issues.append(_report_issue('figure-density', 'major', f'Sentences with more than {REPORT_FIGURES_PER_SENTENCE} '
                                     'figures: one fact a sentence, the exhibit carries the rest (V2).',
@@ -2501,21 +2585,29 @@ def _voice_issues(material, draft, units, evidence_units):
         issues.append(_report_issue('exhibit-read-twice', 'minor', 'The prose interprets an exhibit more than once (rule 10).',
                                     'Interpret each exhibit once, where it is placed.', twice))
     issues += _tldr_issues(draft)
-    # Disclosure: the closing notice in the brand's words and the AI-written notice; no "hand-built prototype" line.
-    low = reading.lower()
+    # Disclosure: the closing notice in the brand's words and the AI-written notice; no "hand-built prototype" line. Each
+    # required phrase is looked for in the notice paragraph itself (a phrase on page 1 does not stand in for it), and no
+    # author or holdings line stands anywhere in the copy or the draft.
+    notice = closing_notice_text(reading)
+    low = notice.lower()
     ai_phrases = ('an ai system wrote', 'public filings, market data and the attached model', 'valuation research')
     missing = [phrase for phrase in REPORT_NOTICE_PHRASES
                if phrase not in low and not (phrase in ai_phrases and material.get('owner_lines_approved'))]
+    if not notice:
+        missing = ['the closing notice paragraph ("Notice. ...")'] + missing
     hand = [m.group(0) for m in REPORT_PROTOTYPE_LINE.finditer(reading)]
-    hand += [m.group(0) for m in REPORT_NOTICE_REMOVED.finditer(reading)]
+    hand += [m.group(0).strip() for m in REPORT_NOTICE_REMOVED.finditer(reading)]
+    hand += [m.group(0).strip() for m in REPORT_NOTICE_REMOVED.finditer(draft) if m.group(0).strip() not in hand]
     if missing or hand:
         issues.append(_report_issue('ai-notice', 'major', 'The closing notice is missing or wrong: it says an AI system wrote '
                                     'the report from public filings, market data and the attached model, as valuation research '
                                     'and not investment advice, and carries the brand\'s disclaimer wording; it claims no '
-                                    'author\'s views and states no holdings; a pipeline-written report is not hand-built.',
+                                    'author\'s views and states no holdings; no byline or holdings line stands anywhere; a '
+                                    'pipeline-written report is not hand-built.',
                                     'Python writes the closing notice; restore it, and drop any "hand-built prototype", '
-                                    '"views are the author\'s own" or holdings line.',
-                                    [f'missing: {phrase}' for phrase in missing] + [f'"{x}" in a pipeline report' for x in hand]))
+                                    '"views are the author\'s own", byline or holdings line.',
+                                    [f'missing from the notice paragraph: {phrase}' for phrase in missing] +
+                                    [f'"{x}" in a pipeline report' for x in hand]))
     return issues
 
 
@@ -2573,9 +2665,11 @@ def _code_text_issues(material, pool):
     for entry in material.get('code_texts') or []:
         where, text = entry[0], entry[1]
         claims = entry[2] if len(entry) > 2 else ()
-        b, d, _ = _text_checks(text)
+        b, d, v = _text_checks(text)
         items += [f'{where}: {x}' for x in b]
         items += [f'{where}: dash "{x}"' for x in d]
+        items += [f'{where}: voice: {x}' for x in v]
+        items += [f'{where}: {check}: {fragment}' for check, fragment in code_style_problems(where, text)]
         if pool is not None:
             # A figure code printed from a known source (a tile's fact, an exhibit's grid bound) is read against that
             # source alone: it must be the source's value at the printed rounding and unit, or it is a problem here.
@@ -2587,10 +2681,16 @@ def _code_text_issues(material, pool):
             rules = _DISPLAY_RULE.sub(' ', text)
             items += [f'{where}: {row["figure"]}: {row["reason"]}' for row in RT.trace_text(pool, rules, where=where)
                       if row['status'] == 'untraced']
+    # The words of every exhibit's labels and cells (table rows, series names, steps): the voice and the bans, no figures.
+    for where, text in material.get('code_labels') or []:
+        b, d, v = _text_checks(text)
+        items += [f'{where}: {x}' for x in b] + [f'{where}: dash "{x}"' for x in d] + [f'{where}: voice: {x}' for x in v]
+        items += [f'{where}: {check}: {fragment}' for check, fragment in code_style_problems(where, text)]
     out = []
     if items:
-        out.append(_report_issue('code-text', 'major', 'Text that code writes (a title, subtitle, source line, tile, the '
-                                 'meta line or the financial appendix) breaks a rule or prints a figure that traces to '
+        out.append(_report_issue('code-text', 'major', 'Text that code writes (a title, subtitle, source line, label, tile, '
+                                 'the meta line or the financial appendix) breaks a rule (the bans, a dash, the voice rules: '
+                                 'no first person, label, coined term or navigation) or prints a figure that traces to '
                                  'nothing.', 'A code fix (the writer cannot answer this).', items))
     # One name for each line (rule 10), across what code writes and the prose: graded as the prose's own check is.
     code = '\n'.join(entry[1] for entry in material.get('code_texts') or [])

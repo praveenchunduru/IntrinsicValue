@@ -19,7 +19,7 @@ import re
 
 from . import exhibits, report_trace
 from .quality import (WRITING_STANDARD, citations, parse_json, report_paragraphs, strip_citations, style_problems,
-                      REPORT_BANNED, REPORT_DASHES, VOICE_FAIL, VOICE_BANNED, writer_units)
+                      REPORT_BANNED, REPORT_DASHES, REPORT_NOTICE_REMOVED, VOICE_FAIL, VOICE_BANNED, writer_units)
 
 SCHEMA = 'intrinsicvalue.report-draft/1'
 # The order of "What the report is" (v0.10, where the year so far is a section of its own). Each numbered section
@@ -811,6 +811,8 @@ def edit_problem(quote, replacement, finding, pool, body=None):
     for pattern, why in REPORT_BANNED:
         if len(re.findall(pattern, new, re.I)) > len(re.findall(pattern, old, re.I)):
             return 'replacement adds a banned word: ' + why
+    if len(REPORT_NOTICE_REMOVED.findall(new)) > len(REPORT_NOTICE_REMOVED.findall(old)):
+        return 'replacement adds an author, byline or holdings line (the report states none)'
     for pattern, why in VOICE_FAIL:
         if len(re.findall(pattern, new, re.I)) > len(re.findall(pattern, old, re.I)):
             return 'replacement adds a voice fail: ' + why
