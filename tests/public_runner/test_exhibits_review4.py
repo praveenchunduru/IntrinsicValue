@@ -5,6 +5,7 @@ never printed as a record or a rank; B4 a residual is not set against a price; B
 gap in the inputs skips or caps and never fails; M3 evidence tables agree with their columns and rows; N1 the scope gate,
 not the SIC code, says a filer is financial; and the minors. Fixtures: fixtures/exhibits/<TICKER>.json.
 """
+import copy
 import itertools
 import re
 import sys
@@ -643,9 +644,18 @@ class TheTablesOwnPrecision(unittest.TestCase):
         wmt = catalog('WMT').by_key['margin_structure']
         change = next(f for f in wmt.facts if f['kind'] == 'change' and f['noun'] == 'gross margin')
         self.assertLess(abs(float(change['value'])), 0.0005)
-        texts = texts_of(wmt, {'type': 'change', 'facts': [change['id']]})
-        self.assertTrue(texts)
-        for text in texts:
+        # Walmart's ends print 25.0% and 24.9%: "held" would contradict the exhibit's own table, so no claim is made.
+        self.assertEqual(texts_of(wmt, {'type': 'change', 'facts': [change['id']]}), [])
+        title = exhibits.compose_title(wmt, {'type': 'change', 'facts': [change['id']]})
+        self.assertFalse(title.ok)
+        self.assertIn('print apart', title.problems[0])
+        # Where the two ends print alike, the change is told as level, at the end's own precision.
+        same = dict(change, start=0.2491, end=0.2494, value=0.0003, id='planted_level')
+        record = copy.copy(wmt)
+        record.facts = [same]
+        planted = texts_of(record, {'type': 'change', 'facts': ['planted_level']})
+        self.assertTrue(planted)
+        for text in planted:
             self.assertRegex(text, r'\b(held at|was level at) 24\.9%')
             self.assertNotRegex(text, r'0\.0\d? points|fell|rose')
         count = 0

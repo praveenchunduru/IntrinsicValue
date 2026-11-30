@@ -1561,6 +1561,12 @@ def _t_change(fs, p):
     if size is None or _level(f['start'], f['end']):
         if _nil(f):
             return [_s(np_, _verb(f, 'was unchanged at', 'is unchanged at'), end, when, cond) + tail]
+        # Where the two ends print apart (25.0% and 24.9%) though the change rounds to nothing, "held" would contradict the
+        # exhibit's own table and a printed change would need a decimal the table does not show: no claim at this precision.
+        start = figure(f['unit'], f['start'], p)
+        if start != end:
+            raise ClaimError(f'{f["id"]}: the two ends print apart ({start} and {end}) while the change rounds to '
+                             f'nothing, so neither a level nor a change is true at the table\'s precision')
         # A change that rounds to nothing at the table's precision is level, and is not printed: "held at 24.9%".
         return [_s(np_, _verb(f, 'held at', 'holds at'), end, when, cond) + tail,
                 _s(_lead(when), np_, _verb(f, 'was level at', 'is level at'), end, cond) + tail]

@@ -257,8 +257,8 @@
     "walmart_gross_margin_change_fy2026"
    ]
   },
-  "result": "impossible",
-  "text": "Walmart's gross margin held at 24.9% from FY2012 to FY2026"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "peer_economics",
