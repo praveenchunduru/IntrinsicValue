@@ -1182,8 +1182,8 @@ def collect_and_check(ticker, **kwargs):
     captured, payloads = {}, {}
     original, reader = history.face_statements, history._Retriever.json
 
-    def capture(cik, filing, retriever, facts=None):
-        face = original(cik, filing, retriever, facts)
+    def capture(cik, filing, retriever, facts=None, **options):   # options: face_statements' keywords (jev_client)
+        face = original(cik, filing, retriever, facts, **options)
         captured[face['accession']] = face
         return face
 
@@ -1356,8 +1356,8 @@ def export_fixtures(target, cache, slice_spec=SLICE):
         captured = {}
         face_reader = history.face_statements
 
-        def capture(cik, filing, retriever, facts=None):
-            found = face_reader(cik, filing, retriever, facts)
+        def capture(cik, filing, retriever, facts=None, **options):   # options: face_statements' keywords (jev_client)
+            found = face_reader(cik, filing, retriever, facts, **options)
             captured[found['accession']] = (filing, found, facts)
             return found
         history.face_statements = capture
