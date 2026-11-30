@@ -39,13 +39,14 @@ def planted_price(ticker, factor):
 
 UP = re.compile(r'\b(rising|rises?|rose|raises?|raised|added|grows?|grew)\b', re.I)
 DOWN = re.compile(r'\b(falling|falls?|fell|lowers|lowered|taken|cut)\b', re.I)
-NEGATED = re.compile(r'\b(?:did not|does not) (?:rise|fall)\b', re.I)
+NEGATED = re.compile(r'\b(?:did not|does not) (?:rise|fall)\b|\bamount that grows evenly\b', re.I)   # the size of the amount added, not a direction
 NAMES = ('noun', 'part', 'of', 'on', 'metric', 'predicate', 'suffix', 'caveat')
 
 
 def fact_sign(f):
     """The sign of the figures a fact describes, from its data: a change by its direction, a figure that is itself a change
-    or a growth rate by its sign, a path the share price requires by the sign of the end less the start, a streak by its claim."""
+    or a growth rate by its sign, a path the share price requires by the sign of the amount it adds to the base case (its end less the base case's end),
+    a streak by its claim."""
     if f['kind'] == 'change':
         return f.get('direction')
     if f['kind'] == 'all':
@@ -112,12 +113,12 @@ class DirectionWordsFollowTheirSigns(unittest.TestCase):
         self.assertGreater(count, 150)
 
     def test_the_sign_a_path_fact_carries_is_the_sign_of_its_own_data(self):
-        """The required end margin less the first-year forecast (a ramp), or the required average less the base case's average."""
+        """The required end margin less the base case's last-year margin (a ramp), or the required average less the base case's average."""
         seen = set()
         for ticker in TICKERS:
             cat = cases_catalog(ticker)
             inp = cat.inputs
-            first = float(inp.cf('base', 1, 'ebit_margin'))
+            first = float(inp.cf('base', inp.horizon, 'ebit_margin'))
             average = sum(float(inp.cf('base', t, 'ebit_margin')) for t in range(1, inp.horizon + 1)) / inp.horizon
             for key, start in (('required_margin_steps', first), ('required_margin_level', average), ('margin_paths', first)):
                 if not cat[key].available:
@@ -154,16 +155,16 @@ class DirectionWordsFollowTheirSigns(unittest.TestCase):
     def test_the_reviewers_lines_say_move_where_the_paths_differ_in_sign(self):
         for ticker in ('MSFT', 'GOOGL'):
             cat = cases_catalog(ticker)
-            self.assertIn('move by the same amount each year', cat['signposts'].source)
+            self.assertIn("the base case's margins plus an amount that grows evenly to the last forecast year", cat['signposts'].source)
             self.assertNotRegex(cat['required_margin_steps'].subtitle, r'\brises\b')
             self.assertIn('is moved by the same amount', cat['required_margin_level'].subtitle)
             titles = [i['text'] for key in ('required_margin_steps', 'margin_paths') for i in exhibits.candidate_claims(cat[key])]
-            self.assertTrue([t for t in titles if 'on a path falling by the same amount each year' in t])
-            self.assertFalse([t for t in titles if re.search(r'operating margin of \d+\.\d% in \S+ on a path rising', t) and float(re.search(r'margin of ([\d.]+)%', t).group(1)) < 40])
+            self.assertTrue([t for t in titles if "on the base case's margins lowered by an amount that grows evenly" in t])
+            self.assertFalse([t for t in titles if re.search(r"operating margin of \d+\.\d% in \S+ on the base case's margins raised", t) and float(re.search(r'margin of ([\d.]+)%', t).group(1)) < 40])
 
     def test_planted_prices_above_and_below_flip_the_words_of_the_same_exhibits(self):
         for ticker in ('KO', 'MSFT'):
-            for factor, word, other in ((0.3, 'falling', 'rising'), (3.0, 'rising', 'falling')):
+            for factor, word, other in ((0.3, 'lowered', 'raised'), (3.0, 'raised', 'lowered')):
                 cat = planted_price(ticker, factor)
                 texts = []
                 for key in ('required_margin_steps', 'required_margin_level', 'margin_paths', 'value_by_terminal_margin'):
@@ -173,8 +174,8 @@ class DirectionWordsFollowTheirSigns(unittest.TestCase):
                 paths = [f for key in ('required_margin_steps', 'margin_paths') if cat[key].available for f in cat[key].facts if f.get('path') in ('up', 'down')]
                 self.assertTrue(paths, (ticker, factor))
                 if all(f['path'] == ('down' if word == 'falling' else 'up') for f in paths):
-                    self.assertTrue([t for t in texts if f'on a path {word} by the same amount' in t], (ticker, factor))
-                    self.assertFalse([t for t in texts if f'on a path {other} by the same amount' in t], (ticker, factor))
+                    self.assertTrue([t for t in texts if f"on the base case's margins {word} by an amount that grows evenly" in t], (ticker, factor))
+                    self.assertFalse([t for t in texts if f"on the base case's margins {other} by an amount that grows evenly" in t], (ticker, factor))
 
     def test_a_level_path_says_added_or_taken_by_its_sign(self):
         added = taken = 0
@@ -323,7 +324,7 @@ class Minors(unittest.TestCase):
         self.assertTrue([t for t in texts if '23.5x its FY2026 operating profit' in t], texts[:5])
         self.assertFalse([t for t in texts if re.search(r'at the share price is 23x its FY2026 operating profit', t)])
         wmt = cases_catalog('WMT')['required_margin_steps']
-        self.assertFalse([i['text'] for i in exhibits.candidate_claims(wmt) if 'margin of 12.6% in' in i['text']])
+        self.assertFalse([i['text'] for i in exhibits.candidate_claims(wmt) if 'margin of 12.65% in' in i['text']])   # the grid prints 12.6%, so no title prints more
 
     def test_m4_the_capex_notes_say_what_the_last_point_is(self):
         for ticker in TICKERS:

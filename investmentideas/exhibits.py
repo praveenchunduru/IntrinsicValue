@@ -433,8 +433,9 @@ MEASURES = ('level', 'rate', 'share', 'ratio', 'average', 'median', 'total', 'ef
 #               change ("rose 25 bp"), never as a level
 #   spread      the figure is a difference between two levels of a percent line, in points (a range of error); a level
 #   link        'be' when a share reads "is 27% of" rather than "accounts for 27% of"
-#   path        for a figure on a path that moves by the same amount each year: 'up', 'down', 'mixed' (the paths it is
-#               made from differ in sign) or 'flat'. The direction word of its time phrase comes from this sign, never from the shape
+#   path        for a figure on a path the share price requires (the base case's margins plus an amount that grows evenly):
+#               'up', 'down', 'mixed' (the paths it is made from differ in sign) or 'flat', the sign of that amount. The
+#               direction word of its time phrase comes from this sign, never from the shape
 #   beyond      for a record over the years shown, the latest year held before them at or beyond it, with
 #               beyond_value (rule 10: a record is checked against the full record held)
 # Every phrase is a closed unit: no comma outside a date in a time phrase or a condition (so a sentence never has
@@ -692,6 +693,9 @@ def _same(value):
     return float(f'{float(value):.10g}')
 
 
+STEADY_RANGE = 2.0   # a line that swings by more than this many times the change between its ends is not a trend from one end to the other
+
+
 class Exhibit:
     """One exhibit: available (spec, data, facts, cells) or skipped (reason)."""
 
@@ -767,7 +771,34 @@ class Exhibit:
                     out[k] = v
             facts.append(out)
         self.facts = facts
+        self._mark_steady()
         self._set_table_places()
+
+    def _mark_steady(self):
+        """A change between two years of a line the exhibit draws is told as a trend ("rose") only where the line's range between
+        them is within ``STEADY_RANGE`` times the change; where it swings by more, the fact carries ``steady`` False and is told as
+        a comparison of its two years. The line is the chart's series whose values at the two years are the fact's two figures
+        (up to one scale)."""
+        labels = [str(x) for x in (self.args or {}).get('x_labels') or []]
+        series = [s for s in (self.args or {}).get('series') or [] if isinstance(s, dict)]
+        if self.primitive != 'line_chart' or not labels or not series:
+            return
+        for fact in self.facts:
+            if fact.get('kind') != 'change' or fact.get('from') not in labels or fact.get('to') not in labels or fact.get('direction') not in ('up', 'down'):
+                continue
+            i, j = labels.index(fact['from']), labels.index(fact['to'])
+            if j - i < 2:
+                continue
+            for line in series:
+                values = line.get('values') or []
+                if len(values) <= j or not all(isinstance(values[k], (int, float)) for k in (i, j)) or not values[i] or not values[j]:
+                    continue
+                if abs(fact['start'] / values[i] - fact['end'] / values[j]) > 1e-6 * abs(fact['start'] / values[i]):
+                    continue
+                inner = [v for v in values[i:j + 1] if isinstance(v, (int, float))]
+                if max(inner) - min(inner) > STEADY_RANGE * abs(values[j] - values[i]):
+                    fact['steady'] = False
+                break
 
     def _set_table_places(self):
         """A figure the exhibit prints with fewer decimals than the house default (a column of 33%, a row of 6x, revenue in
@@ -826,6 +857,35 @@ class Exhibit:
                     fact['places'] = tp
             else:
                 fact['table_places'] = min(fact['places'], tp)
+        self._cap_at_chart()
+
+    def _chart_print(self):
+        """(units, decimals) a heat grid prints its cells at, from the chart's own format; None for any other exhibit."""
+        spec = (self.args or {}).get('spec') or {}
+        if self.primitive != 'heat_grid' or not spec.get('fmt'):
+            return None
+        probe = rc.formatter(spec['fmt'])(1234.5678)
+        decimals = len(probe.split('.')[1].rstrip('%x )')) if '.' in probe else 0
+        units = ('pct',) if probe.rstrip(')').endswith('%') else (('usd_per_share', 'usd') if '$' in probe else (('x', 'ratio') if probe.endswith('x') else ()))
+        return units, decimals
+
+    def _cap_at_chart(self):
+        """A title is never finer than what the reader sees: a figure a heat grid prints at fewer decimals than its table holds
+        is told at the grid's decimals. The fact carries ``places`` at most the chart's, and ``table_places`` too, the ceiling a
+        writer's explicit precision is clamped to."""
+        printed = self._chart_print()
+        if not printed:
+            return
+        units, decimals = printed
+        for fact in self.facts:
+            if fact.get('unit') not in units or fact.get('delta') or fact.get('spread') or fact.get('kind') not in ('level', 'extreme'):
+                continue
+            value = fact.get('value')
+            if not isinstance(value, (int, float)):
+                continue
+            now = fact['places'] if fact.get('places') is not None else _default_places(fact['unit'], value)
+            fact['places'] = min(now, decimals)
+            fact['table_places'] = min(fact.get('table_places', decimals), decimals)
 
     @property
     def available(self):
@@ -1702,6 +1762,15 @@ def _t_change(fs, p):
     up = f['direction'] == 'up'
     verb = _verb(f, 'rose', 'rises') if up else _verb(f, 'fell', 'falls')
     span = f.get('span')
+    if f.get('steady') is False and span:
+        # The line dips on the way between the two years: "rose" would tell a trend the chart does not show, so the two years are
+        # compared and nothing is said of the years between them.
+        try:
+            start_text, end_text = _apart(_fig_fn(f), [float(f['start']), float(f['end'])], f['unit'], p, 'the two ends')[0]
+        except ClaimError:
+            raise ClaimError(f'the two ends of {f["id"]} print alike at this precision')
+        return [_s(np_, _verb(f, 'was', 'is'), end_text, _at(span[1]), span[1] + ',', 'against', start_text, _at(span[0]), span[0], cond) + tail,
+                _s(f'{_at(span[1]).capitalize()} {span[1]},', np_, _verb(f, 'was', 'is'), end_text + ',', 'against', start_text, _at(span[0]), span[0], cond) + tail]
     try:
         start_text, end_text = _apart(_fig_fn(f), [float(f['start']), float(f['end'])], f['unit'], p, 'the two ends')[0]
     except ClaimError:
@@ -2899,8 +2968,8 @@ class Cases:
     Rates move as the engine's own rate rows move them: the pretax debt cost moves with the
     Treasury rate, terminal growth follows the Treasury rate, and a terminal return that
     follows the rate follows the new terminal rate. "level" adds the same amount to every
-    year's margin; "ramp" adds them by the same amount each year, nothing in year 1 and all of it in the
-    last year (the margin is then held). Parameters are {"value", "trace"} so that every
+    year's margin; "ramp" adds an amount that grows evenly, nothing in year 1 and all of it in the
+    last year, to the margins of the scenario, which keep their own year-to-year shape (the margin is then held). Parameters are {"value", "trace"} so that every
     input of a case is traced too.
     """
 

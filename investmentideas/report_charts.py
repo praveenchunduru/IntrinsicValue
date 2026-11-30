@@ -2383,12 +2383,25 @@ def mini_line(x_labels, series, spec=None):
           off data), fmt (gridlines), value_fmt (end labels), grid (values for gridlines; those
           outside the range are left out), forecast_from, width (240), height (150).
     A value with no neighbour is drawn as a dot.
+    A series may carry xs (one increasing number for each of its values, such as the day a period ends) and x_names (the
+    words for each of them): every point is then drawn at its own x, the first and last x labels sit at the smallest and the
+    largest x drawn, and series that report different periods share one axis. Without xs the points are evenly spaced
+    by position and the first and last labels name the first and last positions.
     """
     spec = dict(spec or {})
     W, H = spec.get('width', MINI_W), spec.get('height', MINI_H)
     if not series:
         raise ChartError('a mini line chart needs values')
     series = [dict(s, values=_values(s.get('values'), s.get('name'))) for s in series]
+    has_x = any(s.get('xs') is not None for s in series)
+    if has_x:
+        for s in series:
+            xs = s.get('xs')
+            if xs is None or len(xs) != len(s['values']) or any(b <= a for a, b in zip(xs, xs[1:])):
+                raise ChartError('series %r needs one increasing x for each value when any series has xs' % (s.get('name'),))
+            names = s.get('x_names')
+            if names is not None and len(names) != len(xs):
+                raise ChartError('series %r needs one x name for each x' % (s.get('name'),))
     _assign_colors(series, LINE_COLORS)
     fmt = formatter(spec.get('fmt'), '{:,.0f}')
     vals = [v for s in series for v in s['values'] if v is not None]
@@ -2447,17 +2460,24 @@ def mini_line(x_labels, series, spec=None):
         if not moved:
             break
     cv.h = float(H)
-    X = lambda i: L + i * (W - L - R) / float(max(npts - 1, 1))
+    if has_x:
+        drawn = [float(x) for s in series for x, v in zip(s['xs'], s['values']) if v is not None]
+        x0, x1 = min(drawn), max(drawn)
+        X = lambda i, s=None: L + (float(s['xs'][i]) - x0) * (W - L - R) / ((x1 - x0) or 1.0)
+        right_edge = W - R if x1 > x0 else L
+    else:
+        X = lambda i, s=None: L + i * (W - L - R) / float(max(npts - 1, 1))
+        right_edge = X(npts - 1)
     for g in grid:
         cv.line(L, Y(g), W - R, Y(g))
         cv.text(L - 4, Y(g) + 4, gf(g), gsize, MUTED, 'end')
     cv.line(L, H - B, W - R, H - B, ZERO)
     xy = H - B + 18
     if xl_lines[0]:
-        cv.lines(X(0), xy, xl_lines[0], 12, MUTED, 'start', lh=14)
+        cv.lines(L, xy, xl_lines[0], 12, MUTED, 'start', lh=14)
     if xl_lines[1]:
         # The last label ends at the last point if it can; else it centres on it, reaching into the margin.
-        cv.place(xl_lines[1], [(X(npts - 1), xy, 'end'), (X(npts - 1), xy, 'middle'), (X(npts - 1) - 6, xy, 'start')], 12, MUTED, lh=14,
+        cv.place(xl_lines[1], [(right_edge, xy, 'end'), (right_edge, xy, 'middle'), (right_edge - 6, xy, 'start')], 12, MUTED, lh=14,
                  avoid_obstacles=False)
     ff = spec.get('forecast_from')
     if ff is not None:
@@ -2475,21 +2495,29 @@ def mini_line(x_labels, series, spec=None):
                 cv.poly(run, col, w, s.get('dash'))
                 run = []
             else:
-                run.append((X(i), Y(val)))
+                run.append((X(i, s), Y(val)))
         cv.poly(run, col, w, s.get('dash'))
         idx = [i for i, val in enumerate(v) if val is not None]
         end_dot = bool(idx) and s.get('dot', True)
         if end_dot:
-            end_dots.append((X(idx[-1]), Y(v[idx[-1]]), col, '%s: %s' % (s.get('name') or 'Value', vfmt(v[idx[-1]]))))
+            end_dots.append((X(idx[-1], s), Y(v[idx[-1]]), col, '%s: %s' % (s.get('name') or 'Value', vfmt(v[idx[-1]]))))
         for i in idx:
             if end_dot and i == idx[-1]:
                 continue
             if (i == 0 or v[i - 1] is None) and (i == len(v) - 1 or v[i + 1] is None):
-                cv.dot(X(i), Y(v[i]), col, 3, '%s: %s' % (s.get('name') or 'Value', vfmt(v[i])))
+                cv.dot(X(i, s), Y(v[i]), col, 3, '%s: %s' % (s.get('name') or 'Value', vfmt(v[i])))
     _end_dots(cv, end_dots, max_ring=5.5)            # the end labels start 7 units right of the last point
     for (s, i, t), ln, yy, w in zip(ends, end_lines, end_ys, want):
-        _draw_end_label(cv, X(i) + 7 + gutter, yy, ln, size, 600, X(i) + 5.0, Y(s['values'][i]), w[0])
+        _draw_end_label(cv, X(i, s) + 7 + gutter, yy, ln, size, 600, X(i, s) + 5.0, Y(s['values'][i]), w[0])
     columns = [''] + [s.get('name') or 'Value' for s in series]
+    if has_x:
+        at = {}
+        for k, s in enumerate(series):
+            for i, x in enumerate(s['xs']):
+                if s['values'][i] is not None:
+                    row = at.setdefault(float(x), [(s.get('x_names') or [_n(float(x))] * len(s['xs']))[i]] + [''] * len(series))
+                    row[1 + k] = vfmt(s['values'][i])
+        return cv.finish(columns, [at[x] for x in sorted(at)], 'mini-line')
     rows = [[(x_labels[i] if i < len(x_labels) else str(i))] + [vfmt(s['values'][i]) if i < len(s['values']) and s['values'][i] is not None else '' for s in series] for i in range(npts)]
     if len(x_labels) == 2 and npts > 2:
         rows = [r for k, r in enumerate(rows) if k in (0, npts - 1)]
