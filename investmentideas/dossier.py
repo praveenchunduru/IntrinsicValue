@@ -915,6 +915,19 @@ def _item_heading(line, form, following=()):
     return match.group('part'), item, [value.upper() for value in also], toc
 
 
+_ITEM_SEQUENCE = ('1', '1A', '1B', '1C', '2', '3', '4', '5', '6', '7', '7A', '8', '9', '9A', '9B', '9C', '10')
+
+
+def _next_items(mine, other):
+    """True when item ``other`` is one of the next few items of the form after the item (or items) ``mine``: a short item
+    ("Item 1A. Risk Factors" / "Not required.") is followed by its successor, which is no list of references."""
+    places = [_ITEM_SEQUENCE.index(value) for value in mine if value in _ITEM_SEQUENCE]
+    return other in _ITEM_SEQUENCE and bool(places) and 0 < _ITEM_SEQUENCE.index(other) - max(places) <= 3
+
+
+_RUN_IN_ONLY_TITLES = {'8': r'(?i)financial\s+statements\s+(?:and|&)\s+supplementary\s+data\b'}
+
+
 def _run_in_item(line, form):
     """(part, item, also, toc) of an item heading run in before its first sentence on a long line (a 10-K:
     "ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK. ..."), or None: the label, the item's own
@@ -927,6 +940,8 @@ def _run_in_item(line, form):
     item = match.group('num') + (match.group('sfx') or '').upper()
     title = _CANONICAL_TITLES.get(item if form != '10-Q' else {'2': '7', '3': '7A'}.get(item, '')) \
         if form in ('10-K', '10-Q') else None
+    if title is None and form == '10-K':
+        title = _RUN_IN_ONLY_TITLES.get(item)  # an item run in before its text is read by its title here only
     rest = match.group('rest') if match else ''
     lead = re.match(title, rest) if title else None
     if lead and re.match(r'\s*[.:]\s+[A-Z“"(]', line[match.start('rest') + lead.end():match.start('rest') + lead.end() + 6]):
@@ -4623,6 +4638,9 @@ def page_break_run_on(text, end, core=None):
     contents link), the next line is a heading when the section ended rightly. A footnote, a sentence in lower case
     or a paragraph of prose there is the section's own text."""
     position, broke = end, False
+    before = text[:end].rstrip().rsplit('\n', 1)[-1].strip()
+    if len(before.split()) >= 3 and re.fullmatch(r'[^\d$%,]*(?:20\d\d)?[^\d$%,]*?\s*\|?\s*\d{1,3}', before):
+        broke = True  # the section's last line is a footer with its page number: the page broke at ``end``
     for _ in range(10):
         while position < len(text) and text[position] in ' \t\n':
             position += 1
@@ -4778,7 +4796,7 @@ def _structural(lines, index, text, form):
 
 # The three pay topics whose boundaries cannot yet be read reliably: each carries a plain warning unless both of its
 # ends are confirmed by a strong signal (``topic_boundary_doubts``).
-BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'annual_incentive', 'long_term_incentive')
+BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'annual_incentive', 'long_term_incentive', 'beneficial_ownership')
 _TOPIC_NAMES = {
     'annual_incentive': r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|aip|stip",
     'long_term_incentive': r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|ltip?|"
@@ -4788,6 +4806,12 @@ _TOPIC_PLAIN_TAIL = r"(?:\s+(?:plans?|programs?|awards?|compensation|design|gran
 _TOPIC_OWN = {topic: re.compile(r"(?i)^(?:(?:[ivxlc]{1,5}|[a-h]|\d{1,2})[.)]\s*)?" + _TOPIC_YEAR + r"(?:the\s+|our\s+)?(?:" + names + r")" +
                                 _TOPIC_PLAIN_TAIL + r"(?:\s*\([^()]{1,40}\))?\s*[:.]?$")
               for topic, names in _TOPIC_NAMES.items()}
+# What follows an ownership section when it ends rightly: the Section 16(a) report (run in or not), the equity plan table,
+# related-person transactions, an item heading of the form, the meeting's questions and answers or its list of items.
+_OWNERSHIP_NEXT = re.compile(
+    r"(?i)^(?:delinquent|delinqu|section\s+16\(a\)|(?:securities\s+authorized|equity\s+compensation\s+plans?)|certain\s+relationships|"
+    r"(?:review|approval|policy|policies)\b.{0,60}related|related[- ](?:person|party)|frequently\s+asked|items?\s+to\s+be\s+voted|"
+    r"code\s+of\s+(?:ethics|business|conduct)|(?:audit\s+matters|report\s+of\s+the\s+audit)|items?\s+(?:1[0-4]|[5-9])\b)")
 BOUNDARY_START_WARNING = ('the start of this section could not be confirmed as the section\'s own heading, so it may begin '
                           'too early or too late')
 BOUNDARY_END_WARNING = ('the end of this section could not be confirmed against a following heading, so it may run short '
@@ -4813,6 +4837,8 @@ def topic_boundary_doubts(text, lines, key, first, after, bounded, last=None):
     joined = _wrapped_heading(lines, first) if first < len(lines) else ''
     if key == 'compensation_discussion':
         own = any(_CDNA_HEAD.match(candidate) for candidate in (head, joined))
+    elif key == 'beneficial_ownership':
+        own = any(_OWNERSHIP_HEAD.match(' '.join(candidate.split())) for candidate in (head, joined))
     else:
         own = any(_TOPIC_OWN[key].match(' '.join(candidate.split())) for candidate in (head, joined))
     if not own:
@@ -4825,13 +4851,17 @@ def topic_boundary_doubts(text, lines, key, first, after, bounded, last=None):
         return doubts
     following = lines[after][2]
     strong = bool(_PROXY_BOUNDARY.match(following) or _CDNA_END.match(following) or _OWNERSHIP_HEAD.match(following))
-    if not strong and key != 'compensation_discussion':
+    if key == 'beneficial_ownership':
+        strong = bool(_RUN_INTO[key].match(following) or _PROXY_BOUNDARY.match(following) or _OWNERSHIP_NEXT.match(following))
+        strong = strong and not _OWNERSHIP_HEAD.match(following)
+    elif not strong and key != 'compensation_discussion':
         others = [topic for topic in _TOPIC_OWN if topic != key]
         strong = bool(_CDNA_OTHER.match(following) or any(_TOPIC_OWN[topic].match(following) for topic in others) or
                       _topic_heading(following, CDNA_TOPICS[0][1]))
     if strong and key == 'compensation_discussion' and _CDNA_HEAD.match(following):
         strong = False  # the title again, as a running header
-    if strong and (_is_furniture(following, text) or _TOPIC_OWN.get(key, _CDNA_HEAD).match(following)):
+    if strong and (_is_furniture(following, text) or (key in _TOPIC_OWN or key == 'compensation_discussion') and
+                   _TOPIC_OWN.get(key, _CDNA_HEAD).match(following)):
         strong = False
     if strong and after + 1 < len(lines) and re.match(r'^\$?\s*\(?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$', lines[after + 1][2]):
         strong = False  # a row label over its figures, not a heading
@@ -4839,7 +4869,8 @@ def topic_boundary_doubts(text, lines, key, first, after, bounded, last=None):
         tail = [line for _, _, line in lines[max(first + 1, last - 8):last]]
         pairs = tail + [f'{one} {two}' for one, two in zip(tail, tail[1:])]
         if any((_PROXY_BOUNDARY.match(line) or _CDNA_END.match(line) or
-                (key != 'compensation_discussion' and _CDNA_OTHER.match(line))) and len(line) <= 80 for line in pairs):
+                (key not in ('compensation_discussion', 'beneficial_ownership') and _CDNA_OTHER.match(line))) and len(line) <= 80 and
+               not (key == 'beneficial_ownership' and _OWNERSHIP_HEAD.match(line)) for line in pairs):
             strong = False
     if not strong:
         doubts.append(BOUNDARY_END_WARNING)
@@ -4946,6 +4977,22 @@ def boundary_guard(text, key, start, end, full_end, context):
             names = _heading_like(head, 200) or bool(named and head == named) or bool(_run_in_head(head, figures=True))
         if not names:
             failures.append(f'it does not start at a heading that names it (it starts at {_quote(head)})')
+        elif family == 'item' and key in ('business', 'risk_factors', 'mdna', 'market_risk') and form != '10-Q':
+            # A heading with another item's heading right under it and no text of its own between them is one entry of a
+            # list of references inside an earlier item ("Risks of our business:" / "Item 1A. Risk Factors" / "Results of
+            # operations:" / "Item 7. ..."), not the item's own heading.
+            parsed_own = _item_heading_at(lines, first, form)
+            mine = ({parsed_own[1]} | set(parsed_own[2])) if parsed_own else set(context.get('items') or ())
+            for index in range(first + 1, min(first + 8, len(lines))):
+                if lines[index][0] - start > 800:
+                    break
+                other = _item_heading_at(lines, index, form)
+                if other and not other[3] and other[1] not in mine and not (set(other[2]) & mine):
+                    if _words(text[start:lines[index][0]]) < 40 and not _next_items(mine, other[1]):
+                        failures.append(f'its heading is followed at once by the heading of another item, '
+                                        f'{_quote(lines[index][2], 60)}, with no text of its own between them, so it may be an '
+                                        'entry in a list of references')
+                    break
         # A running page header: a heading that repeats (page furniture, or three times or more outside the
         # contents) seen earlier with no structural heading between (one MD&A began at its thirteenth
         # page header; its first heads the MD&A 40,000 characters earlier).
@@ -5014,6 +5061,17 @@ def boundary_guard(text, key, start, end, full_end, context):
                     not (set(candidate['also']) & own_items):
                 failures.append(f'it holds the heading of another item, {_quote(candidate["line"])} at offset '
                                 f'{candidate["start"]}')
+                break
+    # A run-in heading of another item inside (an Item 8 whose first paragraph opens "Item 8. Financial Statements and
+    # Supplementary Data. We ..."): the section ran on into that item. The lines above are skipped for their length.
+    if family in ('item', 'overview') and own_items and not failures and form != '10-Q':
+        for index in range(first + 1, last):
+            if index in contents or lines[index][0] - start < 200 or len(lines[index][2]) < 200:
+                continue
+            parsed = _run_in_item(lines[index][2], form)
+            if parsed and parsed[1] not in own_items and not (set(parsed[2]) & own_items):
+                failures.append(f'it holds the run-in heading of another item, {_quote(lines[index][2], 60)} at offset '
+                                f'{lines[index][0]}')
                 break
     # A contents page inside that lists items or notes.
     if family not in ('proxy', 'whole', 'statement'):
@@ -5451,6 +5509,9 @@ class _Collector:
                  'bounded': end < full_end, 'full_end_char': full_end, 'full_words': words}
         if evidence is not None:
             entry['boundary'] = evidence
+        if entry['bounded'] and BOUNDARY_CUT_WARNING not in notes:
+            # A section cut at its word limit is text that stops before its topic does: never silent, whatever its key.
+            notes = notes + [BOUNDARY_CUT_WARNING]
         if notes:
             entry['warnings'] = notes
         if extra:

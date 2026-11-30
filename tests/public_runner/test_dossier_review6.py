@@ -193,5 +193,87 @@ class SilentFailureTests(unittest.TestCase):
         self.assertEqual(quiet, [])
 
 
+class AdversarialMissTests(unittest.TestCase):
+    """The three misses left by review 5's adversarial set become stated gaps (the guard's failures)."""
+
+    def guard(self, body, key, items, start=0, end=None):
+        end = len(body) if end is None else end
+        return D.boundary_guard(body, key, start, end, end, {'family': 'item', 'form': '10-K', 'items': items})[0]
+
+    def test_an_item_heading_that_is_an_entry_in_a_list_of_references_is_no_section_start(self):
+        body = ('Risks of our business:\nItem 1A. Risk Factors\nResults of operations:\n'
+                "Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations\n" +
+                '\n'.join([PROSE] * 12))
+        start = body.index('Item 1A.')
+        found = self.guard(body, 'risk_factors', ['1A'], start)
+        self.assertTrue(any('list of references' in failure for failure in found), found)
+
+    def test_a_short_item_followed_by_its_successor_is_no_list_of_references(self):
+        body = ('Item 1A. Risk Factors\nNot required for smaller reporting companies.\nItem 1B. Unresolved Staff Comments\n'
+                'None.\n')
+        end = body.index('Item 1B.')
+        found = self.guard(body, 'risk_factors', ['1A'], 0, end)
+        self.assertFalse(any('list of references' in failure for failure in found), found)
+
+    def test_a_run_in_item_8_inside_market_risk_means_it_ran_on(self):
+        paragraph = ('Item 8. Financial Statements and Supplementary Data. ' + ' '.join([PROSE] * 12))
+        body = ('Item 7A. Quantitative and Qualitative Disclosures About Market Risk\n' + ' '.join([PROSE] * 8) + '\n' +
+                paragraph + '\n')
+        found = self.guard(body, 'market_risk', ['7A'])
+        self.assertTrue(any('heading of another item' in failure for failure in found), found)
+        parsed = D._run_in_item(paragraph, '10-K')
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed[1], '8')
+        self.assertIsNone(D._run_in_item('Item 8. Financial Statements and Supplementary Data are set out in Part IV of this report.', '10-K'))
+        clean = ('Item 7A. Quantitative and Qualitative Disclosures About Market Risk\n' + ' '.join([PROSE] * 8) + '\n')
+        self.assertFalse(any('another item' in failure for failure in self.guard(clean, 'market_risk', ['7A'])))
+
+    def test_a_footer_with_its_page_number_at_a_sections_end_marks_the_page_break(self):
+        footer = 'Acme Widgets Corporation 2026 Proxy Statement 47'
+        text = '\n'.join([PROSE, '(2) Bonus.', footer, 'Executive Compensation Tables',
+                          '(3) Stock awards at grant date fair value of each award.', 'Grants of Plan-Based Awards'])
+        end = text.index('Executive Compensation Tables')
+        self.assertTrue(D.page_break_run_on(text, end).startswith('(3)'))
+        heading_first = '\n'.join([PROSE, '(2) Bonus.', footer, 'Grants of Plan-Based Awards', PROSE])
+        self.assertIsNone(D.page_break_run_on(heading_first, heading_first.index('Grants')))
+        no_footer = '\n'.join([PROSE, '(2) Bonus.', 'Executive Compensation Tables', '(3) Stock awards at grant date fair value.'])
+        self.assertIsNone(D.page_break_run_on(no_footer, no_footer.index('Executive')))
+
+
+class CutSectionTests(unittest.TestCase):
+    def test_a_section_cut_at_its_word_limit_carries_a_warning_whatever_its_key(self):
+        paragraphs = [f'Paragraph {n}. ' + ' '.join([PROSE] * 3) for n in range(40)]
+        text = '\n'.join(['Overview of the year'] + paragraphs)
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ', 'form': '10-K', 'sections': []}
+        found.texts['D1'] = text
+        entry = found.section(doc, 'mdna_overview', 0, len(text), 'Overview of the year', 'a heading', max_words=200,
+                              check_content=False, check_kind=False)
+        self.assertIsNotNone(entry)
+        self.assertTrue(entry['bounded'])
+        self.assertIn(D.BOUNDARY_CUT_WARNING, entry['warnings'])
+        whole = found.section(doc, 'pay_mix', 0, len(text), 'Overview of the year', 'a heading', max_words=None,
+                              check_content=False, check_kind=False)
+        self.assertFalse(whole['bounded'])
+        self.assertNotIn('warnings', whole)
+
+
+class OwnershipBoundaryTests(unittest.TestCase):
+    def test_ownership_before_the_section_16a_report_or_the_equity_plan_table_is_confirmed(self):
+        for following in ('Delinquent Section 16(a) Reports', 'Equity Compensation Plan Information', 'Certain Relationships'):
+            self.assertEqual(doubts_for('beneficial_ownership', ['Security Ownership of Certain Beneficial Owners', PROSE,
+                                                                 following]), [], following)
+
+    def test_ownership_that_stops_at_an_unrecognised_heading_says_so(self):
+        found = doubts_for('beneficial_ownership', ['Security Ownership of Certain Beneficial Owners', PROSE, 'Changes in Control'])
+        self.assertEqual(found, [D.BOUNDARY_END_WARNING])
+        found = doubts_for('beneficial_ownership', ['Our Directors', PROSE, 'Delinquent Section 16(a) Reports'])
+        self.assertEqual(found, [D.BOUNDARY_START_WARNING])
+
+    def test_the_sections_own_title_repeated_as_a_running_header_is_no_doubt(self):
+        rows = ['Stock Ownership Information', PROSE, '84', 'Stock Ownership Information', PROSE, 'Delinquent Section 16(a) Reports']
+        self.assertEqual(doubts_for('beneficial_ownership', rows), [])
+
+
 if __name__ == '__main__':
     unittest.main()
