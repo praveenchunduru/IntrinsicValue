@@ -235,8 +235,8 @@ def classed_pool():
     out = T.Pool('Acme', 2026, peers=('Bolt Corp',))
     out.add(0.042, 'pct', subject='Acme', years={2026}, noun='operating margin', origin='fact m.level')
     out.add(0.059, 'pct', subject='Acme', years={2012}, noun='operating margin', origin='fact m.level2012')
-    out.add(0.0175, 'pts', subject='Acme', years={2012, 2026}, noun='operating margin', origin='fact m.pts', span=True, kind='pts')
-    out.add(0.295, 'pct', subject='Acme', years={2012, 2026}, noun='operating margin', origin='fact m.rel', span=True, kind='relchange')
+    out.add(-0.0175, 'pts', subject='Acme', years={2012, 2026}, noun='operating margin', origin='fact m.pts', span=True, kind='pts')
+    out.add(-0.295, 'pct', subject='Acme', years={2012, 2026}, noun='operating margin', origin='fact m.rel', span=True, kind='relchange')
     out.add(0.034, 'pct', subject='Acme', years={2012, 2026}, noun='revenue growth a year', origin='fact r.rate', span=True, kind='rate')
     out.add(0.04, 'pct', subject='Acme', years={2026, 2036}, scenario='base', noun='revenue growth a year', origin='fact r.fcst', span=True, kind='rate')
     out.add(0.049, 'pct', subject='peer median', years={2026}, noun='operating margin', origin='workbook Peers median')
@@ -254,6 +254,14 @@ class UnitKindSubjectTests(unittest.TestCase):
         self.assertEqual(status(p, "Acme's operating margin fell 1.8% from FY2012 to FY2026."), ['untraced'])
         self.assertEqual(status(p, "Acme's operating margin fell 29.5% from FY2012 to FY2026."), ['traced'])
         self.assertEqual(status(p, "Acme's operating margin fell 29.5 points from FY2012 to FY2026."), ['untraced'])
+
+    def test_a_change_goes_the_way_the_fact_went(self):
+        p = classed_pool()
+        self.assertEqual(status(p, "Acme's operating margin rose 1.8 points from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin had a 1.8-point rise from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, "Acme's operating margin had a 1.8-point fall from FY2012 to FY2026."), ['traced'])
+        self.assertEqual(status(p, "Acme's operating margin rose 29.5% from FY2012 to FY2026."), ['untraced'])
+        self.assertEqual(status(p, 'In the base case, revenue grows 4.0% a year to FY2036.'), ['traced'])
 
     def test_a_change_matches_only_a_change_over_the_same_two_years(self):
         p = classed_pool()

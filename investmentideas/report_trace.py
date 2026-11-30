@@ -252,7 +252,7 @@ def scenario_mentions(text):
 # ---------------------------------------------------------------- the pool
 class Entry:
     __slots__ = ('value', 'unit', 'subject', 'years', 'noun', 'line', 'metrics', 'scenario', 'tokens', 'origin', 'rate', 'span',
-                 'kind')
+                 'kind', 'sign')
 
     def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None, line=None, span=False, kind=None):
         self.span = span                        # a figure over several years (a compound rate, a change), which a sentence names by both ends
@@ -260,6 +260,11 @@ class Entry:
         # span), 'change_abs' (a change in amounts), 'effect' (a bridge effect, a gap, a margin to add: printed as points)
         # or 'rate' (a rate a year over a span). A sentence states one of these in its own words, and only that kind matches.
         self.kind = kind or default_kind(unit, noun, line, origin, span)
+        # The direction of a change, a rate or a growth figure (+1 up, -1 down), from the fact's own sign: "rose 1.8 points"
+        # never matches a fall of 1.8 points.
+        raw = float(value)
+        self.sign = (1 if raw > 0 else -1 if raw < 0 else None) if (self.kind in CHANGE_KINDS + ('rate',) or
+                                                                      (unit == 'pct' and 'growth' in metric_words(line_head(line or noun)))) else None
         self.value, self.unit, self.subject, self.years = abs(float(value)), unit, subject, frozenset(y for y in years if y)
         # A value per share is told apart by its case, not its line (tokens below); other figures by the line they measure.
         self.noun, self.line = noun, line or noun
@@ -486,7 +491,7 @@ _NUM = re.compile(
     r'(?P<cur>US\$|\$)?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)'
     r'(?:(?P<dur>-(?:year|month|week|day|quarter)s?)\b|'
     r'(?:\s?(?P<scale>trillion|billion|million|thousand|bn|mn|tn|T|B|M|K)(?![A-Za-z]))?'
-    r'(?:\s?(?P<unit>%|percent(?:age\s+points?)?|per\s+cent|points?|pts|pp|bps?|basis\s+points?|x(?![A-Za-z])|×|times|'
+    r'(?:(?:\s|-(?=point|pts?\b|pp\b|percent|basis))?(?P<unit>%|percent(?:age\s+points?)?|per\s+cent|points?|pts|pp|bps?|basis\s+points?|x(?![A-Za-z])|×|times|'
     r'years?|months?)(?![A-Za-z]))?)')
 _REF_WORD = re.compile(r'(?:\b(?:sections?|exhibits?|appendix|appendices|tables?|items?|notes?|rules?|parts?|forms?|pages?|'
                        r'chapters?|articles?|questions?|steps?|risks?|findings?|signposts?|nos?\.?|number|class|series|'
@@ -635,7 +640,13 @@ _CHANGE_GOV = re.compile(
     r"(?:(?:about|roughly|nearly|almost|only|just|some|around|another|"
     r"an\s+additional|a\s+further|as\s+much\s+as|more\s+than|less\s+than|over|at\s+least)\s+)?(?:US)?\$?\s*$", re.I)
 _CHANGE_AFTER = re.compile(r"^\s*(?:%|percent|points?|pp|bps?|basis\s+points?)?\s*(?:higher|lower|more|less|faster|slower|ahead|"
-                           r"behind|greater|smaller|wider|narrower|larger|bigger)\b", re.I)
+                           r"behind|greater|smaller|wider|narrower|larger|bigger|(?:rise|increase|gain|jump|climb|expansion|fall|drop|decline|"
+                           r"decrease|loss|slide|dip|contraction|improvement|deterioration)s?)\b", re.I)
+_DOWN_WORDS = re.compile(r"\b(?:fell|falls?|fallen|falling|dropp?(?:ed|s)|drops?|declin(?:e|ed|es|ing)|decreas(?:e|ed|es|ing)|lost|los(?:e|es|ing)|"
+                         r"shr[aiu]nk|shrinks?|shrinking|slipp?(?:ed|s)?|down|cut|cuts|cutting|lower|smaller|less)\b", re.I)
+_UP_WORDS = re.compile(r"\b(?:rose|rises?|risen|rising|grew|grows?|grown|growing|increas(?:e|ed|es|ing)|gain(?:ed|s|ing)?|climb(?:ed|s|ing)?|"
+                       r"jump(?:ed|s|ing)?|surg(?:e|ed|es|ing)|up|higher|larger|bigger|more|expand(?:ed|s|ing)?|add(?:ed|s|ing)?|lift(?:ed|s|ing)?|"
+                       r"improv(?:e|ed|es|ing))\b", re.I)
 _RATE_AFTER = re.compile(r"^\s*(?:%|percent)?\s*(?:(?:a|per|each|every)\s+year\b|annually\b|yearly\b|a\s+year\b|compound)", re.I)
 _RATE_BEFORE = re.compile(r"\b(?:annual(?:ized|ly)?|compound(?:ed)?|CAGR|yearly)\b(?:\s+[\w-]+){0,4}\s*$", re.I)
 _PRICE_CLAUSE = re.compile(r"\b(?:share|stock|market)\s+price\b|\bprice\s+of\b|\b(?:trades?|trading|priced|quoted|closed)\s+at\b|"
@@ -697,6 +708,29 @@ class Context:
         if _CHANGE_GOV.search(before) or _CHANGE_AFTER.match(after):
             return 'change'
         return 'level'
+
+    def direction(self, figure):
+        """+1 when the words next to a figure say it went up, -1 when down, None when they say neither (or both)."""
+        left, _ = clause_bounds(self.sentence, figure.start, figure.end)
+        before = self.sentence[max(left, figure.start - 45):figure.start]
+        after = self.sentence[figure.end:figure.end + 25]
+        # the verb closest to the figure, before it; else a comparative right after it
+        best = None
+        for rx, sign in ((_UP_WORDS, 1), (_DOWN_WORDS, -1)):
+            for m in rx.finditer(before):
+                if best is None or m.start() > best[0]:
+                    best = (m.start(), sign)
+        if best:
+            return best[1]
+        up, down = _UP_WORDS.match(after.lstrip(' %points')) if False else None, None
+        m = re.match(r"^\s*(?:%|percent|points?|pp|bps?)?\s*(higher|lower|more|less|faster|slower|greater|smaller|larger|bigger|"
+                     r"rises?|increases?|gains?|jumps?|climbs?|expansions?|falls?|drops?|declines?|decreases?|loss(?:es)?|slides?|dips?|"
+                     r"contractions?|improvements?|deteriorations?)\b", after, re.I)
+        if m:
+            return 1 if m.group(1).lower() in ('higher', 'more', 'faster', 'greater', 'larger', 'bigger', 'rise', 'rises', 'increase', 'increases',
+                                              'gain', 'gains', 'jump', 'jumps', 'climb', 'climbs', 'expansion', 'expansions', 'improvement',
+                                              'improvements') else -1
+        return None
 
     def group_subject(self, figure):
         """The peer median, the index or an unresolved group or outside company the figure's clause is about, or None."""
@@ -765,11 +799,17 @@ class Context:
         return bool(noun) and len(noun & self.words) >= min(2, len(noun))
 
     def _kind_problem(self, entry, figure):
-        """Why a fact's unit or kind is not the one the figure's words state, or None. A unit (percent, points, basis
-        points, dollars by scale) and a kind (a level, a change over a span, a rate a year) are requirements: "fell 1.8%"
-        is a percent change and never a 1.8-point change; a change matches only a change fact."""
+        """Why a fact's unit, kind or direction is not the one the figure's words state, or None. A unit (percent, points,
+        basis points, dollars by scale) and a kind (a level, a change over a span, a rate a year) are requirements: "fell
+        1.8%" is a percent change and never a 1.8-point change; a change matches only a change fact, and "rose" never
+        matches a fall."""
         printed = figure.printed
         ek = entry.kind
+        fk = self.figure_kind(figure)
+        if fk in ('change', 'rate') and entry.sign is not None and printed in ('pct', 'pts', 'bp', None):
+            said = self.direction(figure)
+            if said is not None and said != entry.sign:
+                return 'moved the other way (' + ('down' if entry.sign < 0 else 'up') + '), where the sentence says ' + ('up' if said > 0 else 'down')
         if printed in ('pts', 'bp'):
             if entry.unit in ('pts', 'bp') or ek in ('pts', 'effect'):
                 return None
@@ -779,7 +819,6 @@ class Context:
                 return 'is a change in points, where the sentence states a percentage'
         elif not (figure.units and figure.units[0] == 'usd' and ek in CHANGE_KINDS + ('level',)):
             return None
-        fk = self.figure_kind(figure)
         if fk == 'rate' and printed != 'pct':
             fk = 'level'                # "$20B a year" is a level of an annual amount
         growth_level = ek == 'level' and 'growth' in entry.metrics
@@ -1384,6 +1423,9 @@ def add_record(pool, record, base_fy=None):
                 put(f.get('pct_change'), 'pct', sp=True, k='relchange')
             if f.get('multiple') is not None:
                 put(f.get('multiple'), 'x', sp=True, k='relchange')
+            for fact_entry in pool.entries[-1:]:
+                if fact_entry.kind == 'relchange' and fact_entry.unit == 'x' and isinstance(f.get('multiple'), (int, float)):
+                    fact_entry.sign = 1 if f.get('multiple') > 1 else -1 if f.get('multiple') < 1 else None
         elif unit and kind == 'extreme':
             entity, runner = f.get('entity'), f.get('runner_up')
             u2 = 'pts' if (unit == 'pct' and delta) else unit

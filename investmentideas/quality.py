@@ -1483,10 +1483,10 @@ REPORT_BANNED = (
      'the shares called cheap or expensive (valuation research only: write value / price)'),
     (r'\b(?:over|under)[- ]?valued\b|\b(?:over|under)[- ]?priced\b|\bundervaluation\b|\bovervaluation\b',
      'overvalued or undervalued (valuation research only: write value / price)'),
-    (r'\b(?:buyers?|investors?|purchasers?|shareholders?)\b[^.;\n]{0,80}\b(?:can\s+expect|should\s+expect|expects?|would\s+earn|'
-     r'will\s+earn|earns?|stand\s+to\s+(?:earn|make|gain)|make|receive)\b[^.;\n]{0,50}\b(?:returns?|a\s+year|annually|per\s+year)\b|'
-     r'\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b[^.;\n]{0,60}\b(?:buy\w*|shares?|stock|investors?)\b|'
-     r'\b(?:buy\w*|shares?|stock|investors?)\b[^.;\n]{0,60}\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b',
+    (r'\b(?:buyers?|investors?|purchasers?|shareholders?)\b(?:[^.;\n]|(?<=\d)\.(?=\d)){0,80}\b(?:can\s+expect|should\s+expect|expects?|would\s+earn|'
+     r'will\s+earn|earns?|stand\s+to\s+(?:earn|make|gain)|make|receive)\b(?:[^.;\n]|(?<=\d)\.(?=\d)){0,50}\b(?:returns?|a\s+year|annually|per\s+year)\b|'
+     r'\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b(?:[^.;\n]|(?<=\d)\.(?=\d)){0,60}\b(?:buy\w*|shares?|stock|investors?)\b|'
+     r'\b(?:buy\w*|shares?|stock|investors?)\b(?:[^.;\n]|(?<=\d)\.(?=\d)){0,60}\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b',
      'an expected return for buyers (valuation research only)'),
     # The class, not the phrases (review 3, M2): a judgment of the shares or their price, an action for a holder or a
     # buyer, a return a buyer can expect, in any wording. A price-relative judgment names the shares or the price as cheap,
@@ -1497,7 +1497,11 @@ REPORT_BANNED = (
      r'a\s+(?:flawless|perfect)\s+outcome)\b|\bpriced\s+in\b|\bpriced\s+(?:richly|cheaply|fairly|high|low)\b|'
      r'\bmis(?:priced|pricing|valued|valuation)\b|\bfair[\s-]+value\b|\bworth\s+(?:owning|buying|holding|accumulating|avoiding|selling)\b|'
      r'\bnot\s+worth\s+(?:the\s+price|paying|it)\b|\b(?:un)?favou?rable\s+(?:risk|odds|setup|entry|asymmetry)\b|'
-     r'\brisk[\s/-]*(?:to[\s-]*)?reward\b|\breward[\s/-]*to[\s/-]*risk\b|\bbubble\b|\bfrothy\b',
+     r'\brisk[\s/-]*(?:to[\s-]*)?reward\b|\breward[\s/-]*to[\s/-]*risk\b|\bbubble\b|\bfrothy\b|'
+     r'\b(?:market|investors?|consensus|street|buyers?)\b[^.;\n]{0,30}\b(?:too|overly|excessively|unduly)\s+(?:optimistic|pessimistic|bullish|bearish|'
+     r'generous|harsh|punitive|sanguine|complacent)\b|\b(?:too|overly|excessively)\s+(?:optimistic|pessimistic|bullish|bearish)\b[^.;\n]{0,30}\b'
+     r'(?:price|shares?|stock|valuation)\b|\b(?:deserve|merit|warrant|earn)s?\s+(?:a\s+)?(?:place|spot|position|weighting|allocation)\b|'
+     r'\bportfolio\b[^.;\n]{0,40}\b(?:shares?|stock|position|weight)\b|\b(?:shares?|stock)\b[^.;\n]{0,40}\bportfolio\b',
      'a judgment of the shares or their price (valuation research only: state the value and the price as numbers)'),
     (r'\b(?:rich|steep|stretched|demanding|lofty|pricey|expensive|cheap|inexpensive|attractive|unattractive|compelling|inflated|'
      r'frothy|full|elevated)\s+(?:valuation|multiple|valuations|multiples|share\s+price|entry\s+price|entry\s+point)\b|'
@@ -1526,7 +1530,9 @@ REPORT_BANNED = (
      r'\b(?:who|that|which)\s+(?:own|owns|hold|holds)\s+(?:the\s+)?(?:shares|stock)\b|\b(?:cheap|expensive|pricey|rich)\b[^.;\n]{0,20}'
      r'\b(?:relative\s+to|versus|vs|compared\s+(?:with|to)|against|to\s+peers|than\s+(?:peers|rivals|the\s+market))\b',
      'an action for a holder or a buyer (valuation research only: no position advice)'),
-    (r'\boverpa(?:y|ys|id|ying)\b|\bunderpa(?:y|ys|id|ying)\b|\bpa(?:y|ys|id|ying)\s+too\s+(?:much|dearly)\b|'
+    (r'\b(?:holders?|investors?|buyers?|shareholders?|owners?)\b[^.;\n]{0,30}\b(?:exposed|at\s+risk|vulnerable|stand\s+to|'
+     r'lose|losing|suffer\w*)\b|\b(?:negative|positive)\s+returns?\b|\b(?:buy\w*|purchas\w*|paying|invest\w*)\s+(?:at|for|in)\s+(?:today|the\s+current|'
+     r'this|the\s+market|\$\s?\d)(?:[^.;\n]|(?<=\d)\.(?=\d)){0,50}\b(?:return|earn|lose|gain|loss|profit)\w*\b|\boverpa(?:y|ys|id|ying)\b|\bunderpa(?:y|ys|id|ying)\b|\bpa(?:y|ys|id|ying)\s+too\s+(?:much|dearly)\b|'
      r'\b(?:return|gain|loss|profit)s?\s+(?:to|for)\s+(?:an?\s+|the\s+|today\'s\s+)?(?:buyers?|investors?|holders?|shareholders?)\b|'
      r'\b(?:buyers?|holders?|investors?|shareholders?)\s+(?:would|will|could|can|may|stand\s+to)\s+(?:lose|gain|make|earn|see|receive|'
      r'pay|overpay|profit)\b|\b(?:implied|prospective|projected|forecast)\s+(?:total\s+|annual\s+|annualized\s+)?returns?\s+(?:to|for|on)\s+'
@@ -1590,7 +1596,12 @@ REPORT_BANNED_TERMS = (
     (r'\bsame[\s-]+points\b', 'same points'), (r'\bnoise[\s-]+bands?\b', 'noise band'), (r'\bfee[\s-]+routes?\b', 'fee route'),
     (r"\bthe\s+price[\u2019']s\s+paths?\b", "the price's path"),
     (r"\bsignposts[\u2019']\s+measure\b", "signposts' measure"), (r'\breturn[\s-]+conventions?\b', 'return convention'),
-    (r'\bgive[- ]?backs?\b', 'give-back'))
+    (r'\bgive[- ]?backs?\b', 'give-back'),
+    # Staged drama and literary phrasing (rule 12): an adverb-comma opener, "and then", a story told about a number.
+    (r'(?:^|[.!?]\s+)(?:and\s+)?then,\s|(?:^|[.!?]\s+|,\s)(?:quietly|slowly|suddenly|gradually|inexorably|relentlessly|ominously|silently|'
+     r'steadily|inevitably|dramatically|tellingly|mercifully|predictably),\s+(?:the|it|a|margins?|profit|revenue)\b', 'staged drama'),
+    (r'\blong\s+(?:retreat|march|slide|decline|slog)\b|\bthe\s+(?:story|tale|saga|drama)\s+of\b|\broller[- ]?coaster\b|\btapestry\b|'
+     r'\bwatershed\b|\bcrucible\b|\bin\s+the\s+shadow\s+of\b|\bbegan\s+its\s+\w+\s+\w+\b|\bwrit\s+large\b', 'literary phrasing'))
 # Conclusion labels and other stock labels (owner, 29 November 2026: "super AI-written"). The conclusion is stated plainly
 # in the prose; no phrase stands in as its label. "Key takeaways:" and "TL;DR:" are the page-1 labels the style asks for.
 REPORT_BANNED_LABELS = (
