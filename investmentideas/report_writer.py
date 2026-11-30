@@ -301,7 +301,8 @@ REPORT_RULE_SEVERITY = {rule: severity for rule, severity, _ in REPORT_RUBRIC_RU
 FIGURE_RULES = frozenset({'RB1', 'RB3', 'RB4', 'RM3', 'RM4', 'RM6', 'RM9', 'RM10', 'RM11'})
 FIGURE_CHECK_IDS = frozenset({'number-untraced', 'value-untraced', 'rate-misquoted', 'superlative-unchecked',
                               'signposts-noise', 'number-words', 'first-page', 'key-variable', 'key-variable-twice',
-                              'headline-value', 'value-direction', 'case-claim', 'record-claim'})
+                              'headline-value', 'value-direction', 'case-claim', 'record-claim', 'comparison-wrong',
+                              'exhibit-mismatch'})
 
 
 def _rules(level):
