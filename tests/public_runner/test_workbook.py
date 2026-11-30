@@ -308,9 +308,10 @@ class WalmartExtrasTest(unittest.TestCase):
         self.assertEqual(self.keys['case_keys'][:3], ['scenario_base', 'scenario_bear', 'scenario_bull'])
 
     def test_cases_report_v38_cites(self):
-        # Base case at other shares kept ($35, $32, $29) and the fee paths ($52, about $130, $36), section 8 of v3.8.
-        for key, value in (('fee_kept_half', 35), ('fee_kept_us', 32), ('fee_kept_rep', 29), ('fee_hold_half', 52),
-                           ('fee_hold_half_aug15', 130), ('fee_fade_half', 36)):
+        # Base case at other shares kept and the fee paths, section 8 of v3.8; on the base case rebased for report v4.3
+        # ($33, $30, $28; $51, $129, $35).
+        for key, value in (('fee_kept_half', 33), ('fee_kept_us', 30), ('fee_kept_rep', 28), ('fee_hold_half', 51),
+                           ('fee_hold_half_aug15', 129), ('fee_fade_half', 35)):
             self.assertEqual(round(self.vps(key)), value, key)
 
     def test_advantage_asks_the_two_fee_questions(self):
@@ -344,9 +345,10 @@ class WalmartExtrasTest(unittest.TestCase):
         self.assertEqual(self.inp('fp_k_rep'), self.inp('kr_rep_k'))
 
     def test_round11_cases_report_v40_cites(self):
-        expect = {'fee_kept_pp': 31.50, 'fee_kept_usq': 33.21, 'fee_ceil_2': 35.87, 'fee_ceil_4': 42.73, 'fee_ceil_6': 48.26,
-                  'fee_ceil_6_aug15': 120.84, 'fee_grid_b_2': 37.88, 'fee_grid_0_0': 31.24, 'fee_grid_2_1_aug15': 118.35,
-                  'fee_grid_2_2_aug15': 140.47, 'fee_grid_3_1_aug15': 146.93, 'gg_f15a_9': 126.90, 'gg_f15a_10': 135.46}
+        # Values on the base case rebased for report v4.3 (run 2026-11-29-WMT-base-rebased).
+        expect = {'fee_kept_pp': 30.03, 'fee_kept_usq': 31.38, 'fee_ceil_2': 34.42, 'fee_ceil_4': 41.28, 'fee_ceil_6': 46.81,
+                  'fee_ceil_6_aug15': 118.56, 'fee_grid_b_2': 35.06, 'fee_grid_0_0': 30.30, 'fee_grid_2_1_aug15': 117.29,
+                  'fee_grid_2_2_aug15': 139.40, 'fee_grid_3_1_aug15': 145.86, 'gg_f15a_9': 126.90, 'gg_f15a_10': 135.46}
         for key, value in expect.items():
             self.assertAlmostEqual(self.vps(key), value, delta=0.006, msg=key)
         # The grid's half-kept cell at the base case's growth is the fee case itself.
@@ -358,8 +360,8 @@ class WalmartExtrasTest(unittest.TestCase):
     def test_round11_fee_illustration_uses_the_floor(self):
         # The price's row on Sensitivity measures against the 7.3% of the most generous terms, as Exhibit 25 prints it.
         self.assertAlmostEqual(self.sens('f_mpx', 'E'), self.values[('Cases', self.b.blocks['aug21_15']['y10'], 5)], places=12)
-        self.assertAlmostEqual(self.sens('f_kp', 'F'), 0.637, delta=0.001)
-        self.assertAlmostEqual(self.sens('f_kp', 'G'), 0.383, delta=0.001)
+        self.assertAlmostEqual(self.sens('f_kp', 'F'), 0.648, delta=0.001)
+        self.assertAlmostEqual(self.sens('f_kp', 'G'), 0.390, delta=0.001)
 
     def test_round11_signposts_read_the_proof_case(self):
         S = self.b.s['Sensitivity']
@@ -368,9 +370,9 @@ class WalmartExtrasTest(unittest.TestCase):
             fy = 2027 + t
             self.assertEqual(S.ws['H%d' % S.k['sg_m%d' % fy]].value, '=Cases!$%s$%d' % (c, proof['mg']))
         self.assertAlmostEqual(self.sens('sg_m2036', 'H'), self.values[('Cases', proof['y10'], 5)], places=12)
-        self.assertAlmostEqual(self.sens('sg_m2029', 'I'), 0.00293, delta=0.00002)
-        self.assertAlmostEqual(self.sens('sg_m2032', 'J'), 0.00432, delta=0.00002)
-        self.assertAlmostEqual(self.sens('sg_mem2030', 'H'), 18038, delta=2)
+        self.assertAlmostEqual(self.sens('sg_m2029', 'I'), 0.00045, delta=0.00002)
+        self.assertAlmostEqual(self.sens('sg_m2032', 'J'), 0.00681, delta=0.00002)
+        self.assertAlmostEqual(self.sens('sg_mem2030', 'H'), 19140, delta=2)
 
     def test_round12_first_half_on_the_defined_measure(self):
         # Report v4.1, Exhibit 19: the first half of FY2027 on the page-2 measure (66% as reported, no gain before the refunds),
@@ -382,11 +384,11 @@ class WalmartExtrasTest(unittest.TestCase):
         self.assertLess(self.inp('kr_h1x_r'), 0)
         self.assertEqual(self.inp('kr_lo_x'), self.inp('kr_pp_k'))
         self.assertEqual(self.inp('kr_hi_x'), self.inp('kr_usq_k'))
-        self.assertAlmostEqual(self.vps('fee_kept_h1'), 36.78, delta=0.006)
+        self.assertAlmostEqual(self.vps('fee_kept_h1'), 34.20, delta=0.006)
 
     def test_round12_cases_report_v41_cites(self):
-        expect = {'fee_fade_half_aug15': 88.22, 'fee_ceil_2_k75': 39.30, 'fee_ceil_4_k75': 49.60, 'fee_ceil_6_k75': 57.90,
-                  'fee_ceil_2_k75_aug15': 96.91, 'fee_ceil_4_k75_aug15': 121.81, 'fee_ceil_6_k75_aug15': 144.21}
+        expect = {'fee_fade_half_aug15': 87.16, 'fee_ceil_2_k75': 37.60, 'fee_ceil_4_k75': 47.89, 'fee_ceil_6_k75': 56.19,
+                  'fee_ceil_2_k75_aug15': 94.02, 'fee_ceil_4_k75_aug15': 118.91, 'fee_ceil_6_k75_aug15': 141.31}
         for key, value in expect.items():
             self.assertAlmostEqual(self.vps(key), value, delta=0.006, msg=key)
         # Every proof returns the price: the same points and the equal steps, on the base and the optimistic forecasts.
@@ -400,7 +402,7 @@ class WalmartExtrasTest(unittest.TestCase):
 
     def test_round12_fee_share_that_meets_the_price(self):
         # Value is a straight line in the share kept, so two grid cells give the share exactly; the third tests the line.
-        for c, share in (('H', 0.654), ('I', 0.397)):
+        for c, share in (('H', 0.666), ('I', 0.404)):
             self.assertAlmostEqual(self.sens('ft_need', c), share, delta=0.001)
         for c in 'EFG':
             self.assertGreater(self.sens('ft_need', c), 1)
@@ -413,14 +415,61 @@ class WalmartExtrasTest(unittest.TestCase):
         for t, c in enumerate('GHIJKLMNOP'):
             fy = 2027 + t
             self.assertEqual(S.ws['E%d' % S.k['sg_f%d' % fy]].value, '=Inputs!$%s$%d' % (c, I.k['fp_mgh']))
-        self.assertAlmostEqual(self.sens('sg_f2031', 'G'), 0.0056, delta=0.0001)       # fee route clears base in FY2031
-        self.assertAlmostEqual(self.sens('sg_f2033', 'F'), 0.0054, delta=0.0001)       # and optimistic in FY2033
-        self.assertAlmostEqual(self.sens('sg_fee2028', 'F'), 13415, delta=2)
+        self.assertAlmostEqual(self.sens('sg_f2031', 'G'), 0.0067, delta=0.0001)       # fee route above base by FY2031
+        self.assertAlmostEqual(self.sens('sg_f2033', 'F'), 0.0040, delta=0.0001)       # and optimistic in FY2033
+        self.assertAlmostEqual(self.sens('sg_fee2028', 'F'), 13116, delta=2)
         self.assertAlmostEqual(self.sens('sg_fee2028', 'H'), 16023, delta=2)
         self.assertAlmostEqual(self.inp('fs_g0'), 0.0384, delta=0.0001)
         self.assertAlmostEqual(self.inp('fs_g2'), 0.1417, delta=0.0001)
         self.assertAlmostEqual(self.sens('sg_g27_m', 'E'), 0.0438, delta=0.0001)
         self.assertAlmostEqual(self.sens('sg_g27_m', 'F'), 0.0399, delta=0.0001)
+
+    def test_round13_cases_report_v42_cites(self):
+        # Report v4.2's cases on the base case rebased for v4.3: the fee growth that meets the price at half kept (22% short, 23%
+        # over), and the same points added from FY2028. Case 151 is v4.2's base case, the FY2027 step put back (round 14).
+        price = self.values[('Cases', self.b.blocks['scenario_base']['px'], 5)]
+        self.assertLess(self.vps('fee_thr_0_aug15'), price)
+        self.assertGreater(self.vps('fee_thr_1_aug15'), price)
+        self.assertAlmostEqual(self.vps('fee_thr_0_aug15'), 127.51, delta=0.006)
+        self.assertAlmostEqual(self.vps('fee_thr_1_aug15'), 133.20, delta=0.006)
+        I = self.b.s['Inputs']
+        for src in ('rate_history_highest', 'aug21_15', 'aug21_25', 'opt_aug21_15', 'opt_aug21_25'):
+            key = 'late_' + src
+            self.assertAlmostEqual(self.vps(key), price, delta=0.005, msg=key)
+            mg = [self.values[('Cases', self.b.blocks[key]['mg'], W.col(c))] for c in 'GHIJKLMNOP']
+            path = [self.inp('m2' if 'opt' in src else 'm1', c) for c in 'GHIJKLMNOP']
+            self.assertAlmostEqual(mg[0], path[0], places=12)                     # FY2027 left on the forecast path
+            self.assertAlmostEqual(mg[1] - path[1], I.ws['E%d' % I.k['lp_x_' + src]].value, places=12)   # a typed input
+        self.assertAlmostEqual(self.values[('Cases', self.b.blocks['late_aug21_15']['mg'], W.col('H'))], 0.0636, delta=0.0001)
+        numbers = {c['key']: c['number'] for c in self.b.cases['cases']}
+        self.assertEqual(numbers['fee_ceil_6_k75_aug15'], 150)                 # round 12's cases keep their numbers
+        self.assertEqual([numbers['base_step'], numbers['late_opt_aug21_25']], [151, 158])
+        # FY2027 so far before one-time items: adjusted operating income less the tariff refunds, nine months.
+        self.assertAlmostEqual(self.sens('sg_n_m', 'E'), 0.03954, delta=0.00001)
+        self.assertAlmostEqual(self.sens('sg_n_m', 'F'), 0.04263, delta=0.00001)
+        self.assertAlmostEqual(self.sens('sg_n_oi', 'G'), -0.0156, delta=0.0001)
+
+    def test_round14_base_case_rebased(self):
+        # Report v4.3: the base case without the FY2027 step ($32, FY2027 margin 4.0%, 45% kept, fees at 10.2% a year), and
+        # case 151, the step put back 0.5 points in every year, equal to run ef6ca14's base case on Checks.
+        self.assertAlmostEqual(self.vps('scenario_base'), 32.26, delta=0.006)
+        self.assertAlmostEqual(self.inp('m1', 'G'), 0.0400, delta=0.00005)
+        I = self.b.s['Inputs']
+        self.assertAlmostEqual(I.ws['P%d' % I.k['sm1_0']].value, 0.285, places=12)     # typed: the rebased path
+        self.assertAlmostEqual(self.inp('fp_kb'), 0.450, delta=0.001)
+        self.assertAlmostEqual(self.inp('fp_gb'), 0.102, delta=0.001)
+        self.assertAlmostEqual(self.inp('os_step'), 0.005, places=12)
+        self.assertAlmostEqual(self.vps('base_step'), 35.7153016, delta=1e-6)
+        step = self.b.blocks['base_step']['mg']
+        self.assertAlmostEqual(self.values[('Cases', step, W.col('G'))], 0.04335, delta=0.00001)
+        self.assertAlmostEqual(self.inp('os_k'), 0.567, delta=0.001)
+        self.assertAlmostEqual(self.inp('os_gb'), 0.1145, delta=0.0001)
+        case = next(c for c in self.b.cases['cases'] if c['key'] == 'base_step')
+        self.assertEqual((case['source'], case['engine']), ('RB', 35.71530162607931))
+        # Advertising at the base case's fee growth falls short of best-in-class, which needs 11.5% a year.
+        self.assertAlmostEqual(self.inp('fp_g2x'), 0.1145, delta=0.0001)
+        self.assertAlmostEqual(self.inp('fp_ab'), 16907, delta=1)
+        self.assertAlmostEqual(self.inp('fp_abs'), 0.0160, delta=0.0001)
 
     def test_case_reference_in_an_extras_formula(self):
         from investmentideas.workbook_data import template
