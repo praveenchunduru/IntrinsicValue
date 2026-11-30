@@ -490,15 +490,26 @@ def _no_annual_report_note(statements):
     return note
 
 
+def _fmt_amount(value):
+    return f'{_json_number(value):,}'
+
+
 def _subtotal(items, total, current, noncurrent, label, conflicts):
     """Return a total OR both parts, never total plus parts."""
     whole, first, second = (items.get(key) for key in (total, current, noncurrent))
     if whole and first and second and whole['value'] != first['value'] + second['value']:
-        conflicts.append(f'{label} total conflicts with current plus noncurrent components')
+        conflicts.append(
+            f'{label} total ({total}: {_fmt_amount(whole["value"])}) conflicts with current '
+            f'({current}: {_fmt_amount(first["value"])}) plus noncurrent '
+            f'({noncurrent}: {_fmt_amount(second["value"])}) = {_fmt_amount(first["value"] + second["value"])}')
         return None
-    if whole and any(part and part['value'] > whole['value'] for part in (first, second)):
-        conflicts.append(f'{label} component exceeds the reported total')
-        return None
+    if whole:
+        for name, part in ((current, first), (noncurrent, second)):
+            if part and part['value'] > whole['value']:
+                conflicts.append(
+                    f'{label} component ({name}: {_fmt_amount(part["value"])}) exceeds the reported total '
+                    f'({total}: {_fmt_amount(whole["value"])})')
+                return None
     return {total: whole} if whole else {current: first, noncurrent: second} if first and second else None
 
 
@@ -591,8 +602,8 @@ def _validate_scopes(items, scopes, label, conflicts):
     for key, total, enclosing, enclosing_complete, total_slack in rows:
         if not enclosing_complete:
             continue
-        # State: (covered scope, exact partition) -> {rounding slack of the parts: (low, high)}.
-        states = {(0, True): {Decimal(0): (Decimal(0), Decimal(0))}}
+        # State: (covered scope, exact partition) -> {rounding slack of the parts: (low, low_parts, high, high_parts)}.
+        states = {(0, True): {Decimal(0): (Decimal(0), (), Decimal(0), ())}}
         for part_key, value, scope, complete, slack in rows:
             if key == part_key or scope & enclosing != scope:
                 continue
@@ -601,18 +612,43 @@ def _validate_scopes(items, scopes, label, conflicts):
                     continue
                 state = (covered | scope, exact and complete)
                 merged = states.setdefault(state, {})
-                for parts_slack, (low, high) in list(bounds.items()):
-                    combined, new_low, new_high = parts_slack + slack, low + value, high + value
+                for parts_slack, (low, low_parts, high, high_parts) in list(bounds.items()):
+                    combined = parts_slack + slack
+                    new_low, new_low_parts = low + value, low_parts + ((part_key, value),)
+                    new_high, new_high_parts = high + value, high_parts + ((part_key, value),)
                     old = merged.get(combined)
-                    merged[combined] = (min(old[0], new_low), max(old[1], new_high)) if old else (new_low, new_high)
-        def inconsistent(covered, exact, parts_slack, low, high):
-            tolerance = total_slack + parts_slack
-            return (high > total + tolerance or
-                    (covered == enclosing and exact and (abs(low - total) > tolerance or abs(high - total) > tolerance)))
-        if any(inconsistent(covered, exact, parts_slack, low, high)
-               for (covered, exact), bounds in states.items() if covered
-               for parts_slack, (low, high) in bounds.items()):
-            conflicts.append(f'{label} {key} conflicts with reported disjoint components or subtotals')
+                    if old:
+                        best_low, best_low_parts = (new_low, new_low_parts) if new_low < old[0] else (old[0], old[1])
+                        best_high, best_high_parts = (new_high, new_high_parts) if new_high > old[2] else (old[2], old[3])
+                        merged[combined] = (best_low, best_low_parts, best_high, best_high_parts)
+                    else:
+                        merged[combined] = (new_low, new_low_parts, new_high, new_high_parts)
+        witness = None
+        for (covered, exact), bounds in states.items():
+            if not covered:
+                continue
+            for parts_slack, (low, low_parts, high, high_parts) in bounds.items():
+                tolerance = total_slack + parts_slack
+                if high > total + tolerance:
+                    witness = (high, high_parts)
+                    break
+                if covered == enclosing and exact:
+                    if abs(low - total) > tolerance:
+                        witness = (low, low_parts)
+                        break
+                    if abs(high - total) > tolerance:
+                        witness = (high, high_parts)
+                        break
+            if witness is not None:
+                break
+        if witness is not None:
+            parts_sum, parts_list = witness
+            detail = ' + '.join(f'{name} ({_fmt_amount(val)})' for name, val in parts_list)
+            if len(parts_list) > 1:
+                detail += f' = {_fmt_amount(parts_sum)}'
+            conflicts.append(
+                f'{label} {key} ({_fmt_amount(total)}) conflicts with reported disjoint components or subtotals: '
+                f'{detail}')
 
 
 def _classified_debt(sources, items, anchor, classification):
@@ -832,6 +868,93 @@ def _set_aside_narrow_totals(items, leases):
     return adjusted, excluded
 
 
+def _set_aside_term_debt_carrying_leases(items, leases):
+    """Set aside plain LongTermDebt* tags that duplicate a combined debt-and-lease family.
+
+    Under ASC 842, issuers often present finance lease liabilities inside the
+    balance-sheet "Long-term debt" and "Current portion of long-term debt" lines
+    and tag those face lines with LongTermDebtNoncurrent / LongTermDebtCurrent
+    while tagging the same carrying amounts in the debt footnote with
+    LongTermDebtAndCapitalLeaseObligations* alongside a positive
+    FinanceLeaseLiability in the lease note. When the combined family is
+    complete and internally consistent, every reported plain long-term debt
+    line equals its matching combined maturity (and plain total equals combined
+    total), and reported finance leases fit inside those combined amounts, the
+    plain lines already carry finance leases rather than sitting disjoint from
+    them. Setting the duplicate plain lines aside lets the combined subtotal
+    carry long-term debt and finance leases once without double-counting leases.
+    """
+    lease_floor = max(
+        leases['total']['value'] if leases.get('total') else Decimal(0),
+        sum((leases[key]['value'] for key in ('current', 'noncurrent') if leases.get(key)), Decimal(0)))
+    if lease_floor <= 0:
+        return items, None
+    c_total, c_cur, c_nc = (items.get(key) for key in (
+        'term_debt_and_finance_leases', 'current_term_debt_and_finance_leases',
+        'noncurrent_term_debt_and_finance_leases'))
+    p_total, p_cur, p_nc = (items.get(key) for key in (
+        'term_debt', 'current_term_debt', 'noncurrent_term_debt'))
+    plain_present = [item for item in (p_total, p_cur, p_nc) if item]
+    if not plain_present or any(item.get('classification_evidence') for item in plain_present):
+        return items, None
+    if not (c_total or (c_cur and c_nc)):
+        return items, None
+    if c_total and c_cur and c_nc and c_total['value'] != c_cur['value'] + c_nc['value']:
+        return items, None
+    if c_total and any(part and part['value'] > c_total['value'] for part in (c_cur, c_nc)):
+        return items, None
+    if p_total and p_cur and p_nc and p_total['value'] != p_cur['value'] + p_nc['value']:
+        return items, None
+    if p_total and any(part and part['value'] > p_total['value'] for part in (p_cur, p_nc)):
+        return items, None
+    combined_total = c_total['value'] if c_total else c_cur['value'] + c_nc['value']
+    combined_cur = c_cur['value'] if c_cur else (c_total['value'] - c_nc['value'] if c_total and c_nc else None)
+    combined_nc = c_nc['value'] if c_nc else (c_total['value'] - c_cur['value'] if c_total and c_cur else None)
+    plain_total = p_total['value'] if p_total else (p_cur['value'] + p_nc['value'] if p_cur and p_nc else None)
+    if plain_total is not None and plain_total != combined_total:
+        return items, None
+    if p_total and p_total['value'] != combined_total:
+        return items, None
+    if p_cur and combined_cur is not None and p_cur['value'] != combined_cur:
+        return items, None
+    if p_nc and combined_nc is not None and p_nc['value'] != combined_nc:
+        return items, None
+    if p_cur and combined_cur is None and plain_total != combined_total:
+        return items, None
+    if p_nc and combined_nc is None and plain_total != combined_total:
+        return items, None
+    if plain_total is None:
+        if p_nc and not p_cur and leases.get('noncurrent') and leases['noncurrent']['value'] == 0:
+            return items, None
+        if p_cur and not p_nc and leases.get('current') and leases['current']['value'] == 0:
+            return items, None
+    if lease_floor > combined_total:
+        return items, None
+    cur_cap = combined_cur if combined_cur is not None else (p_cur['value'] if p_cur else None)
+    nc_cap = combined_nc if combined_nc is not None else (p_nc['value'] if p_nc else None)
+    if leases.get('current') and cur_cap is not None and leases['current']['value'] > cur_cap:
+        return items, None
+    if leases.get('noncurrent') and nc_cap is not None and leases['noncurrent']['value'] > nc_cap:
+        return items, None
+    adjusted = dict(items)
+    for key in ('term_debt', 'current_term_debt', 'noncurrent_term_debt'):
+        adjusted[key] = None
+    combined_present = [item for item in (c_total, c_cur, c_nc) if item]
+    lease_present = [leases[key] for key in ('total', 'current', 'noncurrent') if leases.get(key)]
+    record = {
+        'basis': 'Reported plain long-term debt lines equal the reported combined long-term debt and finance lease '
+                 'lines at every matching maturity while positive finance lease liabilities are reported, so the '
+                 'plain long-term debt lines already include finance leases. The duplicate plain lines are set aside '
+                 'and the combined subtotal is used once without adding finance leases a second time.',
+        'combined_term_debt_and_finance_leases': _json_number(combined_total),
+        'reported_finance_leases': _json_number(lease_floor),
+        'set_aside_concepts': [{'concept': item['concept'], 'value': _json_number(item['value'])}
+                               for item in plain_present],
+        'source_facts': [fact for item in (*plain_present, *combined_present, *lease_present)
+                         for fact in item['facts']]}
+    return adjusted, record
+
+
 def _current_long_term_amounts(items, leases):
     """Reported current long-term debt (and finance lease) amounts, by available scope."""
     amounts = set()
@@ -1007,20 +1130,51 @@ def _debt_selection(items, leases, conflicts, *, assume_identified_short_term=Fa
         if term:
             candidates.append(({**identified, **term}, False))
             bases.append('identified_categories_house_assumption')
-    inclusive_amounts = [_amount(parts) for parts, included in candidates if included]
-    exclusive_amounts = [_amount(parts) for parts, included in candidates if not included]
-    if any(amount < known_lease_floor + (max(exclusive_amounts) if exclusive_amounts else 0)
-           for amount in inclusive_amounts):
-        conflicts.append('Combined debt is below separately reported financial debt plus known finance leases')
-    for inclusive in (False, True):
-        amounts = {_amount(parts) for parts, has_leases in candidates if has_leases == inclusive}
-        if len(amounts) > 1:
-            conflicts.append('Complete financial-debt alternatives conflict at the same liability scope')
+    def describe(parts):
+        if not parts:
+            return '0'
+        pieces = ' + '.join(f'{name} ({_fmt_amount(item["value"])})' for name, item in parts.items())
+        return f'{pieces} = {_fmt_amount(_amount(parts))}' if len(parts) > 1 else pieces
+
+    inclusive = [(parts, _amount(parts)) for parts, included in candidates if included]
+    exclusive = [(parts, _amount(parts)) for parts, included in candidates if not included]
+    max_exclusive = max(exclusive, key=lambda pair: pair[1]) if exclusive else None
+    floor = known_lease_floor + (max_exclusive[1] if max_exclusive else Decimal(0))
+    below = next(((parts, amount) for parts, amount in inclusive if amount < floor), None)
+    if below is not None:
+        if max_exclusive is not None:
+            conflicts.append(
+                f'Combined debt ({describe(below[0])}) is below separately reported financial debt '
+                f'({describe(max_exclusive[0])}) plus known finance leases ({_fmt_amount(known_lease_floor)}) '
+                f'= {_fmt_amount(floor)}')
+        else:
+            conflicts.append(
+                f'Combined debt ({describe(below[0])}) is below known finance leases '
+                f'({_fmt_amount(known_lease_floor)})')
+    for has_leases in (False, True):
+        by_amount = {}
+        for parts, included in candidates:
+            if included == has_leases:
+                by_amount.setdefault(_amount(parts), describe(parts))
+        if len(by_amount) > 1:
+            conflicts.append(
+                'Complete financial-debt alternatives conflict at the same liability scope: ' +
+                ' vs '.join(by_amount.values()))
     if lease_total:
-        totals = {_amount(parts) + (Decimal(0) if included else _amount(lease_total))
-                  for parts, included in candidates}
-        if len(totals) > 1:
-            conflicts.append('Combined debt and finance leases conflict with separately reported debt plus finance leases')
+        lease_amount = _amount(lease_total)
+        by_total = {}
+        for parts, included in candidates:
+            total_value = _amount(parts) + (Decimal(0) if included else lease_amount)
+            if included:
+                text = describe(parts)
+            else:
+                base = ' + '.join(f'{name} ({_fmt_amount(item["value"])})' for name, item in parts.items())
+                text = f'{base} + finance_leases ({_fmt_amount(lease_amount)}) = {_fmt_amount(total_value)}'
+            by_total.setdefault(total_value, text)
+        if len(by_total) > 1:
+            conflicts.append(
+                'Combined debt and finance leases conflict with separately reported debt plus finance leases: ' +
+                ' vs '.join(by_total.values()))
     if len(conflicts) != before or not candidates:
         return None
     # Preserve separate finance-lease treatment when a complete separate bridge
@@ -1727,6 +1881,7 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                 debt_items['financial_debt'] = classified_total
         debt_items, term_reconciliation = _reconcile_gross_term_debt(debt_items, reconciliation_items, lease)
         debt_items, excluded_totals = _set_aside_narrow_totals(debt_items, lease)
+        debt_items, lease_inclusive_reconciliation = _set_aside_term_debt_carrying_leases(debt_items, lease)
         debt_items, short_line_reconciliation = _short_term_line_is_current_debt(debt_items, lease)
         # The absence assumptions need an entity-wide record that attests it
         # looked for every modelled financing concept on this exact date.
@@ -1784,6 +1939,8 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                 bridge['long_term_debt_reconciliation'] = term_reconciliation
             if excluded_totals:
                 bridge['excluded_scope_inconsistent_totals'] = excluded_totals
+            if lease_inclusive_reconciliation:
+                bridge['lease_inclusive_term_debt_reconciliation'] = lease_inclusive_reconciliation
             if gross_observations:
                 bridge['long_term_debt_observations_set_aside'] = gross_observations
             if short_line_reconciliation and 'short_term_borrowings' in debt:

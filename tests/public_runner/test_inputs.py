@@ -433,5 +433,157 @@ class ReportedInputTests(unittest.TestCase):
         self.assertEqual(report['coverage']['status'],'conflicted')
 
 
+class LeaseInclusiveTermDebtTests(unittest.TestCase):
+    """Cut-down Rockwell Automation FY2026 (2026-09-30) inline-XBRL fact fixture.
+
+    The balance sheet tags ShortTermBorrowings ($709M), LongTermDebtCurrent ($2M)
+    and LongTermDebtNoncurrent ($2,569M); Note 7 tags the exact same carrying
+    amounts with LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities
+    ($2,571M) and LongTermDebtAndCapitalLeaseObligations ($2,569M); Note 19 tags
+    FinanceLeaseLiability ($4M), which is already embedded in the debt lines.
+    """
+
+    ANCHOR = '2026-09-30'
+
+    def rok_fact(self, concept, value, *, instant=ANCHOR, start=None, end=None, unit='iso4217:USD', decimals='-6'):
+        row = {
+            'concept': concept, 'normalized_value': value, 'normalized_decimal': str(value),
+            'context_ref': 'c-4' if instant else 'c-1', 'instant': instant,
+            'start_date': start, 'end_date': end, 'unit': unit, 'entity_identifier': '0001024478',
+            'parse_status': 'parsed', 'is_nil': False, 'dimensions': {},
+        }
+        if decimals is not None:
+            row['decimals'] = decimals
+        return row
+
+    def rok_sources(self, *extra, overrides=None, remove=()):
+        overrides = overrides or {}
+        facts = [
+            self.rok_fact('us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax', 8989000000,
+                          instant=None, start='2025-10-01', end=self.ANCHOR),
+            self.rok_fact('us-gaap:CashAndCashEquivalentsAtCarryingValue', 433000000),
+            self.rok_fact('us-gaap:ShortTermBorrowings', 709000000),
+            self.rok_fact('us-gaap:LongTermDebtCurrent', 2000000),
+            self.rok_fact('us-gaap:LongTermDebtNoncurrent', 2569000000),
+            self.rok_fact('us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities', 2571000000),
+            self.rok_fact('us-gaap:LongTermDebtAndCapitalLeaseObligations', 2569000000),
+            self.rok_fact('us-gaap:FinanceLeaseLiability', 4000000),
+            self.rok_fact('us-gaap:MinorityInterest', 2000000),
+            self.rok_fact('us-gaap:LongTermInvestments', 186000000),
+            self.rok_fact('us-gaap:CommonStockSharesOutstanding', 109900000, unit='xbrli:shares', decimals='-5'),
+            self.rok_fact('us-gaap:WeightedAverageNumberOfSharesOutstandingBasic', 111500000,
+                          instant=None, start='2025-10-01', end=self.ANCHOR, unit='xbrli:shares', decimals='-5'),
+            self.rok_fact('us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding', 112000000,
+                          instant=None, start='2025-10-01', end=self.ANCHOR, unit='xbrli:shares', decimals='-5'),
+        ]
+        remove_set = set(remove)
+        kept = []
+        for item in facts:
+            short_name = item['concept'].split(':', 1)[-1]
+            if short_name in remove_set:
+                continue
+            if short_name in overrides:
+                val = overrides[short_name]
+                item['normalized_value'] = val
+                item['normalized_decimal'] = str(val)
+            kept.append(item)
+        for concept, val in extra:
+            kept.append(self.rok_fact('us-gaap:' + concept, val))
+        return [{
+            'id': 'S4', 'kind': 'sec_filing', 'source_tier': 'regulatory_primary',
+            'data': {
+                'metadata': {'cik': 1024478, 'form': '10-K', 'reportDate': self.ANCHOR, 'filingDate': '2026-11-12'},
+                'inline_facts': kept,
+            },
+        }]
+
+    def test_rok_fixture_pins_combined_debt_once_without_double_counting_finance_leases(self):
+        report = canonical_reported_inputs(self.rok_sources(), as_of='2026-11-30')
+        self.assertTrue(report['coverage']['complete'])
+        self.assertEqual(report['coverage']['status'], 'complete')
+        self.assertEqual(report['coverage']['conflicts'], [])
+        self.assertEqual(report['coverage']['fields']['net_debt'], 'pinned')
+        bridge = report['net_debt_bridge']
+        self.assertEqual(bridge['debt'], 3280000000)
+        self.assertEqual(bridge['selected_cash_and_nonoperating_investments'], 433000000)
+        self.assertEqual(report['actuals']['net_debt'], 2847000000)
+        self.assertTrue(bridge['finance_leases_included_in_net_debt'])
+        self.assertEqual(set(bridge['debt_components']), {'short_term_borrowings', 'term_debt_and_finance_leases'})
+        reconciliation = bridge['lease_inclusive_term_debt_reconciliation']
+        self.assertEqual(reconciliation['combined_term_debt_and_finance_leases'], 2571000000)
+        self.assertEqual(reconciliation['reported_finance_leases'], 4000000)
+        self.assertEqual(
+            {entry['concept'] for entry in reconciliation['set_aside_concepts']},
+            {'us-gaap:LongTermDebtCurrent', 'us-gaap:LongTermDebtNoncurrent'},
+        )
+        claims = report['other_claims_bridge']
+        self.assertTrue(claims['finance_leases_included_in_net_debt'])
+        self.assertEqual(claims['reported_finance_lease_liabilities'], 4000000)
+        self.assertEqual(claims['finance_lease_claim'], 0)
+        self.assertEqual(report['actuals']['other_equity_claims'], 2000000)
+        self.assertEqual(report['actuals']['nonoperating_assets'], 186000000)
+
+    def test_rok_fixture_with_conflicting_values_still_stops_and_names_disagreeing_figures(self):
+        cases = [
+            ('combined total below noncurrent',
+             {'overrides': {'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities': 2560000000}},
+             ('2,560,000,000', '2,569,000,000')),
+            ('combined total above plain plus leases',
+             {'overrides': {'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities': 2580000000}},
+             ('2,580,000,000', '2,575,000,000')),
+            ('plain noncurrent disagrees with combined noncurrent',
+             {'overrides': {'LongTermDebtNoncurrent': 2560000000}},
+             ('2,571,000,000', '2,560,000,000')),
+            ('finance leases exceed combined total',
+             {'overrides': {'FinanceLeaseLiability': 3000000000}},
+             ('2,571,000,000', '3,000,000,000')),
+            ('current finance leases exceed current portion',
+             {'extra': (('FinanceLeaseLiabilityCurrent', 3000000), ('FinanceLeaseLiabilityNoncurrent', 1000000))},
+             ('2,571,000,000', '4,000,000')),
+        ]
+        for name, kwargs, expected_figures in cases:
+            with self.subTest(case=name):
+                data = self.rok_sources(*kwargs.get('extra', ()), overrides=kwargs.get('overrides'))
+                report = canonical_reported_inputs(data, as_of='2026-11-30')
+                self.assertFalse(report['coverage']['complete'])
+                self.assertEqual(report['coverage']['status'], 'conflicted')
+                self.assertNotIn('net_debt', report['actuals'])
+                joined = ' | '.join(report['coverage']['conflicts'])
+                for figure in expected_figures:
+                    self.assertIn(figure, joined)
+
+    def test_general_rule_handles_combined_parts_and_preserves_disjoint_lease_treatment(self):
+        # Combined family reported as current + noncurrent parts with matching lease split.
+        parts_data = self.rok_sources(
+            ('LongTermDebtAndCapitalLeaseObligationsCurrent', 2000000),
+            ('FinanceLeaseLiabilityCurrent', 2000000),
+            ('FinanceLeaseLiabilityNoncurrent', 2000000),
+            remove=('LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities',),
+        )
+        parts_report = canonical_reported_inputs(parts_data, as_of='2026-11-30')
+        self.assertTrue(parts_report['coverage']['complete'])
+        self.assertEqual(parts_report['net_debt_bridge']['debt'], 3280000000)
+        self.assertTrue(parts_report['net_debt_bridge']['finance_leases_included_in_net_debt'])
+        self.assertEqual(parts_report['actuals']['other_equity_claims'], 2000000)
+
+        # Normal disjoint filing where combined = plain + finance leases keeps separate lease bridge.
+        disjoint_data = self.rok_sources(
+            ('LongTermDebtAndCapitalLeaseObligationsCurrent', 4000000),
+            ('FinanceLeaseLiabilityCurrent', 2000000),
+            ('FinanceLeaseLiabilityNoncurrent', 2000000),
+            overrides={
+                'LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities': 2575000000,
+                'LongTermDebtAndCapitalLeaseObligations': 2571000000,
+            },
+        )
+        disjoint_report = canonical_reported_inputs(disjoint_data, as_of='2026-11-30')
+        self.assertTrue(disjoint_report['coverage']['complete'])
+        self.assertEqual(disjoint_report['net_debt_bridge']['debt'], 3280000000)
+        self.assertFalse(disjoint_report['net_debt_bridge']['finance_leases_included_in_net_debt'])
+        self.assertNotIn('lease_inclusive_term_debt_reconciliation', disjoint_report['net_debt_bridge'])
+        self.assertEqual(disjoint_report['other_claims_bridge']['finance_lease_claim'], 4000000)
+        self.assertEqual(disjoint_report['actuals']['other_equity_claims'], 6000000)
+
+
 if __name__ == '__main__':
     unittest.main()
