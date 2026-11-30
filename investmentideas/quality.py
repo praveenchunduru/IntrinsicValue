@@ -1488,6 +1488,51 @@ REPORT_BANNED = (
      r'\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b[^.;\n]{0,60}\b(?:buy\w*|shares?|stock|investors?)\b|'
      r'\b(?:buy\w*|shares?|stock|investors?)\b[^.;\n]{0,60}\bexpected\s+(?:annual(?:ized)?\s+)?returns?\b',
      'an expected return for buyers (valuation research only)'),
+    # The class, not the phrases (review 3, M2): a judgment of the shares or their price, an action for a holder or a
+    # buyer, a return a buyer can expect, in any wording. A price-relative judgment names the shares or the price as cheap,
+    # rich, fully or fairly priced, priced for perfection; an action is buy, sell, hold, own, exit, trim, take profits,
+    # wait for an entry. The report states the value and the price as numbers and lets the reader judge.
+    (r'\b(?:fully|fairly|richly|cheaply|rightly|properly|reasonably|attractively|generously|heavily|deeply|appropriately|'
+     r'correctly|accurately|poorly|well|over|under|mis)[\s-]*(?:priced|valued)\b|\bpriced\s+(?:for|to|in|at)\s+(?:perfection|the\s+extreme|'
+     r'a\s+(?:flawless|perfect)\s+outcome)\b|\bpriced\s+in\b|\bpriced\s+(?:richly|cheaply|fairly|high|low)\b|'
+     r'\bmis(?:priced|pricing|valued|valuation)\b|\bfair[\s-]+value\b|\bworth\s+(?:owning|buying|holding|accumulating|avoiding|selling)\b|'
+     r'\bnot\s+worth\s+(?:the\s+price|paying|it)\b|\b(?:un)?favou?rable\s+(?:risk|odds|setup|entry|asymmetry)\b|'
+     r'\brisk[\s/-]*(?:to[\s-]*)?reward\b|\breward[\s/-]*to[\s/-]*risk\b|\bbubble\b|\bfrothy\b',
+     'a judgment of the shares or their price (valuation research only: state the value and the price as numbers)'),
+    (r'\b(?:rich|steep|stretched|demanding|lofty|pricey|expensive|cheap|inexpensive|attractive|unattractive|compelling|inflated|'
+     r'frothy|full|elevated)\s+(?:valuation|multiple|valuations|multiples|share\s+price|entry\s+price|entry\s+point)\b|'
+     r'\b(?:shares?|stock|valuation|multiple|equity|share\s+price|stock\s+price|market\s+price)\s+(?:is|are|looks?|seems?|appears?|feels?|remains?|stays?|stay|look|seem|'
+     r'appear|remain)\s+(?:\w+\s+)?(?:rich|stretched|full|lofty|steep|elevated|demanding|inflated|frothy|attractive|unattractive|'
+     r'compelling|reasonable|fair|cheap|expensive|pricey|inexpensive|justified)\b|'
+     r'\b(?:valuation|price|multiple|premium)\s+(?:argues|calls|suggests|warrants|supports|demands|counsels)\s+(?:for\s+)?'
+     r'(?:caution|patience|restraint|care|prudence|a\s+pause)\b|\b(?:too|very|quite|rather|fairly|so|overly)\s+(?:high|low|expensive|'
+     r'cheap|rich|steep)\b[^.;\n]{0,30}\b(?:share\s+price|valuation|multiple|shares?|stock)\b',
+     'a judgment of the shares or their price (valuation research only: state the value and the price as numbers)'),
+    (r'\b(?:buy|buys|buying|bought|purchase|purchasing|accumulat\w+|sell|selling|dump\w*|trim\w*|short(?:ing)?|exit(?:s|ed|ing)?|'
+     r'avoid\w*|own(?:ing)?|hold(?:ing)?|add(?:ing)?\s+to|initiat\w+|build(?:ing)?|start(?:ing)?|enter(?:ing)?|reduc\w+)\s+'
+     r'(?:an?\s+|the\s+|your\s+|its\s+|this\s+|these\s+|more\s+|some\s+|a\s+)?(?:position|stake)\b|'
+     r'\b(?:should|could|might|may|would|can|ought\s+to|need\s+to|want\s+to|consider|worth|time\s+to|best\s+to|better\s+to|wise\s+to|'
+     r'prudent\s+to|advis\w+\s+to|to)\s+(?:not\s+)?(?:buy|buying|sell|selling|hold|holding|own|owning|exit|exiting|trim|trimming|'
+     r'avoid|avoiding|accumulate|accumulating|short|take\s+profits?|add|adding|reduce|reducing|pass\s+on)\s+(?:more\s+|some\s+|the\s+|'
+     r'these\s+|this\s+|its\s+|their\s+)?(?:shares?|stock|position|equity|name|it|them|stake|holdings?)\b|'
+     r'\b(?:investors?|buyers?|holders?|shareholders?|readers?|owners?|purchasers?)\b[^.;\n]{0,40}\b(?:should|could|might|may|would|'
+     r'ought\s+to|need\s+to|want\s+to)\b[^.;\n]{0,25}\b(?:wait|buy|sell|hold|own|exit|add|trim|avoid|take|consider|accumulate|reduce|'
+     r'build|stay|be\s+patient|look\s+for|pay|pass|act|enter|initiate|bail|rotate)\b|'
+     r'\b(?:wait|waiting)\s+for\s+(?:a\s+|the\s+)?(?:better|lower|cheaper|pullback|dip|correction|drop|decline|entry|fall)\b|'
+     r'\btake\s+(?:some\s+)?profits?\b|\block(?:ing)?\s+in\s+(?:gains|profits)\b|\bbook\s+(?:gains|profits)\b|'
+     r'\bconsider\s+(?:buying|selling|owning|holding|exiting|adding|trimming|avoiding|accumulating|the\s+(?:shares|stock))\b|'
+     r'\b(?:buy|sell|hold)\s+(?:signal|zone|candidate|call|case)\b|\bgood\s+(?:time|moment|place)\s+to\s+(?:buy|sell|own|enter|exit)\b|'
+     r'\bwhere\s+to\s+(?:buy|sell|enter|exit)\b|\bexit(?:ing)?\s+the\s+(?:position|stock|shares|name)\b|'
+     r'\b(?:who|that|which)\s+(?:own|owns|hold|holds)\s+(?:the\s+)?(?:shares|stock)\b|\b(?:cheap|expensive|pricey|rich)\b[^.;\n]{0,20}'
+     r'\b(?:relative\s+to|versus|vs|compared\s+(?:with|to)|against|to\s+peers|than\s+(?:peers|rivals|the\s+market))\b',
+     'an action for a holder or a buyer (valuation research only: no position advice)'),
+    (r'\boverpa(?:y|ys|id|ying)\b|\bunderpa(?:y|ys|id|ying)\b|\bpa(?:y|ys|id|ying)\s+too\s+(?:much|dearly)\b|'
+     r'\b(?:return|gain|loss|profit)s?\s+(?:to|for)\s+(?:an?\s+|the\s+|today\'s\s+)?(?:buyers?|investors?|holders?|shareholders?)\b|'
+     r'\b(?:buyers?|holders?|investors?|shareholders?)\s+(?:would|will|could|can|may|stand\s+to)\s+(?:lose|gain|make|earn|see|receive|'
+     r'pay|overpay|profit)\b|\b(?:implied|prospective|projected|forecast)\s+(?:total\s+|annual\s+|annualized\s+)?returns?\s+(?:to|for|on)\s+'
+     r'(?:the\s+)?(?:shares?|stock|buyers?|investors?|holders?)\b|\b(?:IRR|internal\s+rate\s+of\s+return)\b[^.;\n]{0,40}\b(?:buyer|'
+     r'shares?|stock|price|investor)s?\b',
+     'a return, gain or loss for a buyer (valuation research only)'),
     (r'\bsaved\s+run\b|\bthe\s+engine\b|\bengine\'s\b|\bPython\b|\bthe\s+prompt\b|\bLLM\b|\blanguage\s+model\b|'
      r'\bthe\s+pipeline\b|\bthe\s+catalog\b|\bfact\s+ids?\b|\bbound\s+title\b|\bas\s+instructed\b|\bhouse\s+rule\b|'
      r'\bat\s+the\s+end\s+of\s+the\s+search\b|\bone\s+rate\s+that\s+gives\s+the\s+house\s+value\b|\bgrid\s+point\b',
@@ -2244,6 +2289,7 @@ def report_checks(material):
                                     'bullets and the TL;DR); no plus signs; American spelling.', carried + [f'{w}: British spelling' for w in british]))
     issues += _reference_issues(material, draft, prose)
     issues += _voice_issues(material, draft, units, evidence_units)
+    issues += _statement_issues(draft, units, pool, material.get('headline'))
     available = set(material.get('available') or [])
     placed = list(material.get('placed') or [])
     missing = [key for key in placed if key not in available]
@@ -2318,6 +2364,184 @@ def report_checks(material):
                                     'citation is right; an evidence table makes the figure part of the model.',
                                     [f'{c["figure"]} [{c["origin"]}]: {c["sentence"][:120]}' for c in cited]))
     return [{k: v for k, v in issue.items() if v is not None} for issue in issues]
+
+
+# ---- statements the free checks read as claims (review 3, M3 and M4): which way the value sits against the price, a claim
+# about every one of the model's cases, and the v0.15 rules on source keys, navigation, quotations and headings.
+_VAL_TERM = re.compile(r"\b(?:(?:the\s+)?(?:base|pessimistic|optimistic|bear|bull)\s+(?:case|scenario)(?:'s)?(?:\s+value)?|"
+                       r"(?:the\s+)?standard\s+method(?:'s)?(?:\s+value)?|our\s+value|the\s+model(?:'s)?(?:\s+value)?|the\s+value(?:\s+per\s+share)?|"
+                       r"value\s+per\s+share|intrinsic\s+value|the\s+forecast(?:'s)?\s+value)\b", re.I)
+_PRICE_TERM = re.compile(r"\b(?:(?:the\s+)?(?:share|stock|market)\s+price|the\s+price|the\s+shares?\s+(?:trade|sell|cost|are\s+quoted)|"
+                         r"the\s+quote|what\s+the\s+market\s+pays)\b", re.I)
+_UP = re.compile(r"\b(?:more\s+than|above|exceeds?|exceeding|higher\s+than|greater\s+than|worth\s+more|ahead\s+of|beats?|surpass\w*|"
+                 r"north\s+of|premium|well\s+above|clears?|tops?|over\s+the\s+(?:share\s+|market\s+|stock\s+)?price)\b", re.I)
+_DOWN = re.compile(r"\b(?:less\s+than|below|under(?!\s+the\s+standard)|lower\s+than|smaller\s+than|worth\s+less|short\s+of|beneath|trails?|"
+                   r"falls?\s+short|discount|shy\s+of|well\s+below|(?:does\s+not|doesn't|never|fails?\s+to)\s+(?:reach|exceed|clear|match|cover))\b",
+                   re.I)
+_NEGATION = re.compile(r"\b(?:not|never|no|isn't|aren't|doesn't|does\s+not|cannot|can't)\s+(?:\w+\s+){0,2}$", re.I)
+_CASE_NOUN = r"(?:version|case|scenario|variant|setting|convention|combination|path|run)s?"
+_CASE_NONE = re.compile(r"\b(?:no|none\s+of\s+the|not\s+one\s+of\s+the|neither)\s+(?:\w+\s+){0,2}?" + _CASE_NOUN + r"\b[^.;]{0,90}?"
+                        r"\b(?P<verb>reach(?:es)?|exceed(?:s)?|clear(?:s)?|match(?:es)?|equal(?:s)?|(?:come|comes|get|gets)\s+(?:near|close)|"
+                        r"approach(?:es)?|justif(?:y|ies)|support(?:s)?|(?:come|comes)\s+within)\b[^.;]{0,40}?\b(?:price|market)\b", re.I)
+_CASE_ALL = re.compile(r"\b(?:every|each|all)\s+(?:\w+\s+){0,2}?" + _CASE_NOUN + r"\b[^.;]{0,90}?"
+                       r"\b(?P<dir>below|under|beneath|less\s+than|short\s+of|above|over|exceeds?|more\s+than|clears?)\b[^.;]{0,30}?\b(?:price|market)\b", re.I)
+_REACHED = re.compile(r"\b(?:price|market)\b[^.;]{0,60}\b(?:requires?|needs?|implies|assumes|asks\s+for|takes)\b[^.;]{0,90}?\b(?P<verb>(?:has|have|had)\s+"
+                      r"(?:already\s+|ever\s+|never\s+|not\s+yet\s+)?(?:reached|achieved|earned|delivered|posted|printed|hit|seen|exceeded|surpassed|sustained)|"
+                      r"(?:already|never|not\s+yet)\s+(?:reached|achieved|earned|delivered|posted|printed|hit|seen|exceeded|surpassed|sustained))\b", re.I)
+
+
+def _price_and_ratios(pool, headline):
+    """(share price, {'bear'|'base'|'bull': value/price}, [every case's value per share]) from the model's own entries."""
+    price, ratios, cases = None, {}, []
+    for e in getattr(pool, 'entries', ()):
+        if e.origin == 'valuation market price' and price is None:
+            price = e.value
+        if 'value_to_price' in e.origin and e.unit == 'x' and e.scenario in ('bear', 'base', 'bull'):
+            ratios.setdefault(e.scenario, e.value)
+        if e.origin.startswith('case ') and e.unit == 'usd_ps':
+            cases.append(e.value)
+    if price and isinstance(headline, dict):
+        for name, key in (('base', 'value'), ('bear', 'low'), ('bull', 'high')):
+            if name not in ratios and isinstance(headline.get(key), (int, float)):
+                ratios[name] = headline[key] / price
+    return price, ratios, cases
+
+
+def _statement_issues(draft, units, pool, headline):
+    from . import report_trace as RT
+    issues = []
+    price, ratios, cases = _price_and_ratios(pool, headline) if pool is not None else (None, {}, [])
+    direction, case_claims, reached = [], [], []
+    record_high = required = None
+    if pool is not None:
+        required = next((e.value for e in pool.entries if e.unit == 'pct' and e.scenario == 'base' and not e.tokens and
+                         re.search(r'market price requires', str(e.line or ''), re.I) and re.search(r'margin', str(e.line or ''), re.I)), None)
+        history = [e.value for e in pool.entries if e.unit == 'pct' and e.subject == pool.company and e.scenario is None and
+                   e.kind == 'level' and e.years and max(e.years) <= (pool.base_fy or 0) and not e.tokens and
+                   RT.line_kinds(e.line) == {'operating_margin'}]
+        record_high = max(history) if history else None
+    for section, kind, text, _ in units:
+        if kind == 'heading':
+            continue
+        for sentence in RT.split_sentences(text):
+            v, p = _VAL_TERM.search(sentence), _PRICE_TERM.search(sentence)
+            if v and p and ratios:
+                up, down = _UP.search(sentence), _DOWN.search(sentence)
+                hit = up or down
+                if hit and not (up and down):
+                    claim = 'up' if up else 'down'
+                    if _NEGATION.search(sentence[max(0, hit.start() - 30):hit.start()]):
+                        claim = 'down' if claim == 'up' else 'up'
+                    if hit.group(0).lower() in ('premium', 'discount') or re.search(r'\b(?:premium|discount)\b', hit.group(0), re.I):
+                        pass
+                    # the value is what the sentence is about when its term comes first; else the price is
+                    subject_is_value = v.start() < p.start()
+                    # "the price is at a premium to the value": price up; "the value is at a discount": value down
+                    value_vs_price = claim if subject_is_value else ('down' if claim == 'up' else 'up')
+                    named = {RT.scenario_of(m.group(0)) for m in _VAL_TERM.finditer(sentence)} - {None}
+                    named = named or {'base'}
+                    for case in sorted(named):
+                        r = ratios.get(case)
+                        if r is None:
+                            continue
+                        if (value_vs_price == 'up') != (r > 1.0):
+                            direction.append(f'{sentence[:170]}: the model puts the {case} case at {r:.2f} of the share price '
+                                             f'({"above" if r > 1 else "below"} it)')
+                            break
+            if cases and price:
+                m = _CASE_NONE.search(sentence)
+                if m:
+                    top = max(cases)
+                    near = re.search(r'near|close|within', m.group('verb'), re.I)
+                    if (top >= price * (0.8 if near else 0.995)):
+                        case_claims.append(f'{sentence[:170]}: the model has a case at ${top:,.2f} against a price of ${price:,.2f}')
+                m = _CASE_ALL.search(sentence)
+                if m:
+                    below = re.match(r'below|under|beneath|less|short', m.group('dir'), re.I)
+                    top, bottom = max(cases), min(cases)
+                    if (below and top >= price) or (not below and bottom <= price):
+                        case_claims.append(f'{sentence[:170]}: the model\'s cases run from ${bottom:,.2f} to ${top:,.2f} against a price of ${price:,.2f}')
+            m = _REACHED.search(sentence)
+            if m and required is not None and record_high is not None:
+                said_yes = not re.search(r'never|not\s+yet|\bnot\b', m.group('verb'), re.I)
+                truth = record_high + 0.0005 >= required
+                if said_yes != truth:
+                    reached.append(f'{sentence[:170]}: the record\'s highest operating margin is {record_high * 100:.1f}% against {required * 100:.1f}% required')
+    if direction:
+        issues.append(_report_issue('value-direction', 'major', 'A sentence says which way the value sits against the share price, and the model\'s own '
+                                    'value-to-price ratio for the case it names says the opposite (rule 9).',
+                                    'State the value and the price as numbers, and the direction the model gives.', direction))
+    if case_claims:
+        issues.append(_report_issue('case-claim', 'major', 'A claim about every case of the model that the model\'s cases do not back '
+                                    '(rule 10: checked against every case).', 'Say what the cases hold: the highest and the lowest value, '
+                                    'with the price beside them.', case_claims))
+    if reached:
+        issues.append(_report_issue('record-claim', 'major', 'A sentence says whether the record has reached what the price requires, and the '
+                                    'record says the opposite (rule 10).', 'State the requirement and the record\'s highest as numbers.', reached))
+    # ---- rule 11: no source keys, no navigation in parentheses, a quotation names its speaker
+    keys, navigation, quotes = [], [], []
+    key_re = re.compile(r"\((?:source|sources|src|ref|refs|doc|document|see|per|from)\s+[SD]\d+(?:\s*[,;&and]+\s*[SD]?\d+)*\)|"
+                        r"\b(?:sources?|documents?|dossier\s+documents?|refs?)\s+[SD]\d+\b|\(\s*[SD]\d+(?:\s*[,;]\s*[SD]\d+)*\s*\)|"
+                        r"\b(?:per|in|from|see)\s+[SD]\d{1,2}\b(?![-\w/])", re.I)
+    nav_re = re.compile(r"\((?:\s*)(?:see|cf\.?|refer\s+to|compare|as\s+(?:shown|described|discussed|noted|explained|seen)\s+(?:in|above|below|earlier|later)|"
+                        r"discussed\s+(?:in|above|below|later|earlier)|above|below|later|earlier|next|previous|more\s+(?:in|below|above))\b[^)]*\)", re.I)
+    say_re = re.compile(r"\b(?:said|says|told|wrote|writes|stated|states|noted|notes|called|calls|described|describes|according\s+to|argued|argues|"
+                        r"explained|explains|added|reported|reports|warned|put\s+it|asked|answered|replied|testified|announced|stressed|emphasi[sz]ed|"
+                        r"acknowledged|conceded|admitted|framed|summari[sz]ed|characteri[sz]ed|promised|committed|pledged|expects?|expected|"
+                        r"believes?|believed|views?|viewed|sees?|saw|calls?|labell?ed)\b", re.I)
+    who_re = re.compile(r"\b(?:chief|CEO|CFO|COO|chair\w*|president|director|founder|management|executives?|officers?|analysts?|spokes\w+|"
+                        r"board|company|filing|letter|release|call|statement|presentation|remarks|interview|transcript|10-K|proxy|memo|"
+                        r"prospectus|report|study|paper|court|regulator|agency|commission|committee)\b|\b[A-Z][a-z]+\s+(?:[A-Z]\w*\s+)?[A-Z][a-z]+\b")
+    for section, kind, text, _ in units:
+        for m in key_re.finditer(text):
+            keys.append(f'{m.group(0)}: {text[:90]}')
+        if kind == 'heading':
+            continue
+        for m in nav_re.finditer(text):
+            navigation.append(f'{m.group(0)[:60]}: {text[:90]}')
+        sentences = RT.split_sentences(text)
+        for i, sentence in enumerate(sentences):
+            for q in _QUOTED.finditer(sentence):
+                inner = q.group(0)[1:-1]
+                if len(inner.split()) < 4:
+                    continue
+                if kind == 'quote' and len(q.group(0)) >= 0.8 * len(sentence.strip().rstrip('.')):
+                    continue                    # a block quotation: its speaker is named in the paragraph that introduces it
+                bare = _QUOTED.sub('', sentence)
+                window = (sentences[i - 1] + ' ' if i and len(bare.split()) < 5 else '') + bare     # the speaker is in the sentence
+                if not (say_re.search(window) and who_re.search(window)):
+                    quotes.append(f'"{inner[:60]}": {sentence[:110]}')
+    if keys:
+        issues.append(_report_issue('source-key', 'major', 'A source key written in the prose: no source keys in the reading copy (rule 11).',
+                                    'Name who is speaking in words ("the finance chief told investors in April 2026"); Python links the sources.', keys))
+    if navigation:
+        issues.append(_report_issue('paren-navigation', 'major', 'Navigation inside parentheses: parentheses carry sources, never "see ..." (rule 11).',
+                                    'Delete the pointer, or say the point in the sentence.', navigation))
+    if quotes:
+        issues.append(_report_issue('quote-speaker', 'major', 'A quotation with no named speaker, role and venue (rule 11).',
+                                    'Name the speaker, the role and the venue with the quarter or date: "the chief executive said on the April 2026 call".',
+                                    quotes))
+    # ---- rule 5: a numbered heading names the subject; it is never a claim
+    claims = []
+    for m in re.finditer(r'^##\s+\d+\.\s+(.+?)\s*$', draft, re.M):
+        head = re.sub(r'\s*\{#[a-z_]+\}\s*$', '', strip_citations(m.group(1))).replace('**', '').strip()
+        if not head:
+            continue
+        lead = re.split(r"\b(?:what|whether|how|why|when|where|which|who)\b", head, 1, flags=re.I)[0]
+        if _HEADING_VERB.search(lead) or re.search(r"\b(?:every|never|always|no\s+longer)\b|\b(?:better|worse|more|less|faster|slower|higher|lower)\s+than\b", lead, re.I):
+            claims.append(head)
+    if claims:
+        issues.append(_report_issue('heading-claim', 'major', 'A numbered heading that states a claim instead of naming the subject (rule 5).',
+                                    'Name what the section describes: "Walmart U.S. and its margins", never "Walmart beats every peer on cost".', claims))
+    return issues
+
+
+_HEADING_VERB = re.compile(
+    r"\b(?:is|are|was|were|has|have|had|does|did|will|can|could|should|must|may|might|beats?|earns|falls|rises|grows|outgrows|outgrew|drives|"
+    r"creates|protects|explains|requires|depends|keeps|raises|lifts|gives|takes|trails|supports|stays|remains|looks|carries|sits|pulls|pushes|"
+    r"sells|buys|lacks|misses|outpaces|outperforms|underperforms|outearns|widens|narrows|shrinks|expands|justifies|deserves|proves|fails|succeeds|"
+    r"dominates|rose|fell|grew|won|lost|took|gave|kept|paid|drove|made|meant|stayed|remained|carried|beat|outperform|underperform|outearn|"
+    r"leaves)\b", re.I)
 
 
 def _units_of(display):
