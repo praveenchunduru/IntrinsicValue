@@ -1452,7 +1452,9 @@ REPORT_BANNED = (
      'the report never uses the words "initiating coverage"'),
     (r'\b(?:price\s+target|target\s+price|price\s+objective|fair\s+value\s+target)s?\b|\btarget\b[^.;\n]{0,25}\$\s?\d|'
      r'\b\d{1,2}[- ]month\s+(?:target|objective|view|horizon)\b', 'a price target (valuation research only)'),
-    (r'\b(?:our\s+)?(?:rating|rated|overweight|underweight|outperform|underperform|equal[- ]weight|market[- ]perform)\b|'
+    (r'\b(?:our\s+)?(?:rating|rated(?!\s+(?:(?-i:AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|CCC|Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3])(?![\w+-])|'
+     r'investment[- ]grade|(?:by\s+)?(?:Standard\s*(?:&|and)\s*Poor|S&P|Moody|Fitch|DBRS)))|overweight|underweight|outperform|underperform|'
+     r'equal[- ]weight|market[- ]perform)\b|'
      r'\brate[sd]?\s+(?:the\s+)?(?:shares?|stock|company|it)\s+(?:an?\s+)?(?:strong\s+)?(?:buy|sell|hold)\b',
      'a rating word (valuation research only)'),
     (r'\b(?:buy|sell|hold)\s+(?:rating|recommendation|the\s+(?:stock|shares))\b|\bwe\s+(?:recommend|would\s+(?:buy|sell))\b|'
@@ -1668,7 +1670,7 @@ REPORT_BANNED_LABELS = (
     (r'\bkey\s+(?:insight|takeaway)\b', '"key insight", "key takeaway"'))
 # Navigation inside sentences (V4): section, case, proof and version numbers, appendix tables, sheet names, drafting history.
 REPORT_NAVIGATION = re.compile(
-    r'\b(?:sections?|cases?|proofs?|versions?|rounds?)\s+\d+(?:\.\d+)?\b|\bv\d+(?:\.\d+)+\b|\btables?\s+(?:[A-Z]\d+|\d+)\b|'
+    r'\b(?:sections?|cases?|proofs?|versions?|rounds?)\s+(?!\d+(?:\.\d+)?\s?%)\d+(?:\.\d+)?\b|\bv\d+(?:\.\d+)+\b|\btables?\s+(?:[A-Z]\d+|\d+)\b|'
     r'\b(?:Inputs|Cases|Checks|Historicals|Peers|Model)\s+(?:sheet|tab)\b|\bthis\s+(?:version|draft)\b|'
     r'\b(?:previous|earlier|prior)\s+(?:version|draft)s?\b|\u00a7\s*\d+|'
     r'\b(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)\s+(?:section|appendix)\b|'
@@ -2167,10 +2169,19 @@ def report_figures_untraced(body, pool, extra_units=()):
     """
     from . import report_trace as RT
     untraced, cited, traced = [], [], []
-    for section, kind, plain, refs in list(writer_units(body)) + list(extra_units):
-        for row in RT.trace_text(pool, plain, refs=refs, where=f'{section} ({kind})'):
+    last = {}
+    units = list(writer_units(body)) + list(extra_units)
+    # the case the opening states (the headline's return and rates), which a later "the 7.0% the price needs" is read in
+    opening = [x for section_, _k, text_, _r in units if section_ == 'Opening' for x in RT.split_sentences(text_)]
+    document = RT.carried_tokens(opening) if opening else None
+    for section, kind, plain, refs in units:
+        sentences = RT.split_sentences(plain)
+        for row in RT.trace_text(pool, plain, refs=refs, where=f'{section} ({kind})', lead=last.get(section, '') if kind in TEXT_KINDS else '',
+                                 document=document):
             row['section'], row['kind'] = section, kind
             (traced if row['status'] == 'traced' else cited if row['status'] == 'cited' else untraced).append(row)
+        if sentences and kind in ('p', 'item'):
+            last[section] = sentences[-1]
     return untraced, cited, traced
 
 
@@ -2224,6 +2235,16 @@ def _figure_is(figure, value, fact):
     return False
 
 
+_ABOVE_RECORD = re.compile(r"\b(?:above|beyond|exceed(?:s|ing)?|higher\s+than|greater\s+than|more\s+than|outside)\s+(?:anything|any\s+\w+|every\w*|all)\s+"
+                           r"(?:in|of)\s+(?:the|its|our|the\s+company['\u2019]s)\s+(?:full\s+|entire\s+)?(?:record|history)\b", re.I)
+_WEAK_LINE = re.compile(r"\b(?:rose|rises?|risen|rising|grew|grows?|growing|rates?|returns?|shares?|price|prices|worth|values?)\b", re.I)
+
+
+def direction_of(match):
+    word = (match.group(1) if match.groups() and match.group(1) else match.group(0)).lower()
+    return 'lowest' if (word in _LOW or 'low' in word) else 'highest' if word in _HIGH else None
+
+
 def superlative_problems(units, record, facts=(), pool=None):
     """Records and superlatives (rule 10) that the full record held does not support.
 
@@ -2241,7 +2262,8 @@ def superlative_problems(units, record, facts=(), pool=None):
     supporting = [f for f in facts or () if f.get('kind') in ('extreme', 'since', 'only', 'all', 'rank')]
     for section, kind, text, refs in units:
         unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text)
-        for sentence in RT.split_sentences(unquoted):
+        paragraph = RT.split_sentences(unquoted)
+        for sentence_index, sentence in enumerate(paragraph):
             found = [(k, m) for k, rx in _SUPERLATIVES for m in rx.finditer(sentence)]
             # "in the record" and "in its history" only name a span ("thin in the record" claims no extreme): the superlative word beside
             # them is what the check reads, so the span phrase alone is no claim
@@ -2249,7 +2271,7 @@ def superlative_problems(units, record, facts=(), pool=None):
             if any(k == 'extreme' for k, _ in found):
                 # "the lowest in the record": one claim, read by its superlative word; the phrase only sets its span
                 found = [(k, m) for k, m in found if not (k == 'record' and not re.search(r'high|low|best|worst', m.group(0), re.I))]
-            if not found:
+            if not found and not _ABOVE_RECORD.search(sentence):
                 continue
             problems = []
             for match in _WINDOW.finditer(sentence):
@@ -2263,6 +2285,18 @@ def superlative_problems(units, record, facts=(), pool=None):
                     if first and last and count > last - first + 1:
                         problems.append(f'the record held covers {last - first + 1} years (FY{first} to FY{last}), not {count}')
             metrics = RT.metric_words(sentence)
+            if not (RT.metric_words(_WEAK_LINE.sub(' ', sentence))) and sentence_index and \
+                    (list(RT.figures(sentence)) or RT.years_of(sentence)):
+                # "That nearly matches the FY2012 level, which was the highest of the record." names its line in the sentence before it: a
+                # sentence with no line word of its own (or only a verb or a rate word) is about the line of the nearest sentence that has one,
+                # when it states a figure or a year to check the claim against ("The shares are best left alone" states none: no line).
+                for earlier in reversed(paragraph[max(0, sentence_index - 5):sentence_index]):
+                    carried_metrics = RT.metric_words(earlier)
+                    if carried_metrics:
+                        metrics = metrics | carried_metrics
+                        break
+            if re.search(r'\b(?:an?|per|each)\s+share\b', sentence) and any(f.units and f.units[0] in ('usd_ps', 'usd') for f in RT.figures(sentence)):
+                metrics = metrics | {'value'}                   # "$23.58 a share" is a value per share
             if not metrics and re.search(r'\b(?:largest|biggest|smallest)\s+(?:single\s+)?(?:segment|business|division)\b|'
                                          r'\b(?:largest|biggest|smallest)\s+of\s+the\s+\w+\s+segments\b', sentence, re.I):
                 metrics = RT.metric_words('segment sales')           # the size of a segment is its sales
@@ -2281,7 +2315,28 @@ def superlative_problems(units, record, facts=(), pool=None):
                 own = RT.distinct_words(str(f.get('noun') or f.get('metric') or ''))
                 return bool(own) and len(own & sentence_words) >= min(2, len(own))
             on_line = [f for f in supporting if _on_line(f)]
+            if _ABOVE_RECORD.search(sentence):
+                # "well above anything in the record": the figure must be above the record's highest of that line
+                tops = [f for f in on_line if f.get('kind') == 'extreme' and f.get('which') == 'highest' and _over_years(f) and
+                        isinstance(f.get('value'), (int, float))]
+                figs_here = [fig for fig in RT.figures(sentence) if fig.units and fig.units[0] in ('pct', 'usd', 'usd_ps', 'x')]
+                if not metrics or not figs_here:
+                    problems.append('"above anything in the record" names no line or no figure to set against the record\'s highest')
+                elif not tops:
+                    problems.append('the record holds no highest of this line to set the figure against')
+                else:
+                    for fig in figs_here:
+                        canonical = fig.number * fig.scale / (100.0 if fig.units[0] == 'pct' else 1.0)
+                        half = 0.5 * 10 ** -fig.decimals * fig.scale / (100.0 if fig.units[0] == 'pct' else 1.0)
+                        top = max(tops, key=lambda f: f['value'])
+                        if canonical - half <= top['value']:
+                            problems.append(f'the highest {top.get("noun") or top.get("metric")} the record holds is {_shown(top, top["value"])}, '
+                                            f'which {fig.display} does not exceed')
             for k, m in found:
+                if not metrics and k == 'extreme' and refs and pool is not None and RT.ranked_in_document(
+                        pool, refs, [f for f in RT.figures(sentence) if f.units and f.units[0] in ('usd', 'count')],
+                        descending=direction_of(m) != 'lowest'):
+                    continue                                    # "largest markets ... $52.5B, $24.6B, $23.7B": the cited table lists them so
                 if not metrics and k in ('extreme', 'record', 'never', 'streak', 'first'):
                     problems.append('the superlative names no line the record could check it against')
                     continue
@@ -2306,6 +2361,8 @@ def superlative_problems(units, record, facts=(), pool=None):
     return out
 
 
+_EXCLUDING_LEADER = re.compile(r"\b(?:among|of|for|in)\s+(?:the\s+)?(?:other|remaining|rest\s+of|store[- ]based|brick[- ]and[- ]mortar|physical|"
+                               r"traditional|offline|grocery|food|big[- ]box)\b|\b(?:excluding|except|other\s+than|apart\s+from|outside|without)\b", re.I)
 _GROUP_SCOPE = re.compile(r'\bof (?:any|all|the (?:group|peers|six|five|four|\d+) ?(?:companies|retailers|rivals|peers|segments)?)\b|'
                           r'\bamong\b|\bof (?:its|the) (?:peers|rivals|competitors|group)\b|\bin (?:the|its) (?:industry|group|sector)\b|'
                           r'\b(?:retailers?|rivals?|peers?|competitors?|companies)\b', re.I)
@@ -2365,14 +2422,31 @@ def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool)
             return (f'the {direction or "extreme"} over time names no year and no figure, so the record holds nothing to check it '
                     f'against')
         for f in extremes:
+            if f.get('kind') == 'extreme' and pool is not None and named_others and f.get('runner_up') is not None and \
+                    isinstance(f.get('runner_up_value'), (int, float)) and _EXCLUDING_LEADER.search(sentence) and not _over_years(f):
+                # "Among the store-based peers, the largest rise was BJ's at 2.1 points": the group's runner-up is the extreme of the group
+                # without its leader, when the sentence sets that group apart and names the runner-up with its own value.
+                unit_r = _fact_units(f)
+                if pool.subject_of(f.get('runner_up'))[0] in named_others and pool.subject_of(f.get('entity'))[0] not in named_others and \
+                        any(unit_r and ((unit_r[0] == 'pct' and 'pct' in fig.units[:2]) or unit_r[0] in fig.units[:1]) and
+                            _figure_is(fig, f.get('runner_up_value'), f) for fig in figs):
+                    return None
             leader = f.get('entity') if f.get('kind') == 'extreme' else f.get('leader')
             value = f.get('value') if f.get('kind') == 'extreme' else f.get('leader_value')
             period = re.fullmatch(r'(?:FY\s?)?(?:19|20)\d\d|[A-Z][a-z]+ (?:19|20)\d\d', str(leader or '').strip())
             leader_years = {int(y) for y in re.findall(r'(?:19|20)\d\d', str(leader))} if period else set()
+            if leader_years and RT._MONTH_YEAR.search(str(leader or '')):
+                # a month and year ("August 2021") is read as the sentence reads it: with the filer's year end, so "in August 2021" and the
+                # holder "August 2021" are the same fiscal year; and a sentence that names the month and the year names the holder
+                leader_years = {y for y, _ in RT.years_of(str(leader), getattr(pool, 'fye_month', None))} or leader_years
             if leader_years:
                 if RT._MONTH_YEAR.search(str(leader or '')) and str(leader).lower()[:3] in sentence.lower() and \
                         (years & leader_years):
                     pass                                  # "the rates of August 2021, the lowest ... of the decade"
+                elif not years and named_others and not pool.subject_of(leader)[0] in named_others:
+                    # a sentence about a named company or segment ("BJ's at 2.1 points") is not about the year a series peaked in
+                    reasons.append(f'the record has its {f.get("which")} in {leader}' + (f' ({_shown(f, value)})' if value is not None else ''))
+                    continue
                 elif years and not (years & leader_years):
                     reasons.append(f'the record has its {f.get("which")} in {leader}' + (f' ({_shown(f, value)})' if value is not None else ''))
                     continue
@@ -2403,6 +2477,16 @@ def _superlative_unsupported(k, m, sentence, facts, subjects, years, figs, pool)
     if k == 'only':
         if any(f.get('kind') == 'only' for f in facts):
             return None
+        if pool is not None:
+            # "the one company whose margin rose by several points": the group's leader, when it is named and stands at least twice as far
+            # out as the runner-up, is alone on one side of any threshold between the two.
+            named_here = {s for s in subjects if s not in ('S&P 500', 'peer median')}
+            for f in facts:
+                if f.get('kind') == 'extreme' and f.get('which') == 'highest' and not _over_years(f) and \
+                        isinstance(f.get('value'), (int, float)) and isinstance(f.get('runner_up_value'), (int, float)) and \
+                        0 < f['runner_up_value'] and 2 * f['runner_up_value'] <= f['value'] and \
+                        pool.subject_of(f.get('entity'))[0] in named_here:
+                    return None
         return 'no "only" fact of the record holds this'
     if k == 'first':
         if any(f.get('kind') in ('since', 'extreme') for f in facts):
@@ -2465,6 +2549,18 @@ def _text_checks(text):
     voice = [f'{m.group(0).strip()[:60]} ({why})' for rx, why in _VOICE_FAIL_RE for m in rx.finditer(text)]
     voice += [f'{phrase} (on the voice file\'s banned list)' for phrase in VOICE_BANNED if phrase in text.lower()]
     return banned, dashes, voice
+
+
+def number_words_in(unquoted, texts):
+    """The figures and fractions the report writes in words ("one third of", "three times"), each once: a fraction that the fraction pattern and
+    the figure reader both find ("one third of" and "one third") is one item."""
+    from . import report_trace as RT
+    quote = r'"[^"\n]{1,600}"|“[^”\n]{1,600}”'
+    words = [m.group(0) for m in REPORT_FRACTION_WORDS.finditer(unquoted)]
+    words += [m.group(0) for text in texts for m in RT.NUMBER_IN_WORDS.finditer(re.sub(quote, '""', text))]
+    words += [f.display for text in texts for f in RT.figures(re.sub(quote, '""', text))
+              if f.words and f.kind == 'fraction' and not any(f.display in held for held in words)]
+    return list(dict.fromkeys(words))
 
 
 def report_checks(material):
@@ -2613,11 +2709,7 @@ def report_checks(material):
         issues.append(_report_issue('relative-date', 'minor', 'Relative dates (rule 10).',
                                     'Write the date: "the quarter to October 2026", never "last quarter", "today" or "now".',
                                     relative))
-    words = [m.group(0) for m in REPORT_FRACTION_WORDS.finditer(unquoted)]
-    words += [m.group(0) for _, _, text, _ in units for m in RT.NUMBER_IN_WORDS.finditer(
-        re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text))]
-    words += [f.display for _, _, text, _ in units for f in RT.figures(re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text))
-              if f.words and f.kind == 'fraction' and f.display not in words]
+    words = number_words_in(unquoted, [text for _, _, text, _ in units])
     if words:
         issues.append(_report_issue('number-words', 'major', 'Figures or fractions written in words (rule 10: numbers as '
                                     'numbers, 13% and $36, never "an eighth" or "thirty-six dollars").',
@@ -2750,7 +2842,7 @@ _VAL_TERM = re.compile(r"\b(?:(?:the\s+)?(?:base|pessimistic|optimistic|bear|bul
                        r"value\s+per\s+share|intrinsic\s+value|the\s+forecast(?:'s)?\s+value|(?:the\s+)?(?:shares?|stock)\s+(?:is|are)\s+worth)\b", re.I)
 _PRICE_TERM = re.compile(r"\b(?:(?:the\s+)?(?:share|stock|market)\s+price|the\s+price|the\s+shares?\s+(?:trade|sell|cost|are\s+quoted)|"
                          r"the\s+quote|what\s+the\s+market\s+pays)\b", re.I)
-_UP = re.compile(r"\b(?:more\s+than|above|exceeds?|exceeding|higher\s+than|greater\s+than|worth\s+more|ahead\s+of|beats?|surpass\w*|"
+_UP = re.compile(r"\b(?:more\s+than|above(?!\s+all\b)|exceeds?|exceeding|higher\s+than|greater\s+than|worth\s+more|ahead\s+of|beats?|surpass\w*|"
                  r"north\s+of|premium|well\s+above|clears?|tops?|over\s+the\s+(?:share\s+|market\s+|stock\s+)?price)\b", re.I)
 _DOWN = re.compile(r"\b(?:less\s+than|below|under(?!\s+the\s+standard)|lower\s+than|smaller\s+than|worth\s+less|short\s+of|beneath|trails?|"
                    r"falls?\s+short|discount|shy\s+of|well\s+below|(?:does\s+not|doesn't|never|fails?\s+to)\s+(?:reach|exceed|clear|match|cover))\b",
@@ -2767,7 +2859,7 @@ _REACHED = re.compile(r"\b(?:price|market)\b[^.;]{0,60}\b(?:requires?|needs?|imp
                       r"(?:already|never|not\s+yet)\s+(?:reached|achieved|earned|delivered|posted|printed|hit|seen|exceeded|surpassed|sustained))\b", re.I)
 
 
-_COMPARATIVE = re.compile(r"\b(?P<up>higher|larger|bigger|greater|wider|better|faster|stronger|above|ahead\s+of|beats?|beating|exceeds?|"
+_COMPARATIVE = re.compile(r"\b(?P<up>higher|larger|bigger|greater|wider|better|faster|stronger|above(?!\s+all\b)|ahead\s+of|beats?|beating|exceeds?|"
                           r"exceeding|outearns?|outgrew|outearned|tops?)\b|\b(?P<down>lower|smaller|weaker|slower|narrower|worse|below|"
                           r"behind|trails?|trailing|lags?|lagging|under)\b", re.I)
 
@@ -2839,6 +2931,18 @@ def _exhibit_subject_issues(units, pool, traced):
             if carried and wanted and not (wanted & carried):
                 out.append(f'the sentence cites Exhibit {{{"}, {".join(keys)}}} for {", ".join(sorted(wanted))}, which it does not carry: {sentence[:160]}')
     return out
+
+
+_ALONE = re.compile(r"\b(?:alone|by\s+itself|on\s+its\s+own|on\s+their\s+own|singly|any\s+one\s+of|one\s+at\s+a\s+time|taken\s+alone|"
+                    r"single[- ](?:input|setting|choice|variable|factor|change|driver))\b", re.I)
+
+
+def single_input_cases(pool):
+    """[value per share] of the cases that change one input of the model. The report's own paths ("Report case: 15% return on new
+    capital, August 2021 rates, margin +2.69 points") change several at once and are no case of a claim that one input "alone" does
+    something."""
+    return [e.value for e in getattr(pool, 'entries', ()) if e.origin.startswith('case ') and e.unit == 'usd_ps' and
+            not e.origin.startswith('case Report case')]
 
 
 def _price_and_ratios(pool, headline):
@@ -2988,6 +3092,8 @@ def _statement_issues(draft, units, pool, headline):
                 scenarios_only = bool(re.search(r'\bscenarios?\b|\b(?:three|3)\s+cases\b|pessimistic|optimistic|\bbase\b', sentence, re.I)) and \
                     not re.search(r'\b(?:version|convention|setting|variant|combination)s?\b', sentence, re.I)
                 every = [r * price for r in ratios.values()] if scenarios_only and ratios else cases      # "no scenario ...": the three scenarios
+                if _ALONE.search(sentence) and not scenarios_only and single_input_cases(pool):
+                    every = single_input_cases(pool)                # "alone": the cases that change one input, not the report's own paths
                 if m:
                     top = max(every)
                     near = re.search(r'near|close|within', m.group('verb'), re.I)
