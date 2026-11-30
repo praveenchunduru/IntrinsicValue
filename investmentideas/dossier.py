@@ -4315,8 +4315,9 @@ def _names_five_percent(text):
             continue
         if float(match.group(1)) >= 5:
             return True
-    if re.search(r'(?i)percent(?:age)?\s+of\s+(?:class|(?:common\s+|total\s+)?(?:stock|shares?)|outstanding)|\(\s*%\s*\)|%\s+of\s+class|five\s+percent\s+'
-                 r'(?:stock|share)holders', text):
+    if re.search(r'(?im)percent(?:age)?\s+of\s+(?:class|(?:common\s+|total\s+)?(?:stock|shares?)|outstanding)|\(\s*%\s*\)|%\s+of\s+'
+                 r'(?:class|shares|total|outstanding)|five\s+percent\s+(?:stock|share)holders|^\s*5\s*%\s*(?:stock|share)holders|'
+                 r'^\s*(?:percent|percentage|%)\s*(?:\(\d\))?\s*$', text):
         # Figures under a "Percent of Class" column carry no % sign of their own ("Vanguard ... 9.6"; "Milton ... 99.9").
         for match in re.finditer(r'(?<![\d,.$])(\d{1,2}\.\d{1,2}|100\.0)(?![\d,%])', text):
             context = text[max(0, match.start() - 400):match.start()]

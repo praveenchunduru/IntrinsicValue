@@ -211,6 +211,12 @@ class WarningHonestyTests(unittest.TestCase):
         self.assertTrue(D._names_five_percent(self.TABLE))
         self.assertTrue(D._names_five_percent('Percent of Common Stock(3)\nFounders Family Trust 60,000,000 99.9\n'))
 
+    def test_a_percent_column_headed_by_a_percent_sign_alone_names_its_holders(self):
+        table = ('Name of Beneficial Owner\nShares\n%\n5 % Stockholders:\nThe Founders Group(1)\n9,342,230\n7.05\n'
+                 'All executive officers and directors as a group (10 individuals)\n7,652,730\n2.77%\n')
+        self.assertTrue(D._names_five_percent(table))
+        self.assertFalse(D._names_five_percent(table.replace('7.05', '0.05')))
+
     def test_no_holder_above_five_percent_is_still_none(self):
         small = 'Name Shares Percent of Class\nJane Roe 1,200 0.1\nJohn Doe 900 0.1\nAll directors and officers as a group 2,100 0.2\n'
         self.assertFalse(D._names_five_percent(small))
