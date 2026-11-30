@@ -1385,7 +1385,7 @@ def _benefit_obligations(pick, conflicts, plan_pick=None):
     return record
 
 
-def _claim_components(pick, preferred_in_shares, conflicts, plan_pick=None):
+def _claim_components(pick, preferred_in_shares, conflicts, plan_pick=None, units_in_shares=None):
     """Noncontrolling interests, preferred stock and benefit obligations at carrying value on the date."""
     components, looked_for = {}, []
     concept, item = _first_reported(pick, NONCONTROLLING, 'noncontrolling interests')
@@ -1401,6 +1401,14 @@ def _claim_components(pick, preferred_in_shares, conflicts, plan_pick=None):
                 'basis': 'derived: total equity including noncontrolling interests less parent stockholders\' equity',
                 'source_refs': sorted(set(total['source_refs']) | set(parent['source_refs'])),
                 'facts': total['facts'] + parent['facts']}
+    nci = components.get('noncontrolling_interests')
+    if units_in_shares and nci and nci['value'] and nci.get('concept'):
+        # Counted through the share count (the units' holders' shares are in it as converted): not deducted here.
+        components['noncontrolling_interests'] = dict(
+            nci, value=0, carrying_value_not_deducted=nci['value'], units_claim_in_share_count=True,
+            basis=('reported carrying value; the share count includes the shares paired with the units this interest represents, '
+                   'counted as converted (the filing: "' + units_in_shares[:240] + '"), so the claim is counted once, in the shares, '
+                   'and not deducted here'))
     concept, item = _first_reported(pick, REDEEMABLE_NONCONTROLLING, 'redeemable noncontrolling interests')
     if item:
         components['redeemable_noncontrolling_interests'] = _component(concept, item, 'reported carrying value')
@@ -1427,7 +1435,7 @@ def _claim_components(pick, preferred_in_shares, conflicts, plan_pick=None):
     return components, looked_for
 
 
-def _dilution(facts, start, end, outstanding, conflicts):
+def _dilution(facts, start, end, outstanding, conflicts, units_counted=None):
     """Dilutive increment of the anchor fiscal year, with its basis, or None on conflict."""
     found = {}
     for name, concept in DILUTION.items():
@@ -1471,6 +1479,14 @@ def _dilution(facts, start, end, outstanding, conflicts):
     if record['preferred_in_diluted_shares']:
         used.append(preferred)
         record['preferred_conversion_shares'] = _json_number(preferred['value'])
+    if units_counted and basic and increment > 0 and record.get('status') == 'reported':
+        # The diluted weighted shares assume the units are exchanged; the share count already counts them as converted.
+        removed = min(Decimal(str(units_counted)), increment)
+        increment -= removed
+        record['adjustments'].append({'reason': 'units exchangeable into the common stock are counted in the shares outstanding as '
+                                                'converted, and the diluted weighted shares assume that exchange: removed from the increment',
+                                      'shares_removed': _json_number(removed)})
+        outstanding = None      # the count's excess over basic is the units, not a split: no scaling of what is left
     if basic and outstanding and increment > 0:
         ratio = Decimal(str(outstanding)) / basic['value']
         if not DILUTION_SCALE_BAND[0] <= ratio <= DILUTION_SCALE_BAND[1]:
@@ -1499,7 +1515,7 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
     today = datetime.now(timezone.utc).date()
     cutoff = min(_day(as_of) or today, today)
     conflicts, skipped, facts, source_ids, scanned_dates = [], [], [], set(), set()
-    annual_forms_seen, successor_statements = False, []
+    annual_forms_seen, successor_statements, exchange_statements = False, [], []
     for source in sources:
         if not isinstance(source, dict) or not (source.get('kind')=='regulatory_primary' or
                                                 source.get('source_tier')=='regulatory_primary'):
@@ -1514,6 +1530,8 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
         source_filed = _day(metadata.get('filingDate'))
         expected_entity = _cik(metadata.get('cik'))
         annual_forms_seen = annual_forms_seen or metadata.get('form') in ANNUAL_REPORT_FORMS
+        if isinstance(metadata.get('exchangeable_units_statement'), str) and metadata.get('form') in ANNUAL_REPORT_FORMS:
+            exchange_statements.append(metadata['exchangeable_units_statement'][:500])
         if isinstance(metadata.get('successor_registrant_statement'), str):
             successor_statements.append(metadata['successor_registrant_statement'][:400])
         collections = []
@@ -1889,8 +1907,19 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
         skipped.append('Outstanding shares are not reported as one entity-wide amount (for example, only by share class); '
                        'supply a reviewed primary total')
     nonoperating_bridge, share_bridge = {}, {}
+    units_statement, units_count = None, None
+    if class_total and len(class_total.get('classes') or {}) >= 2 and exchange_statements and 'shares_outstanding' in actuals:
+        units_statement = exchange_statements[0]
+        # The paired class is the one whose count lies farthest from the year's basic weighted shares (which count only the
+        # earning class); named in the bridge.
+        weighted = [item for item in facts if item['concept'] == 'us-gaap:WeightedAverageNumberOfSharesOutstandingBasic' and anchor_period and
+                    item['parsed_start'] == anchor_period[0] and item['parsed_end'] == anchor_period[1] and item['unit'] == 'xbrli:shares']
+        if weighted:
+            reference = Decimal(str(weighted[0]['value']))
+            paired = max(class_total['classes'].items(), key=lambda pair: abs(Decimal(str(pair[1])) - reference))
+            units_count = Decimal(str(paired[1]))
     if anchor:
-        dilution = _dilution(facts, *anchor_period, actuals.get('shares_outstanding'), conflicts)
+        dilution = _dilution(facts, *anchor_period, actuals.get('shares_outstanding'), conflicts, units_counted=units_count)
         if dilution is not None:
             assumed_zero = dilution['status'] == 'assumed_zero'
             scaled = any('ratio' in entry for entry in dilution['adjustments'])
@@ -1931,8 +1960,13 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                 return _unique([item for item in plan_facts if item['concept'] == concept and item['plan_type'] == member and
                                 item['parsed_instant'] == anchor and item['unit'] == 'iso4217:' + currency and
                                 (signed or item['value'] >= 0)], name, sink)
+            # Shares counted only by class sum a paired class of an Up-C structure with the Class A shares: where the filing says
+            # the units of its operating subsidiary can be exchanged for Class A stock, the paired shares are counted as converted
+            # and the noncontrolling interest that is those units' claim is not deducted a second time.
+            units_in_shares = bool(units_statement)
             components, absent = _claim_components(
-                pick, bool(dilution and dilution.get('preferred_in_diluted_shares')), conflicts, plan_pick)
+                pick, bool(dilution and dilution.get('preferred_in_diluted_shares')), conflicts, plan_pick,
+                units_in_shares=units_statement)
             lease_claim = Decimal(str(actuals['other_equity_claims']))
             total = lease_claim + sum((Decimal(str(item['value'])) for item in components.values()), Decimal(0))
             actuals['other_equity_claims'] = _json_number(total)
@@ -1945,6 +1979,12 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
             refs['other_equity_claims'] = reported + assumptions
             dates['other_equity_claims']['basis'] += ('; noncontrolling interests, preferred stock and unfunded '
                                                       'defined-benefit obligations at carrying value, before tax')
+            if (class_total and len(class_total.get('classes') or {}) >= 2 and not units_in_shares and
+                    Decimal(str((components.get('noncontrolling_interests') or {}).get('value') or 0)) > 0):
+                claims_bridge['units_claim_warning'] = (
+                    'The share count sums more than one class and the filing collected does not say that units of an operating '
+                    'subsidiary can be exchanged for the common stock: if a class is paired with such units, its holders\' claim is '
+                    'the noncontrolling interest at carrying value and may be understated.')
             claims_bridge.update(finance_lease_claim=_json_number(lease_claim), components=components,
                                  components_assumed_zero=absent, component_policy=CLAIMS_COMPONENT_POLICY,
                                  other_equity_claims=actuals['other_equity_claims'])

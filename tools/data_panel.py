@@ -688,7 +688,14 @@ def check_self_consistency(checks, calendar, lines, read, gaap, restatements=())
                     weighted = float(max(rows, key=lambda row: row['filed'])['val'])
                     break
             if weighted:
-                ratio, prior = weighted / float(count), values('shares_outstanding').get(str(int(year) - 1))
+                # Units counted as converted are not in the weighted basic shares (which count the earning classes only).
+                def earning(figure, source_):
+                    converted = sum((float(v) for v in ((source_ or {}).get('parts') or {}).get('units_counted_as_converted', {}).values()), 0.0)
+                    return float(figure) - converted
+                prior_source = ((lines.get('shares_outstanding') or {}).get('sources') or {}).get(str(int(year) - 1))
+                prior_raw = values('shares_outstanding').get(str(int(year) - 1))
+                count = earning(count, source)
+                ratio, prior = weighted / float(count), (earning(prior_raw, prior_source) if prior_raw else None)
                 has_prior = bool(prior) and .6 < float(prior) / float(count) < 1 / .6
                 low = (min(float(prior), float(count)) if has_prior else float(count)) * (.96 if has_prior else .95)
                 high = (max(float(prior), float(count)) if has_prior else float(count)) * (1.02 if has_prior else 1.05)
@@ -826,7 +833,10 @@ def _check_share_pairing(checks, year, day, lines, read):
     classes = [key[len('outstanding_'):] for key in parts if key.startswith('outstanding_')]
     silent = [name for name in classes if not any(_local(member) == name for member in eps)]
     nci = ((lines.get('noncontrolling_interest') or {}).get('values') or {}).get(year)
-    if silent and nci and not _warned(lines, 'shares_outstanding', year, 'share_anchor'):
+    marked = ((lines.get('noncontrolling_interest') or {}).get('sources') or {}).get(year, {}).get('units_claim_in_share_count')
+    if silent and nci and parts.get('units_counted_as_converted') and marked:
+        checks.ok()      # counted as converted, and the noncontrolling line says the claim is in the count
+    elif silent and nci and not _warned(lines, 'shares_outstanding', year, 'share_anchor'):
         checks.fail('share_pairing', 'shares_outstanding', year,
                     f'the count includes {silent}, with no earnings per share, while a noncontrolling interest of {nci:,} is carried: '
                     'the same holders\' claim is counted twice')

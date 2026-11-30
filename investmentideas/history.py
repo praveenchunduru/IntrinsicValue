@@ -127,7 +127,7 @@ from urllib.request import Request
 import xml.etree.ElementTree as ET
 
 from . import evidence_tables, roic
-from .research import _FilingIndex, _InlineFactParser, _inline_number
+from .research import _FilingIndex, _InlineFactParser, _inline_number, exchangeable_units_statement
 from .sec_http import MAX_SOURCE_BYTES, SEC_HOSTS, open_http
 
 SCHEMA = 'intrinsicvalue.history/1'
@@ -1780,6 +1780,9 @@ def _map_face_rows(statements, index, jev_client):
                                                  'confidence': answer['confidence']}
 
 
+UP_C_MARK = re.compile(r'LLCUnit|ExchangeAgreement|Unitholder|CommonUnitsMember', re.I)
+
+
 def face_statements(cik, filing, retriever, facts=None, *, jev_client=None):
     """The face statements of one filing: roles, lines and the instance's values; never raises.
 
@@ -1838,6 +1841,16 @@ def face_statements(cik, filing, retriever, facts=None, *, jev_client=None):
                                  for member in members if line_text(labels, member)}
     result.update(status='read', statements=statements)
     result['_index'] = FaceIndex(facts)
+    # An Up-C structure (units of an operating subsidiary exchangeable into the registrant's Class A stock): the filing's own
+    # sentence saying so, read only where the facts show units and an exchange agreement.
+    if any(UP_C_MARK.search(str(fact.get('concept')) + ' ' + ' '.join(str(member) for member in (fact.get('dims') or {}).values()))
+           for fact in facts) and filing.get('primary_document'):
+        try:
+            statement = exchangeable_units_statement(retriever.get(folder + filing['primary_document']).decode('utf-8', errors='replace'))
+        except (HistoryUnavailable, ValueError, OSError):
+            statement = None
+        if statement:
+            result['exchangeable_units_statement'] = statement
     _map_face_rows(statements, result['_index'], jev_client)
     return result
 
@@ -4731,6 +4744,36 @@ def _class_count(face, day, found, classes, references, splits=()):
                 f'The classes with earnings per share add up to {_plain(total):,} shares: a count of zero is not the number '
                 'of shares outstanding.')}
         left = {member: value for member, value in members.items() if member in silent}
+        statement = (face or {}).get('exchangeable_units_statement')
+        if statement:
+            # The filing says the units paired with the silent class can be exchanged for Class A stock: counted as if
+            # converted, as lululemon's exchangeable shares are, and the noncontrolling interest that is their claim is marked
+            # so the equity bridge does not subtract it again (the NCI line's ``units_claim_in_share_count``).
+            total = sum((Decimal(str(value)) for value in members.values()), Decimal(0))
+            ratio = re.search(r'\b(?:[a-z]+-to-[a-z]+|\d+\s*(?:to|:|-for-)\s*\d+)\s+(?:conversion\s+)?ratio\b|conversion ratio', statement, re.I) and \
+                not re.search(r'one[- ]for[- ]one|one[- ]to[- ]one', statement, re.I)
+            counted = {key: value for key, value in parts.items()}
+            counted['units_counted_as_converted'] = {_local(member): _plain(value) for member, value in left.items()}
+            basis = (f'Sum of the {len(members)} classes of common stock presented by class, counting {names} '
+                     f'({", ".join(f"{_plain(Decimal(str(v))):,}" for v in left.values())} shares, which have no earnings per share) as if '
+                     'converted: the filing says units of its operating subsidiary, paired with those shares, can be exchanged for '
+                     f'Class A common stock ("{statement[:240]}"). The holders\' claim is in this count, so the noncontrolling interest that '
+                     'represents it is not deducted again from the equity value' +
+                     ('; the filing\'s exchange ratio is not one for one, so the as-converted count of the paired shares may differ '
+                      'from the units\' as-exchanged count by that ratio' if ratio else ''))
+            weighted = {name: ref for name, ref in (references or {}).items() if name != 'cover'}
+            cover = {name: ref for name, ref in (references or {}).items() if name == 'cover'}
+            miss = (share_tie(total, cover, splits) if cover else 'no cover count') and \
+                   (share_tie(total - sum((Decimal(str(v)) for v in left.values()), Decimal(0)), weighted, splits) if weighted else 'no weighted shares')
+            if miss or not references:
+                return {'value': None, 'status': 'gap', 'parts': parts, 'reason': (
+                    f'Shares outstanding are presented only by class; the classes add up to {_plain(total):,}, ' +
+                    ('which does not tie to the cover count or the weighted shares: ' + miss if miss else
+                     'which cannot be checked against a cover count or weighted shares') + '.')}
+            return {'value': _plain(total), 'status': 'classes', 'basis': basis + '. The sum ties to the cover count, or the earning '
+                    'classes to the weighted shares.', 'parts': counted, 'source': 'face', 'filed': face.get('filed') if face else None,
+                    'units_counted_as_converted': {_local(member): _plain(value) for member, value in left.items()},
+                    'exchange_statement': statement}
         parts = {key: value for key, value in parts.items() if not any(key.endswith(_local(member)) for member in silent)}
         parts['left_out'] = {_local(member): _plain(value) for member, value in left.items()}
         basis = (f'Shares of the classes that have an earnings per share figure ({", ".join(_local(m) for m in eps)}), one share each; '
@@ -5557,8 +5600,11 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             value = counted['value']
             # A count that leaves out classes with no earnings per share (an Up-C's paired class) is not the cover count's
             # (which lists every class): it is tied to the weighted shares by _class_count, and checked here against them only.
-            miss = None if counted.get('classes_left_out') else share_tie(value, references, splits) or \
-                share_bracket(value, references, splits)
+            # A count that includes units counted as converted is not the basic weighted shares' (which count the earning
+            # classes only): the diluted weighted shares, which assume the exchange, and the cover count are its references.
+            own = {name: ref for name, ref in references.items() if not name.startswith('weighted_basic')} \
+                if counted.get('units_counted_as_converted') else references
+            miss = None if counted.get('classes_left_out') else (share_tie(value, own, splits) or share_bracket(value, own, splits))
             changed = before is not None and not _close(before, value)
             status = ('replaced' if changed else 'face_only' if before is None else 'tied') if face else 'unavailable'
             if not changed and before is not None and _trailing_zeros(value) < _trailing_zeros(before):
@@ -5606,12 +5652,28 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
     _share_anchors(lines['shares_outstanding'], calendar, splits)
     for year, source in lines['shares_outstanding']['sources'].items():
         left = (source.get('parts') or {}).get('left_out')
+        converted = (source.get('parts') or {}).get('units_counted_as_converted')
         nci = lines['noncontrolling_interest']
-        if left and nci['values'].get(year) is not None:
+        if converted and nci['values'].get(year) is not None:
+            # The equity-line noncontrolling interest is the units' claim; a redeemable claim the line also carries is not.
+            nci_source = nci['sources'].setdefault(year, {})
+            redeemable = (nci_source.get('redeemable_included') or {}).get('value') or 0
+            claim = Decimal(str(nci['values'][year])) - Decimal(str(redeemable))
+            nci_source['units_claim_in_share_count'] = {
+                'value': _plain(claim), 'shares_counted': converted, 'basis': (
+                    'The shares outstanding line counts these shares, whose holders also own units of the operating subsidiary, as if '
+                    'converted; this much of the noncontrolling interest is the units\' claim, and an equity bridge that divides by that '
+                    'count does not subtract it again.')}
+        elif left and nci['values'].get(year) is not None:
             nci['sources'].setdefault(year, {})['holders_not_in_share_count'] = {
                 'shares_left_out': left, 'basis': (
                     'These shares have no earnings per share and are left out of the shares outstanding line; their holders\' claim '
                     'is this noncontrolling interest, so a per-share bridge that subtracts it divides by the count without them.')}
+            message = (f'The shares {", ".join(left)} ({", ".join(f"{value:,}" for value in left.values())}) have no earnings per share and are '
+                       'left out of the count, and the filing does not say that units paired with them can be exchanged for Class A '
+                       'common stock: their claim is the noncontrolling interest at book and may be understated.')
+            _warn(lines['shares_outstanding'], year, 'unit_claim', message)
+            _warn(nci, year, 'unit_claim', message)
     return {line: dict(counts) for line, counts in summary.items()}
 
 
@@ -5661,11 +5723,18 @@ def _share_anchors(line, calendar, splits):
         checks = source['share_checks']
         # A count without a class that has no earnings per share (an Up-C's paired class) is not the cover count's.
         left_out = bool((source.get('parts') or {}).get('left_out'))
+        def converted_total(src):
+            return sum((Decimal(str(v)) for v in ((src or {}).get('parts') or {}).get('units_counted_as_converted', {}).values()), Decimal(0))
+        # Units counted as converted are checked as the earning classes alone: the weighted shares count only those (and the
+        # diluted shares equal them in a loss year, when the exchange is antidilutive).
         references = {name: {'value': item['value']} for name, item in checks.items()
                       if isinstance(item, dict) and name in ('cover', 'weighted_basic', 'weighted_basic_and_diluted', 'weighted_diluted')
-                      and item.get('value') and not (left_out and name == 'cover')}
+                      and item.get('value') and not ((left_out or converted_total(source)) and name == 'cover')}
+        value = _plain(Decimal(str(value)) - converted_total(source)) if converted_total(source) else value
         prior_value = line['values'].get(str(int(year) - 1))
         prior_source = line['sources'].get(str(int(year) - 1)) or {}
+        if prior_value and converted_total(prior_source):
+            prior_value = _plain(Decimal(str(prior_value)) - converted_total(prior_source))
         if prior_value and prior_source.get('split_factor_to_latest_basis') != source.get('split_factor_to_latest_basis'):
             prior_value = None
         if prior_value and not .6 < float(prior_value) / float(value) < 1 / .6:

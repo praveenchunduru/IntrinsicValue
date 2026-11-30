@@ -649,6 +649,27 @@ def _successor_statement(document):
     return sentence[:400]
 
 
+# A filing that says units of the operating subsidiary (with the paired shares of the registrant's non-economic class) can be
+# exchanged for the registrant's common stock: an Up-C structure (Carvana's LLC Units and Class B common stock).
+_EXCHANGEABLE_UNITS = re.compile(
+    r'\b(?:may|can|are entitled to|have the right to|right to)\b[^.]{0,80}?\b(?:receive|exchange|redeem)\b[^.]{0,120}?'
+    r'\bclass\s+a\s+common\s+stock\b[^.]{0,80}?\b(?:in exchange for|for)\b[^.]{0,60}?\b(?:LLC|common|holdings|partnership|operating)?\s*units?\b|'
+    r'\b(?:LLC|common|holdings|partnership|operating)\s+units?\b[^.]{0,200}?\b(?:may|can|are)\b[^.]{0,40}?\b(?:be\s+)?(?:exchanged|redeemed)\b'
+    r'[^.]{0,100}?\b(?:for|into)\b[^.]{0,60}?\bclass\s+a\s+common\s+stock\b', re.I)
+
+
+def exchangeable_units_statement(document):
+    """The filing's own sentence saying units of its operating subsidiary can be exchanged for its Class A common stock,
+    bounded, or None. Read from the filing text only; nothing is inferred from tags."""
+    text = ' '.join(html_to_text(document).split())
+    match = _EXCHANGEABLE_UNITS.search(text)
+    if not match:
+        return None
+    start = max(text.rfind('. ', max(0, match.start() - 200), match.start()) + 2, match.start() - 200, 0)
+    end = text.find('. ', match.end())
+    return text[start:end + 1 if end >= 0 else len(text)].strip()[:500]
+
+
 def gather_primary(ticker, fetch_json, fetch_text=None):
     """Return public primary source records and specific unresolved retrieval gaps.
 
@@ -696,6 +717,9 @@ def gather_primary(ticker, fetch_json, fetch_text=None):
                                 ticker_mapping_snapshot_used=snapshot_used, **industry)
                 if snapshot_used:
                     metadata['ticker_mapping_snapshot'] = snapshot_metadata()
+                units_statement = exchangeable_units_statement(document) if record['form'] != '10-Q' else None
+                if units_statement:
+                    metadata['exchangeable_units_statement'] = units_statement
                 if not any(other['form'] != '10-Q' for other in records):
                     metadata['annual_report_on_file'] = False
                     statement = _successor_statement(document)

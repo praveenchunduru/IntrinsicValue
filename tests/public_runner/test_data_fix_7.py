@@ -392,6 +392,139 @@ class PairedClassWithNoEarnings(unittest.TestCase):
         self.assertNotIn('share_pairing', [item['invariant'] for item in checks.result()['violations']])
 
 
+STATEMENT = ('Carvana Co. and the LLC Unitholders entered into an Exchange Agreement under which each LLC Unitholder may receive '
+             'shares of the Company\'s Class A common stock in exchange for their LLC Units on a four-to-five conversion ratio.')
+
+
+class UpCUnitsCountedAsConverted(unittest.TestCase):
+    """Coordinator's M1 correction: where the filing says the units paired with a class that has no EPS can be exchanged for Class
+    A stock, the class is counted as converted (as lululemon's exchangeable shares are) and the noncontrolling interest that is
+    their claim is marked, so the equity bridge counts the claim once. Where the filing does not say so, the count stays and both
+    lines carry a plain warning."""
+
+    def converted(self, statement=STATEMENT):
+        return dict(up_c(), exchangeable_units_statement=statement) if statement else up_c()
+
+    def test_the_filings_sentence_is_found_and_a_hypothetical_as_exchanged_phrase_is_not_one(self):
+        from investmentideas import research
+        self.assertIn('may receive shares of the Company', research.exchangeable_units_statement(
+            '<p>Intro. ' + STATEMENT + ' Next sentence.</p>'))
+        self.assertIsNone(research.exchangeable_units_statement(
+            '<p>Ownership is determined on an as-exchanged basis assuming that all of the LLC Units were exchanged for Class A common stock.</p>'))
+        self.assertIsNone(research.exchangeable_units_statement('<p>No units here. Class A common stock is listed.</p>'))
+
+    def test_a_class_whose_units_the_filing_says_are_exchangeable_is_counted_as_converted_and_the_basis_says_so(self):
+        counted = history.outstanding_shares({}, D, None, self.converted(), UP_C_REFERENCES)
+        self.assertEqual(counted['value'], 218339000)
+        self.assertEqual(counted['units_counted_as_converted'], {'CommonClassBMember': 76109000})
+        self.assertIn('counting CommonClassBMember', counted['basis'])
+        self.assertIn('as if converted', counted['basis'])
+        self.assertIn('not deducted again', counted['basis'])
+        self.assertIn('not one for one', counted['basis'])       # the sentence names a four-to-five ratio
+        self.assertNotIn('classes_left_out', counted)
+
+    def test_the_noncontrolling_line_marks_the_units_claim_and_the_share_line_is_the_as_converted_count(self):
+        gaap = {**_rows('Revenues', [(K26[0], K26[1], *Y25, 20e9)]),
+                **_rows('WeightedAverageNumberOfSharesOutstandingBasic', [(K26[0], K26[1], *Y25, 137634000)], unit='shares')}
+        calendar, _ = history.fiscal_calendar(gaap)
+        annual = history.annual_record({'cik': 2, 'facts': {'us-gaap': gaap}}, cik=2, calendar=calendar,
+                                       faces={K26[0]: dict(self.converted(), accession=K26[0])})
+        shares, nci = annual['lines']['shares_outstanding'], annual['lines']['noncontrolling_interest']
+        self.assertEqual(shares['values']['2025'], 218339000)
+        mark = nci['sources']['2025']['units_claim_in_share_count']
+        self.assertEqual((mark['value'], mark['shares_counted']), (762e6, {'CommonClassBMember': 76109000}))
+        self.assertIn('does not subtract it again', mark['basis'])
+        self.assertEqual(nci['values']['2025'], 762e6)                      # the reported line itself is unchanged
+        self.assertNotIn('warnings', shares)
+        self.assertNotIn('warnings', nci)
+
+    def test_without_the_filings_statement_the_count_stays_class_a_and_both_lines_warn(self):
+        gaap = {**_rows('Revenues', [(K26[0], K26[1], *Y25, 20e9)]),
+                **_rows('WeightedAverageNumberOfSharesOutstandingBasic', [(K26[0], K26[1], *Y25, 137634000)], unit='shares')}
+        calendar, _ = history.fiscal_calendar(gaap)
+        annual = history.annual_record({'cik': 2, 'facts': {'us-gaap': gaap}}, cik=2, calendar=calendar,
+                                       faces={K26[0]: dict(self.converted(None), accession=K26[0])})
+        shares, nci = annual['lines']['shares_outstanding'], annual['lines']['noncontrolling_interest']
+        self.assertEqual(shares['values']['2025'], 142230000)
+        for line in (shares, nci):
+            warning = line['warnings']['2025'][0]
+            self.assertEqual(warning['invariant'], 'unit_claim')
+            self.assertIn('does not say that units', warning['message'])
+            self.assertIn('may be understated', warning['message'])
+
+    def sources(self, statement):
+        from test_live_issuer_shapes import IDENTITY, LEASES, TERM, issuer
+        from investmentideas.companyfacts import normalize_companyfacts
+
+        def cover(member, value):
+            return {'concept': 'dei:EntityCommonStockSharesOutstanding', 'instant': '2026-07-23', 'unit': 'xbrli:shares',
+                    'normalized_value': value, 'normalized_decimal': str(value), 'parse_status': 'parsed',
+                    'entity_identifier': '123456', 'context_ref': member, 'decimals': 'INF',
+                    'dimensions': {'us-gaap:StatementClassOfStockAxis': member}, 'dimension_filter': 'class_of_stock_cover_shares'}
+        metadata = {'cik': 123456, 'form': '10-K', 'filingDate': '2026-07-29'}
+        if statement:
+            metadata['exchangeable_units_statement'] = statement
+        filing = {'id': 'S9', 'kind': 'sec_filing', 'source_tier': 'regulatory_primary',
+                  'data': {'metadata': metadata, 'inline_facts': [cover('us-gaap:CommonClassAMember', 100), cover('us-gaap:CommonClassBMember', 50)]}}
+        source = normalize_companyfacts(issuer({**TERM, **LEASES, 'MinorityInterest': 60}, shares=None), identity=IDENTITY,
+                                        as_of='2026-11-06', entity_record_complete=True)
+        return [source, filing]
+
+    def test_the_bridge_counts_the_claim_once_and_the_value_per_share_is_equity_over_class_a_plus_units(self):
+        from investmentideas.inputs import canonical_reported_inputs
+        result = canonical_reported_inputs(self.sources(STATEMENT), as_of='2026-11-06')
+        claims = result['other_claims_bridge']
+        nci = claims['components']['noncontrolling_interests']
+        self.assertEqual((nci['value'], nci['carrying_value_not_deducted'], nci['units_claim_in_share_count']), (0, 60, True))
+        self.assertEqual(result['actuals']['shares_outstanding'], 150)
+        self.assertEqual(result['actuals']['other_equity_claims'], 15)             # the finance leases only: not the 60 again
+        self.assertNotIn('units_claim_warning', claims)
+        enterprise = 2000
+        equity = enterprise - result['actuals']['net_debt'] - result['actuals']['other_equity_claims']
+        self.assertEqual(equity / result['actuals']['shares_outstanding'], (enterprise - result['actuals']['net_debt'] - 15) / (100 + 50))
+
+    def test_the_dilutive_increment_does_not_count_the_units_a_second_time(self):
+        # The diluted weighted shares assume the exchange; the count already holds the units (50 of 150): 190 - 100 = 90, less 50.
+        from investmentideas.inputs import canonical_reported_inputs
+        for statement, expected in ((STATEMENT, 40), (None, None)):
+            sources = self.sources(statement)
+            tags = sources[0]['data']['reported_facts'] if 'reported_facts' in sources[0]['data'] else None
+            self.assertIsNotNone(tags)
+            template = next(item for item in tags if item.get('concept') == 'us-gaap:LongTermDebt')
+            for concept, value in (('WeightedAverageNumberOfSharesOutstandingBasic', 100),
+                                   ('WeightedAverageNumberOfDilutedSharesOutstanding', 190)):
+                tags.append(dict(template, concept='us-gaap:' + concept, value=value, normalized_value=str(value), normalized_decimal=str(value),
+                                 original_value=value, original_unit='shares', unit='xbrli:shares', instant=None,
+                                 start_date='2025-07-01', end_date='2026-06-30'))
+            result = canonical_reported_inputs(sources, as_of='2026-11-06')
+            if expected is not None:
+                self.assertEqual(result['actuals']['dilutive_shares'], expected)
+            else:
+                self.assertEqual(result['actuals']['dilutive_shares'], 90)      # the count and the increment both hold the units
+
+    def test_without_the_statement_the_noncontrolling_interest_is_deducted_and_the_bridge_warns(self):
+        from investmentideas.inputs import canonical_reported_inputs
+        result = canonical_reported_inputs(self.sources(None), as_of='2026-11-06')
+        claims = result['other_claims_bridge']
+        self.assertEqual(claims['components']['noncontrolling_interests']['value'], 60)
+        self.assertEqual(result['actuals']['other_equity_claims'], 75)
+        self.assertIn('may be understated', claims['units_claim_warning'])
+
+    def test_the_panel_accepts_a_converted_class_only_where_the_noncontrolling_line_marks_the_claim(self):
+        statement = self.converted()
+        source = {'filing': ACC, 'parts': {'outstanding_CommonClassAMember': {}, 'outstanding_CommonClassBMember': {},
+                                           'units_counted_as_converted': {'CommonClassBMember': 76109000}}}
+        lines = {'shares_outstanding': {'values': {'2025': 218339000}, 'sources': {'2025': source}},
+                 'noncontrolling_interest': {'values': {'2025': 762e6}, 'sources': {'2025': {}}}}
+        checks = data_panel.Checks('X', 'history')
+        data_panel.check_self_consistency(checks, [ENTRY], lines, {ACC: statement}, {})
+        self.assertIn('share_pairing', [item['invariant'] for item in checks.result()['violations']])
+        lines['noncontrolling_interest']['sources']['2025']['units_claim_in_share_count'] = {'value': 762e6}
+        checks = data_panel.Checks('X', 'history')
+        data_panel.check_self_consistency(checks, [ENTRY], lines, {ACC: statement}, {})
+        self.assertNotIn('share_pairing', [item['invariant'] for item in checks.result()['violations']])
+
+
 class BasisMixOnlyWhereTheBalanceSheetMoved(unittest.TestCase):
     """M2: 415 of 453 warnings were basis_mix, 170 of them where revenue moved under 1% (a reclassification), 38 on shares and
     preferred stock."""
