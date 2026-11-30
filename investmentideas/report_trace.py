@@ -2464,7 +2464,33 @@ def sensitivity_problems(pool, sentence):
     return out
 
 
+def _trace_memo(pool):
+    """The pool's memory of what it has traced: a sentence read twice against the same facts is read once. The memory is dropped whenever the
+    pool's facts, texts or names change, and a pool copied for more facts starts its own."""
+    stamp = (len(pool.entries), len(pool.texts), id(pool._index), pool.default_case, len(pool.subjects), len(pool.doc_subjects))
+    held = pool.__dict__.get('_trace_memo')
+    if held is None or held[0] != stamp:
+        held = (stamp, {})
+        pool.__dict__['_trace_memo'] = held
+    return held[1]
+
+
 def trace_text(pool, text, *, refs=(), around='', where=''):
+    """``_trace_text`` with the pool's memory: the free checks read the whole report again after every edit, and only the edited
+    paragraph is new. Each call returns its own copies of the rows (callers add keys to them)."""
+    memo = _trace_memo(pool) if hasattr(pool, 'entries') else None
+    key = (text, tuple(refs), around, where)
+    if memo is not None and key in memo:
+        return [dict(row) for row in memo[key]]
+    rows = _trace_text(pool, text, refs=refs, around=around, where=where)
+    if memo is not None:
+        memo[key] = [dict(row) for row in rows]
+        if len(memo) > 20000:
+            memo.clear()
+    return rows
+
+
+def _trace_text(pool, text, *, refs=(), around='', where=''):
     """[{'figure', 'sentence', 'status', 'origin' or 'reason', 'where'}] for every figure in ``text``.
 
     ``refs`` are the source ids the passage cites ([S3], [D2]); a figure the run's facts do not hold is

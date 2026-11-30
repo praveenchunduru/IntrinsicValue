@@ -2243,6 +2243,9 @@ def superlative_problems(units, record, facts=(), pool=None):
         unquoted = re.sub(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”', '""', text)
         for sentence in RT.split_sentences(unquoted):
             found = [(k, m) for k, rx in _SUPERLATIVES for m in rx.finditer(sentence)]
+            # "in the record" and "in its history" only name a span ("thin in the record" claims no extreme): the superlative word beside
+            # them is what the check reads, so the span phrase alone is no claim
+            found = [(k, m) for k, m in found if not (k == 'record' and re.match(r'in\s', m.group(0), re.I))]
             if any(k == 'extreme' for k, _ in found):
                 # "the lowest in the record": one claim, read by its superlative word; the phrase only sets its span
                 found = [(k, m) for k, m in found if not (k == 'record' and not re.search(r'high|low|best|worst', m.group(0), re.I))]
@@ -4034,7 +4037,7 @@ def _headline_issues(material, draft):
             # The value leads: nothing stands before it but the company's name and ticker ("Walmart (WMT): "), and a governing
             # thought, a clause of its own, follows "a share" (rule 4: the value first, then the thought).
             lead = text[:first.start]
-            if not re.fullmatch(r'\s*(?:[^:()$\d]{1,60}?(?:\(\s*[A-Za-z][A-Za-z.\-]{0,7}\s*\))?\s*[:\u2013-]\s*)?', lead):
+            if not re.fullmatch(r'\s*(?:[^:()$]{1,60}?(?:\(\s*[A-Za-z][A-Za-z.\-]{0,7}\s*\))?\s*[:\u2013-]\s*)?', lead):
                 items.append(f'the title does not lead with the value: "{lead.strip()[:60]}" stands before {first.display}; open with '
                              f'{money(value)} a share, after the company\'s name and ticker at most')
             thought = re.sub(r'^\s+(?:a|per)\s+share\b', '', text[first.end:])
