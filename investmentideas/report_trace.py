@@ -190,14 +190,24 @@ def scenario_of(text):
     return None
 
 
+_SCENARIO_MENTION = re.compile(r'\b(pessimistic|bear|optimistic|bull|base)(?:\s+(?:case|scenario))?\b', re.I)
+
+
+def scenario_mentions(text):
+    """The scenarios a passage names, in reading order, with their character positions."""
+    names = {'pessimistic': 'bear', 'bear': 'bear', 'optimistic': 'bull', 'bull': 'bull', 'base': 'base'}
+    return [(m.start(), names[m.group(1).lower()]) for m in _SCENARIO_MENTION.finditer(text or '')]
+
+
 # ---------------------------------------------------------------- the pool
 class Entry:
-    __slots__ = ('value', 'unit', 'subject', 'years', 'noun', 'metrics', 'scenario', 'tokens', 'origin', 'rate')
+    __slots__ = ('value', 'unit', 'subject', 'years', 'noun', 'line', 'metrics', 'scenario', 'tokens', 'origin', 'rate')
 
-    def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None):
+    def __init__(self, value, unit, subject, years, noun, scenario, tokens, origin, rate=None, line=None):
         self.value, self.unit, self.subject, self.years = abs(float(value)), unit, subject, frozenset(y for y in years if y)
         # A value per share is told apart by its case, not its line (tokens below); other figures by the line they measure.
-        self.noun, self.metrics = noun, (frozenset() if unit == 'usd_ps' else metric_words(noun))
+        self.noun, self.line = noun, line or noun
+        self.metrics = frozenset() if unit == 'usd_ps' else metric_words(self.line)
         self.scenario, self.tokens, self.origin, self.rate = scenario, frozenset(tokens or ()), origin, rate
 
     def describe(self):
@@ -289,13 +299,14 @@ class Pool:
         return self.company, tokens
 
     # facts
-    def add(self, value, unit, *, subject=None, years=(), noun=None, scenario=None, tokens=(), origin='', rate=None):
+    def add(self, value, unit, *, subject=None, years=(), noun=None, scenario=None, tokens=(), origin='', rate=None,
+            line=None):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) > 1e16:
             return None
         if unit not in UNITS:
             return None
         canonical, extra = self.subject_of(subject) if subject is not None else (None, frozenset())
-        entry = Entry(value, unit, canonical, years, noun, scenario, frozenset(tokens or ()) | extra, origin, rate)
+        entry = Entry(value, unit, canonical, years, noun, scenario, frozenset(tokens or ()) | extra, origin, rate, line)
         self.entries.append(entry)
         if rate:
             self.rates.setdefault(rate, []).append(entry)
@@ -527,8 +538,9 @@ class Context:
     ("It earned 7.7%") takes the subjects of the sentence before it.
     """
 
-    def __init__(self, pool, sentence, around='', previous=''):
+    def __init__(self, pool, sentence, around='', previous='', figures_=(), where=''):
         self.pool, self.sentence = pool, sentence
+        self.figures, self.where = tuple(figures_), where
         self.years = years_of(sentence)
         self.subjects = named_subjects(pool, sentence)
         self.previous_subjects = named_subjects(pool, previous) if previous else set()
@@ -547,6 +559,45 @@ class Context:
         self.company = pool.company
         self.content = content_words(sentence) - content_words(pool.company)
 
+    def scenario_for(self, figure):
+        """The scenario grammatically attached to one figure, including parallel lists.
+
+        In "the pessimistic and optimistic cases are worth $21 and $44", the two scenario
+        names and two per-share figures pair in reading order.  A single named scenario
+        governs every figure in its clause.
+        """
+        mentions = scenario_mentions(self.sentence)
+        peers = [f for f in self.figures if f.units and f.units[0] == figure.units[0]]
+        if len(mentions) == len(peers) and len(mentions) > 1:
+            try:
+                return mentions[peers.index(figure)][1]
+            except ValueError:
+                pass
+        local = scenario_mentions(clause_at(self.sentence, figure.start, figure.end))
+        if len(local) == 1:
+            return local[0][1]
+        if len({name for _, name in mentions}) == 1:
+            return mentions[0][1]
+        if re.search(r'\b(?:we forecast|our forecast|our plan)\b', clause_at(self.sentence, figure.start, figure.end), re.I):
+            return 'base'
+        return None
+
+    def value_case_for(self, figure):
+        """The scenario named for a per-share value, or the base-case shorthand.
+
+        Only the report title may omit a case.  "Our value" and "standard method" are
+        explicit base-case shorthands everywhere, as is "base case" itself.
+        """
+        named = self.scenario_for(figure)
+        if named:
+            return named
+        local = clause_at(self.sentence, figure.start, figure.end)
+        if re.search(r'\bour value\b|\bthe standard method\b|\bour standard (?:method|value)\b', local + ' ' + self.sentence, re.I):
+            return 'base'
+        if self.where == 'Opening (heading)':
+            return 'base'
+        return None
+
     def _names(self, entry):
         """The sentence (or the one before) names the entry's own line in words ("a noise band of 0.5%"): two of its
         distinct words, or its one."""
@@ -564,6 +615,7 @@ class Context:
         """None when the entry is consistent with the sentence, else the plain reason."""
         years, subjects, metrics = self.for_figure(figure) if figure is not None else (set(), set(), frozenset())
         named = {y for y, _ in self.years}
+        sensitive = bool(entry.metrics & {'margin', 'growth', 'roic'}) and entry.unit in ('pct', 'pts', 'bp')
         if entry.years:
             def hits(pool_years):
                 return any((kind == 'fy' and year in entry.years) or (kind == 'cal' and (year in entry.years or year + 1 in entry.years))
@@ -573,6 +625,8 @@ class Context:
                     return 'for another year'
             elif self.years and not hits(self.years) and not (self.pool.base_fy in entry.years and self.pool.base_fy not in named):
                 return 'for another year'
+        elif sensitive and (years or self.years):
+            return 'has no year, so it cannot be the fact for the year the sentence names'
         subjects = subjects - {'S&P 500', 'peer median'} if subjects - {'S&P 500', 'peer median'} else subjects
         if not subjects and figure is not None and _PRONOUN.search(clause_at(self.sentence, figure.start, figure.end)):
             subjects = self.previous_subjects or {self.company}      # "Its margin was 4.2%, against 11.2% at Bolt"
@@ -584,9 +638,34 @@ class Context:
                     return 'for another company or segment than the one the sentence names'
             elif entry.subject not in subjects:
                 return f'for {entry.subject}, which the sentence does not name'
-        if entry.scenario in ('bear', 'bull') and entry.scenario not in self.scenarios and not self.group:
+        if figure is not None:
+            case = self.value_case_for(figure)
+            figure_states_value = figure.units[0] == 'usd_ps' and (case is not None or
+                                  re.search(r'\bvalue\b|\bworth\b', clause_at(self.sentence, figure.start, figure.end), re.I))
+            if figure_states_value and not is_value_per_share(entry):
+                return 'is another per-share line, not the value per share the sentence states'
+        if figure is not None and is_value_per_share(entry):
+            case = self.value_case_for(figure)
+            if case is not None:
+                if entry.scenario != case or entry.tokens:
+                    return 'for another case than the one the sentence names'
+            elif entry.tokens:
+                if not case_token_match(entry.tokens, self.tokens):
+                    return 'for a case the sentence does not name (' + ', '.join(sorted(entry.tokens))[:80] + ')'
+            else:
+                return 'the sentence names no case for this value per share'
+        scenario = self.scenario_for(figure) if figure is not None else None
+        if sensitive and entry.scenario:
+            if scenario is None:
+                return 'the sentence names no scenario for this forecast figure'
+            if entry.scenario != scenario:
+                return 'for another scenario than the one the sentence names'
+        elif sensitive and scenario is not None and entry.scenario is None:
+            return 'is not a fact of the scenario the sentence names'
+        elif entry.scenario in ('bear', 'bull') and entry.scenario not in self.scenarios and not self.group:
             return 'for the ' + {'bear': 'pessimistic', 'bull': 'optimistic'}[entry.scenario] + ' case, which the sentence does not name'
-        if entry.tokens and not (entry.tokens & self.tokens):
+        named_required_margin = 'required_margin' in (line_kinds(self.sentence) & line_kinds(entry.noun))
+        if entry.tokens and not (entry.tokens & self.tokens) and not named_required_margin:
             return 'for a case the sentence does not name (' + ', '.join(sorted(entry.tokens))[:80] + ')'
         # The line the figure's own clause names, read with the rest of the sentence ("to 25.9% before corporate costs"
         # is still the operating margin the sentence is about); a clause that names no line takes the sentence's.
@@ -607,9 +686,21 @@ class Context:
         if entry.unit in ('pct', 'pts', 'bp', 'x') and not entry.metrics and metrics and not self._names(entry):
             return 'for a figure of no line (' + str(entry.noun)[:60] + '), where the clause names one'
         kinds = margin_kinds(clause) or margin_kinds(self.sentence)
-        theirs = margin_kinds(entry.noun)
+        theirs = margin_kinds(entry.line)
         if kinds and theirs and not (kinds & theirs):
             return 'for another margin (' + str(entry.noun)[:60] + ')'
+        lines_named = line_kinds(clause)
+        if not lines_named:
+            lines_named = line_kinds(self.sentence) - {'required_margin'}
+        entry_lines = line_kinds(entry.line)
+        if sensitive and lines_named and entry_lines and not (lines_named & entry_lines):
+            return 'for another line (' + str(entry.noun)[:60] + ')'
+        special = entry_lines & {'required_margin', 'after_tax_margin'}
+        if sensitive and special and not special <= lines_named:
+            return 'for another line (' + str(entry.noun)[:60] + ')'
+        qualifiers = line_qualifiers(entry.line)
+        if sensitive and qualifiers and not qualifiers <= line_qualifiers(clause + ' ' + self.sentence):
+            return 'for another form of the line (' + str(entry.noun)[:60] + ')'
         if is_change(entry) and figure.units[0] not in ('bp', 'pts') and \
                 not (_CHANGE_WORDS.search(clause) or _CHANGE_WORDS.search(self.sentence)):
             return 'a change or a difference (' + str(entry.noun)[:60] + '), where the sentence states a level'
@@ -624,13 +715,63 @@ _CHANGE_WORDS = re.compile(
     r'points?|swing|swung|moved?|moves|took|gave|drop(?:ped|s)?|climb(?:ed|s)?|slipped|grew|gap|apart|difference|spread|'
     r'above|below|ahead|behind|than|effect|contribut(?:ed|es|ion)|bridge|step)\b', re.I)
 _CHANGE_ENTRY = re.compile(r'_change|\bchange\b|\beffect\b|\bbridge\b|\bmove\b|\bgap\b|\bspread\b|\bdifference\b', re.I)
-_MARGIN_KIND = re.compile(r'\b(gross|operating|net|after-tax|after tax|ebitda|ebit|pretax|pre-tax|segment)\s+(?:profit\s+)?margins?\b',
+_MARGIN_KIND = re.compile(r'\b(gross|operating|net|after-tax|after tax|ebitda|ebit|pretax|pre-tax|segment)\s+'
+                          r'(?:operating\s+|profit\s+)?margins?\b',
                           re.I)
+
+_LINE_KINDS = (
+    ('required_margin', re.compile(r'\b(?:(?:market|share)\s+)?price\s+(?:requires|needs|assumes)\b|'
+                                   r'\bmargin\s+(?:the\s+)?(?:(?:market|share)\s+)?price\s+requires\b', re.I)),
+    ('operating_margin', re.compile(r'\b(?:operating|ebit)\s+(?:profit\s+)?margins?\b', re.I)),
+    ('gross_margin', re.compile(r'\bgross\s+(?:profit\s+)?margins?\b', re.I)),
+    ('net_margin', re.compile(r'\bnet\s+(?:profit\s+)?margins?\b', re.I)),
+    ('after_tax_margin', re.compile(r'\bafter[- ]tax\s+(?:operating\s+|profit\s+)?margins?\b', re.I)),
+    ('revenue_growth', re.compile(r'\b(?:revenue|sales|turnover)\s+growth\b', re.I)),
+    ('profit_growth', re.compile(r'\b(?:profit|income|earnings|ebit|ebitda)\s+growth\b', re.I)),
+    ('roic', re.compile(r'\bROIC\b|\breturn on invested capital\b', re.I)),
+    ('roe', re.compile(r'\bROE\b|\breturn on equity\b', re.I)),
+    ('new_capital_return', re.compile(r'\breturn on new capital\b|\bnew capital earns?\b', re.I)),
+)
 
 
 def margin_kinds(text):
     """Which margins a text names: gross, operating, net, after-tax, EBITDA ("operating margin" is not "gross margin")."""
     return {re.sub(r'[\s-]', '', m.group(1).lower()) for m in _MARGIN_KIND.finditer(text or '')}
+
+
+def line_kinds(text):
+    """Specific rate lines named by text; broad words such as "margin" never merge them."""
+    return {name for name, pattern in _LINE_KINDS if pattern.search(text or '')}
+
+
+def line_qualifiers(text):
+    """Qualifiers that change a line's identity rather than merely describing it."""
+    out = set()
+    low = str(text or '').lower()
+    if re.search(r'\bhighest\b|\bmaximum\b|\bpeak\b', low):
+        out.add('highest')
+    if re.search(r'\blowest\b|\bminimum\b|\bfloor\b', low):
+        out.add('lowest')
+    if re.search(r'\baverage\b|\bmean\b', low):
+        out.add('average')
+    return out
+
+
+def is_value_per_share(entry):
+    """A per-share valuation result, as distinct from the observed share price."""
+    noun = str(entry.line or entry.noun or '')
+    return entry.unit == 'usd_ps' and bool(re.search(r'\bvalue\b|\bworth\b', noun, re.I)) and \
+        not re.search(r'\bshare price\b', noun, re.I) and not is_change(entry)
+
+
+def case_token_match(required, present):
+    """Whether a sentence names an alternative case rather than sharing one stray word."""
+    required, present = set(required), set(present)
+    labels = [token[1:] for token in required if token.startswith('#')]
+    ordinary = {token for token in required if not token.startswith('#')}
+    if ordinary and ordinary <= present:
+        return True
+    return any((words := distinct_words(label)) and len(words & present) >= min(2, len(words)) for label in labels)
 
 
 def is_change(entry):
@@ -810,7 +951,7 @@ def trace_text(pool, text, *, refs=(), around='', where=''):
         # The words that name a case come from the sentence itself, and from the one before it only when this one
         # refers back to it ("That floor assumes ...", "On that version our forecast is worth $90").
         near = (sentences[i - 1] if i and _BACK.search(sentence) else '') + ' ' + around
-        context = Context(pool, sentence, near, sentences[i - 1] if i else '')
+        context = Context(pool, sentence, near, sentences[i - 1] if i else '', figs, where)
         for figure in figs:
             entry, reason = resolve(pool, figure, context)
             row = {'figure': figure.display, 'sentence': sentence[:240], 'where': where, 'words': figure.words}
@@ -873,7 +1014,8 @@ def add_record(pool, record, base_fy=None):
     subject_default = pool.company
     for f in getattr(record, 'facts', []) or []:
         unit = _FACT_UNITS.get(f.get('unit'))
-        noun = ' '.join(str(x) for x in (f.get('noun') or f.get('metric'), f.get('of'), f.get('part'), f.get('on')) if x)
+        line = f.get('noun') or f.get('metric')
+        noun = ' '.join(str(x) for x in (line, f.get('of'), f.get('part'), f.get('on')) if x)
         conditions = ' '.join(f.get('conditions') or [])
         scenario = scenario_of(conditions)
         years = _fact_years(f, base_fy)
@@ -884,11 +1026,19 @@ def add_record(pool, record, base_fy=None):
         tokens = case_tokens(conditions) - {'pessimistic', 'optimistic'}
         # Facts of one version of the method carry its words only when they set it apart (a month's rates, a fixed return).
         tokens = tokens if re.search(r'\d{4}|\d%|median|held|fixed', conditions) else frozenset()
+        period_identity = ' '.join(str(f.get(key) or '') for key in ('at', 'period', 'basis'))
+        if re.search(r'\b(?:quarter|months?|weeks?|year[- ]to[- ]date|ytd)\b', period_identity, re.I):
+            tokens |= case_tokens(period_identity) | distinct_words(period_identity)
+        if unit == 'usd_ps':
+            identity = ' '.join(str(x or '') for x in (f.get('basis'), f.get('entity')))
+            if not re.fullmatch(r'\s*(?:base|pessimistic|optimistic)(?: case| scenario)?\s*', identity, re.I):
+                tokens |= case_tokens(identity) | distinct_words(identity)
 
         def put(value, u, subj=subject, yrs=years, n=noun, toks=None):
             if u:
                 pool.add(value, u, subject=subj if subj is not None else None, years=yrs, noun=n, scenario=scenario,
-                         tokens=tokens if toks is None else toks, origin=origin, rate=rate_kind(n) if u == 'pct' else None)
+                         tokens=tokens if toks is None else toks, origin=origin, rate=rate_kind(n) if u == 'pct' else None,
+                         line=line)
         if unit and kind in ('level', 'rank', 'since', 'crossing', 'count'):
             put(f.get('value'), 'pts' if (unit == 'pct' and delta) else unit)
             if kind == 'rank':
@@ -915,7 +1065,10 @@ def add_record(pool, record, base_fy=None):
                 else:                                   # the highest or lowest of the versions of the method
                     put(value, u2, f.get('subject') or pool.company, years,
                         toks=frozenset({which}) if which else frozenset({'#runner-up'}))
-            put(f.get('gap'), 'pts' if unit == 'pct' else unit, None, set())
+            gap_unit = 'pts' if unit == 'pct' else unit
+            if gap_unit:
+                pool.add(f.get('gap'), gap_unit, subject=None, noun='gap in ' + noun, scenario=None,
+                         tokens={'#gap'}, origin=origin, line='gap in ' + str(line or ''))
             pool.add(f.get('count'), 'count', origin=origin)
             pool.add(f.get('count'), 'years', origin=origin)
         span = f.get('span') or ([f.get('from'), f.get('to')] if f.get('from') and f.get('to') else None)
@@ -970,6 +1123,11 @@ def add_record(pool, record, base_fy=None):
 
 def add_workbook(pool, values, keys=None, base_fy=None):
     """The workbook's rows, each typed by its unit column, with the year, company, scenario or case of its column."""
+    input_cells = (values or {}).get('Inputs') or {}
+    year_rows = {row for (row, column), value in input_cells.items() if column == 'B' and value == 'Fiscal year'}
+    input_years = [int(value) for (row, column), value in input_cells.items()
+                   if row in year_rows and isinstance(value, float) and 1990 <= value <= 2100]
+    forecast_last = max(input_years, default=None)
     for sheet in ('Historicals', 'Inputs', 'WACC', 'DCF', 'Cases', 'Peers'):
         cells = (values or {}).get(sheet) or {}
         if not cells:
@@ -1049,6 +1207,8 @@ def add_workbook(pool, values, keys=None, base_fy=None):
                 if not isinstance(v, float):
                     continue
                 years = {col_year[c]} if c in col_year else ({year_of_row} if year_of_row else set())
+                if sheet == 'Cases' and forecast_last and re.search(r'\b(?:year[- ]ten|last forecast year)\b', label, re.I):
+                    years = {forecast_last}
                 subj = col_subject.get(c, subject) if sheet == 'Peers' else subject
                 if sheet == 'Peers' and isinstance(subj, str) and subj.startswith('Median'):
                     subj = 'Median, rivals'
@@ -1060,7 +1220,7 @@ def add_workbook(pool, values, keys=None, base_fy=None):
     if keys:
         for name, value in zip(keys.get('cases') or [], keys.get('engine') or []):
             if isinstance(value, (int, float)):
-                scenario = scenario_of(name) if re.search(r'scenario', name, re.I) else None
+                scenario = scenario_of(name) if re.fullmatch(r'\s*(?:base|pessimistic|optimistic) scenario\s*', name, re.I) else None
                 tokens = frozenset() if scenario else ((case_tokens(name) | distinct_words(name)) or frozenset({'#' + name}))
                 pool.add(value, 'usd_ps', subject=pool.company, noun='value per share', scenario=scenario, tokens=tokens,
                          origin=f'case {name[:70]}')

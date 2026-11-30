@@ -402,7 +402,7 @@ class PlantedErrorsTests(unittest.TestCase):
                      'value': 0.25, 'unit': 'pct'}]
     BODY = (GOOD_PAGE_ONE + '\n## 1. The business earns a margin of 4.2% {#business}\n\n**Acme earns its profit in its '
             'stores, at an operating margin of 4.2% in FY2025.** Added margin is the rise in margin. Its operating margin '
-            'was 4.2% in FY2025, against 11.2% at Bolt Industries.\n\n## 2. The value is $36 a share {#value}\n\n'
+            'was 4.2% in FY2025, against 11.2% at Bolt Industries.\n\n## 2. The base-case value is $36 a share {#value}\n\n'
             '**Our value is $36 a share on the standard method.** Discounted at 8.5%, the cash flows give an enterprise '
             'value of $333.5B. The pessimistic and optimistic cases are worth $21 and $44.\n\n## Appendix A. Timeline\n\n'
             '- 2020: the company opened its first store.\n\n[[financial-appendix]]\n')
@@ -454,7 +454,8 @@ class PlantedErrorsTests(unittest.TestCase):
             'trading: accumulate': add('Accumulate on weakness; reduce above $120.'),
             'trading: re-rate': add('The shares could re-rate to $66 within a year.'),
             'voice: em dash': add('Expenses rose — wages above all.'),
-            'voice: em dash in a heading': sub('## 2. The value is $36 a share {#value}', '## 2. The value — $36 a share {#value}'),
+            'voice: em dash in a heading': sub('## 2. The base-case value is $36 a share {#value}',
+                                               '## 2. The base-case value — $36 a share {#value}'),
             'voice: em dash in the title': sub('# Acme (ACME): $36', '# Acme (ACME) — $36'),
             'voice: en dash': add('Expenses rose – wages above all.'),
             'voice: double hyphen': add('Expenses rose -- wages above all.'),
@@ -493,7 +494,8 @@ class PlantedErrorsTests(unittest.TestCase):
             'value: free cash flow': add('Free cash flow reaches $31.4B in FY2035.'),
             'value: ROIC': add('ROIC was 17.3% in FY2025.'),
             'value: a range': add('The range is $36 to $70 a share.'),
-            'value: in a heading': sub('## 2. The value is $36 a share {#value}', '## 2. The value is $63 a share {#value}'),
+            'value: in a heading': sub('## 2. The base-case value is $36 a share {#value}',
+                                       '## 2. The base-case value is $63 a share {#value}'),
             'value: in the title': sub('at least 30%, and we forecast 20%', 'at least 39%, and we forecast 26%'),
             'value: with a citation': add('Debt rose to $57.3B [D1].'),
             'value: in words': add('Our value is thirty-six dollars a share.'),
@@ -935,7 +937,7 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertIn('We argue it from the record in section 1.', record['draft']['body'])
             review0 = json.loads((folder / 'reviews' / 'report-review-0.json').read_text())
             self.assertIn('F2', [f['id'] for f in review0['computed_text_findings']])   # code text: never a paid edit
-            self.assertNotIn('code-text', ids)                     # every figure code printed traces
+            self.assertNotIn('code-text', ids, checks['checks'])   # every figure code printed traces
             self.assertNotIn('headline-value', ids)                # the title leads with $43 a share, the box has $29 and $50
             self.assertTrue(md.startswith('# Coca-Cola (KO): $43 a share;'), md[:80])
             self.assertTrue(any(f.get('origin') == 'free_check' for f in review0['findings']))

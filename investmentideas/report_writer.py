@@ -141,7 +141,9 @@ VALUATION_RULES = (
     'Valuation research only: no rating, price target, upside or downside, entry level, position advice or '
     'probabilities on scenarios; write value against price. The headline value is the standard method\'s, with the range '
     'beside it: the title\'s first figure is that value per share, and the answer box gives it with the pessimistic and '
-    'optimistic cases\' values beside it. Every value you print is a model case: take values only from the exhibits\' facts, the model\'s case list '
+    'optimistic cases\' values beside it. Every value you print is a model case: outside the title, the sentence must '
+    'name that case; "our value", "the standard method" and "the base case" mean the base scenario only. Take values '
+    'only from the exhibits\' facts, the model\'s case list '
     'and the valuation summary below, at the precision they show. Calculate no new figure; if a figure you need is not '
     'there, make the point without it. Never write "initiating coverage".')
 
@@ -746,7 +748,7 @@ def _passage(body, quote, replacement):
 def _figure_rows(pool, passage):
     rows = []
     for section, kind, plain, refs in writer_units(passage):
-        rows += report_trace.trace_text(pool, plain, refs=refs)
+        rows += report_trace.trace_text(pool, plain, refs=refs, where=f'{section} ({kind})')
     return rows
 
 
