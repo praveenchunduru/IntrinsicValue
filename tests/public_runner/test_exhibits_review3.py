@@ -476,9 +476,8 @@ class GrammarByConstruction(unittest.TestCase):
         self.assertEqual(grammar(text), [], text)
         sp = cat['signposts']
         self.assertFalse(compose(sp, 'compare', 'noise_band', 'smallest_gap_shown').ok)         # 0.5 points against 0.5 points
-        text = compose(sp, 'compare', 'noise_band', 'smallest_gap_shown', precision=2).text
-        self.assertTrue(text.startswith('The noise band of '), text)                             # e
-        self.assertEqual(grammar(text), [], text)
+        # A second decimal would tell the two apart, but the table prints one: the claim is refused, never printed finer.
+        self.assertFalse(compose(sp, 'compare', 'noise_band', 'smallest_gap_shown', precision=2).ok)     # e
         dl = cat['debt_leases']
         changes = [f for f in dl.facts if f['kind'] == 'change']
         for x, y in itertools.permutations(changes, 2):

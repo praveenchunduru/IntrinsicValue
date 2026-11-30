@@ -196,7 +196,7 @@ class SkipRules(unittest.TestCase):
         record = build('WMT', peers=data['peers'])['peer_economics']
         column = record.data['columns'].index('Operating lease interest ($B)')
         row = next(item for item in record.data['rows'] if item[0] == '**Walmart**')
-        self.assertEqual(row[column], 'n.a. — No weighted-average operating lease discount rate is tagged.')
+        self.assertEqual(row[column], 'n.a.: No weighted-average operating lease discount rate is tagged.')
         self.assertNotIn('0', row[column])
 
     def test_no_stated_buyback_prices(self):
@@ -458,7 +458,7 @@ class ReviewOneFixes(unittest.TestCase):
 
     def test_alphabet_axis_keeps_the_missing_years(self):   # M1 on the real record
         record = build('GOOGL')['capex_depreciation']
-        self.assertIn('no figure for 2014 to 2020', record.subtitle)
+        self.assertIn('no depreciation and amortization figure for 2014 to 2020', record.subtitle)
         self.assertEqual(record.args['x_labels'][:11], [str(y) for y in range(2011, 2022)])
 
     def test_loss_making_unit_left_out_of_the_margin_charts(self):   # M2, m4

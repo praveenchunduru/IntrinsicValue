@@ -1434,7 +1434,7 @@ def _roic_inputs(gaap, period, as_of):
 DEFERRED_TAX_PARTS = (('DeferredFederalIncomeTaxExpenseBenefit', 'DeferredStateAndLocalIncomeTaxExpenseBenefit',
                        'DeferredForeignIncomeTaxExpenseBenefit'),
                       ('DeferredFederalStateAndLocalTaxExpenseBenefit', 'DeferredForeignIncomeTaxExpenseBenefit'))
-ROIC_FIELDS = ('nopat', 'nopat_margin', 'ebita', 'ebit_basis', 'operating_lease_interest', 'nopat_tax_rate', 'nopat_tax_basis',
+ROIC_FIELDS = ('nopat', 'nopat_margin', 'ebita', 'ebit_basis', 'operating_lease_interest', 'operating_lease_interest_reason', 'nopat_tax_rate', 'nopat_tax_basis',
                'invested_capital', 'average_invested_capital', 'capital_turnover', 'return_on_invested_capital',
                'return_on_capital_unbounded', 'invested_capital_excluding_acquired', 'return_excluding_acquired',
                'return_excluding_acquired_unbounded', 'intangible_investment', 'intangible_amortization',
