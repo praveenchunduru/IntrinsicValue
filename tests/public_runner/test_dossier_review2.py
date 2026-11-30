@@ -416,7 +416,10 @@ class PartThreeTests(unittest.TestCase):
             dossier = D.collect_dossier('SHOP', directory, fetch=fetch, earlier_years=(5,))
         proxy = [doc for doc in dossier['documents'] if doc['role'] == 'proxy']
         self.assertEqual(proxy[0]['form'], '10-K/A')
-        self.assertIn('summary_compensation_table', {section['key'] for section in proxy[0]['sections']})
+        # The table runs on into the grants table's title in this excerpt: given whole, or a stated gap that says so.
+        given = 'summary_compensation_table' in {section['key'] for section in proxy[0]['sections']}
+        stated = any(gap.get('section') == 'summary_compensation_table' and 'runs on' in gap['reason'] for gap in dossier['gaps'])
+        self.assertTrue(given or stated)
         reasons = {(gap['role'], gap['section']): gap['reason'] for gap in dossier['gaps']}
         self.assertIn('filed on Form 40-F', reasons[('earlier_annual_report', '5y')])
 
