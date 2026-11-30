@@ -664,6 +664,11 @@ class Context:
         years, subjects, metrics = self.for_figure(figure) if figure is not None else (set(), set(), frozenset())
         clause_text = clause_at(self.sentence, figure.start, figure.end) if figure is not None else ''
         named = {y for y, _ in self.years}
+        # "the 15% row": a case named by its parameter (the return on new capital), not by a line
+        named_parameter = figure is not None and re.search(r'\bnew capital\b|\breturn on\b|\bearn', entry.line or '', re.I) and \
+            re.match(r'\s*(?:row|case|return|version|path|scenario)s?\b', self.sentence[figure.end:figure.end + 20], re.I)
+        if named_parameter and entry.unit == 'pct' and f'{entry.value * 100:g}%' in entry.tokens:
+            return None                  # "the 15% row" names the case whose own parameter is that value
         sensitive = bool(entry.metrics & {'margin', 'growth', 'roic'}) and entry.unit in ('pct', 'pts', 'bp')
         if entry.years:
             def hits(pool_years):
@@ -730,8 +735,8 @@ class Context:
         if figure is not None and entry.unit in ('pct', 'pts', 'bp', 'x') and entry.years and not named and not self.years and \
                 self.pool.base_fy is not None and min(entry.years) > self.pool.base_fy and not _FORECAST_WORDS.search(self.sentence + ' ' + self.where):
             return 'is a forecast year, and the sentence names no year or forecast'
-        named_required_margin = 'required_margin' in (line_kinds(self.sentence) & line_kinds(entry.noun))
-        if entry.tokens and not (entry.tokens & self.tokens) and not named_required_margin:
+        own = f'{entry.value * 100:g}%' if entry.unit == 'pct' else None
+        if entry.tokens and not (named_parameter and own in entry.tokens) and len(entry.tokens & self.tokens) < min(2, len(entry.tokens)):
             return 'for a case the sentence does not name (' + ', '.join(sorted(entry.tokens))[:80] + ')'
         # The line the figure's own clause names, read with the rest of the sentence ("to 25.9% before corporate costs"
         # is still the operating margin the sentence is about); a clause that names no line takes the sentence's.
@@ -740,7 +745,7 @@ class Context:
             # A rate, ratio or change names its line in its sentence, or in the one before ("It was 4.2%" after a
             # sentence on the operating margin); a figure of no line cannot be told from the run's many such figures.
             lines = self.previous_metrics
-            if not lines and not self._names(entry):
+            if not lines and not self._names(entry) and not named_parameter:
                 return 'the sentence names no line, nor does the one before it'
         if entry.metrics and lines and not (entry.metrics & lines):
             return 'for another line (' + str(entry.noun)[:60] + ')'
@@ -1220,9 +1225,13 @@ def add_record(pool, record, base_fy=None):
                     pool.add(value, 'count', origin=origin)
         for text in (f.get('when') or '', conditions, f.get('caveat') or ''):
             for fig in figures(text):
+                # A figure in a frame ("with new capital earning 15% after the forecast") is the line its own words name,
+                # not the line of the fact whose frame it is.
+                near = ' '.join(re.split(r'[;,]\s', text[max(0, fig.start - 40):fig.start])[-1].split()[-4:] +
+                                text[fig.start:fig.end + 40].split(';')[0].split()[:4])
                 for u in fig.units[:1]:
-                    pool.add(fig.number * fig.scale / _factor(u), u, origin=origin + ' (its frame)', noun=noun + ' ' + text,
-                             line=str(line or noun), years=years)
+                    pool.add(fig.number * fig.scale / _factor(u), u, origin=origin + ' (its frame)', noun=near,
+                             line=near, years=years, tokens=tokens, scenario=scenario)
     data = getattr(record, 'data', None) or {}
     args = getattr(record, 'args', None) or {}
     for cell in getattr(record, 'cells', []) or []:
