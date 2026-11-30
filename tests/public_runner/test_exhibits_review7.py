@@ -178,6 +178,8 @@ class PeerPanelsLabelWhatTheyDraw(unittest.TestCase):
                     reported = {datetime.date.fromisoformat(e).toordinal(): v for e, v in zip(hist['fiscal_year_end'], hist['operating_margin']) if v is not None}
                     self.assertTrue(series['xs'])
                     for x, v, name in zip(series['xs'], series['values'], series['x_names']):
+                        if v is None:
+                            continue         # the middle of a stretch with no figure: a break in the line (review 8, B3), not a year
                         self.assertIn(x, reported, (ticker, panel['title'], name))
                         self.assertAlmostEqual(float(v) / 100, float(reported[x]), places=6)
                         self.assertEqual(name, month_year(x))
@@ -191,7 +193,7 @@ class PeerPanelsLabelWhatTheyDraw(unittest.TestCase):
             record, panels = self.panels(ticker)
             for panel in panels:
                 me, peer = panel['series'][0], panel['series'][1]
-                lo, hi = min(peer['xs']) - ec.WINDOW_DAYS, max(peer['xs']) + ec.WINDOW_DAYS
+                lo, hi = min(peer['xs']), max(peer['xs'])      # review 8, M2: strictly within the span the subtitle names
                 self.assertTrue(all(lo <= x <= hi for x in me['xs']), (ticker, panel['title']))
                 nearest = [min(abs(x - y) for y in peer['xs']) for x in me['xs']]
                 shifted += sum(1 for d in nearest if d > 31)

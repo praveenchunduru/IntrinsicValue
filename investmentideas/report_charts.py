@@ -2666,7 +2666,9 @@ def heat_grid(row_labels, col_labels, values, spec=None):
     values: rows of numbers (None or NaN for an empty cell), one row for each row label and one
     value for each column label (any other shape is refused). spec: fmt, corner (heading of the
     row-label column), threshold (cells at or above it are bold, with a stronger tint),
-    low and high tint colors, caption. Tints stay light enough for dark text to read.
+    low and high tint colors, caption, cell_text (rows of text or None, one for each cell: the words an
+    empty cell prints, such as "n.r." with the figure it stands for; an empty cell with none stays blank).
+    Tints stay light enough for dark text to read.
     """
     spec = dict(spec or {})
     row_labels, col_labels = list(row_labels), list(col_labels)
@@ -2687,16 +2689,25 @@ def heat_grid(row_labels, col_labels, values, spec=None):
         if not (isinstance(c, str) and re.match(r'^#[0-9a-fA-F]{6}$', c)):
             raise ChartError('a grid tint must be a #rrggbb color, not %r' % (c,))
     thr = spec.get('threshold')
+    words = spec.get('cell_text')
+    if words is not None:
+        words = [list(r) for r in words]
+        if len(words) != len(row_labels) or any(len(r) != len(col_labels) for r in words):
+            raise ChartError('cell_text needs one entry for each cell of the grid')
+        for lab, r, w in zip(row_labels, values, words):
+            if any(t is not None and (not isinstance(t, str) or v is not None) for v, t in zip(r, w)):
+                raise ChartError('cell_text is text for an empty cell only (row %r)' % (lab,))
     out = ['<div class="table heat"><table>']
     if spec.get('caption'):
         out.append('<caption class="sr-only">%s</caption>' % _esc(spec['caption']))
     out.append('<thead><tr><th scope="col">%s</th>%s</tr></thead><tbody>' % (_esc(spec.get('corner', '')), ''.join('<th scope="col" class="r">%s</th>' % _esc(c) for c in col_labels)))
     rows = []
-    for lab, r in zip(row_labels, values):
+    for n, (lab, r) in enumerate(zip(row_labels, values)):
         cells = []
-        for v in r:
+        for j, v in enumerate(r):
             if v is None:
-                cells.append('<td class="r"></td>')
+                said = words[n][j] if words is not None else None
+                cells.append('<td class="r">%s</td>' % _esc(said or ''))
                 continue
             t = 0.0 if hi == lo else (v - lo) / float(hi - lo)
             strong = thr is not None and v >= thr
@@ -2704,7 +2715,7 @@ def heat_grid(row_labels, col_labels, values, spec=None):
             txt = fmt(v)
             cells.append('<td class="r" style="background:%s">%s</td>' % (bg, ('<strong>%s</strong>' % _esc(txt)) if strong else _esc(txt)))
         out.append('<tr><th scope="row">%s</th>%s</tr>' % (_esc(lab), ''.join(cells)))
-        rows.append([lab] + [fmt(v) if v is not None else '' for v in r])
+        rows.append([lab] + [fmt(v) if v is not None else ((words[n][j] or '') if words is not None else '') for j, v in enumerate(r)])
     out.append('</tbody></table></div>')
     return Chart(''.join(out), kind='html', chart='grid', title=spec.get('caption', ''), columns=[spec.get('corner', '')] + list(col_labels), rows=rows,
                  boxes=[], width=0.0, height=0.0, uid='', notes=[], key=[], dropped=[], thinned=[], min_font=0.0)

@@ -873,6 +873,7 @@ class Exhibit:
         """A title is never finer than what the reader sees: a figure a heat grid prints at fewer decimals than its table holds
         is told at the grid's decimals. The fact carries ``places`` at most the chart's, and ``table_places`` too, the ceiling a
         writer's explicit precision is clamped to."""
+        self._cap_at_labels()
         printed = self._chart_print()
         if not printed:
             return
@@ -886,6 +887,122 @@ class Exhibit:
             now = fact['places'] if fact.get('places') is not None else _default_places(fact['unit'], value)
             fact['places'] = min(now, decimals)
             fact['table_places'] = min(fact.get('table_places', decimals), decimals)
+
+    def _label_strings(self):
+        """The strings the chart prints for its values: each plotted value at the format that labels it (a column's label_fmt or fmt,
+        a waterfall's fmt, a dot pair's value_fmt, a line's end label), and every label the builder wrote (a row's text, a total,
+        an end label, a note on the chart, a reference line's label). Nothing a chart does not print is here."""
+        args = self.args or {}
+        spec = args.get('spec') or {}
+        out = []
+
+        def shown(fmt_keys, values):
+            for key in fmt_keys:
+                if spec.get(key) is not None:
+                    try:
+                        f = rc.formatter(spec[key])
+                        out.extend(str(f(float(v))) for v in values if isinstance(v, (int, float)))
+                    except Exception:
+                        pass
+                    return
+
+        series = [x for x in args.get('series') or [] if isinstance(x, dict)]
+        rows = [x for x in args.get('rows') or [] if isinstance(x, dict)]
+        if self.primitive == 'column_chart' and spec.get('labels') != 'none':
+            shown(('label_fmt', 'fmt'), [v for x in series for v in x.get('values') or []])
+            if spec.get('stacked') and spec.get('total_fmt') is not None:
+                # a stacked column's total is printed above it at total_fmt
+                lengths = [len(x.get('values') or []) for x in series]
+                shown(('total_fmt',), [sum(x['values'][i] for x in series if i < len(x.get('values') or []) and isinstance(x['values'][i], (int, float)))
+                                       for i in range(max(lengths or [0]))])
+        elif self.primitive == 'hbar_chart':
+            shown(('fmt',), [r.get('value') for r in rows if not r.get('text')])
+        elif self.primitive == 'stacked_bars':
+            shown(('fmt',), [part.get('value') for r in rows for part in r.get('parts') or [] if isinstance(part, dict)])
+        elif self.primitive == 'waterfall':
+            shown(('fmt',), [i.get('value') for i in args.get('items') or [] if isinstance(i, dict)])
+        elif self.primitive == 'dot_pair_chart':
+            shown(('value_fmt', 'fmt'), [r.get(k) for r in rows for k in ('start', 'end')])
+        elif self.primitive == 'line_chart':
+            shown(('value_fmt', 'fmt'), [[v for v in x.get('values') or [] if v is not None][-1] for x in series if any(v is not None for v in x.get('values') or [])
+                                         and not x.get('end_text') and x.get('label', True) is not False])
+
+        def words(node):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if k in ('text', 'end_text', 'total') and isinstance(v, str):
+                        out.append(v)
+                    elif k in ('refs', 'annotations', 'rows', 'parts', 'series', 'panels') or isinstance(v, (dict, list)):
+                        words(v)
+            elif isinstance(node, list):
+                for v in node:
+                    words(v)
+        words({k: v for k, v in args.items() if k != 'spec'})
+        for key in ('annotations',):
+            words(spec.get(key) or [])
+        for ref in spec.get('refs') or []:
+            if isinstance(ref, dict) and isinstance(ref.get('label'), str):
+                out.append(ref['label'])
+        return out
+
+    def _cap_at_labels(self):
+        """A figure a chart labels is never told in a title finer than its label, nor on another scale: a share the bars label
+        "68%" is "68%" in the title (not "68.4%"), an enterprise value the bars label "$2,706B" is "$2,706B" (not "$2.7T"). A fact
+        whose figure (or, for a change, both of whose ends) a printed label shows, at the label's decimals, carries ``places`` at most
+        those, and ``table_places`` too, the ceiling a writer's explicit precision is clamped to; one the chart does not label is
+        left to its table."""
+        tokens = []
+        for text in self._label_strings():
+            for m in _LABEL_TOKEN.finditer(text):
+                number, frac, suffix = m.group(3).replace(',', ''), m.group(4) or '', m.group(5) or ''
+                dollar = '$' in m.group(2)
+                if not dollar and not suffix:
+                    continue          # a bare number is a year, a count or an axis step, never a labelled figure
+                if dollar and suffix in ('B', 'T'):
+                    forms = [('usd', 1e-9 if suffix == 'B' else 1e-12)]
+                elif dollar and not suffix:
+                    forms = [('usd_per_share', 1.0), ('usd', 1e-9)]
+                elif suffix == '%':
+                    forms = [('pct', 100.0)]
+                elif suffix == 'x':
+                    forms = [('x', 1.0), ('ratio', 1.0)]
+                else:
+                    continue
+                tokens.append((forms, decimal.Decimal(number + ('.' + frac if frac else '')), len(frac)))
+        if not tokens:
+            return
+
+        def labelled(unit, value):
+            hits = []
+            for forms, number, places in tokens:
+                for form_unit, scale in forms:
+                    if form_unit == unit and round_half(abs(float(value)), places, scale) == number:
+                        hits.append((places, scale))
+            return hits
+
+        for fact in self.facts:
+            unit = fact.get('unit')
+            if fact.get('delta') or fact.get('spread') or fact.get('kind') in ('term', 'crossing') or unit not in ('pct', 'x', 'ratio', 'usd', 'usd_per_share'):
+                continue
+            if fact.get('kind') == 'change':
+                values = [fact.get('start'), fact.get('end')]
+            elif fact.get('kind') in ('level', 'extreme'):
+                values = [fact.get('value')]
+            else:
+                continue
+            if not all(isinstance(v, (int, float)) for v in values):
+                continue
+            hits = [labelled(unit, v) for v in values]
+            if not all(hits):
+                continue
+            cap = min(p for hit in hits for p, _ in hit)
+            billions = unit == 'usd' and all(any(scale == 1e-9 for _, scale in hit) for hit in hits)
+            figure_unit = 'usdB' if billions else None
+            now = fact['places'] if fact.get('places') is not None else _default_places(figure_unit or unit, fact.get('value') or values[-1])
+            if figure_unit:
+                fact['figure_unit'] = figure_unit
+            fact['places'] = min(now, cap)
+            fact['table_places'] = min(fact.get('table_places', cap), cap)
 
     @property
     def available(self):
@@ -2409,6 +2526,7 @@ def _record_facts(exhibit):
 
 
 _CELL = re.compile(r'^\(?[+-]?\$?([\d,]+(?:\.(\d+))?)(B|M|%|x| pts| bp)?\)?$')
+_LABEL_TOKEN = re.compile(r'(?<![\w.])(\()?([+-]?\$?)(\d[\d,]*)(?:\.(\d+))?(%|x|B|T)?(?![\w])')
 
 
 def _exhibit_data(exhibit):

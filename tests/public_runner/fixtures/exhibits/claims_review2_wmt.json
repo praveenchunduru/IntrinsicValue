@@ -644,7 +644,7 @@
    ]
   },
   "result": "impossible",
-  "text": "From FY2012 to FY2026, share repurchases accounted for 20.9% of Walmart's operating cash flow"
+  "text": "From FY2012 to FY2026, share repurchases accounted for 21% of Walmart's operating cash flow"
  },
  {
   "key": "segment_shares",
@@ -999,7 +999,7 @@
  },
  {
   "key": "cash_uses",
-  "why": "cash uses",
+  "why": "cash uses (two shares that print alike at the bars' whole percents: no relation is stated)",
   "expect": true,
   "claim": {
    "type": "share",
@@ -1008,8 +1008,8 @@
     "walmart_share_repurchases_as_a_share_of_operating_cash_flow_fy2012_to_fy2026"
    ]
   },
-  "result": "composed",
-  "text": "Dividends accounted for 20.7% of Walmart's operating cash flow from FY2012 to FY2026, and share repurchases for 20.9%"
+  "result": "refused",
+  "text": null
  },
  {
   "key": "segment_shares",
@@ -1023,7 +1023,7 @@
    ]
   },
   "result": "composed",
-  "text": "Walmart U.S. accounted for 76.9% of segment operating profit and 68.4% of segment sales in FY2026"
+  "text": "Walmart U.S. accounted for 77% of segment operating profit and 68% of segment sales in FY2026"
  },
  {
   "key": "peer_multiples",
@@ -1076,7 +1076,7 @@
    ]
   },
   "result": "composed",
-  "text": "In FY2026, Sam's Club U.S. accounted for 7.5% of segment operating profit"
+  "text": "In FY2026, Sam's Club U.S. accounted for 7% of segment operating profit"
  },
  {
   "key": "segment_shares",
@@ -1089,7 +1089,7 @@
    ]
   },
   "result": "composed",
-  "text": "In FY2026, Walmart U.S. accounted for 76.9% of segment operating profit"
+  "text": "In FY2026, Walmart U.S. accounted for 77% of segment operating profit"
  },
  {
   "key": "cost_per_100",

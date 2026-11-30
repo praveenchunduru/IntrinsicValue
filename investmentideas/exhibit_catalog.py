@@ -51,6 +51,11 @@ def no_income_note(names):
             f'operating profit and the margins; shares of sales are of every segment that reports revenue')
 
 
+def prints(rows, symbol=NM):
+    """True when a cell of the table prints ``symbol``: a legend defines only the symbols the exhibit prints."""
+    return any(cell == symbol for row in rows for cell in row if isinstance(cell, str))
+
+
 def segments_left_out_note(names):
     return f'{", ".join(names)} left out of the chart: under 2% of segment sales, or a margin beyond plus or minus 100%'
 METHODS = (('standard', None), ('return15', 0.15), ('return25', 0.25))
@@ -382,8 +387,8 @@ def cost_per_100(inp, ctx):
                          if float(i) >= 0 else [{'name': 'Costs', 'value': lift(100.0), 'role': 'light'}])
             rows.append({'label': seg['label'], 'parts': row_parts,
                          'total': Txt('{} margin; {} of sales, {} of profit', F(m, 'pct1'), F(share_r, 'pct0'), F(share_i, 'pct0')) if share_i is not None else Txt('{} margin; {} of sales', F(m, 'pct1'), F(share_r, 'pct0'))})
-            data_rows.append(table_row(columns, {'': seg['label'], 'Segment operating margin': F(m, 'pct1'), 'Share of segment sales': F(share_r, 'pct1'),
-                                                 'Share of segment profit': F(share_i, 'pct1') if share_i is not None else (NM if float(i) < 0 else NA)}))
+            data_rows.append(table_row(columns, {'': seg['label'], 'Segment operating margin': F(m, 'pct1'), 'Share of segment sales': F(share_r, 'pct0'),
+                                                 'Share of segment profit': F(share_i, 'pct0') if share_i is not None else (NM if float(i) < 0 else NA)}))
             seg_basis = f'segment operating income over segment revenue, {fy}'
             facts += [level('operating margin', m, 'pct', seg_basis, seg['label'], fy, conditions=['before corporate costs']),
                       level('operating profit per $100 of sales', i / r * 100, 'usd', seg_basis, seg['label'], fy, conditions=['before corporate costs']),
@@ -456,9 +461,18 @@ def segment_shares(inp, ctx):
                          'spec': {'fmt': 'pct0', 'labels': 'all', 'legend': True,
                                   'label': f"Each segment's share of {inp.possessive()} sales and of segment operating profit, {inp.fy(y)}"}},
                    data={'columns': ['Segment', 'Share of sales', 'Share of segment operating profit'],
-                         'rows': [[n, F(a, 'pct1'), F(c, 'pct1') if c is not None else NM] for n, a, c in zip(names, sr, si)]},
+                         'rows': [[n, F(a, 'pct0'), F(c, 'pct0') if c is not None else NM] for n, a, c in zip(names, sr, si)]},      # the table prints what the bars label
                    subtitle=f"Share of the segments' total revenue and operating profit, {inp.fy(y)}",
                    source=source_line(inp, ['segment_note'], ['Historicals'], '. '.join(notes) or None, span=[y]), sheets=['Historicals'], units='% of segment totals', facts=facts)
+
+
+def _breaks_within(seg, years):
+    """The changes of segment basis between two years of the exhibit, sorted: a change before its first year or after its last has
+    no line to break and no change to caveat, so no text names it."""
+    first, last = min(years), max(years)
+    return sorted({tuple(item['between']) for item in seg.get('breaks') or []
+                   if item.get('line') in ('revenue', 'operating_income') and item.get('kind') in ('restatement', 'reorganization', 'unverified')
+                   and first <= item['between'][0] and item['between'][1] <= last})
 
 
 @builder('segment_margins', 'Segment operating margins over time, with the changes of basis marked', 'history')
@@ -468,8 +482,7 @@ def segment_margins(inp, ctx):
         raise Skip('no segment reports operating income')
     years = inp.years
     seg = inp.records['history']['segments']
-    breaks = sorted({tuple(item['between']) for item in seg.get('breaks') or []
-                     if item.get('line') in ('revenue', 'operating_income') and item.get('kind') in ('restatement', 'reorganization', 'unverified')})
+    breaks = _breaks_within(seg, years)
     cut_after = {a for a, _ in breaks}
     series, facts, annotations, table = [], [], [], []
     palette = ['subject', 'dark', 'context', 'light', 'contrast', 'muted']
@@ -542,7 +555,7 @@ def segment_margins(inp, ctx):
         note = (f'The line breaks where a later report changed the basis and the earlier years were not restated onto it '
                 f'(between {pairs})')
     if left_out:
-        note = ((note + '. ') if note else '') + segments_left_out_note(left_out) + '; their margins are in the data table'
+        note = ((note + '. ') if note else '') + segments_left_out_note(left_out) + "; their segment revenue and operating profit are in the model's Historicals sheet"
     return Exhibit('segment_margins', 'Segment operating margins over time', primitive='line_chart',
                    args={'x_labels': [inp.fy(y) for y in years], 'series': series,
                          'spec': {'fmt': 'pct0', 'value_fmt': 'pct1', 'annotations': annotations, 'tick_every': 2, 'height': 280,
@@ -552,67 +565,62 @@ def segment_margins(inp, ctx):
                    source=source_line(inp, ['segment_note'], ['Historicals'], note), sheets=['Historicals'], units='% of segment revenue', facts=facts)
 
 
-@builder('segment_history', 'Revenue and operating profit by segment, every year of the record', 'history')
+@builder('segment_history', 'Revenue by segment, every year of the record', 'history')
 def segment_history(inp, ctx):
     segs = need(ctx.segments, ctx.segment_reason)
     seg = inp.records['history']['segments']
-    breaks = sorted({tuple(item['between']) for item in seg.get('breaks') or []
-                     if item.get('line') in ('revenue', 'operating_income') and item.get('kind') in ('restatement', 'reorganization', 'unverified')})
     years = [y for y in inp.years if any(seg_value(inp, 'revenue', s['key'], y) is not None for s in segs)]
     if len(years) < 3:
         raise Skip('fewer than three years of segment revenue')
     years, _ = span(years)
+    breaks = _breaks_within(seg, years)
     labels = [inp.fy(y) for y in years]
     columns = ['Segment'] + labels
     table, series, facts = [], [], []
     palette = ['subject', 'dark', 'context', 'light', 'contrast', 'muted']
+    # The chart draws each segment's revenue, so the table, the facts a title may rest on, the subtitle and the source speak of
+    # revenue only: a segment's operating profit is in segment_shares and segment_margins, and in the model's Historicals sheet.
+    word = 'revenue'
     for n, s in enumerate(segs):
-        for line, word in (('revenue', 'revenue'), ('operating_income', 'operating profit')):
-            if line == 'operating_income' and not s['income']:
-                continue
-            values = [seg_value(inp, line, s['key'], y) for y in years]
-            table.append([f'{s["label"]}, {word}'] + [F(v, 'B1_neg') if v is not None else NA for v in values])
-            known = [(y, v) for y, v in zip(years, values) if v is not None]
-            if len(known) < 2:
-                continue
-            (y0, v0), (y1, v1) = known[0], known[-1]
-            crossed = len([b for b in breaks if y0 <= b[0] < y1])
-            caveat = f'across {crossed} change{"s" if crossed > 1 else ""} of segment basis' if crossed else None
-            # A line that jumps at a change of basis (its earlier years not restated) is not told across the jump: the change is
-            # of the years on the current basis, the only like-for-like ones.
-            value_at = dict(known)
-            jumps = [b for b in breaks if y0 <= b[0] < y1 and value_at.get(b[0]) and value_at.get(b[1])
-                     and abs(float(value_at[b[1]]) / float(value_at[b[0]]) - 1) > BASIS_JUMP]
-            current = [(y, v) for y, v in known if y >= max(b[1] for b in jumps)] if jumps else known
-            if len(current) >= 2:
-                if jumps:
-                    (y0, v0), (y1, v1) = current[0], current[-1]
-                    crossed = len([b for b in breaks if y0 <= b[0] < y1])
-                    caveat = 'on one segment basis' if not crossed else f'across {crossed} change{"s" if crossed > 1 else ""} of segment basis'
-                emit = True
-            else:
-                emit = False
-            if emit:
-                facts.append(change(f'{word}', v0, v1, 'usd', f'segment note, {inp.fy(y0)} to {inp.fy(y1)}' + (f', across {crossed} changes of basis' if crossed else ''),
-                                    s['label'], inp.fy(y0), inp.fy(y1), fid=re.sub(r'[^a-z0-9]+', '_', f'{s["label"]} {word} change'.lower()).strip('_'),
-                                    caveat=caveat, **({'conditions': ['before corporate costs']} if line == 'operating_income' else {})))
-            if emit and line == 'revenue' and float(v0) > 0 and float(v1) > 0 and y1 > y0:
+        values = [seg_value(inp, 'revenue', s['key'], y) for y in years]
+        table.append([f'{s["label"]}, {word}'] + [F(v, 'B1_neg') if v is not None else NA for v in values])
+        known = [(y, v) for y, v in zip(years, values) if v is not None]
+        if len(known) < 2:
+            continue
+        (y0, v0), (y1, v1) = known[0], known[-1]
+        crossed = len([b for b in breaks if y0 <= b[0] < y1])
+        caveat = f'across {crossed} change{"s" if crossed > 1 else ""} of segment basis' if crossed else None
+        # A line that jumps at a change of basis (its earlier years not restated) is not told across the jump: the change is
+        # of the years on the current basis, the only like-for-like ones.
+        value_at = dict(known)
+        jumps = [b for b in breaks if y0 <= b[0] < y1 and value_at.get(b[0]) and value_at.get(b[1])
+                 and abs(float(value_at[b[1]]) / float(value_at[b[0]]) - 1) > BASIS_JUMP]
+        current = [(y, v) for y, v in known if y >= max(b[1] for b in jumps)] if jumps else known
+        if len(current) >= 2:
+            if jumps:
+                (y0, v0), (y1, v1) = current[0], current[-1]
+                crossed = len([b for b in breaks if y0 <= b[0] < y1])
+                caveat = 'on one segment basis' if not crossed else f'across {crossed} change{"s" if crossed > 1 else ""} of segment basis'
+            facts.append(change(word, v0, v1, 'usd', f'segment note, {inp.fy(y0)} to {inp.fy(y1)}' + (f', across {crossed} changes of basis' if crossed else ''),
+                                s['label'], inp.fy(y0), inp.fy(y1), fid=re.sub(r'[^a-z0-9]+', '_', f'{s["label"]} {word} change'.lower()).strip('_'),
+                                caveat=caveat))
+            if float(v0) > 0 and float(v1) > 0 and y1 > y0:
                 facts.append(level(f'{word} growth a year', cagr(v0, v1, y1 - y0), 'pct', f'compound, {inp.fy(y0)} to {inp.fy(y1)}', s['label'], inp.fy(y1),
                                    window=(inp.fy(y0), inp.fy(y1)), measure='rate', noun='revenue', caveat=caveat,
                                    fid=re.sub(r'[^a-z0-9]+', '_', f'{s["label"]} revenue growth a year'.lower()).strip('_')))
-            if line == 'revenue' and n < 6:
-                series.append({'name': s['label'], 'values': [b(v) if v is not None else None for v in values], 'role': palette[n % len(palette)],
-                               'width': 2.5 if n == 0 else 1.8})
-    note = 'Segment operating profit is each segment\'s own measure, before corporate costs and eliminations'
+        if n < 6:
+            series.append({'name': s['label'], 'values': [b(v) if v is not None else None for v in values], 'role': palette[n % len(palette)],
+                           'width': 2.5 if n == 0 else 1.8})
+    note = None
     if breaks:
         pairs = ', '.join(f'{inp.fy(a)} and {inp.fy(c)}' for a, c in breaks)
-        note += f'; a later report changed the segment basis between {pairs} without restating the earlier years, so a change across those years is not like for like'
-    return Exhibit('segment_history', 'Revenue and operating profit by segment', primitive='line_chart',
+        note = f'A later report changed the segment basis between {pairs} without restating the earlier years, so a change across those years is not like for like'
+    return Exhibit('segment_history', 'Revenue by segment', primitive='line_chart',
                    args={'x_labels': labels, 'series': series,
                          'spec': {'fmt': '${:,.0f}', 'value_fmt': '${:,.1f}', 'tick_every': 2, 'height': 280,
                                   'label': f"{inp.possessive()} revenue by segment, {labels[0]} to {labels[-1]}, in billions of dollars"}},
                    data={'columns': columns, 'rows': table},
-                   subtitle=f'Revenue and operating profit by segment, {labels[0]} to {labels[-1]}, $B',
+                   subtitle=f'Revenue by segment, {labels[0]} to {labels[-1]}, $B',
                    source=source_line(inp, ['segment_note'], ['Historicals'], note, span=[years[0], years[-1]]),
                    sheets=['Historicals'], units='$B', facts=facts)
 
@@ -652,13 +660,17 @@ def revenue_profit_indexed(inp, ctx):
     cell = lambda x, form: F(x, form) if x is not None else NA
     return Exhibit('revenue_profit_indexed', 'Revenue and operating profit, indexed', primitive='line_chart',
                    args={'x_labels': [inp.fy(y) for y in years],
-                         'series': [{'name': 'Revenue', 'values': ri, 'role': 'subject'}, {'name': 'Operating profit', 'values': oii, 'role': 'contrast'}],
+                         # The end labels give the dollars the index stands for, and the subtitle the dollars of the base year, so a title in
+                         # dollars is on the chart's own page, not only an index.
+                         'series': [{'name': 'Revenue', 'values': ri, 'role': 'subject', 'end_text': Txt('Revenue {} ({})', F(ri[-1], 'num0'), F(rev[-1], 'usdB1'))},
+                                    {'name': 'Operating profit', 'values': oii, 'role': 'contrast',
+                                     'end_text': Txt('Operating profit {} ({})', F(oii[-1], 'num0'), F(oi[-1], 'usdB1'))}],
                          'spec': {'fmt': 'int', 'baseline': 100.0, 'include_zero': False, 'tick_every': 2,
                                   'label': f"{inp.possessive()} revenue and operating profit, {f0} = 100"}},
                    data={'columns': ['', 'Revenue', 'Operating profit', 'Revenue index', 'Operating profit index'],
                          'rows': [[inp.fy(y), cell(r, 'B1'), cell(o, 'B1'), cell(a, 'num0'), cell(c, 'num0')]
                                   for y, r, o, a, c in zip(years, rev, oi, ri, oii)]},
-                   subtitle=f'Revenue and operating profit, {f0} = 100' + missing_text, source=source_line(inp, ['filings'], ['Historicals']),
+                   subtitle=f'Revenue and operating profit, {f0} = 100 ({f0}: revenue {ex.fmt(rev[0], "usdB1")}, operating profit {ex.fmt(oi[0], "usdB1")})' + missing_text, source=source_line(inp, ['filings'], ['Historicals']),
                    sheets=['Historicals'], units=f'index, {f0} = 100', facts=facts)
 
 
@@ -951,7 +963,8 @@ def cash_uses(inp, ctx):
     window = inp.history_span(span_years)
     of = f"{inp.possessive()} operating cash flow"
     gap_words = [f'without {_years_words(inp, missing)} (no figure found)'] if missing else []
-    rows, data, notes = [], [], []
+    # The whole the bars are shares of is drawn too, as a bar at 100% with its dollars, so the total a title leads with is on the chart.
+    rows, data, notes = [{'label': 'Operating cash flow', 'value': pc(lift(1.0)), 'text': Txt('{} ({})', F(lift(1.0), 'pct0'), F(ocf, 'usdB0'))}], [], []
     facts = [level('operating cash flow, cumulative', ocf, 'usd', window, inp.name, window, window=win,
                    measure='total', noun='operating cash flow', conditions=gap_words)]
     for name, line in (('Capital expenditure', 'capital_expenditure'), ('Acquisitions', 'acquisitions'), ('Dividends', 'dividends'), ('Share repurchases', 'repurchases')):
@@ -971,7 +984,7 @@ def cash_uses(inp, ctx):
         else:
             label = name if not partial else f'{name} (figures for {len(got)} of the {len(years)} years)'
         rows.append({'label': label, 'value': pc(share), 'text': Txt('{} ({})', F(share, 'pct0'), F(total, 'usdB0')), 'highlight': line in ('dividends', 'repurchases')})
-        data.append([label, F(total, 'usdB1'), F(share, 'pct1')])
+        data.append([label, F(total, 'usdB0'), F(share, 'pct0')])      # the table prints what the bars label
         conds = gap_words + ([f'in the {len(got)} of the {len(years)} years with a figure'] if partial else [])
         facts += [level(name.lower() + ', cumulative', total, 'usd', window, inp.name, window, window=win,
                         measure='total', noun=name.lower(), conditions=conds),
@@ -988,7 +1001,7 @@ def cash_uses(inp, ctx):
     note = '; '.join(notes)
     return Exhibit('cash_uses', 'Where the operating cash flow went', primitive='hbar_chart',
                    args={'rows': rows, 'spec': {'fmt': 'pct0', 'label': f"{inp.possessive()} uses of operating cash flow, {window}"}},
-                   data={'columns': ['', 'Total', 'Share of operating cash flow'], 'rows': [['Operating cash flow', F(ocf, 'usdB1'), F(lift(1.0), 'pct0')]] + data},
+                   data={'columns': ['', 'Total', 'Share of operating cash flow'], 'rows': [['Operating cash flow', F(ocf, 'usdB0'), F(lift(1.0), 'pct0')]] + data},
                    subtitle=f'Uses of cash from operations, {window}, as a share of the total' + missing_phrase(inp, missing),
                    source=source_line(inp, ['filings'], ['Historicals'], (note[:1].upper() + note[1:]) if note else None, span=[span_years[0], span_years[-1]]),
                    sheets=['Historicals'], units='% of cumulative operating cash flow', facts=facts)
@@ -1222,7 +1235,8 @@ def pe_history(inp, ctx):
                                  + [[labels[-1], F(inp.price, 'usd2'), F(eps_last, 'usd2'), F(now, 'x1')]]},
                    subtitle=(f"Share price over the fiscal year's diluted EPS at each fiscal year end, and the {long_date(inp.price_date)} close over {fy_last} diluted EPS; "
                              'dashed lines show the multiple at the model values' + missing_phrase(inp, missing)),
-                   source=source_line(inp, ['filings', 'prices', 'model'], ['Historicals'], 'Earnings per share are split-adjusted to the current share count; n.m.: earnings not positive',
+                   source=source_line(inp, ['filings', 'prices', 'model'], ['Historicals'], 'Earnings per share are split-adjusted to the current share count'
+                                      + ('; a year with no multiple in the line had earnings that were not positive' if any(p is None and y not in missing for y, p in zip(years, pes)) else ''),
                                       span=[years[0], years[-1]]),
                    sheets=['Historicals'], units='x', facts=facts)
 
@@ -1432,7 +1446,7 @@ def peer_margins_ten_years(inp, ctx):
                    source=source_line(inp, ['peers_history'], ['Peers'], note), sheets=['Peers'], units='% of revenue', facts=facts)
 
 
-WINDOW_DAYS = 183   # a company's fiscal year is drawn against a peer's span when it ends within half a year of the span
+GAP_DAYS = 450      # two fiscal years of one company end 364 to 371 days apart; further apart, a year between them has no figure
 
 
 def _end_day(iso):
@@ -1449,13 +1463,31 @@ def _dated_points(values, ends):
     return [(_end_day(e), v) for v, e in zip(values, ends) if v is not None and e]
 
 
+def _gaps(points):
+    """[(day before, day after)]: the consecutive points of a dated series further apart than a year's end to the next."""
+    return [(a, c) for (a, _), (c, _) in zip(points, points[1:]) if c - a > GAP_DAYS]
+
+
+def _drawn_with_breaks(points):
+    """(xs, values, x names) of a dated series with a None between two points a year or more has no figure between, at the middle
+    of the gap, so the line is drawn in separate pieces and never joins two years across the years with no figure."""
+    xs, values = [], []
+    for k, (day, v) in enumerate(points):
+        if k and day - points[k - 1][0] > GAP_DAYS:
+            xs.append((points[k - 1][0] + day) // 2)
+            values.append(None)
+        xs.append(day)
+        values.append(v)
+    return xs, values, [_month_year(x) for x in xs]
+
+
 @builder('peer_margin_history', "Peers' operating margins over fifteen years", 'peers')
 def peer_margin_history(inp, ctx):
     rows = _peer_rows(inp)
     me = next(c for c in rows if c['ticker'] == inp.ticker)
     mine = [pc(inp.p(inp.ticker, 'history', 'operating_margin', i)) if v is not None else None for i, v in enumerate(me['history']['operating_margin'])]
     mine_pts = _dated_points(mine, me['history']['fiscal_year_end'])
-    panels, facts = [], []
+    panels, facts, broken = [], [], []
     for c in rows:
         if c['ticker'] == inp.ticker:
             continue
@@ -1466,17 +1498,22 @@ def peer_margin_history(inp, ctx):
         span = f'{-c["history"]["offsets"][known[0][0]]} years before the latest to the latest'
         peer_pts = _dated_points(values, c['history']['fiscal_year_end'])
         # Each series is drawn against the day its fiscal years end, so two companies whose years end months apart are never
-        # drawn as one period; the company's line covers the years that end within the span the peer reports.
-        lo, hi = peer_pts[0][0] - WINDOW_DAYS, peer_pts[-1][0] + WINDOW_DAYS
-        near = [(d, v) for d, v in mine_pts if lo <= d <= hi]
-        if len(peer_pts) != len(known) or not near:
+        # drawn as one period. The company's line covers the years that end within the span the peer reports, between the end of the
+        # peer's first year and the end of its last, so the two lines and the axis's two labels cover the same stretch of time.
+        near = [(d, v) for d, v in mine_pts if peer_pts[0][0] <= d <= peer_pts[-1][0]]
+        if len(peer_pts) != len(known) or len(near) < 2:
             continue
-        drawn = [d for d, _ in near] + [d for d, _ in peer_pts]
-        panels.append({'title': inp.peer_name(c['ticker']), 'kind': 'line', 'x_labels': [_month_year(min(drawn)), _month_year(max(drawn))],
-                       'series': [{'name': inp.name, 'values': [v for _, v in near], 'xs': [d for d, _ in near], 'x_names': [_month_year(d) for d, _ in near],
-                                   'role': 'muted', 'width': 1.4, 'label': False},
-                                  {'name': inp.peer_name(c['ticker']), 'values': [v for _, v in peer_pts], 'xs': [d for d, _ in peer_pts],
-                                   'x_names': [_month_year(d) for d, _ in peer_pts], 'role': 'dark', 'end_text': F(known[-1][1] / 100, 'pct1')}],
+        # A year with no figure is a break in the line, never a straight run from the year before to the year after.
+        name = inp.peer_name(c['ticker'])
+        mxs, mvals, mnames = _drawn_with_breaks(near)
+        pxs, pvals, pnames = _drawn_with_breaks(peer_pts)
+        for who, points in ((name, peer_pts), (inp.name, near)):
+            for a, z in _gaps(points):
+                if (who, a, z) not in broken:
+                    broken.append((who, a, z))
+        panels.append({'title': name, 'kind': 'line', 'x_labels': [_month_year(peer_pts[0][0]), _month_year(peer_pts[-1][0])],
+                       'series': [{'name': inp.name, 'values': mvals, 'xs': mxs, 'x_names': mnames, 'role': 'muted', 'width': 1.4, 'label': False},
+                                  {'name': name, 'values': pvals, 'xs': pxs, 'x_names': pnames, 'role': 'dark', 'end_text': F(known[-1][1] / 100, 'pct1')}],
                        'spec': {'fmt': 'pct0', 'value_fmt': 'pct1'}})
         back = -c['history']['offsets'][known[0][0]]
         facts.append(change('operating margin', known[0][1] / 100, known[-1][1] / 100, 'pct', span, inp.peer_name(c['ticker']), 'first year', 'latest fiscal year',
@@ -1490,6 +1527,7 @@ def peer_margin_history(inp, ctx):
     lo, hi, step = rc.nice_scale(min(0.0, min(allv)), max(allv), 4, True)
     for p in panels:
         p['spec'].update(grid=rc.ticks(lo, hi, step))
+    notes = [n for n in (_charges_note(inp, rows), _gaps_note(broken)) if n]
     return Exhibit('peer_margin_history', 'Operating margin over fifteen fiscal years, each peer against the company', primitive='small_multiples',
                    args={'panels': panels, 'spec': {'columns': 3, 'shared_scale': True, 'y_min': lo, 'y_max': hi,
                                                     'label': f'Operating margin over fifteen fiscal years, each peer with {inp.name} behind it'}},
@@ -1497,8 +1535,16 @@ def peer_margin_history(inp, ctx):
                          'rows': [[inp.peer_name(c['ticker'])] + [F(inp.p(c['ticker'], 'history', 'operating_margin', i), 'pct1') if v is not None else NA
                                                                   for i, v in enumerate(c['history']['operating_margin'])] for c in rows]},
                    subtitle=f"Operating margin, fifteen fiscal years to each company's latest, each drawn at the month its fiscal year ends (the companies' year ends differ); "
-                            f"the grey line is {inp.name}'s fiscal years ending within the span the peer reports",
-                   source=source_line(inp, ['peers_history'], ['Peers'], _charges_note(inp, rows)), sheets=['Peers'], units='% of revenue', facts=facts)
+                            f"the grey line is {inp.name}'s fiscal years ending within the span the peer reports; a line breaks where a year has no figure",
+                   source=source_line(inp, ['peers_history'], ['Peers'], '. '.join(notes) or None), sheets=['Peers'], units='% of revenue', facts=facts)
+
+
+def _gaps_note(broken):
+    """The stretches with no figure, by company: 'Target: no operating margin for the fiscal years between those ending ...'."""
+    if not broken:
+        return None
+    return '; '.join(f'{who}: no operating margin for the fiscal years between those ending {_month_year(a)} and {_month_year(z)}, so its line breaks there'
+                     for who, a, z in broken)
 
 
 def _charges_note(inp, rows):
@@ -1538,7 +1584,7 @@ def peer_capex(inp, ctx):
                    args={'rows': rows, 'spec': {'fmt': 'pct0', 'value_fmt': 'pct1', 'change_fmt': '{:+.1f} pts', 'start_name': 'Five years earlier', 'end_name': 'Latest fiscal year',
                                                 'label': f'Capital expenditure as a share of revenue five years earlier and in the latest fiscal year, {inp.name} and peers'}},
                    data={'columns': ['', 'Fourteen years earlier', 'Five years earlier', 'Latest fiscal year'], 'rows': data},
-                   subtitle="Capital expenditure as a share of revenue, five fiscal years before each company's latest and in the latest; the table also gives fourteen years earlier",
+                   subtitle="Capital expenditure as a share of revenue, five fiscal years before each company's latest and in the latest; the model's Peers sheet also gives fourteen years earlier",
                    source=source_line(inp, ['peers_history'], ['Peers']), sheets=['Peers'], units='% of revenue', facts=facts)
 
 
@@ -1603,7 +1649,7 @@ def peer_return_on_capital_added(inp, ctx):
                    data={'columns': head, 'rows': data},
                    subtitle="Change in after-tax operating profit over the change in invested capital, windows ending in each company's latest fiscal year",
                    source=source_line(inp, ['peers_history'], ['Peers'], "Operating profit with the amortization of acquired intangibles and, where the filing gives its lease discount rate, the interest in operating lease cost added back, "
-                                      "taxed at the base case's tax rate for every company; n.m.: capital fell or grew less than 5%"),
+                                      "taxed at the base case's tax rate for every company" + ('; n.m.: capital fell or grew less than 5%' if prints(data) else '')),
                    sheets=['Peers'], units='%', facts=facts)
 
 
@@ -1897,10 +1943,11 @@ def peer_multiples(inp, ctx):
             f"operating profit before the one-time items a filing separates. {inp.possessive()} rows are on the bridge to equity (its diluted shares, the "
             f"bridge's net debt and other claims) over its {inp.fy(inp.base_fy)} figures, as in the exhibit of enterprise value over EBITDA"
             + (f", at its price at the {long_date(inp.price_date)} close" if price_close != close else '')
-            + ". n.m.: the denominator is not positive or the multiple exceeds 100x")
+            + (". n.m.: the denominator is not positive or the multiple exceeds 100x" if prints(data) else ''))
     if inp.is_financial():
         note = (f'A financial company: enterprise value and invested capital are not meaningful, so only the earnings multiple is shown. '
-                f'{inp.possessive()} rows are at its diluted shares over its {inp.fy(inp.base_fy)} net income. n.m.: the denominator is not positive or the multiple exceeds 100x')
+                f'{inp.possessive()} rows are at its diluted shares over its {inp.fy(inp.base_fy)} net income'
+                + (". n.m.: the denominator is not positive or the multiple exceeds 100x" if prints(data) else ''))
     return Exhibit('peer_multiples', 'What the market pays, and what the model values imply', form='table', primitive='table',
                    args={'head': head, 'rows': data}, table_spec={'bold_rows': [i for i, r in enumerate(data) if isinstance(r[0], str) and r[0].startswith('**')]},
                    data={'columns': head, 'rows': data},
@@ -2034,8 +2081,10 @@ def scenarios(inp, ctx):
                    data={'columns': head, 'rows': rows},
                    subtitle=f'Three scenarios in {inp.forecast_fy(n)}, and where each margin comes from' if of else f'Three scenarios in {inp.forecast_fy(n)}',
                    source=source_line(inp, ['model', 'filings'], ['Inputs', 'Cases', 'Historicals'],
-                                      ('Gross margins by segment are on segment revenue and the company\'s on total revenue; n.m.: operating expenses fall as a share of revenue, '
-                                       'so the added operating profit is more than the gross profit gain (or there is no gain); the scenarios carry no odds') if of else 'The scenarios carry no odds'),
+                                      ('Gross margins by segment are on segment revenue and the company\'s on total revenue'
+                                       + ('; n.m.: operating expenses fall as a share of revenue, so the added operating profit is more than the gross profit gain (or there is no gain)'
+                                          if prints(rows) else '')
+                                       + '; the scenarios carry no odds') if of else 'The scenarios carry no odds'),
                    sheets=['Inputs', 'Cases', 'Historicals'], units='mixed', facts=facts)
 
 
@@ -2438,11 +2487,11 @@ def ev_ebitda(inp, ctx):
                                conditions=conds, tense='present'))
     return Exhibit('ev_ebitda', 'Enterprise value over EBITDA', form='table', primitive='table',
                    args={'head': columns, 'rows': rows}, data={'columns': columns, 'rows': rows},
-                   subtitle=f'Enterprise value at the share price and at the model values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss else ''),
+                   subtitle=f'Enterprise value at the share price and at the model values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss and prints(rows) else ''),
                    source=source_line(inp, ['filings', 'model'], ['DCF', 'Historicals'],
                                       'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt, '
-                                      'temporary equity claims and other claims to the market value of the diluted shares, as in the bridge to equity; '
-                                      'n.m.: the denominator is not positive', span=[y]),
+                                      'temporary equity claims and other claims to the market value of the diluted shares, as in the bridge to equity'
+                                      + ('; n.m.: the denominator is not positive' if prints(rows) else ''), span=[y]),
                    sheets=['DCF', 'Historicals'], units='x', facts=facts)
 
 
@@ -2769,11 +2818,15 @@ def wacc_growth_grid(inp, ctx):
         values.append(line)
         table.append(cells)
     flat = all(len({round(float(v), 6) for v in line if v is not None}) <= 1 for line in values)
+    by_growth = 'and terminal growth'
     if flat and len(growths) > 1:
+        by_growth = "at any terminal growth (the value does not move with it)"
         # The value does not move with terminal growth (new capital earns its cost): one growth column says it all, and it is
         # the base case's own (the growth the model uses, stated or the Treasury rate), never the grid's middle column.
         base_growth = (inp.scenario('base') or {}).get('terminal_growth')
         keep = next((k for k, g in enumerate(growths) if base_growth is not None and abs(g - float(base_growth)) < 1e-9), None)
+        if keep is not None:
+            by_growth = "at the base case's terminal growth, which does not move the value"
         if keep is None:
             # No column of the grid is the base case's growth: the one column names no rate, and no sentence claims one.
             keep = len(growths) // 2
@@ -2785,15 +2838,18 @@ def wacc_growth_grid(inp, ctx):
         col_heads = [col_heads[keep]]
         drop = {col_labels[i] for i in range(len(col_labels)) if i != keep}
         facts = [f for f in facts if f.get('period') not in drop]
-    note = ('Each cell is a full recalculation of the valuation with the discount-rate path shifted and terminal growth set; '
-            + ('on the standard method new capital earns the cost of capital after the forecast, so terminal growth does not move the value'
-               if flat and ctx.standard_rule == 'terminal_rate' else 'n.m.: terminal growth too close to the terminal rate'))
+    empty = any(v is None for line in values for v in line)     # a cell the grid leaves empty says so in its own words
+    note = ('Each cell is a full recalculation of the valuation with the discount-rate path shifted and terminal growth set'
+            + ('; on the standard method new capital earns the cost of capital after the forecast, so terminal growth does not move the value'
+               if flat and ctx.standard_rule == 'terminal_rate' else '')
+            + ('; n.m.: terminal growth too close to the terminal rate' if empty else ''))
     return Exhibit('wacc_growth_grid', 'Value per share by discount rate and terminal growth', form='grid', primitive='heat_grid',
                    args={'row_labels': row_labels, 'col_labels': col_heads, 'values': values,
                          'spec': {'fmt': 'usd0', 'corner': 'Discount rate', 'threshold': inp.price,
+                                  'cell_text': [[NM if v is None else None for v in line] for line in values],
                                   'caption': f'{inp.possessive()} value per share by the discount rate and terminal growth, standard method'}},
                    data={'columns': ['Discount rate'] + [Txt(h.template, *h.parts) for h in col_heads], 'rows': table},
-                   subtitle='Value per share, base case on the standard method, by the discount rate (the whole path moved) and terminal growth; cells at or above the price in bold',
+                   subtitle=f'Value per share, base case on the standard method, by the discount rate (the whole path moved) {by_growth}; cells at or above the price in bold',
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity'], note), sheets=['Sensitivity'], units='$ a share', facts=facts)
 
 
@@ -2931,11 +2987,14 @@ def _required_grid(inp, ctx, shape):
                 miss = _unreached(inp, ctx, shape, method, k)
                 if miss:
                     reached, value = miss
-                    texts[(label, k)] = Txt('n.r.: {} at a {} margin', F(value, 'usd2'), F(reached, 'pct0'))
+                    # The cell of the grid prints this text (a cell is never blank), at the whole dollars the grid's other cells print.
+                    texts[(label, k)] = Txt('n.r. ({} at {})', F(value, 'usd0'), F(reached, 'pct0'))
+                    top = (f'at a {pct_text(CAP_MARGIN)} operating margin in {fn} (the top of the range tried)' if shape == 'ramp' else
+                           f'on a level path averaging {pct_text(reached)} with its highest year at {pct_text(CAP_MARGIN)} (the top of the range tried)')
                     unreached = level('value per share at the highest margin tried', value, 'usd_per_share',
                                       f'{label}, {ctx.rates[k]["label"]}: no margin up to {CAP_MARGIN:.0%} reaches the price', label, ctx.rates[k]['label'],
                                       subject=inp.name, when='', tense='present', noun='value per share',
-                                      conditions=[f'at a {pct_text(CAP_MARGIN)} operating margin (the top of the range tried)'] + case_conditions(ctx, method, k))
+                                      conditions=[top] + case_conditions(ctx, method, k))
                     unreached['bound'] = CAP_MARGIN   # the top of the grid of margins tried (a fraction): the figure the conditions and the grid's note print
                     facts.append(unreached)
                 continue
@@ -2975,11 +3034,20 @@ def _grid_rows(rows, keys, values, texts, ctx):
     return [[r] + [F(v, 'pct1') if v is not None else texts.get((r, k), NA) for v, k in zip(row, keys)] for r, row in zip(rows, values)]
 
 
-def _grid_note(texts):
-    top = pct_text(CAP_MARGIN)
-    return (f'; n.r.: no margin up to {top} reaches the price, and the data table gives the value at {top}' if texts else '') + \
-        "; the paths the share price requires in the other exhibits use the 15% row"
+def _grid_words(rows, keys, values, texts):
+    """What each empty cell of a grid prints: its text ("n.r. ($309 at 95%)"), or n.a.; a cell with a figure prints that."""
+    return [[None if v is not None else texts.get((r, k), NA) for v, k in zip(row, keys)] for r, row in zip(rows, values)]
 
+
+def _grid_note(texts, shape='ramp'):
+    top = pct_text(CAP_MARGIN)
+    if not texts:
+        said = ''
+    elif shape == 'ramp':
+        said = f'; n.r.: no margin up to {top} in the last forecast year reaches the price, and the cell gives the value at {top}'
+    else:
+        said = f'; n.r.: no level path with a year up to {top} reaches the price, and the cell gives the value at the highest path tried and its average margin'
+    return said + "; the paths the share price requires in the other exhibits use the 15% row"
 
 
 @builder('required_margin_steps', 'The year-ten margin the price requires, by method and rates', 'valuation')
@@ -2989,7 +3057,7 @@ def required_margin_steps(inp, ctx):
     n = inp.horizon
     return Exhibit('required_margin_steps', f'Operating margin in {inp.forecast_fy(n)} that makes value equal the share price', form='grid', primitive='heat_grid',
                    args={'row_labels': rows, 'col_labels': cols, 'values': [[pc(v) if v is not None else None for v in row] for row in values],
-                         'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast',
+                         'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast', 'cell_text': _grid_words(rows, keys, values, texts),
                                   'caption': f'Operating margin in {inp.forecast_fy(n)} that makes {inp.possessive()} value equal the share price'}},
                    data={'columns': ['Return on new capital'] + cols, 'rows': _grid_rows(rows, keys, values, texts, ctx)},
                    subtitle=f'Operating margin in {inp.forecast_fy(n)} that makes value equal the share price; each path is the base case\'s margins plus an amount that grows evenly from nothing in {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, and the margin is then held' + _grid_note(texts),
@@ -3004,10 +3072,10 @@ def required_margin_level(inp, ctx):
     n = inp.horizon
     return Exhibit('required_margin_level', 'Average operating margin the price requires, the same change every year', form='grid', primitive='heat_grid',
                    args={'row_labels': rows, 'col_labels': cols, 'values': [[pc(v) if v is not None else None for v in row] for row in values],
-                         'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast',
+                         'spec': {'fmt': 'pct1', 'corner': 'Return on new capital after the forecast', 'cell_text': _grid_words(rows, keys, values, texts),
                                   'caption': f'Average operating margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, that makes {inp.possessive()} value equal the share price'}},
                    data={'columns': ['Return on new capital'] + cols, 'rows': _grid_rows(rows, keys, values, texts, ctx)},
-                   subtitle=f'Average operating margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, that makes value equal the share price, when every year of the forecast is moved by the same amount' + _grid_note(texts),
+                   subtitle=f'Average operating margin, {inp.forecast_fy(1)} to {inp.forecast_fy(n)}, that makes value equal the share price, when every year of the forecast is moved by the same amount' + _grid_note(texts, 'level'),
                    source=source_line(inp, ['model', 'rates'], ['Sensitivity', 'Cases'], 'Each margin is solved and then proved by a full recalculation at the price'),
                    sheets=['Sensitivity', 'Cases'], units='% of revenue', facts=facts)
 
@@ -3113,6 +3181,7 @@ def price_requirements(inp, ctx):
         raise Skip('the run holds no price requirements')
     rows, facts = [], []
     others = ['with every other input as in the base case'] + case_conditions(ctx, None, 'plan')
+    legend = {}      # the symbols a cell prints, and so the only ones the source defines
     for i, r in enumerate(rows_in):
         name, form, path_key = PRICE_REQUIREMENT_ROWS.get(r.get('input'), (r.get('label', r.get('input')), 'num2', None))
         noun, suffix, when = PRICE_REQUIREMENT_WORDS.get(r.get('input'), (name.lower(), '', ''))
@@ -3136,8 +3205,10 @@ def price_requirements(inp, ctx):
             if abs(float(get('closest_value')) - float(ctx.standard)) < 0.005:
                 # The value does not move with this input on the standard method (new capital earns its cost), so no level reaches the price.
                 rows.append([name, F(house, form), Txt('n.m.: value does not move with this input')])
+                legend['n.m.'] = 'n.m.: the value does not move with the input on the standard method, where new capital earns its cost'
                 facts.append(base_fact)
                 continue
+            legend['n.r.'] = 'n.r.: no level in the range tried reaches the price, and the value at the end of the range is shown'
             rows.append([name, F(house, form), Txt('n.r.: {} at {}', F(get('closest_value'), 'usd2'), F(at, form))])
             facts += [base_fact,
                       level(f'value per share at the end of the range tried for {name.lower()}', get('closest_value'), 'usd_per_share', 'below the price', inp.name,
@@ -3169,8 +3240,7 @@ def price_requirements(inp, ctx):
                    args={'head': head, 'rows': rows}, data={'columns': head, 'rows': rows},
                    subtitle='The level of one input that makes value equal the share price, with every other input as in the base case; the rows are alternatives',
                    source=source_line(inp, ['model'], ['Sensitivity'],
-                                      'n.r.: no level in the range tried reaches the price, and the value at the end of the range is shown; n.m.: the value does not move '
-                                      'with the input on the standard method, where new capital earns its cost'),
+                                      '; '.join(legend[k] for k in ('n.r.', 'n.m.') if k in legend) or None),
                    sheets=['Sensitivity'], units='mixed', facts=facts)
 
 
@@ -3308,22 +3378,36 @@ def value_by_terminal_margin(inp, ctx):
                    sheets=['Sensitivity', 'Cases'], units='$ a share', facts=facts)
 
 
+def _apart_from(series, t, last):
+    """True when, from year ``t`` to ``last``, every pair of paths keeps the order it has in ``t`` and is at least the range of error
+    apart in every year: the first year from which each pair stays apart (a path that starts below another and crosses it is not
+    apart in its first year, nor in any year before the crossing)."""
+    first = series[t]
+    for i, a in enumerate(first):
+        for j in range(i + 1, len(first)):
+            sign = a < first[j]
+            for u in range(t, last + 1):
+                x, y = series[u][i], series[u][j]
+                if (x < y) != sign or abs(x - y) < NOISE_BAND:
+                    return False
+    return True
+
+
 @builder('signposts', 'Signposts: the level each path reaches by year, and its value', 'valuation')
 def signposts(inp, ctx):
     n = need(inp.horizon or None, 'no forecast')
     paths = _price_paths(inp, ctx) if ctx.cases else []
     base = _base_margins(inp)
     path_margin = lambda d, t: base[t - 1] + d * ((t - 1) / float(max(n - 1, 1)))
-    # Show only the years in which every path is at least the range of error from every other (rule 9): the base,
-    # optimistic and pessimistic cases and each of the paths the share price requires, all pairs. A year where two paths sit within
-    # the band cannot tell them apart in one year's results, so it is not a signpost.
-    spreads = {}
-    for t in range(1, n + 1):
-        ms = [float(inp.cf(sc, t, 'ebit_margin')) for sc in SCENARIOS] + [float(path_margin(d, t)) for _, _, d in paths]
-        spreads[t] = min(abs(a - c) for i, a in enumerate(ms) for c in ms[i + 1:])
-    apart = [t for t in range(1, n + 1) if spreads[t] >= NOISE_BAND]
+    # Show only the years from which every path stays at least the range of error from every other, on the same side, to the last
+    # forecast year (rule 9): the base, optimistic and pessimistic cases and each of the paths the share price requires, all pairs. A
+    # year where two paths sit within the band cannot tell them apart in one year's results, and a year before two paths cross has
+    # them in the other order than the years after it, so neither is a signpost.
+    series = {t: [float(inp.cf(sc, t, 'ebit_margin')) for sc in SCENARIOS] + [float(path_margin(d, t)) for _, _, d in paths] for t in range(1, n + 1)}
+    spreads = {t: min(abs(a - c) for i, a in enumerate(ms) for c in ms[i + 1:]) for t, ms in series.items()}
+    apart = [t for t in range(1, n + 1) if _apart_from(series, t, n)]
     if not apart:
-        raise Skip(f'in no forecast year are all the paths at least {NOISE_BAND:.1%} of operating margin apart, so no year tells them apart')
+        raise Skip(f'there is no forecast year from which all the paths stay at least {NOISE_BAND:.1%} of operating margin apart, so no year tells them apart')
     pick = [apart[round(i * (len(apart) - 1) / 4)] for i in range(5)] if len(apart) > 5 else apart
     years = sorted(dict.fromkeys(pick))[:5]
     head = ['Signal'] + [Txt('{} ({})', SCENARIO_NAMES[s], F(inp.v.num('scenarios', s, 'per_share_value'), 'usd0')) for s in SCENARIOS] + \
@@ -3361,9 +3445,9 @@ def signposts(inp, ctx):
                            subject=inp.name, conditions=case_conditions(ctx, None, 'plan', s), when='', tense='present'))
     return Exhibit('signposts', 'Signposts: each path by year', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, data={'columns': head, 'rows': rows},
-                   subtitle=("The level each path reaches by year, and the model value on each path; the years shown are those where every path, "
+                   subtitle=("The level each path reaches by year, and the model value on each path; the years shown are those from which every path, "
                              + ("the three scenarios and each of the paths the share price requires, " if paths else 'each of the three scenarios, ')
-                             + "is at least 0.5 points of operating margin from every other, the range of error, within which one year's results cannot tell two paths apart"
+                             + "stays on the same side of every other to the last forecast year, at least 0.5 points of operating margin from every other, the range of error, within which one year's results cannot tell two paths apart"
                              + ("; each path the share price requires is worth the share price" if paths else '')),
                    source=source_line(inp, ['model'], ['Inputs', 'Cases'], "Operating margins are operating profit over total revenue; each path the share price requires is the base case's margins plus an amount that grows evenly to the last forecast year"),
                    sheets=['Inputs', 'Cases'], units='% of revenue', facts=facts)
