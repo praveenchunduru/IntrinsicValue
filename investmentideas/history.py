@@ -5363,6 +5363,13 @@ def _face_balance(lines, calendar, faces, gaap, as_of, currency, dei=None, split
             elif own is not None:
                 _set(cash, year, own + (securities or 0), {'derived': 'cash' + (' + securities_current' if securities else ''),
                                                            'face_check': {'status': 'unavailable'}})
+                if securities:
+                    # No balance sheet was read, so the securities part's label cannot be seen: it may be a restricted, retained
+                    # or pledged holding (Carvana's beneficial interests in securitizations, tagged as available-for-sale debt).
+                    _warn(cash, year, 'restricted_in_cash', (
+                        f'Cash and current investments add current securities of {_plain(Decimal(str(securities))):,} read from the record '
+                        f'without a balance sheet: the parts cannot be seen, so the securities may include holdings the filer labels '
+                        'restricted, retained or pledged.'))
             status = 'unavailable'
         summary['cash_and_current_investments'][status] += 1
         # Noncontrolling interests: the equity line and the redeemable claims presented between liabilities and equity.

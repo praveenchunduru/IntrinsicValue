@@ -208,6 +208,17 @@ class RestrictedHoldingsAreNotCash(unittest.TestCase):
         record = history.face_cash(statement, D)
         self.assertIn('us-gaap:CashAndCashEquivalentsAtCarryingValue', record['restricted_parts_in_figure'])
 
+    def test_without_a_balance_sheet_the_securities_part_cannot_be_seen_and_the_line_warns(self):
+        gaap = {**_rows('Revenues', [(K26[0], K26[1], *Y25, 20e9)]),
+                **_rows('CashAndCashEquivalentsAtCarryingValue', [(K26[0], K26[1], None, D, 434e6)]),
+                **_rows('AvailableForSaleSecuritiesDebtSecuritiesCurrent', [(K26[0], K26[1], None, D, 321e6)])}
+        calendar, _ = history.fiscal_calendar(gaap)
+        annual = history.annual_record({'cik': 2, 'facts': {'us-gaap': gaap}}, cik=2, calendar=calendar)
+        line = annual['lines']['cash_and_current_investments']
+        self.assertEqual(line['values']['2025'], 755e6)
+        self.assertEqual([w['invariant'] for w in line['warnings']['2025']], ['restricted_in_cash'])
+        self.assertIn('the parts cannot be seen', line['warnings']['2025'][0]['message'])
+
     def test_the_panel_flags_a_restricted_line_in_the_figure_unless_the_line_warns(self):
         statement = securitized()
         source = {'filing': ACC, 'face_lines': [{'concept': 'us-gaap:CashAndCashEquivalentsAtCarryingValue', 'value': 434e6},
@@ -282,6 +293,19 @@ class RedeemableMinorityInterest(unittest.TestCase):
         checks = data_panel.Checks('X', 'history')
         data_panel._check_noncontrolling_complete(checks, '2025', D, lines, {ACC: statement})
         self.assertEqual(checks.result()['violations'], [])
+
+
+    def test_a_face_figure_rounded_to_the_millions_is_not_a_miss_of_the_precise_carried_figure(self):
+        # TransDigm FY2019: the face presents 10 (million), the record carries 9.822m.
+        statement = balance([], [('us-gaap:MinorityInterest', D, 10e6, None)], equity_lines=[('us-gaap:MinorityInterest', EQ, None, 'Noncontrolling interests')])
+        lines = {'noncontrolling_interest': {'values': {'2025': 9.822e6}, 'sources': {'2025': {}}}}
+        checks = data_panel.Checks('X', 'history')
+        data_panel._check_noncontrolling_complete(checks, '2025', D, lines, {ACC: statement})
+        self.assertEqual(checks.result()['violations'], [])
+        lines['noncontrolling_interest']['values']['2025'] = 4e6
+        checks = data_panel.Checks('X', 'history')
+        data_panel._check_noncontrolling_complete(checks, '2025', D, lines, {ACC: statement})
+        self.assertEqual([item['invariant'] for item in checks.result()['violations']], ['complete'])
 
 
 def up_c(nci=762e6, eps_classes=('A',), classes=(('A', 142230000), ('B', 76109000))):

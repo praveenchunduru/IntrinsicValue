@@ -798,7 +798,7 @@ def _check_debt_parts(checks, year, day, lines, read):
             if history._debt_standard_line(line) == 'short_term_debt':
                 current += _dec(got)
         if line['concept'] not in used and history.current_debt_by_label(line) and not members and \
-                not history.lease_only_label(line):
+                not history.lease_only_label(line) and not history.FACE_LEASE_ONLY.search(_local(line['concept'])):
             missing.append((line['concept'], _dec(got)))
     if _warned(lines, 'total_debt', year, 'debt_parts'):
         return
@@ -1019,7 +1019,8 @@ def _check_noncontrolling_complete(checks, year, day, lines, faces):
     carried = ((lines.get('noncontrolling_interest') or {}).get('values') or {}).get(year)
     if not presented:
         checks.ok()
-    elif carried is None or total - _dec(carried) > max(abs(total) * Decimal('0.01'), Decimal(1)):
+    elif carried is None or total - _dec(carried) > max(abs(total) * Decimal('0.01'), Decimal(1),
+                                                         sum((_half_unit_of(value) for _, value in presented), Decimal(0))):
         checks.fail('complete', 'noncontrolling_interest', year,
                     f'the balance sheet presents {", ".join(f"{concept} {value:,}" for concept, value in presented)} ({total:,}), '
                     f'but the carried noncontrolling interests are {carried if carried is None else format(carried, ",")}')
