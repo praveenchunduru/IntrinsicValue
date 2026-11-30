@@ -506,6 +506,7 @@ def check_history(ticker, result, faces):
                 continue
             _check_value(checks, name, year, day, value, source, read, payload_gaap, lines, entry, result.get('_dei'))
         _check_eps_identity(checks, year, lines, payload_gaap, entry)
+        _check_noncontrolling_complete(checks, year, day, lines, read)
         # A segment tie is exact only where the segments add up to the annual record's figure (Lindsay's contract slice).
         for seg_line in ('revenue',):
             tie = (((result.get('segments') or {}).get('tie_out') or {}).get(seg_line) or {}).get(year) or {}
@@ -657,6 +658,8 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
         # No silent pass: a value cites a face statement the panel cannot read.
         checks.fail('checked', name, year, f'the face statements of {filing}, which the value cites, could not be read by the panel')
     if name in HEADLINE_BALANCE and source.get('face_lines') is not None and face is not None:
+        if source.get('statement_kind', 'balance') == 'balance':
+            _check_presented_column(checks, name, year, day, source, face)   # an equity figure may cite an equity statement
         _check_face_lines(checks, name, year, day, value, source, face, faces)
         if name == 'total_debt':
             _check_label_debt(checks, year, day, value, source, face)
@@ -707,6 +710,7 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
             if row.get('val') and 0 <= (history._days(day, row.get('end')) or -1) <= 100:
                 references.append(float(row['val']))
         _check_share_bracket(checks, year, day, value, gaap, result_dei, entry)
+        _check_share_equity_statement(checks, year, day, value, source, face, faces, references)
         ratios = (1, 1.5, 2, 3, 4, 5, 7, 8, 10, 15, 20, 1000)   # 1000: a reference tagged in thousands
         if references and not any(abs(float(value) / (ref * factor) - 1) <= .15 or abs(float(value) * factor / ref - 1) <= .15
                                   for ref in references for factor in ratios):
@@ -742,6 +746,102 @@ def _check_value(checks, name, year, day, value, source, faces, gaap, lines, ent
                                                      f'the date ({newest["accession"]})')
         else:
             checks.ok()
+
+
+NONCONTROLLING_CLAIM = re.compile(r'^(?:MinorityInterest|RedeemableNoncontrollingInterest\w*)$')
+
+
+def _check_noncontrolling_complete(checks, year, day, lines, faces):
+    """complete: every noncontrolling-interest line the balance sheet presents on the date, the equity line and the
+    redeemable claims between liabilities and equity, is in the carried noncontrolling interests (a redeemable claim of
+    9,055m left out of Disney's 4,680m)."""
+    face = history._face_for(faces, day) if faces else None
+    if face is None:
+        return
+    presented = []
+    for line in _face_lines_of(face):
+        if NONCONTROLLING_CLAIM.search(_local(line['concept'])):
+            value, members = _read(face, line['concept'], day)
+            if value not in (None, 'error') and not members and _dec(value):
+                presented.append((line['concept'], _dec(value)))
+    total = sum((value for _, value in presented), Decimal(0))
+    carried = ((lines.get('noncontrolling_interest') or {}).get('values') or {}).get(year)
+    if not presented:
+        checks.ok()
+    elif carried is None or total - _dec(carried) > max(abs(total) * Decimal('0.01'), Decimal(1)):
+        checks.fail('complete', 'noncontrolling_interest', year,
+                    f'the balance sheet presents {", ".join(f"{concept} {value:,}" for concept, value in presented)} ({total:,}), '
+                    f'but the carried noncontrolling interests are {carried if carried is None else format(carried, ",")}')
+    else:
+        checks.ok()
+
+
+PRESENTED_COLUMN_SHARE = .75
+
+
+def _plain_value_count(face, day):
+    index = face.get('_index')
+    concepts = {line['concept'] for line in ((face.get('statements') or {}).get('balance') or {}).get('lines', [])}
+    return sum(1 for concept in concepts if index is not None and (concept, (None, day)) in index.plain)
+
+
+def _check_presented_column(checks, name, year, day, source, face):
+    """face_value: the face a balance figure cites presents the date as a column of its balance sheet. Counted here from
+    the statement's lines against the report date's own column (not history's own date rule): a date that only the equity
+    statement's opening balance or the cash flow statement's closing cash reaches is not a column (CSX's FY2024 10-K reaches
+    2022-12-31 with 18 of 34 lines, and its closing cash is not the balance sheet's)."""
+    own = _plain_value_count(face, face.get('report_date') or day)
+    if not own:
+        own = max((_plain_value_count(face, other) for other in {period[1] for _, period in face['_index'].plain if period[0] is None}), default=0)
+    here = _plain_value_count(face, day)
+    if own and here < PRESENTED_COLUMN_SHARE * own:
+        checks.fail('face_value', name, year, f'the cited balance sheet of {face["accession"]} has values for {here} of {own} lines on '
+                                              f'{day}: the date is not one of its columns, so a figure read there is not the balance sheet\'s')
+    else:
+        checks.ok()
+
+
+EQUITY_COMMON_AXIS = 'StatementEquityComponentsAxis'
+
+
+def _equity_statement_count(face, day):
+    """The common stock column's ending share count in the equity statement on a date (CommonStockMember), or None."""
+    statement = ((face or {}).get('statements') or {}).get('equity')
+    index = (face or {}).get('_index')
+    if not statement or index is None:
+        return None
+    presented = {line['concept'] for line in statement['lines']}
+    for concept in ('us-gaap:CommonStockSharesOutstanding', 'us-gaap:SharesOutstanding'):
+        if concept not in presented:
+            continue
+        found = [value for dims, (value, unit) in (index.dimensioned.get((concept, (None, day))) or {}).items()
+                 if unit == 'shares' and len(dims) == 1 and _local(next(iter(dims))[0]) == EQUITY_COMMON_AXIS and
+                 _local(next(iter(dims))[1]) == 'CommonStockMember']
+        if len(found) == 1 and found[0]:
+            return _dec(found[0])
+    return None
+
+
+def _check_share_equity_statement(checks, year, day, value, source, face, faces, references):
+    """independent_check: the carried share count against the equity statement's ending count where the statement
+    presents one that is an outstanding count (nearer the cover count and weighted shares than the carried one is), and
+    a basis that says 'agree' only where the count is within half a percent of the nearest reference."""
+    nearest = min((abs(float(value) / ref - 1) for ref in references if ref), default=None)
+    if 'agree' in (source.get('derived') or '') and nearest is not None and nearest > .005:
+        checks.fail('honest_basis', 'shares_outstanding', year, f'the basis says the references agree while the nearest is '
+                                                                f'{nearest:.1%} away: {source["derived"][:160]}')
+    candidates = [other for other in (faces or {}).values() if history.face_has_period(other, day)] if faces else []
+    counts = [count for count in (_equity_statement_count(other, day) for other in candidates) if count]
+    if not counts or not references:
+        return
+    ours = counts[0]
+    distance = lambda count: min(abs(float(count) / ref - 1) for ref in references if ref)   # noqa: E731
+    if abs(_dec(value) - ours) > ours * Decimal('0.005') and distance(ours) < distance(value):
+        checks.fail('independent_check', 'shares_outstanding', year,
+                    f'{value:,} against the equity statement\'s ending count {ours:,}, which is nearer the cover count and weighted '
+                    f'shares ({distance(ours):.1%} against {distance(value):.1%}): the count must follow the statement within its rounding')
+    else:
+        checks.ok()
 
 
 def _check_share_bracket(checks, year, day, value, gaap, dei, entry):
