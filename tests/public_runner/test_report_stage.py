@@ -1544,6 +1544,10 @@ class WriterStageTwoBTests(unittest.TestCase):
         found = issue(quality.report_checks(material(GOOD_PAGE_ONE, code_labels=[('label of Exhibit {x}', 'Our base case')])), 'code-text')
         self.assertIn('first-person', found['items'][0])
         self.assertIsNone(issue(quality.report_checks(material(GOOD_PAGE_ONE, code_labels=[('label of Exhibit {x}', 'The base case')])), 'code-text'))
+        # A one-word cell is a label of a row, not a conclusion in the prose.
+        self.assertIsNone(issue(quality.report_checks(material(GOOD_PAGE_ONE, code_labels=[('label of Exhibit {x}', 'Net')])), 'code-text'))
+        self.assertIsNotNone(issue(quality.report_checks(material(GOOD_PAGE_ONE, code_texts=[('subtitle of Exhibit {x}', 'Net: the price needs more')])),
+                                   'code-text'))
         self.assertIn('code-text', R.CODE_ONLY_CHECKS)             # routed to the code, never to a paid edit
 
     def test_the_text_the_code_writes_has_no_first_person_and_no_coined_term(self):

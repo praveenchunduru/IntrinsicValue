@@ -2403,6 +2403,8 @@ def code_style_problems(where, text):
     if str(where).endswith(' title'):
         text = re.sub(r'^\s*Table\s+[A-Z]\d+\.\s*', '', text)      # the appendix table's own number is its label
     found = style_problems(text)
+    if 'label' in str(where) and len(text.split()) <= 2:
+        found = [(check, fragment) for check, fragment in found if check != 'banned-labels']   # a cell reading "Net" is no conclusion
     if 'source' in str(where) or 'note' in str(where):
         found = [(check, fragment) for check, fragment in found
                  if not (check == 'prose-navigation' and re.search(r'\bsheet\b', fragment, re.I))]
