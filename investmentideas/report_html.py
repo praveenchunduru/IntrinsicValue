@@ -100,6 +100,7 @@ FONTS_URL = 'https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0
 CSP = ("default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
        "img-src data:; base-uri 'none'; form-action 'none'")
 LONG_TABLE_ROWS = 15       # tables with more rows may continue on the next page, row by row, without the layout pass
+MEDIUM_TABLE_ROWS = 8      # tables of 8 to LONG_TABLE_ROWS rows may flow when moving them whole leaves a page over NEAR_BLANK empty
 MIN_PRINT_PT = 7.0         # the smallest type the printed copy may carry
 PRINT_COLUMN_PT = 162 / 25.4 * 72
 MINI_GAP_PT = 10.0         # gap between small-multiple panels in print
@@ -1563,13 +1564,19 @@ def read_print(pdf_path, page=None):
         return None
     bottom, top = PAGE['bottom_mm'] / 25.4 * 72, PAGE['top_mm'] / 25.4 * 72
     content = PAGE['height_mm'] / 25.4 * 72 - top - bottom
-    gaps, opens, exhibits = [], [], {}
+    gaps, opens, exhibits, opens_exhibit, first_lines = [], [], {}, {}, {}
     has_toc = bool(page and re.search(r'<nav\b[^>]*class="toc"', page))
     for k, lns in enumerate(lines, 1):
         body = [ln for ln in lns if ln['y'] > bottom - 2]          # the page number prints in the bottom margin
         low = min((ln['y'] - 0.25 * ln['size'] for ln in body), default=bottom + content)
         gaps.append(round(min(max((low - bottom) / content, 0.0), 1.0), 3))
-        opens.append(bool(body) and (body[0]['size'] >= SECTION_PT or (has_toc and body[0]['text'].upper() == 'CONTENTS')))
+        is_app = len(body) > 1 and bool(re.match(r'^appendix [a-z]$', body[0]['text'], re.I)) and body[1]['size'] >= SECTION_PT
+        opens.append(bool(body) and (body[0]['size'] >= SECTION_PT or is_app or (has_toc and body[0]['text'].upper() == 'CONTENTS')))
+        if body:
+            first_lines[k] = body[0]['text']
+            m0 = re.match(r'^exhibit (\d+)$', body[0]['text'], re.I)
+            if m0 and body[0]['size'] < 8.5:
+                opens_exhibit[k] = int(m0.group(1))
         for ln in body:
             m = re.match(r'^exhibit (\d+)$', ln['text'], re.I)
             if m and ln['size'] < 8.5:
@@ -1585,7 +1592,8 @@ def read_print(pdf_path, page=None):
                 stranded.append(sid)
     empty = [(k, g) for k, g in enumerate(gaps[:-1], 1) if g > MAX_EMPTY and not opens[k]]
     mid = [(k, g) for k, g in enumerate(gaps[:-1], 1) if not opens[k]]
-    return {'pages': len(pages), 'sections': sections, 'contents': ids, 'exhibits': exhibits, 'gaps': gaps, 'opens_section': opens,
+    return {'pages': len(pages), 'sections': sections, 'contents': ids, 'exhibits': exhibits, 'opens_exhibit': opens_exhibit,
+            'first_lines': first_lines, 'gaps': gaps, 'opens_section': opens,
             'empty': empty, 'emptiest': max(mid, key=lambda t: t[1]) if mid else None, 'stranded': stranded}
 
 
@@ -1618,6 +1626,7 @@ KEEP_MAX = 0.30           # a heading kept with what follows it moves as a group
 KEEP_LINES = 5            # a paragraph of this many lines or fewer cannot break (three lines on each side), so it may join a group
 LEAD_IN_LINES = 3         # a paragraph this short after a heading introduces the block after it, which joins the group too
 NEAR_BLANK = 1 / 3.0      # a page more empty than this mid-section is near blank: a forced break that leaves one is dropped
+NEAR_MISS = 0.08          # an exhibit opening the page after a near-blank gap that missed by at most this share is tightened
 
 MEASURE_JS = r"""(function(){function run(){var m=document.querySelector('main'),out=[],k=m.children;
 for(var i=0;i<k.length;i++){var e=k[i],r=e.getBoundingClientRect(),cs=getComputedStyle(e),t=e.tagName.toLowerCase();
@@ -1862,6 +1871,12 @@ def simulate(blocks, page_h, shrink=None, floats=(), clears=(), order=None, comp
         page_of[i] = start
         y = st['y'] + gap + head
         for k, (t, rh) in enumerate(rows):
+            if k == len(rows) - FLOW_MIN_ROWS and k >= FLOW_MIN_ROWS and y > thead + 0.5:
+                rest = sum(r[1] for r in rows[k:]) + tail
+                if y + rest > page_h + 0.5 and thead + rest <= page_h + 0.5:
+                    gaps.append(max(page_h - y, 0.0))
+                    st['pages'] += 1
+                    y = thead
             want = rh + (tail if k == len(rows) - 1 else 0.0)
             if k > 0 and y + want > page_h + 0.5:          # break before row k; the header repeats on the next page
                 gaps.append(max(page_h - y, 0.0))
@@ -2114,11 +2129,24 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
             return dict(st, order=o[:pos - 1] + [i, prev] + o[pos + 1:])
 
         def flowing(st):
-            # Only a long table (more than LONG_TABLE_ROWS rows) may break between rows: a short one is never split, however tall.
+            # A long table (more than LONG_TABLE_ROWS rows) taller than half a page may break between rows when moving it
+            # whole leaves FLOW_GAP empty; a table of MEDIUM_TABLE_ROWS to LONG_TABLE_ROWS rows flows only when moving it
+            # whole leaves more than NEAR_BLANK empty and no whole-table remedy avoids that.
             if not _is_table(blocks[i]) or i in st['flow'] or blocks[i]['h'] <= page_h / 2.0 or g <= FLOW_GAP * page_h \
                     or len(blocks[i].get('rows') or []) <= LONG_TABLE_ROWS:
                 return None
             return dict(st, flow=st['flow'] | {i})
+
+        def medium_flowing(st):
+            nrows = len(blocks[i].get('rows') or [])
+            if not _is_table(blocks[i]) or i in st['flow'] or not (MEDIUM_TABLE_ROWS <= nrows <= LONG_TABLE_ROWS) \
+                    or g <= NEAR_BLANK * page_h:
+                return None
+            return dict(st, flow=st['flow'] | {i})
+
+        def near_count(sm, ord_):
+            return len([p for p, _ in empty_pages(sm, blocks, page_h, ord_, NEAR_BLANK) if p <= upto])
+
         cands = [((0, 0), 'flow', flowing(state))]
         for n in range(1, max_moves + 1):
             cands.append(((0, n), 'float', floated(state, n)))
@@ -2132,20 +2160,28 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
             if fl:
                 cands.append(((3, n), 'float+smaller', smaller(fl, run_sim(fl))))
         scored = []
-        if trace is not None:
-            trace.append({'exhibit': blocks[i].get('id') or i, 'gap_px': round(g, 1), 'base': base,
-                          'options': [(name, _score(run_sim(st), page_h, upto, blocks, st['order']) if st else None) for _, name, st in cands]})
+        base_near = near_count(sim, order)
         for rank, name, st in cands:
             if st is None:
                 continue
             s2 = run_sim(st)
             sc = _score(s2, page_h, upto, blocks, st['order'])
-            if s2['pages'] <= sim['pages'] and sc < base:
+            if s2['pages'] <= sim['pages'] and (sc < base or near_count(s2, st['order']) < base_near):
                 scored.append((sc, rank, name, st, s2))
+        mf = medium_flowing(state)
+        if mf is not None and not any(near_count(s2, st['order']) == 0 for _, _, _, st, s2 in scored):
+            cands.append(((4, 0), 'flow', mf))
+            s2 = run_sim(mf)
+            sc = _score(s2, page_h, upto, blocks, mf['order'])
+            if s2['pages'] <= sim['pages'] and (sc < base or near_count(s2, mf['order']) < base_near):
+                scored.append((sc, (4, 0), 'flow', mf, s2))
+        if trace is not None:
+            trace.append({'exhibit': blocks[i].get('id') or i, 'gap_px': round(g, 1), 'base': base,
+                          'options': [(name, _score(run_sim(st), page_h, upto, blocks, st['order']) if st else None) for _, name, st in cands]})
         if not scored:
             continue
-        # Among the remedies that help, near-equal results (within a hundredth) go to the simpler remedy.
-        _, rank, name, new, sim = min(scored, key=lambda t: (t[0][0], t[0][1], round(t[0][2], 2), t[1], t[0][2]))
+        # Among the remedies that help, pages over NEAR_BLANK empty rank first; near-equal results go to the simpler remedy.
+        _, rank, name, new, sim = min(scored, key=lambda t: (t[0][0], near_count(t[4], t[3]['order']), t[0][1], round(t[0][2], 2), t[1], t[0][2]))
         label = blocks[i].get('id') or i
         if new['flow'] != state['flow']:
             flowed.append({'exhibit': label, 'gap_px': round(g, 1)})
@@ -2352,11 +2388,15 @@ def print_copy(page, plan, pages=None):
     rules += ['[data-pb="%d"]{clear:both}' % i for i in plan['clears']]
     rules += ['[data-pb="%d"]>svg{max-height:%.1fpx!important}' % (i, px) for i, px in sorted(plan['shrink'].items())]
     rules += ['[data-pb="%d"] td,[data-pb="%d"] tbody th{padding-top:%s!important;padding-bottom:%s!important}' % (
-        i, i, *(('1.5pt', '1.5pt') if re.match(r'^<figure class="[^"]*\bappx\b', lines[i]) else ('3pt', '3pt'))) for i in plan.get('compact', [])]
+        i, i, *(('1.5pt', '1.5pt') if re.match(r'^<figure class="[^"]*\bappx\b', lines[i])
+                else (('2.5pt', '2.5pt') if 'class="table wide"' in lines[i] or re.search(r'\bwide\b', lines[i].split('>', 1)[0]) else ('3pt', '3pt'))))
+        for i in plan.get('compact', [])]
     flow = set(plan.get('flow', []))
     # !important: the print style's .exhibit.long{break-inside:auto} is more specific than an attribute selector
     rules += ['[data-pb="%d"]{break-inside:auto!important}[data-pb="%d"] tr{break-inside:avoid}'
-              '[data-pb="%d"] tbody>tr:nth-child(-n+%d){break-after:avoid}' % (i, i, i, FLOW_MIN_ROWS - 1) for i in sorted(flow)]
+              '[data-pb="%d"] tbody>tr:nth-child(-n+%d){break-after:avoid}'
+              '[data-pb="%d"] tbody>tr:nth-last-child(-n+%d):not(:last-child){break-after:avoid}' % (
+                  i, i, i, FLOW_MIN_ROWS - 1, i, FLOW_MIN_ROWS) for i in sorted(flow)]
     rules += ['[data-pb="%d"]{break-before:page}' % i for i in sorted(plan.get('forced') or [])]
     if starts:
         rules.append('.pb-keep{break-inside:avoid}.pb-next{break-after:avoid}')
@@ -2400,7 +2440,7 @@ def _relative_pdf_links(pdf_path, base_dir):
     return count[0]
 
 
-MAX_PRINTS = 3            # Chrome prints a report at most this many times to settle its contents page numbers
+MAX_PRINTS = 4            # Chrome prints a report at most this many times to settle its layout and contents page numbers
 
 
 def _print_score(read):
@@ -2464,6 +2504,113 @@ def _padded(blocks, pads, order):
         prev_mb = blocks[order[pos - 1]]['mb'] if pos else 0.0
         out[i]['mt'] = max(blocks[i]['mt'], prev_mb) + px
     return out
+
+
+def _tighten_near_blanks(blocks, plan, page, read, tried, max_miss=NEAR_MISS, max_shrink=MAX_SHRINK):
+    """When the printed PDF has a page more than NEAR_BLANK empty mid-section and an exhibit opens the next page:
+    if that exhibit missed the gap by at most `max_miss` of a page, compact its table rows (and tables on that page) or
+    shrink its chart (and charts on that page) toward `max_shrink`; else if it is a table of at least MEDIUM_TABLE_ROWS
+    rows whose header and first FLOW_MIN_ROWS rows fit in the gap, let it flow across the page. None when nothing changes."""
+    near = [(p, g) for p, g in (read.get('empty') or []) if g > NEAR_BLANK]
+    if not near:
+        return None
+    _, lines, _ = _split_main(page)
+    by_num, appx_titles = {}, []
+    for n, ln in enumerate(lines):
+        m = re.match(r'^<figure class="[^"]*" id="exhibit-(\d+)"', ln)
+        if m:
+            by_num[int(m.group(1))] = n
+        elif re.match(r'^<figure class="[^"]*\bappx\b', ln):
+            mt = re.search(r'<p class="ex-title">(.*?)</p>', ln)
+            if mt:
+                appx_titles.append((_html.unescape(re.sub(r'<[^>]+>', '', mt.group(1))).strip(), n))
+    page_h = _page_size()[1]
+    new_shrink = dict(plan.get('shrink') or {})
+    new_compact = set(plan.get('compact') or [])
+    new_flow = set(plan.get('flow') or [])
+    shrunk_list = list(plan.get('shrunk') or [])
+    flowed_list = list(plan.get('flowed') or [])
+    changed = False
+
+    def floor(q):
+        b = blocks[q]
+        return max(b['svg'] * (1 - max_shrink), min(b.get('minh') or 0.0, b['svg']))
+
+    def cur_height(q):
+        b = blocks[q]
+        return b['h'] - (b['svg'] - new_shrink[q] if q in new_shrink else 0.0) \
+            - (_compact_px(b) * len(b.get('rows') or []) if q in new_compact else 0.0)
+
+    opens_ex = read.get('opens_exhibit') or {}
+    first_lns = read.get('first_lines') or {}
+    ex_pages = read.get('exhibits') or {}
+    for p, g in near:
+        i = None
+        if (p + 1) in opens_ex:
+            i = by_num.get(opens_ex[p + 1])
+        elif (p + 1) in first_lns:
+            fl = first_lns[p + 1]
+            i = next((idx for title, idx in appx_titles if title and fl.startswith(title[:28])), None)
+        if i is None or _kind(blocks[i]) != 'fig':
+            continue
+        gap_px = g * page_h
+        on_prev = [by_num[num] for num, pg in sorted(ex_pages.items()) if pg == p and num in by_num and by_num[num] != i]
+        cur_hi = cur_height(i)
+        raw_miss = max(cur_hi + blocks[i]['mt'] - gap_px, 0.0)
+        if cur_hi - gap_px <= max_miss * page_h and (p, i, 'tighten') not in tried:
+            need = raw_miss + 14.0
+            saved = 0.0
+            cand_compact = set(new_compact)
+            cand_shrink = dict(new_shrink)
+            for q in [i] + on_prev:
+                if saved >= need:
+                    break
+                if _is_table(blocks[q]) and q not in cand_compact and q not in new_flow:
+                    cand_compact.add(q)
+                    saved += _compact_px(blocks[q]) * len(blocks[q]['rows'])
+            rem = need - saved
+            if rem > 0 and blocks[i].get('svg'):
+                allow_i = max(cand_shrink.get(i, blocks[i]['svg']) - floor(i), 0.0)
+                take = min(rem, allow_i)
+                if take > 0:
+                    cand_shrink[i] = cand_shrink.get(i, blocks[i]['svg']) - take
+                    saved += take
+                    rem -= take
+            if rem > 0:
+                charts = [q for q in on_prev if blocks[q].get('svg')]
+                allowed = {q: max(cand_shrink.get(q, blocks[q]['svg']) - floor(q), 0.0) for q in charts}
+                room = sum(allowed.values())
+                if room > 0:
+                    scale = min(1.0, rem / room)
+                    for q in charts:
+                        if allowed[q] > 0:
+                            cand_shrink[q] = cand_shrink.get(q, blocks[q]['svg']) - scale * allowed[q]
+                            saved += scale * allowed[q]
+            if saved > 0.5 and (saved >= raw_miss + 2.0 or (raw_miss == 0.0 and saved >= 6.0)):
+                new_compact, new_shrink = cand_compact, cand_shrink
+                tried.add((p, i, 'tighten'))
+                shrunk_list.append({'exhibit': blocks[i].get('id') or i, 'gap_px': round(gap_px, 1)})
+                changed = True
+                continue
+        nrows = len(blocks[i].get('rows') or [])
+        if _is_table(blocks[i]) and i not in new_flow and nrows >= MEDIUM_TABLE_ROWS and (p, i, 'flow') not in tried:
+            rows = blocks[i]['rows']
+            first_piece = rows[0][0] + sum(r[1] for r in rows[:FLOW_MIN_ROWS]) + blocks[i]['mt']
+            if first_piece <= gap_px:
+                new_flow.add(i)
+                tried.add((p, i, 'flow'))
+                flowed_list.append({'exhibit': blocks[i].get('id') or i, 'gap_px': round(gap_px, 1)})
+                changed = True
+    if not changed:
+        return None
+    keeps = _keep_groups(blocks, page_h, plan['order'], set(plan.get('floats') or ()), set(plan.get('clears') or ()), new_flow)
+    keep_next = sorted(_lead_into_flow(blocks, keeps, plan['order'], new_flow))
+    sim = simulate(blocks, page_h, new_shrink, set(plan.get('floats') or ()), set(plan.get('clears') or ()), plan['order'],
+                   new_compact, new_flow, keeps, keep_next)
+    return dict(plan, shrink=new_shrink, compact=sorted(new_compact), flow=sorted(new_flow), keeps=keeps, keep_next=keep_next,
+                shrunk=shrunk_list, flowed=flowed_list, page_of={int(k): v for k, v in sim['page_of'].items()},
+                y_of={int(k): round(v, 1) for k, v in sim['y_of'].items()},
+                after={'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]})
 
 
 def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=False, layout=True, timeout=180, budget_ms=9000):
@@ -2535,7 +2682,7 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=Fals
             return out, None
 
         has_toc = bool(re.search(r'<nav\b[^>]*class="toc"', page))
-        attempts, replanned, refused = [], None, set()
+        attempts, replanned, refused, tried_tighten = [], None, set(), set()
         cur_plan, cur_pages = plan, (planned_pages(page, plan) if plan is not None else None) or None
         final = None
         for k in range(MAX_PRINTS + 1):
@@ -2578,6 +2725,12 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=Fals
                                      'px': round(next(iter(pads.values())), 1)}
                         cur_plan, cur_pages = new, planned_pages(page, new) or None
                         continue
+            if cur_plan is not None and blocks is not None and read is not None and left >= (2 if has_toc else 1):
+                tight = _tighten_near_blanks(blocks, cur_plan, page, read, tried_tighten)
+                if tight is not None:
+                    cur_plan = tight
+                    cur_pages = want or cur_pages
+                    continue
             scored = [a for a in attempts if a['read'] is not None] or attempts
             best = min(scored, key=lambda a: (_print_score(a['read']) if a['read'] else (0,), not a['settled'], a['k']))
             if best['settled']:

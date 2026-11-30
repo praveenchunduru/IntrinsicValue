@@ -768,6 +768,75 @@ class EndLabelTests(Truth):
         self.assertTrue(any(lab['joined'] for lab in labs))
         self.clean(chart)
 
+    def test_leaders_keep_the_twelve_unit_gutter(self):
+        series = [{'name': 'Alpha', 'values': [8.0, 10.1], 'role': 'subject'}, {'name': 'Bravo', 'values': [6.0, 10.0], 'role': 'context'}]
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['2025', '2026'], series, {'width': width, 'value_fmt': '{:.1f}'})
+            self.assertTrue(any(lab['joined'] for lab in self.labels(chart, series)), width)
+            m = sm.marks(chart)
+            end_x = max(px for pl in m['poly'] for px, _ in pl['pts'])
+            end_texts = [t for t in m['text'] if t['x'] > end_x and t['anchor'] == 'start' and t['fill'] == rc.INK]
+            self.assertEqual(len(end_texts), 2)
+            for t in end_texts:
+                self.assertGreaterEqual(t['x'] - end_x, 20.0, (width, t))
+            self.clean(chart)
+
+    def test_arrival_order_looks_past_equal_penultimate_values(self):
+        series = [{'name': 'Below', 'values': [0.0, 10.0, 10.0]}, {'name': 'Above', 'values': [20.0, 10.0, 10.0]}]
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['FY2024', 'FY2025', 'FY2026'], series, {'fmt': '{:.0f}%', 'value_fmt': '{:.1f}%', 'width': width})
+            labs = sorted(self.labels(chart, series, {'fmt': '{:.0f}%'}), key=lambda lab: lab['centre'])
+            self.assertEqual([lab['text'].split()[0] for lab in labs], ['Above', 'Below'], width)
+            self.clean(chart)
+
+    def test_three_lines_on_one_end_show_three_distinct_radii(self):
+        series = [{'name': 'Context', 'values': [1.0, 5.0], 'role': 'context'},
+                  {'name': 'Contrast', 'values': [3.0, 5.0], 'role': 'contrast'},
+                  {'name': 'Subject', 'values': [4.0, 5.0], 'role': 'subject'}]
+        chart = rc.line_chart(['2025', '2026'], series, {'y_min': 0, 'y_max': 6})
+        m = sm.marks(chart)
+        end_x = max(px for pl in m['poly'] for px, _ in pl['pts'])
+        radii = {round(c['r'], 2) for c in m['circle'] if c['fill'] != 'transparent' and abs(c['cx'] - end_x) < 0.5}
+        self.assertEqual(radii, {4.0, 5.5, 7.0})
+        self.clean(chart)
+
+    def test_mini_panel_with_leaders_widens_column_to_keep_forty_units(self):
+        series = [{'name': 'A', 'values': [2.0, 5.05], 'role': 'subject'}, {'name': 'B', 'values': [4.0, 5.0], 'role': 'context'}]
+        chart = rc.mini_line(['FY20', 'FY26'], series, {'y_min': 0, 'y_max': 8, 'value_fmt': '{:.1f}'})
+        self.assertTrue(any(lab['joined'] for lab in self.labels(chart, series, mini=True)))
+        m = sm.marks(chart)
+        end_x = max(px for pl in m['poly'] for px, _ in pl['pts'])
+        end_texts = [t for t in m['text'] if t['x'] > end_x and t['anchor'] == 'start' and t['fill'] == rc.INK]
+        self.assertEqual(len(end_texts), 2)
+        for t in end_texts:
+            self.assertGreaterEqual(chart.width - t['x'], 40.0, t)
+        self.clean(chart)
+
+    def test_reference_leader_starts_with_series_leaders_and_never_crosses(self):
+        import chart_geometry as cg
+        series = [{'name': 'Base case', 'values': [30.0, 35.1], 'role': 'subject'},
+                  {'name': 'Optimistic', 'values': [30.0, 38.0], 'role': 'contrast'},
+                  {'name': 'Pessimistic', 'values': [30.0, 29.0], 'role': 'context'}]
+        spec = {'fmt': '{:.0f}%', 'value_fmt': '{:.1f}%',
+                'refs': [{'value': 36.2, 'label': 'The price, 15% at August 2021 rates 36.2%'},
+                         {'value': 35.3, 'label': 'Highest reported, FY2012: 35.3%'}]}
+        for width in (640, rc.PHONE_WIDTH):
+            chart = rc.line_chart(['FY2025', 'FY2035'], series, dict(spec, width=width))
+            labs = self.labels(chart, series, spec)
+            self.assertTrue(any(lab['owner'] == 'ref' and lab['joined'] for lab in labs), width)
+            self.assertTrue(any(lab['owner'] == 'series' and lab['joined'] for lab in labs), width)
+            _, lines, _ = cg._attrs(chart)
+            xr = max(max(ln[0], ln[2]) for ln in lines if ln[4] in cg.BACKGROUND and abs(ln[1] - ln[3]) < 0.01)
+            leaders = [ln for ln in lines if ln[4] == rc.GREY and ln[5] < 1.0]
+            self.assertGreaterEqual(len(leaders), 2, width)
+            for ln in leaders:
+                self.assertAlmostEqual(ln[0], xr + 5.0, delta=0.15, msg=(width, ln))
+            for idx, a in enumerate(leaders):
+                for b in leaders[idx + 1:]:
+                    if abs(a[1] - b[1]) > 0.01:
+                        self.assertGreater((a[1] - b[1]) * (a[3] - b[3]), 0.0, (width, a, b))
+            self.clean(chart)
+
 
 class BoundaryTests(unittest.TestCase):
     """Review render-4, MINOR 11: a direct test at each boundary its mutants moved without a test noticing."""

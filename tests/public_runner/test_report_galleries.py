@@ -112,6 +112,29 @@ class GalleryCollisions(unittest.TestCase):
         self.assertEqual(problems, [], problems[:6])
         self.assertGreaterEqual(checked, 200)
         self.assertGreaterEqual(joined, 20)                   # the crowded margin paths and segment charts use leaders
+        # No two end-column leaders in any gallery chart cross each other, and all plot-edge leaders share one start x.
+        def ccw(ax, ay, bx, by, cx, cy):
+            return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax)
+
+        def crosses(a, b):
+            return ccw(a[0], a[1], b[0], b[1], b[2], b[3]) != ccw(a[2], a[3], b[0], b[1], b[2], b[3]) and \
+                ccw(a[0], a[1], a[2], a[3], b[0], b[1]) != ccw(a[0], a[1], a[2], a[3], b[2], b[3])
+
+        crossings = []
+        for ticker, items in sorted(self.galleries.items()):
+            for item in items:
+                if item['primitive'] != 'line_chart':
+                    continue
+                chart = build(item)
+                for c in (chart, chart.redraw(width=rc.PHONE_WIDTH)):
+                    _, lines, _ = cg._attrs(c)
+                    xr = max([max(ln[0], ln[2]) for ln in lines if ln[4] in cg.BACKGROUND and abs(ln[1] - ln[3]) < 0.01] or [0.0])
+                    leaders = [ln for ln in lines if ln[4] == rc.GREY and ln[5] < 1.0 and ln[0] >= xr - 0.5]
+                    for i, a in enumerate(leaders):
+                        for b in leaders[i + 1:]:
+                            if crosses(a, b):
+                                crossings.append((ticker, item['key'], c.width, a, b))
+        self.assertEqual(crossings, [])
 
     def test_the_review_cases_in_the_galleries(self):
         """Exhibit 1 (cost per $100) on a phone, the 16 margin ticks of value_by_terminal_margin, capex and depreciation

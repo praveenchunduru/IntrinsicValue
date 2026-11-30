@@ -1454,7 +1454,7 @@ def line_chart(x_labels, series, spec=None):
     # each where it is clear of every label, mark and line; one with no clear place goes to the key under the chart.
     for e, yy in zip(end_items, end_ys):
         if 'ref' in e:
-            ex, ey = W - R + 1.0, Y(e['ref']['value'])
+            ex, ey = W - R + 5.0, Y(e['ref']['value'])
         else:
             ex, ey = X(xs[e['i']]) + 5.0, Y(e['s']['values'][e['i']])
         _draw_end_label(cv, W - R + 10 + gutter, yy, e['lines'], size, 600 if e['bold'] else None, ex, ey, e['wanted'])
