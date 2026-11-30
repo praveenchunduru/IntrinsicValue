@@ -626,5 +626,18 @@ class MoreMethodTests(unittest.TestCase):
         self.assertEqual(status(p, before + 'The sum was 9.5% in November 2026.'), ['untraced'])
 
 
+class ExhibitSheetNames(unittest.TestCase):
+    """Rule 11: an exhibit names the model sheet it draws on. Its source, note or subtitle may say so (the peer capex
+    subtitle on the first real run); a title or the writer's prose may not."""
+
+    def test_a_subtitle_may_name_the_model_sheet(self):
+        text = "Capital expenditure as a share of revenue; the model's Peers sheet also gives fourteen years earlier"
+        self.assertEqual(Q.code_style_problems('Exhibit peer_capex subtitle', text), [])
+
+    def test_a_title_or_a_sentence_may_not(self):
+        self.assertEqual([c for c, _ in Q.code_style_problems('Exhibit peer_capex title', 'See the Peers sheet')], ['prose-navigation'])
+        self.assertEqual([c for c, _ in Q.style_problems("The model's Peers sheet gives the rest.")], ['prose-navigation'])
+
+
 if __name__ == '__main__':
     unittest.main()

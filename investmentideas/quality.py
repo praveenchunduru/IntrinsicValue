@@ -3424,7 +3424,8 @@ def code_style_problems(where, text):
     found = style_problems(text)
     if 'label' in str(where) and len(text.split()) <= 2:
         found = [(check, fragment) for check, fragment in found if check != 'banned-labels']   # a cell reading "Net" is no conclusion
-    if 'source' in str(where) or 'note' in str(where):
+    if 'source' in str(where) or 'note' in str(where) or 'subtitle' in str(where):
+        # an exhibit's source, note or subtitle may name the model sheet that holds what the chart leaves out (rule 11)
         found = [(check, fragment) for check, fragment in found
                  if not (check == 'prose-navigation' and re.search(r'\bsheet\b', fragment, re.I))]
     return found
