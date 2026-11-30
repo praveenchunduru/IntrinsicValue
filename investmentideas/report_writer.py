@@ -143,12 +143,15 @@ RULES = (
     'version or appendix-table number, no sheet name and no drafting history ("this version", "the previous draft"); '
     'parentheses carry sources. '
     '12. The sentences, in a neutral voice: plain declarative statements, verdict first, evidence inside the claim\'s '
-    'sentence, plain connectors, one claim a sentence (none over 40 words). No first person ("I", "my", "we", "our"), no '
-    'label for a conclusion ("the read", "my read", "bottom line", "assessment", "verdict", "key insight", "takeaway"): state '
-    'the conclusion in the prose. Facts are stated flat; where a judgment is the report\'s own it is said as a plain '
+    'sentence, plain connectors, one claim a sentence (none over 40 words). No first person ("I", "my", "we", "our", "us", "let\'s"), no '
+    'label for a conclusion ("the read", "my read", "bottom line", "assessment", "verdict", "key insight", "takeaway", "net", '
+    '"key point", "what this means", "all told"): state the conclusion in the prose. No recommendation wording of any kind '
+    '("Recommendation:", "a short", "an attractive opportunity", the shares called cheap, expensive, overvalued or '
+    'undervalued, a return buyers can expect), no author line, byline or holdings line, and no question-and-answer '
+    'opener. Facts are stated flat; where a judgment is the report\'s own it is said as a plain '
     'statement of what the evidence supports. No coined method terms ("most generous terms", "equal steps", "same points", '
-    '"noise band", "fee route", "the price\'s path", "signposts\' measure", "return convention", "give-back"): say it in plain '
-    'words. No staged drama, no literary or archaic phrasing, no line made clever at the cost of precision, no claim more '
+    '"noise band", "fee route", "the price\'s path", "signposts\' measure", "return convention", "give-back", and their hyphenated '
+    'forms): say it in plain words. No staged drama, no literary or archaic phrasing, no line made clever at the cost of precision, no claim more '
     'categorical than the evidence. American spelling. Bold only in the TL;DR and the key takeaways. The owner\'s standing '
     'rules: no "X, not Y" contrasts, no closing sentence that restates the paragraph, no consultant abstractions, no '
     'metaphor in place of analysis, no stacked caveats, no needless decimals, no em dashes.')
@@ -158,7 +161,7 @@ VALUATION_RULES = (
     'probabilities on scenarios; write value against price. The headline value is the standard method\'s, with the range '
     'beside it: the title\'s first figure is that value per share, and the answer box gives it with the pessimistic and '
     'optimistic cases\' values beside it. Every value you print is a model case: outside the title, the sentence must '
-    'name that case; "our value", "the standard method" and "the base case" mean the base scenario only. Take values '
+    'name that case; "the value per share", "the standard method" and "the base case" mean the base scenario only. Take values '
     'only from the exhibits\' facts, the model\'s case list '
     'and the valuation summary below, at the precision they show. Calculate no new figure; if a figure you need is not '
     'there, make the point without it. Never write "initiating coverage".')
@@ -269,8 +272,9 @@ REPORT_RUBRIC_RULES = (
     ('RM12', 'major', 'a passage a reader cannot follow in one pass: more than three figures or two conditions in a sentence, '
                       'a method term used before it is defined or never defined, or a key claim with no base rate or '
                       'comparison beside it'),
-    ('RM13', 'major', 'the first person ("I", "my", "we", "our"), a label standing in for the conclusion ("the read", '
-                      '"bottom line"), a coined method term, or a section, case or version number inside a sentence'),
+    ('RM13', 'major', 'the first person ("I", "my", "we", "our", "us", "let\'s"), a label standing in for the conclusion ("the read", '
+                      '"bottom line", "net", "key point", "all told"), a coined method term, recommendation wording, an author or '
+                      'holdings line, or a section, case or version number inside a sentence'),
     ('RN1', 'minor', 'rounding within the last digit shown'),
     ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold in the body, or a figure repeated'),
     ('RN3', 'minor', 'an omission that does not change the view'),
