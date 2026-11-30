@@ -2129,6 +2129,9 @@ def report_checks(material):
                    source line); text cells are verbatim quotes and are checked against their sources instead
     code_texts     [(where, text) or (where, text, claims)] of what code writes (titles, subtitles, source lines, the tiles, the meta and
                    market lines, the disclosure, the financial appendix): checked the same way, routed to the code
+    code_labels    [(where, text)] of the words inside the exhibits and the appendix tables (labels, series, steps, notes): read
+                   under the voice rules, with no figure trace
+    length_range   (low, high) words of prose, default REPORT_LENGTH; a test or a placeholder writer exempts itself by naming it
     placed         exhibit keys placed in the body; available: keys the catalog holds
     sections       [(number, kind, heading)] of the numbered sections; required: kinds the outline requires, in order
     pool           the run's typed facts (report_trace.Pool)
