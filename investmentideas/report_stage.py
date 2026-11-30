@@ -45,8 +45,15 @@ KEY = 'report'
 OUTPUT_FILES = ('report.md', 'report.html', 'report.pdf', 'model.xlsx', 'model.xlsx.keys.json', 'report-sources.json',
                 'report-ledger.json', 'report-checks.json', 'exhibits.json', 'report-draft.json')
 # The line at the foot of page 1 (v0.10: "a small line at the foot of page 1"): what wrote the report and which run.
-DISCLOSURE = ('*{company}, run {run}, {date}. Written by {writer} from the filings and our model, checked by code, '
-              'reviewed by {reviewer}. Valuation research, not investment advice.*')
+DISCLOSURE = ('*{company}, run {run}, {date}. Valuation research written with AI ({writer}) from public documents and the '
+              'model, checked by code and reviewed by {reviewer}. Not investment advice.*')
+# The closing notice (house style v0.14, owner decision of 29 November 2026): it says plainly that an AI system wrote the
+# report from public filings, market data and the attached model, as valuation research and not investment advice, and keeps
+# the published brand's disclaimer wording. It claims no author's views and states no holdings. A pipeline-written report
+# is not hand-built.
+CLOSING_NOTICE = ('*Notice. An AI system wrote this report from public filings, market data and the attached model, as '
+                  'valuation research and not investment advice. It rests solely on public information, so it can get things '
+                  'wrong: check the source. Data as of {date}; price at the {price_date} close.*')
 NOT_FINAL = ('*Not final: {count} blocking finding{s} open ({ids}){model}; see report-checks.json.*')
 UNDER_REVIEW = '*Draft under review: the checks and the review of this copy have not finished.*'
 # Prices of the configured models, fitted to the cost the provider reported on 74 and 75 calls of
@@ -56,10 +63,10 @@ PRICES = {'anthropic/claude-opus-5.5': {'input': 4.0, 'cache_read': 0.2, 'cache_
 BYTES_PER_TOKEN = 3.6
 # Free checks no edit to the prose can answer: they go with the findings on code-written text, never to a paid edit.
 CODE_ONLY_CHECKS = frozenset({'model-checks', 'model-case-missing', 'code-text', 'code-text-names', 'render-problems'})
-# The report's own length (WHAT_THE_REPORT_IS: 9,000 to 11,000 words of prose) sets the writer's output: tokens a word
+# The report's own length (WHAT_THE_REPORT_IS: 4,800 to 6,200 words of prose) sets the writer's output: tokens a word
 # of English prose (1.35 on the saved runs' prompts), with the evidence tables and the DATA block on top (0.35 of the
 # body on the offline Walmart conversion), and the writer's reasoning allowance.
-REPORT_WORDS = (9000, 11000)
+REPORT_WORDS = (4800, 6200)
 TOKENS_PER_WORD = 1.35
 EVIDENCE_SHARE = 0.35
 
@@ -748,6 +755,12 @@ def run_label(folder, state):
     return folder.name if not ident or ident in folder.name else f'{folder.name} ({ident})'
 
 
+def closing_notice(inputs):
+    """The paragraph that closes the report: the AI notice, the brand's disclaimer wording, the data and price dates."""
+    return CLOSING_NOTICE.format(date=exhibits.long_date(inputs.v.raw('valuation_date')),
+                                 price_date=exhibits.long_date(inputs.price_date))
+
+
 def disclosure_line(inputs, state, folder, status=None, open_ids=(), model_status=None):
     """The foot of page 1: the company, the run, the date and the models, and, until the review passes, the status."""
     record = state.get(KEY) or {}
@@ -1238,7 +1251,7 @@ def assemble(material, draft, *, status=None, open_ids=(), debate_second=False):
     model = ((material.state.get(KEY) or {}).get('model') or {}).get('master')
     disclosure = disclosure_line(material.inputs, material.state, material.folder, status, open_ids, model)
     markdown, info = W.assemble(draft, records, meta_line=meta_line(material.inputs, material.state), disclosure=disclosure,
-                                debate_second=debate_second)
+                                debate_second=debate_second, closing_notice=closing_notice(material.inputs))
     market = market_line(material.inputs)
     if market:
         markdown = markdown.replace('\n[[tiles]]\n', '\n[[tiles]]\n\n' + market + '\n', 1)
@@ -1936,7 +1949,7 @@ def estimate_run(prompt_bytes, max_revisions, writer=None, reviewer=None):
         (writer, 20000 + body, OTHER_OUTPUTS['edits']), (writer, 20000 + body, OTHER_OUTPUTS['fix']),
         (reviewer, 30000 + body * 2, OTHER_OUTPUTS['review']), (reviewer, 10000 + body * 2, OTHER_OUTPUTS['finding_check'])))
     rounds = [round(each, 2)] * max_revisions
-    return {'basis': 'the writer\'s measured prompt, and outputs from the report\'s own length (9,000 to 11,000 words of '
+    return {'basis': 'the writer\'s measured prompt, and outputs from the report\'s own length (4,800 to 6,200 words of '
                      'prose, its evidence tables and a reasoning allowance); no paid call of the report stage has run, so '
                      'these are estimates', 'writer_output_tokens': writer_output_tokens(),
             'first_pass_usd': first['total_usd'], 'each_round_usd': rounds[0] if rounds else 0.0,

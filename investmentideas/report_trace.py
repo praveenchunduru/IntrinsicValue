@@ -578,7 +578,7 @@ class Context:
             return local[0][1]
         if len({name for _, name in mentions}) == 1:
             return mentions[0][1]
-        if re.search(r'\b(?:we forecast|our forecast|our plan)\b', clause_at(self.sentence, figure.start, figure.end), re.I):
+        if re.search(r'\b(?:we forecast|our forecast|our plan|the forecast)\b', clause_at(self.sentence, figure.start, figure.end), re.I):
             return 'base'
         return None
 

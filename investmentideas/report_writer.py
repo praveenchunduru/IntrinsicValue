@@ -1,6 +1,6 @@
 """The research report's writer: the outline, the prompts, the writer's dialect, assembly and edits.
 
-The report follows house-style/report-style.md v0.10. A model writes the body in a small
+The report follows house-style/report-style.md v0.14. A model writes the body in a small
 dialect (``WRITER_FORMAT``); Python does everything else: it writes each exhibit title from
 the writer's claim (``exhibit_title``, which hands it to ``exhibits.compose_title``), fills each subtitle, chart or
 table and source line from the catalog, writes the meta line, the key-figure tiles, the
@@ -18,8 +18,8 @@ import json
 import re
 
 from . import exhibits, report_trace
-from .quality import (WRITING_STANDARD, citations, parse_json, report_paragraphs, strip_citations, REPORT_BANNED,
-                      REPORT_DASHES, VOICE_FAIL, VOICE_BANNED, writer_units)
+from .quality import (WRITING_STANDARD, citations, parse_json, report_paragraphs, strip_citations, style_problems,
+                      REPORT_BANNED, REPORT_DASHES, VOICE_FAIL, VOICE_BANNED, writer_units)
 
 SCHEMA = 'intrinsicvalue.report-draft/1'
 # The order of "What the report is" (v0.10, where the year so far is a section of its own). Each numbered section
@@ -35,29 +35,33 @@ SECTION_KINDS = (
                         'reported, and the ledger of acquisitions and exits.'),
     ('record', True, 'The record: fifteen years of margins and expenses with stated causes, returns on capital and the '
                      'capital cycle.'),
-    ('year', True, 'The year so far, a short section of its own so that each section makes one claim: the latest '
-                   'quarters against the company\'s own measures and against our forecast.'),
+    ('year', True, 'The year so far, a short section of its own: the latest '
+                   'quarters against the company\'s own measures and against the forecast.'),
     ('industry', True, 'The industry: how it competes, who has won share and why, prices and customers, from public '
-                       'agencies, courts and academic work where the dossier holds them.'),
+                       'agencies, courts and academic work where the dossier holds them, with the base rate for the industry '
+                       'beside each claim.'),
     ('advantage', True, 'The advantage, a premise that comes before the evidence it explains: a benefit and a barrier, '
                         'each shown by a number or an event, comparing like with like.'),
     ('key_variable', True, 'The evidence on the thesis\'s key variable: defined once where first used, measured one way, '
                            'every reading the evidence holds in one table with its window and basis, and the strongest '
                            'fact against the view in its own paragraph with the arithmetic done.'),
-    ('forecast', True, 'Our forecast: what it assumes (segment margins, growth, the expense ratio) and what results from '
+    ('forecast', True, 'The forecast: what it assumes (segment margins, growth, the expense ratio) and what results from '
                        'it, called an outcome; how each scenario\'s margin is built from the businesses, and what the '
                        'base case adds in dollars beyond today\'s margin, by source.'),
     ('value', True, 'Value: the standard method\'s value as the headline with the range beside it; the method tested one '
                     'convention at a time, each with what it is worth; what the method does to an ordinary business, '
                     'stated once.'),
-    ('price', True, 'What the price assumes: the floor on the most generous terms we credit, beside the requirement at '
-                    'current rates and on the standard method, on more than one path; the gap from our value to the '
+    ('price', True, 'What the price assumes: the floor on the most generous terms credited, beside the requirement at '
+                    'current rates and on the standard method, on more than one path; the gap from the model\'s value to the '
                     'price split by method, rates and margin in dollars, from the same versions of the method; the '
                     'multiples cross-check.'),
     ('management', True, 'Management: pay, ownership and the board, and targets set against results.'),
-    ('capital', True, 'Capital allocation: where the cash went, and what share repurchases paid against our values.'),
-    ('change', True, 'What would change our view, and the risks: signposts that tell the paths apart, each path\'s level '
-                     'and value; the case against our view as bold facts, each followed by why the view stands; the risks.'),
+    ('capital', True, 'Capital allocation: where the cash went, and what share repurchases paid against the model\'s values.'),
+    ('change', True, 'What would change the view, and the risks. Open with a plain paragraph of at most 80 words that states '
+                     'the report\'s conclusion once (the value on the standard method against the price, and why), under no '
+                     'label. Then the signposts that tell the paths apart, each path\'s level and value, as three to five '
+                     'observable conditions with today\'s figure beside each; the case against the view, each fact followed by '
+                     'why the view stands; the risks.'),
 )
 REQUIRED_KINDS = tuple(kind for kind, required, _ in SECTION_KINDS if required)
 KIND_NAMES = tuple(kind for kind, _, _ in SECTION_KINDS)
@@ -77,65 +81,77 @@ EXHIBIT_HOMES = {
     'capital': ('cash_uses', 'buybacks'),
     'change': ('signposts',),
 }
-REPORT_TOKENS = 56000          # the body runs about 9,000 to 12,000 words, with the evidence tables beside it
+REPORT_TOKENS = 40000          # the body runs about 4,800 to 6,200 words, with the evidence tables and the reasoning beside it
 EDIT_TOKENS = 12000
 FIX_TOKENS = 10000
 READING_COPY_WORDS = 36000     # the dossier's reading copy in the writer's prompt (dossier.reading_copy)
 
 WHAT_THE_REPORT_IS = (
-    'What the report is. A first full report on the company: a reader who has never looked at it finishes knowing what '
-    'the business is, how its industry works, what protects it, where it is going and what it is worth. It reads as one '
-    'argument by a writer with a view, is simple to follow without the model open, and is sourced tightly enough to '
-    'check. It carries no rating and no price target. The long form runs about twenty-eight printed pages of body with '
-    'an exhibit or two on every page and 170 to 220 words of prose a page: about 9,000 to 11,000 words of prose.')
+    'What the report is. A first full report on the company, written as a research paper: a reader who has never looked at it '
+    'finishes knowing what the business is, how its industry works, what protects it, where it is going and what it is worth. '
+    'It reads as one argument in a neutral voice (no "I", "my", "we" or "our"), in long-form prose under plain descriptive '
+    'headings, is simple to follow without the model open, and is sourced tightly enough to check. It carries no rating and no '
+    'price target. The long form runs about twenty-eight printed pages of body with an exhibit or two on every page and 170 to '
+    '220 words of prose a page: about 4,800 to 6,200 words of prose.')
 
 RULES = (
     'The twelve rules. 1. Use only what the dossier, the run\'s sources, the exhibits\' facts and the model hold. '
     '2. Write the sentence the report is built on first (the title) and make every section test it. '
     '3. Explain the company before arguing the value, at specialist depth: segments over the record held, the unit base, '
     'the lines that earn the profit, acquisitions and exits. '
-    '4. Open with the answer: the title leads with the standard method\'s value per share ("$36 a share"), then states '
-    'the governing thought; beneath it the answer in two or three bold sentences, with the range beside the value, the '
-    'key figures, four findings (one to a section, mutually exclusive, together sufficient) and what '
-    'would change our view. State what the price requires as a level that must be sustained, on more than one path. '
-    '5. One claim to a section: each heading is a claim that answers why or how of the answer above it, and each '
-    'section opens with one bold sentence that makes it; sub-heads, bullets and exhibit titles take the same form. '
+    '4. Open with the answer. The title leads with the standard method\'s value per share ("$36 a share"), then states the '
+    'governing thought. Page 1 holds the answer box (a block quote that opens with "**TL;DR:**" and three bold sentences of '
+    'at most 25 words and two figures each: the price and what it needs, the record against it, and the standard method\'s '
+    'value per share; a second paragraph in the box gives that value with the pessimistic and optimistic cases\' values '
+    'beside it), the key figures, one plain summary paragraph of about 120 words in the manner of a paper\'s abstract, and '
+    'optionally "**Key takeaways:**" with at most four short bullets. State what the price requires as a level that must be '
+    'sustained, on more than one path. '
+    '5. Plain descriptive headings (a numbered sentence-case heading of at most 8 words that names the subject: "Walmart '
+    'U.S. and its margins", never a claim, a question or a figure unless the figure is the subject). A section is long-form '
+    'prose: paragraphs that build one argument, with no bold, no question-and-answer opener and few bullets (a list only for '
+    'genuinely parallel items). Define each term once, near its first use, and prefer the trade\'s own terms. '
     '6. Argue through mechanism and event: why something is so and what happened when it was tested. A fact stays only '
-    'if a later sentence uses it. '
+    'if a later sentence uses it. Put a base rate or a comparison beside each key claim. '
     '7. Hold one view, state it once, and set out the case against it. Define the thesis\'s key variable where it is '
     'first used, measure it one way, and show every reading the evidence holds in one table with its window, its basis '
     'and whether it counts every cost the method counts; quote the range on the method\'s own cost basis. The strongest '
     'fact against the view gets its own paragraph with the arithmetic done. Every judgment the value rests on (a growth '
     'rate, a share kept, a ceiling) is argued from base rates and stated limits, never asserted, and sized: the value at '
-    'two or three settings of it, each a model case. The case against gets '
-    'its own block of facts, each a bold claim, followed by why the view stands. Where recent facts lean against the '
-    'view, say so plainly. Facts are never hedged; an inference from the accounts is worded as one. '
+    'two or three settings of it, each a model case. The case against gets its own paragraphs, each fact followed by why '
+    'the view stands. Where recent facts lean against the view, say so plainly. Facts are never hedged; an inference from the '
+    'accounts is worded as one; state an uncertainty once, plainly, with no stack of caveats. '
     '8. Credit an advantage only with a benefit and a barrier, each shown by a number or an event, like with like. '
-    '9. Suspect the method first when our value is far from the price: hold the forecast and change one convention at a '
+    '9. Suspect the method first when the model\'s value is far from the price: hold the forecast and change one convention at a '
     'time; then hold the method and solve for what the price requires on more than one path. State the requirement as a '
     'floor on the most generous terms credited, beside what it is at current rates and on the standard method, and quote '
     'the floor and the split of the gap (method, rates, margin, in dollars) from the same versions of the method; write '
     '"at least" only if no case run needs less. Say what the forecast assumes and call what results from it an outcome. '
     'Signposts must tell the paths apart: check each pair of the base, optimistic, pessimistic and price paths against '
     'the noise band, name the first year each pair clears it, and give each path\'s level and value. Every value the '
-    'report prints is a model case. Never publish a to-do. '
+    'report prints is a model case. Never publish a to-do. (This rule is the working; in the prose say it in plain words: '
+    'the margin the price needs, the same rise each year, a range of error.) '
     '10. Numbers as numbers (13%, $713B, 4x), terms as the trade uses them (operating expenses, ROIC, WACC, invested '
-    'capital, share repurchases). Each figure arrives with its comparison; the prose does not repeat what an exhibit '
-    'shows. Dates are absolute ("the quarter to October 2026"), never "last quarter", "today" or "now". A record or '
-    'superlative ("the best since", "never", "only") is checked against the full record held, and a claim about our own '
-    'cases ("no version comes near the price") against every case in the model. One name for each line. '
-    'No internal words. '
+    'capital, share repurchases). The exhibits carry the data: a sentence holds one fact and at most three figures, the body '
+    'averages at most 0.6 figures a sentence, and the prose interprets each exhibit once instead of repeating it. Dates are '
+    'absolute ("the quarter to October 2026"), never "last quarter", "today" or "now"; in a sentence a short date ("Nov 19") '
+    'is fine. A record or superlative ("the best since", "never", "only") is checked against the full record held, and a '
+    'claim about the model\'s own cases ("no version comes near the price") against every case in the model. One name for '
+    'each line. No internal words. '
     '11. No source keys in the reading copy: write who is speaking in words where it matters ("the finance chief told '
-    'investors in April 2026"). Python moves your citations to the ledger and links every source. '
-    '12. The sentences: verdict first, evidence inside the claim\'s sentence, plain connectors, facts stated flat and '
-    'judgments marked ("we think", "our read"). No staged drama, no literary or archaic phrasing, no line made clever at '
-    'the cost of precision, no claim more categorical than the evidence. American spelling. Bold marks complete claims '
-    'only (the governing sentence of a section and the lead sentence of a parallel point), about a tenth of the words, '
-    'so that the bold read alone gives the argument; never bold a label, a hedge or a lone number. No first person '
-    'singular, no TL;DR, no counted frame, no tilde or plus notation. Bullets are for parallel points; the reasoning '
-    'between them stays in sentences. The owner\'s standing rules: no "X, not Y" contrasts, no closing sentence that '
-    'restates the paragraph, no consultant abstractions, no metaphor in place of analysis, no stacked caveats, no '
-    'needless decimals, no em dashes.')
+    'investors in April 2026"); name the speaker, the role and the venue with the quarter or date of any quotation. Python '
+    'moves your citations to the ledger and links every source. No navigation in a sentence: no section, case, proof, '
+    'version or appendix-table number, no sheet name and no drafting history ("this version", "the previous draft"); '
+    'parentheses carry sources. '
+    '12. The sentences, in a neutral voice: plain declarative statements, verdict first, evidence inside the claim\'s '
+    'sentence, plain connectors, one claim a sentence (none over 40 words). No first person ("I", "my", "we", "our"), no '
+    'label for a conclusion ("the read", "my read", "bottom line", "assessment", "verdict", "key insight", "takeaway"): state '
+    'the conclusion in the prose. Facts are stated flat; where a judgment is the report\'s own it is said as a plain '
+    'statement of what the evidence supports. No coined method terms ("most generous terms", "equal steps", "same points", '
+    '"noise band", "fee route", "the price\'s path", "signposts\' measure", "return convention", "give-back"): say it in plain '
+    'words. No staged drama, no literary or archaic phrasing, no line made clever at the cost of precision, no claim more '
+    'categorical than the evidence. American spelling. Bold only in the TL;DR and the key takeaways. The owner\'s standing '
+    'rules: no "X, not Y" contrasts, no closing sentence that restates the paragraph, no consultant abstractions, no '
+    'metaphor in place of analysis, no stacked caveats, no needless decimals, no em dashes.')
 
 VALUATION_RULES = (
     'Valuation research only: no rating, price target, upside or downside, entry level, position advice or '
@@ -151,37 +167,45 @@ WRITER_FORMAT = '''The writer's dialect. Return the body between the markers <<<
 between <<<DATA and DATA>>>. The body is Markdown, in this order.
 Page 1 (it must fit on one printed page: keep each block short):
 - "# Title": the standard method's value per share first, then the governing thought, a claim with its figures:
-  "# Walmart (WMT): $36 a share; the price needs a 7.3% margin, and we forecast 5.0%". The value is the base case's
-  value per share on the standard method in the valuation summary, at the precision it shows there.
-- "**The answer**" on its own line, then a block quote ("> **...**") of two or three bold sentences, each its own
-  quoted paragraph, each followed by at most two plain sentences that support it. One of these paragraphs gives the
-  value per share on the standard method with the range beside it: "$36 a share on our standard method, against $29
-  and $50 in our pessimistic and optimistic cases".
+  "# Walmart (WMT): $36 a share; the price needs a 7.3% margin, and the forecast is 5.0%". The value is the base case's
+  value per share on the standard method in the valuation summary, at the precision it shows there. No "we" or "our".
+- The answer box, a block quote of two paragraphs. The first opens "**TL;DR:**" and holds three bold sentences, each of
+  at most 25 words and two figures (the price and what it needs, the record against it, the value per share on the standard
+  method): "> **TL;DR:** **First sentence.** **Second sentence.** **Third sentence.**". The second paragraph, in plain text
+  (a second "> " paragraph after a bare ">" line), gives the value per share on the standard method with the pessimistic and
+  optimistic cases' values beside it: "The standard method gives $36 a share, against $29 in the pessimistic case and $50 in
+  the optimistic case."
 - "[[tiles]]" on its own line: Python fills the key figures in one row and the market-data line.
-- "Four findings support the answer:" then a numbered list of four items, each one bold claim naming the sections
-  that hold it, followed by at most one plain sentence.
-- A paragraph that begins "What would change our view (section N):", two sentences at most.
-- "### The debate: <claim>", a bold sentence on what the value turns on, and the debate as an evidence table of at most
-  three rows with short cells. Python prints the debate on page 1 when it fits there, and otherwise opens page 2 with
-  it; the run's disclosure line goes at the foot of page 1 either way.
+- One plain paragraph of about 120 words (between 90 and 150), in the manner of a paper's abstract: the question, the
+  method, the finding and what it rests on. No bold, no label.
+- Optionally "**Key takeaways:**" on its own line and at most four short bullets of at most 25 words and two figures each,
+  with no section number. Leave it out when the TL;DR and the abstract say it.
+- "### The debate: <plain description>", one plain sentence on what the value turns on, and the debate as an evidence
+  table of at most three rows with short cells. Python prints the debate on page 1 when it fits there, and otherwise opens
+  page 2 with it; the run's disclosure line goes at the foot of page 1 either way.
 Page 2:
 - "[[contents]]" on its own line (page 2, after the debate when the debate opens page 2).
 - "**Exhibit {summary}. type(fact_id)**" for the summary financials.
 Then:
-- Numbered sections in the outline's order, each "## N. <claim heading> {#kind}" (kinds below), opening with one bold
-  sentence; "### <claim>" sub-heads.
+- Numbered sections in the outline's order, each "## N. <plain descriptive heading> {#kind}" (kinds below): a heading of
+  at most 8 words that names the subject, in sentence case. Each section is long-form prose in paragraphs of a few
+  sentences, interpreting its exhibits once each, with no bold and no bullets except a short list of genuinely parallel
+  items. "### <plain description>" sub-heads where a section needs them.
 - An exhibit is one line of its own: "**Exhibit {key}. type(fact_id[, fact_id])**", its title as a claim (below).
   Python writes the title and adds the subtitle, chart or table and source line. key is a catalog key below or the key
-  of one of your evidence tables. Refer to an exhibit only as "Exhibit {key}" (never by a number); Python numbers them.
-  Refer to a table of the financial appendix as "table F1", "table F2" (the list is below).
+  of one of your evidence tables. Refer to an exhibit only as "Exhibit {key}" (never by a number), and refer to it in
+  one paragraph only; Python numbers them. Refer to a table of the financial appendix as "the financial appendix" in
+  words, never by its number or code.
 - Citations: put [S12] (a run source) or [D3] (a dossier document; [D3#mdna] for one section) directly after the claim
   they support. Python removes them from the reading copy and keeps them in the ledger; every source you cite is
   listed and linked. Cite every fact that comes from a filing or an outside document; a citation does not excuse a
   figure: the document must print it, with its unit, in a sentence on the same line.
 - "## Appendix A. Timeline" (a dated list, or an evidence table), then any other appendix, then
-  "[[financial-appendix]]" on its own line. Python writes the Sources section.
+  "[[financial-appendix]]" on its own line. Python writes the closing notice and the Sources section.
 The DATA object: {"key_variable":{"term":"the key variable's name as the body writes it","definition":"the body's
-sentence that defines it, copied exactly"},"evidence_tables":[...]}.'''
+sentence that defines it, copied exactly"},"evidence_tables":[...],"owner_lines":[up to five judgment lines of the report
+(the TL;DR's first sentence, the sentence that states the conclusion, a heading that states a view), each copied exactly from
+the body, so the owner can rewrite them]}.'''
 
 DATA_DOC = ('Evidence tables carry what the catalog does not hold (revenue lines by year and quarter, a deal ledger, a '
             'disclosure table, management\'s targets against results, a risk register, the debate, the timeline). '
@@ -242,8 +266,13 @@ REPORT_RUBRIC_RULES = (
     ('RM9', 'major', 'a record or superlative not checked against the full record held'),
     ('RM10', 'major', 'a number that is in no exhibit fact, model case, evidence cell or cited source'),
     ('RM11', 'major', 'prose that contradicts an exhibit, the model or another section, or one name for two quantities'),
+    ('RM12', 'major', 'a passage a reader cannot follow in one pass: more than three figures or two conditions in a sentence, '
+                      'a method term used before it is defined or never defined, or a key claim with no base rate or '
+                      'comparison beside it'),
+    ('RM13', 'major', 'the first person ("I", "my", "we", "our"), a label standing in for the conclusion ("the read", '
+                      '"bottom line"), a coined method term, or a section, case or version number inside a sentence'),
     ('RN1', 'minor', 'rounding within the last digit shown'),
-    ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold on a label, or a figure repeated'),
+    ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold in the body, or a figure repeated'),
     ('RN3', 'minor', 'an omission that does not change the view'),
 )
 REPORT_RULE_SEVERITY = {rule: severity for rule, severity, _ in REPORT_RUBRIC_RULES}
@@ -273,7 +302,7 @@ REVIEW_INSTRUCTIONS = (
     'the gap from one version of the method; (5) the strongest fact against the view in its own paragraph with its '
     'arithmetic; (6) every judgment the value rests on argued from base rates and stated limits; (7) signposts that '
     'separate the paths; (8) what the forecast assumes against what results from it; (9) headings and titles that claim '
-    'no more than their data; (10) superlatives against the full record held. Exhibit subtitles, tables, source lines, '
+    'no more than their data; (10) superlatives against the full record held; (11) one cold read per section: say what each paragraph is for, and quote any you cannot; (12) the voice: neutral, plain, long-form prose under descriptive headings. Exhibit subtitles, tables, source lines, '
     'the tiles, the meta line and the financial appendix are written by code: report a defect there like any other, '
     'quoting it, and it is routed to the code. Report every material defect and at most five minor ones; there is no '
     'quota. Quote one contiguous passage of the CURRENT report verbatim for each finding (for an omission, the heading '
@@ -338,7 +367,8 @@ def parse_writer(text):
         if not isinstance(parsed, dict):
             raise DraftError('the DATA block must be one JSON object')
         out = {'body': body.group(1).strip() + '\n', 'key_variable': parsed.get('key_variable') or {},
-               'evidence_tables': parsed.get('evidence_tables') or []}
+               'evidence_tables': parsed.get('evidence_tables') or [], 'owner_lines': parsed.get('owner_lines') or [],
+               'owner_lines_approved': bool(parsed.get('owner_lines_approved'))}
     else:
         try:
             value = parse_json(re.sub(r'^```(?:json)?\s*|\s*```$', '', text.strip()))
@@ -347,11 +377,14 @@ def parse_writer(text):
         if not isinstance(value, dict) or not isinstance(value.get('body'), str):
             raise DraftError('the response has no <<<REPORT ... REPORT>>> block')
         out = {'body': value['body'].strip() + '\n', 'key_variable': value.get('key_variable') or {},
-               'evidence_tables': value.get('evidence_tables') or []}
+               'evidence_tables': value.get('evidence_tables') or [], 'owner_lines': value.get('owner_lines') or [],
+               'owner_lines_approved': bool(value.get('owner_lines_approved'))}
     if not isinstance(out['evidence_tables'], list) or not all(isinstance(t, dict) for t in out['evidence_tables']):
         raise DraftError('evidence_tables must be a list of objects')
     if not isinstance(out['key_variable'], dict):
         raise DraftError('key_variable must be an object')
+    if not isinstance(out['owner_lines'], list) or not all(isinstance(x, str) for x in out['owner_lines']):
+        raise DraftError('owner_lines must be a list of strings')
     if not re.search(r'^# \S', out['body'], re.M):
         raise DraftError('the body has no "# Title" line')
     if len(re.findall(r'^## \d+\.\s', out['body'], re.M)) < 5:
@@ -485,7 +518,7 @@ def _sheet_names(source):
     return re.sub(r'Model sheets?:[^.]*', fix, source or '')
 
 
-def assemble(draft, records, *, meta_line, disclosure, sources=None, debate_second=False):
+def assemble(draft, records, *, meta_line, disclosure, sources=None, debate_second=False, closing_notice=None):
     """The reading copy from the writer's draft: (markdown, info).
 
     The disclosure line goes after the debate, at the foot of page 1; with ``debate_second`` (the debate does not fit
@@ -495,7 +528,8 @@ def assemble(draft, records, *, meta_line, disclosure, sources=None, debate_seco
     records and the accepted evidence tables). Each exhibit line becomes the four blocks of the
     report_html dialect: the bound title (the record's name when the template does not bind, which
     the free checks report), the subtitle, the chart or table, and the source line. Kind tags are
-    removed from headings and citations from the text; info has 'titles', 'placed', 'ledger' and
+    removed from headings and citations from the text; ``closing_notice`` (one italic paragraph the code writes: the
+    brand's disclaimer and the AI notice) follows the financial appendix; info has 'titles', 'placed', 'ledger' and
     'cited' (source ids in order of first citation).
     """
     body = draft['body'] if isinstance(draft, dict) else draft
@@ -521,7 +555,7 @@ def assemble(draft, records, *, meta_line, disclosure, sources=None, debate_seco
             title = re.sub(r'\s+', ' ', title).strip().rstrip('.')
             body_tag = f'[[table:{key}]]' if record.primitive == 'table' else f'[[chart:{key}]]'
             subtitle = (record.subtitle or record.name).replace('*', '')
-            source = _sheet_names(record.source or 'Source: our model.')
+            source = _sheet_names(record.source or 'Source: the model.')
             if not source.startswith('Source'):
                 source = 'Source: ' + source
             out += [f'**Exhibit {{{key}}}. {title}**', '', f'*{subtitle}*', '', body_tag, '', source]
@@ -547,6 +581,9 @@ def assemble(draft, records, *, meta_line, disclosure, sources=None, debate_seco
         if debate_second and disclosure and not disclosure_done and re.match(r'^###\s+The debate\b', stripped):
             out += [disclosure, '', stripped]
             disclosure_done = True
+            continue
+        if stripped == '[[financial-appendix]]' and closing_notice:
+            out += [stripped, '', closing_notice]
             continue
         refs = citations(line)
         if refs:
@@ -780,6 +817,11 @@ def edit_problem(quote, replacement, finding, pool, body=None):
     for phrase in VOICE_BANNED:
         if new.lower().count(phrase) > old.lower().count(phrase):
             return 'replacement adds a phrase on the voice file\'s banned list: ' + phrase
+    was = [c for c, _ in style_problems(old)]
+    now = style_problems(new)
+    for check in dict.fromkeys(c for c, _ in now):
+        if [c for c, _ in now].count(check) > was.count(check):
+            return f'replacement adds a voice problem ({check}): ' + next(f for c, f in now if c == check)[:80]
     if pool is None:
         return None
     exhibit_free = lambda t: re.sub(r'^\*\*Exhibit \{[a-z0-9_]+\}\..*$', '', t, flags=re.M)

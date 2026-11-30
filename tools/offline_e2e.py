@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from investmentideas import report_html, report_stage, report_writer  # noqa: E402
+from investmentideas import exhibits, report_html, report_stage, report_writer  # noqa: E402
 
 
 TICKERS = ("WMT", "MSFT", "KO", "GOOGL", "AAPL")
@@ -131,26 +131,126 @@ def _directory(ticker):
 
 
 def _claim(record):
+    """The exhibit's own first claim that composes a title from its facts; a plain level or label if it holds none."""
+    candidates = exhibits.candidate_claims(record)
+    if candidates:
+        claim = candidates[0]["claim"]
+        return "%s(%s)" % (claim["type"], ", ".join(claim["facts"]))
     facts = record.get("facts") or []
-    ordered = (
-        (("change",), lambda f: f.get("kind") == "change" and f.get("direction") in ("up", "down")),
-        (("rank",), lambda f: f.get("kind") == "extreme"),
-        (("level",), lambda f: f.get("kind") == "level"),
-    )
-    for (kind,), predicate in ordered:
-        fact = next((item for item in facts if item.get("id") and predicate(item)), None)
-        if fact:
-            if kind == "level" and fact.get("unit") == "pct":
-                kind = "share"
-            return "%s(%s)" % (kind, fact["id"])
-    return "label()"
+    fact = next((item for item in facts if item.get("id") and item.get("kind") == "level"), None)
+    return "level(%s)" % fact["id"] if fact else "label()"
+
+
+def _values(folder):
+    """The standard method's value per share in the base, pessimistic and optimistic cases, from the saved valuation."""
+    scenarios = json.loads((Path(folder) / "valuation.json").read_text(encoding="utf-8")).get("scenarios") or {}
+    return {name: scenarios[name]["per_share_value"] for name in ("base", "bear", "bull")}
+
+
+def _money(value):
+    return "$%s" % ("{:,.0f}".format(value) if abs(value) >= 10 else "{:,.2f}".format(value))
+
+
+# The placeholder writer's prose, in the dialect of house style v0.14: a bold TL;DR, an abstract of 90 to 150 words, plain
+# descriptive headings of at most eight words, long-form prose with no bold and no list, the neutral voice, no conclusion
+# label, no figure in a sentence but the model's own, no navigation inside a sentence and no coined term.
+ABSTRACT = (
+    "{company} sells its products and services to customers who can compare them with the offers of competitors, and the "
+    "report asks what its share price assumes about the profit the business keeps from each sale. The method is to read the "
+    "reported record, set the company beside its peers, state the forecast in the model, and then test the value against the "
+    "price. The saved evidence supports a valuation that can be traced from the operating results to the model. The record "
+    "and the peer comparison set the base rate for the forecast, and the cases in the model show how far the value moves when "
+    "the main assumption changes. The remaining sections set out the business, the evidence, the value and the signposts.")
+PROSE = {
+    "business": (
+        "{company} earns its profit from the products and services it sells and from the way it delivers them to customers. "
+        "The business is described here in plain units: what is sold, to whom, through which channels, and what each part of "
+        "revenue contributes to operating profit.",
+        "The unit that earns the profit is the one the rest of the report measures. Later sections test whether the record "
+        "supports the forecast for that unit, so the description stays close to what the filings report."),
+    "record": (
+        "The reported record sets the starting point for the forecast. It shows how revenue, operating profit and the "
+        "expense lines have moved across the years the filings cover, and it shows what the company earned on the capital "
+        "it employed.",
+        "A forecast that leaves the range of the record needs a stated cause. The exhibits keep reported history apart from "
+        "assumptions, so an observed result is not presented as a forecast and a forecast is not presented as a result."),
+    "year": (
+        "The year so far is read from the latest quarters against the company's own measures. It shows whether the recent "
+        "results sit inside the range of the record or outside it.",
+        "The comparison is limited to the periods the saved filings hold. Where the latest quarters differ from the forecast, "
+        "the difference is a reason to revisit the assumption rather than to explain it away."),
+    "industry": (
+        "The industry sets the terms on which {company} competes. Peers that sell similar products show what a business of "
+        "this kind earns, how much it invests to earn it, and how far the leaders stay ahead of the rest.",
+        "The peer figures come from the same filings and the same definitions as the company's own. A gap between the company "
+        "and its peers is read as evidence about the business only when the definitions match."),
+    "advantage": (
+        "An advantage is claimed only where an observable result shows it. The test is whether the company earns more on its "
+        "capital than its peers do, and whether it has done so over a period long enough to rule out one good year.",
+        "A benefit to customers and a barrier to rivals are shown by a measured result, comparing like with like. Where the "
+        "evidence does not separate the company from its peers, the forecast gives no credit for an advantage."),
+    "key_variable": (
+        "OPERATING_SPREAD_DEFINITION",
+        "The forecast turns on this one operating measure, and it is measured the same way for the record, for the peers "
+        "and for the forecast.",
+        "Every reading of the measure that the evidence holds is placed beside its window and basis. The strongest fact "
+        "against the view is stated with the arithmetic done, and the section then says why the view stands or does not."),
+    "forecast": (
+        "The forecast states what it assumes for growth, margins and the expense lines, and it keeps those assumptions apart "
+        "from what results from them. An outcome of the forecast is called an outcome, and an assumption is called an "
+        "assumption.",
+        "Each scenario is built from the same operating record and differs from the others in a stated assumption. The "
+        "forecast carries those assumptions into cash flow, and the model shows the cash flow year by year."),
+    "value": (
+        "The value per share on the standard method is the base case of the model, with the pessimistic and optimistic cases "
+        "beside it. The method discounts the cash flows of the forecast and reconciles enterprise value to equity value.",
+        "The method is tested one convention at a time, and each test shows what the value is worth under that convention. "
+        "The financial appendix carries the checks that tie the model to the reported statements."),
+    "price": (
+        "The market price can be read as a statement about the forecast. Solving for the operating profit that the price "
+        "needs shows what the market assumes, and the comparison with the record shows how demanding that assumption is.",
+        "The gap between the value and the price is split by method, by rates and by operating profit, each from the same "
+        "version of the method, so the reader can see which assumption accounts for the difference."),
+    "management": (
+        "Management evidence belongs beside operating results. The report reads pay, ownership and the board from the proxy "
+        "statement, and it sets management's stated targets against what the company delivered.",
+        "A target is credited only when the results support it. Incentives are described as the filings describe them, "
+        "without a judgment about the people involved."),
+    "capital": (
+        "Capital allocation connects the cash the business generates to the claims on it. The report follows where the cash "
+        "went: investment in the business, dividends, share repurchases and debt.",
+        "Share repurchases are read against the values in the model, because a repurchase below value adds to the value of "
+        "the remaining shares and a repurchase above value subtracts from it."),
+    "change": (
+        "The standard method gives a value that the saved evidence supports, and the report compares that value with the "
+        "market price in the sections on value and price. The conclusion rests on the operating record, on the peer "
+        "comparison and on the forecast in the model.",
+        "Reported results outside the paths in the signposts would change the view. Each signpost is an observable condition "
+        "with its current reading beside it, and the risks are the events that would move a reading outside its path."),
+}
+HEADINGS = (
+    ("business", "The business and how it earns profit"),
+    ("record", "The reported record"),
+    ("year", "The year so far"),
+    ("industry", "The industry and its peers"),
+    ("advantage", "The advantage and its evidence"),
+    ("key_variable", "The measure the forecast turns on"),
+    ("forecast", "The forecast and what it assumes"),
+    ("value", "The value per share"),
+    ("price", "What the price assumes"),
+    ("management", "Management and the board"),
+    ("capital", "Capital allocation"),
+    ("change", "What would change the view"),
+)
 
 
 def _writer_text(folder, ticker):
-    """A deterministic report body whose exhibits and words come from the saved catalog."""
+    """A deterministic report body in the house dialect, whose exhibits come from the saved catalog."""
     catalog = json.loads((Path(folder) / "exhibits.json").read_text(encoding="utf-8"))
     company = catalog.get("company") or ticker
     records = {row["key"]: row for row in catalog.get("exhibits", []) if row.get("status") == "available"}
+    values = _values(folder)
+    base, bear, bull = (_money(values[name]) for name in ("base", "bear", "bull"))
     placed = set()
 
     def exhibit_line(key):
@@ -160,40 +260,27 @@ def _writer_text(folder, ticker):
         placed.add(key)
         return ["", "**Exhibit {%s}. %s**" % (key, _claim(record)), ""]
 
-    summary = exhibit_line("summary")
-    sections = [
-        ("business", "The business converts customer demand into operating profit"),
-        ("record", "The reported record defines the starting point"),
-        ("industry", "Peer economics frame the industry comparison"),
-        ("advantage", "Returns on capital test the claimed advantage"),
-        ("key_variable", "One consistent operating measure anchors the forecast"),
-        ("forecast", "The forecast carries the operating assumptions into cash flow"),
-        ("value", "The valuation reconciles enterprise value to equity value"),
-        ("price", "The market price can be tested against required economics"),
-        ("management", "Management evidence belongs beside operating outcomes"),
-        ("capital", "Capital allocation connects cash generation and shareholder claims"),
-        ("change", "Measured signposts would change the view"),
-    ]
-    home = report_writer.EXHIBIT_HOMES
+    definition = ("Operating spread means operating profit divided by revenue, measured the same way across the record and "
+                  "the forecast.")
     lines = [
-        "# %s (%s): the evidence sets the valuation case" % (company, ticker), "",
-        "**The answer**", "",
-        "> **The saved evidence supports a valuation case that can be checked from the operating record through the model.** The exhibits below carry the measurements.",
-        ">", "> **The model and the market price are shown separately.** The financial appendix preserves the reconciliation.",
-        "", "[[tiles]]", "", "Four findings support the answer:", "",
-        "1. **The business evidence establishes what earns the profit (section 1).** The operating exhibits show the mix.",
-        "2. **The record supplies the base rate for the forecast (section 2).** The historical exhibits show the path.",
-        "3. **The valuation is tied to explicit model cases (section 7).** The appendix carries the checks.",
-        "4. **The signposts make the view testable (section 11).** They identify what would change it.", "",
-        "What would change our view (section 11): reported results outside the paths shown by the signposts.", "",
-        "[[contents]]", "", "### The debate: whether the operating record supports the forecast", "",
-        "**The evidence turns on the operating record and the assumptions carried into value.** The exhibits keep those two bodies of evidence distinct.",
-    ] + summary
-    definition = "Operating spread means operating profit divided by revenue, measured consistently across the record and forecast."
-    for number, (kind, heading) in enumerate(sections, 1):
-        lines += ["", "## %d. %s {#%s}" % (number, heading, kind), "", "**%s.**" % heading]
-        if kind == "key_variable":
-            lines += ["", definition]
+        "# %s (%s): %s a share on the standard method" % (company, ticker, base), "",
+        "> **TL;DR:** **The saved evidence supports a valuation that can be checked from the operating record through the "
+        "model.** **The model and the market price are shown apart, so each can be read on its own.** **The base case is "
+        "worth %s a share on the standard method.**" % base,
+        ">",
+        "> The standard method gives %s a share, against %s in the pessimistic case and %s in the optimistic case." % (base, bear, bull),
+        "", "[[tiles]]", "", ABSTRACT.format(company=company), "",
+        "### The debate: whether the operating record supports the forecast", "",
+        "The value turns on whether the operating record supports the forecast carried into the model.", "",
+        "[[contents]]",
+    ] + exhibit_line("summary")
+    home = report_writer.EXHIBIT_HOMES
+    headings = dict(HEADINGS)
+    for number, (kind, _) in enumerate(HEADINGS, 1):
+        lines += ["", "## %d. %s {#%s}" % (number, headings[kind], kind), ""]
+        paragraphs = [text.format(company=company) for text in PROSE[kind]]
+        paragraphs = [definition if text == "OPERATING_SPREAD_DEFINITION" else text for text in paragraphs]
+        lines += [paragraphs[0], ""]
         candidates = list(home.get(kind) or ())
         if kind == "management":
             candidates += ["management_pay"]
@@ -209,13 +296,10 @@ def _writer_text(folder, ticker):
             unused = next((key for key in records if key not in placed), None)
             if unused:
                 lines += exhibit_line(unused)
-        lines += [
-            "The saved record provides the measurement used here. The exhibit keeps reported history, peer evidence and "
-            "forecast assumptions in their stated categories, so an observed result is not presented as an assumption. "
-            "The comparison is limited to the periods and companies the cached inputs hold. The conclusion therefore rests "
-            "on the displayed evidence, while the model reconciliation remains available in the financial appendix.",
-        ]
-    lines += ["", "## Appendix A. Evidence map", "", "The report uses only the saved dossier, history, peer comparison and valuation inputs.", "",
+        for text in paragraphs[1:]:
+            lines += ["", text]
+    lines += ["", "## Appendix A. Timeline", "",
+              "The saved dossier, history, peer comparison and valuation inputs date each event the report relies on.", "",
               "## Appendix B. Debt, leases and working capital", ""]
     lines += exhibit_line("debt_leases")
     lines += ["", "[[financial-appendix]]", ""]
