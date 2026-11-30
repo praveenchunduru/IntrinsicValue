@@ -72,6 +72,9 @@ NOTICE = ('*Notice. An AI system wrote this report from public filings, market d
           'source. Data as of November 28, 2026; price at the November 25, 2026 close.*')
 
 
+FOOT = ('*Acme (ACME), run 2026-11-28-ACME-test, November 28, 2026. Valuation research written with AI from public documents and '
+        'the model. Written by test/writer, checked by code and reviewed by test/reviewer. Not investment advice.*')
+
 PAGE_ONE_FACTS = ((0.30, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin the share price requires',
                                  'origin': 'fact floor'}),
                   (0.20, 'pct', {'subject': 'Acme', 'years': {2035}, 'noun': 'operating margin', 'scenario': 'base',
@@ -94,7 +97,7 @@ def acme_pool(*facts, texts=None):
 
 
 def material(draft, **extra):
-    base = {'draft': draft, 'reading': draft + '\nModel: [[excel]].\n\n' + NOTICE, 'titles': [], 'evidence': [], 'placed': ['summary'],
+    base = {'draft': draft, 'reading': FOOT + '\n\n' + draft + '\nModel: [[excel]].\n\n' + NOTICE, 'titles': [], 'evidence': [], 'placed': ['summary'],
             'available': ['summary'], 'sections': W.numbered_sections(draft), 'required': (), 'pool': acme_pool(),
             'record': {'first': 2011, 'last': 2025}, 'facts': [], 'signposts': None, 'tables': ['F1', 'F2'],
             'key_variable': {'term': 'added margin', 'definition': 'Added margin is the rise in margin.'}, 'printed': None,
@@ -424,7 +427,7 @@ class PlantedErrorsTests(unittest.TestCase):
         elif body == 'HAND-BUILT':
             body, notice = self.BODY, NOTICE + '\n\nA hand-built prototype, made from public documents.'
         m = material(body or self.BODY, pool=pool, facts=self.RECORD_FACTS, evidence_text=evidence_text or self.TABLE)
-        m['reading'] = m['draft'] + '\nModel: [[excel]].\n\n' + notice
+        m['reading'] = FOOT + '\n\n' + m['draft'] + '\nModel: [[excel]].\n\n' + notice
         if key_variable is not None:
             m['key_variable'] = key_variable
         return quality.report_checks(m)
@@ -574,7 +577,7 @@ class EveryBlockFormTests(unittest.TestCase):
     def check(self, body):
         m = material(body, pool=acme_pool(*PlantedErrorsTests.FACTS), facts=PlantedErrorsTests.RECORD_FACTS,
                      evidence_text=PlantedErrorsTests.TABLE)
-        m['reading'] = m['draft'] + '\nModel: [[excel]].\n\n' + NOTICE
+        m['reading'] = FOOT + '\n\n' + m['draft'] + '\nModel: [[excel]].\n\n' + NOTICE
         return quality.report_checks(m)
 
     @staticmethod
@@ -851,9 +854,10 @@ class PublishedVoiceTests(unittest.TestCase):
         self.assertEqual(issue(self.issues(self.body('Text here.', heading=long)), 'heading-shape')['severity'], 'minor')
         self.assertIsNone(self.items(self.body('Text here.', heading='## 1. Walmart U.S. and its margins {#business}'), 'heading-shape'))
         bullets = '\n'.join('- A short parallel item about stores.' for _ in range(10))
-        prose = ' '.join(['Stores sell goods to households across the country.'] * 100)
+        prose = ' '.join(['Stores sell goods to households across the country.'] * 200)
         self.assertTrue(self.items(self.body(prose + '\n\n' + bullets), 'bullet-use'))
-        self.assertIsNone(self.items(self.body(prose + '\n\n- One item.\n- Another item.'), 'bullet-use'))
+        self.assertIsNone(self.items(self.body(prose + '\n\n- One item.'), 'bullet-use'))          # 0.6 per 1,000 words
+        self.assertTrue(self.items(self.body(prose + '\n\n- One item.\n- Another item.'), 'bullet-use'))   # 1.2: over the 0.9
         twice = self.body('Exhibit {summary} shows it.\n\nExhibit {summary} shows the rest.')
         self.assertTrue(self.items(twice, 'exhibit-read-twice'))
         self.assertIsNone(self.items(self.body('Exhibit {summary} shows it.\n\nOther text.'), 'exhibit-read-twice'))
@@ -968,7 +972,8 @@ class CodeTextProvenanceTests(unittest.TestCase):
         """MSFT, GOOGL and AAPL: the tile's fact is a figure of no placed exhibit; the tile is read against the fact itself."""
         row = R.tiles(self.inputs, self.catalog(0.268))
         (value, label, note), claims = self.tile(row, 'Price needs')
-        self.assertEqual((value, note), ('26.8%', f'margin by {self.year}, at least'))
+        self.assertEqual((value, note), ('26.8%', f"margin by {self.year}, at least, on the base case's margins adjusted by an "
+                                                  'amount that grows evenly'))
         self.assertEqual([(c['figure'], c['value'], c['unit']) for c in claims], [('26.8%', 0.268, 'pct')])
         where = ('tile "Price needs"', f'{label} {value} ({note})', claims)
         self.assertIsNone(self.issues([where]))                      # the pool holds no such margin, and none is needed
@@ -1401,7 +1406,8 @@ class KOStageEndToEndTests(unittest.TestCase):
             self.assertIn('initiating coverage', call.prompts['report_draft'])
             self.assertIn('{#key_variable}', call.prompts['report_draft'])
             self.assertIn('growth_rate', call.prompts['report_draft'])
-            self.assertIn('table F1', call.prompts['report_draft'])
+            self.assertNotIn('table F1', call.prompts['report_draft'])         # the body names the appendix in words (rule 11)
+            self.assertIn('never by a table number or code', call.prompts['report_draft'])
             self.assertIn("the title's first figure is that value per share", call.prompts['report_draft'])
             checks = json.loads((folder / 'report-checks.json').read_text())
             ids = {c['id'] for c in checks['checks']}
@@ -2071,6 +2077,369 @@ class WriterStageTwoBTests(unittest.TestCase):
         self.assertIsNone(issue(self.issues(self.body('The record shows a margin that moved little.')), 'qa-opener'))
         bold = issue(self.issues(self.body('**The record sets the starting point for the forecast.** The margin moved little.')), 'bold-use')
         self.assertEqual(bold['severity'], 'major')
+
+
+
+FILLER = ('stores', 'sell', 'goods', 'to', 'households', 'across', 'the', 'country', 'and', 'the', 'margin', 'on', 'each',
+          'sale', 'stays', 'thin', 'because', 'prices', 'track', 'costs', 'closely')
+
+
+def sentence(words, hedge=False, exhibit=None):
+    """A sentence of exactly ``words`` words with no figure: Acme, filler words, a final full stop."""
+    body = [FILLER[i % len(FILLER)] for i in range(words - 1)]
+    if hedge and words > 6:
+        body[3] = 'may'
+    if exhibit and words > 8:
+        body[4:6] = ['Exhibit', '{%s}' % exhibit]
+    return ' '.join(['Acme'] + body) + '.'
+
+
+def paragraph(sentences, words=18, **kw):
+    return ' '.join(sentence(words, **kw) for _ in range(sentences))
+
+
+class StyleSyncTests(unittest.TestCase):
+    """House style v0.17 against the writer's instructions and the free checks: the closing section, the neutral prompt, the
+    path wording, the tile, the appendix wording, and the measured limits (each advisory, each true and false)."""
+
+    def body(self, sections, page_one=None):
+        return (page_one or GOOD_PAGE_ONE) + '\n' + sections + '\n\n## Appendix A. Timeline\n\n- 2020: the company opened its first store.\n\n[[financial-appendix]]\n'
+
+    def issues(self, body, **extra):
+        return quality.report_checks(material(body, **extra))
+
+    def items(self, body, identifier, **extra):
+        found = issue(self.issues(body, **extra), identifier)
+        return found['items'] if found else None
+
+    # -- 1. the Conclusion section --------------------------------------------------------------------------------------
+    def conclusion(self, paragraphs=3, heading='## 2. Conclusion {#conclusion}'):
+        return f'## 1. The business {{#business}}\n\nText here.\n\n{heading}\n\n' + '\n\n'.join(['Acme sells goods in stores.'] * paragraphs)
+
+    def test_the_writer_must_write_the_conclusion_and_the_change_section_does_not_state_it(self):
+        kinds = [kind for kind, _, _ in W.SECTION_KINDS]
+        self.assertEqual(kinds[-1], 'conclusion')
+        self.assertEqual(kinds[-2], 'change')
+        self.assertIn('conclusion', W.KIND_NAMES)
+        self.assertIn('{#conclusion}: The plain closing section', W.outline_text())
+        self.assertNotIn('(optional)', W.outline_text().split('{#conclusion}')[1].split('\n')[0])
+        change = dict((k, t) for k, _, t in W.SECTION_KINDS)['change']
+        self.assertNotIn('under no label', change)
+        self.assertNotRegex(change, r'Open with a plain paragraph')
+        self.assertIn('last numbered section', W.outline_text())
+        self.assertIn('Conclusion', W.WRITER_FORMAT)
+        self.assertIn('three to five paragraphs', W.WHAT_THE_REPORT_IS)
+        # The free check grades it minor (the saved drafts predate it), so the stage's required kinds leave it out.
+        self.assertNotIn('conclusion', W.REQUIRED_KINDS)
+        self.assertIn('change', W.REQUIRED_KINDS)
+
+    def test_a_missing_or_mis_sized_conclusion_is_minor_and_a_good_one_passes(self):
+        good = self.body(self.conclusion(3))
+        self.assertIsNone(issue(self.issues(good), 'conclusion-section'))
+        self.assertIsNone(issue(self.issues(good), 'banned-labels'))                 # the numbered heading passes
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion(5, '## 2. Summary {#conclusion}'))), 'conclusion-section'))
+        for label, sections, want in (
+                ('missing', '## 1. The business {#business}\n\nText here.', 'no closing section'),
+                ('two paragraphs', self.conclusion(2), '2 paragraphs'),
+                ('six paragraphs', self.conclusion(6), '6 paragraphs'),
+                ('another heading', self.conclusion(3, '## 2. What the price implies {#conclusion}'), 'is headed'),
+                ('not last', self.conclusion(3) + '\n\n## 3. The risks {#change}\n\nText here.', 'not the last')):
+            found = issue(self.issues(self.body(sections)), 'conclusion-section')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'minor', label)
+            self.assertIn(want, ' '.join(found['items']), label)
+        # A run-in label, an unnumbered line and a sub-head stay banned; so does every other conclusion label.
+        for text in ('Conclusion: the price needs too much.', 'Summary: the price needs too much.', 'Conclusion', 'Bottom line: x.'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3) + '\n\n' + text)), 'banned-labels'), text)
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3) + '\n\n### Conclusion\n\nText.')), 'banned-labels'))
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3, '## 2. The read {#conclusion}'))), 'banned-labels'))
+        self.assertIsNotNone(issue(self.issues(self.body('## 1. Conclusion {#business}\n\nText here.')), 'banned-labels'))   # the tag must be the closing section's
+        # No required-section finding: the stage's required kinds never name it, so an old draft is not a major.
+        found = self.issues(self.body('## 1. The business {#business}\n\nText here.'), required=W.REQUIRED_KINDS)
+        self.assertEqual(issue(found, 'conclusion-section')['severity'], 'minor')
+        self.assertNotIn('conclusion', ' '.join(issue(found, 'outline-missing')['items']))
+
+    # -- 2. no first person in the report's prompt ------------------------------------------------------------------------
+    def test_the_report_prompt_carries_no_first_person_instruction(self):
+        from types import SimpleNamespace
+        catalog = SimpleNamespace(available=lambda: [], skipped=lambda: [])
+        prefix, prompt = W.writer_prompt(company='Acme', ticker='ACME', reading='Dossier text.', catalog=catalog,
+                                         keys={'cases': ['Base'], 'engine': [36.0]}, valuation_text='Value $36.', sources=[],
+                                         dossier={}, appendix=[{'number': 'F1', 'title': 'Income statement'}])
+        for text in ('our value', 'our forecast', 'as ours', 'our base case', 'ours or computed'):
+            self.assertNotIn(text, prompt)
+        for name in ('WHAT_THE_REPORT_IS', 'RULES', 'VALUATION_RULES', 'WRITER_FORMAT', 'STYLE_LIMITS', 'REPORT_RUBRIC',
+                     'REPORT_WRITING_STANDARD', 'REVIEW_INSTRUCTIONS', 'EDIT_INSTRUCTIONS', 'FIX_INSTRUCTIONS'):
+            unquoted = quality._QUOTED.sub('""', getattr(W, name))
+            self.assertEqual([m.group(0) for m in quality.REPORT_FIRST_PERSON.finditer(unquoted)], [], name)
+            for span in quality._QUOTED.findall(getattr(W, name)):
+                self.assertNotRegex(span.strip('"“”'), r'^(?:our|my|we) (?:value|forecast|base|estimate|model)', name)
+        self.assertIn(W.REPORT_WRITING_STANDARD, prompt)
+        self.assertNotIn(quality.WRITING_STANDARD, prompt)
+        # The memo path keeps its own standard, which says "our value" (its tests and prompts are unchanged).
+        self.assertIn('our value', quality.WRITING_STANDARD)
+        self.assertEqual(quality.style_problems(W.REPORT_WRITING_STANDARD), [])
+        self.assertEqual(quality.voice_tells(W.REPORT_WRITING_STANDARD)[0], [])
+
+    # -- 3. the path's wording --------------------------------------------------------------------------------------------
+    def test_the_required_path_is_never_the_same_amount_each_year(self):
+        self.assertNotIn('the same rise each year', W.RULES)
+        self.assertIn('grows evenly', W.RULES)
+        self.assertIn('never describe it as rising or falling by the same or an equal amount each year', W.RULES)
+        coined = issue(self.issues(self.body(self.conclusion(3).replace('Text here.', 'The path rises in equal steps.'))), 'banned-terms')
+        self.assertIn("the base case's margins raised by an amount that grows evenly to FY20xx", coined['fix'])
+        self.assertNotIn('same increase each year', coined['fix'])
+        self.assertNotIn('equal amounts', coined['fix'])
+        wrong = ('The price needs the margin to rise by the same amount each year to 7.3%.',
+                 'The price needs margins that rise in equal steps to FY2036.',
+                 'The required margin climbs an equal number of points each year.',
+                 'The price requires a path on which the margin falls the same number of points every year.',
+                 'To reach the price the base case margin must increase by an equal amount per year.',
+                 'The margin the price needs rises by the same percentage points a year.')
+        for sentence_ in wrong:
+            found = issue(self.issues(self.body(self.conclusion(3).replace('Text here.', sentence_))), 'path-wording')
+            self.assertIsNotNone(found, sentence_)
+            self.assertEqual(found['severity'], 'major', sentence_)
+        right = ('The price needs the base case\'s margins raised by an amount that grows evenly to FY2036.',
+                 'The price needs a 7.0% average if every year of the forecast is moved by the same amount.',
+                 'With the same amount added to every year of the forecast, the price needs a margin of 7.0%.',
+                 'Buybacks were the same amount each year, and the price paid was above the value.',
+                 'Revenue grew by an equal amount each year while the price held.',
+                 'The base path moved by the same points every year gives a margin the price needs of 7.0%.',
+                 'With every year of the margin path moved by the same number of points a year, the price needs 7.0%.')
+        for sentence_ in right:
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', sentence_))), 'path-wording'), sentence_)
+        # The title and the answer box are read too.
+        title = GOOD_PAGE_ONE.replace('the price needs a margin of at least 30%', 'the price needs margins that rise in equal steps')
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=title)), 'path-wording'))
+
+    # -- 4. the tile names its path ---------------------------------------------------------------------------------------
+    def test_the_price_needs_tile_names_the_path_it_is_quoted_on(self):
+        from types import SimpleNamespace
+        inputs = exhibits.Inputs(load('valuation'), load('assumptions'), load('sources'), load_history(), load('peers-latest'),
+                                 load('prices'), load('dossier'))
+        year = inputs.forecast_fy(inputs.horizon)
+        for path, verb in (('up', 'raised'), ('down', 'lowered'), ('flat', 'adjusted'), ('mixed', 'adjusted'), (None, 'adjusted')):
+            fact = {'id': 'lowest_operating_margin_the_price_requires_at_a_15_return_cells', 'kind': 'extreme', 'which': 'lowest',
+                    'value': 0.073, 'unit': 'pct', 'at': year, 'path': path}
+            row = R.tiles(inputs, {'required_margin_steps': SimpleNamespace(available=True, facts=[fact])})
+            note = next(n for v, label, n in row if label == 'Price needs')
+            self.assertEqual(note, f"margin by {year}, at least, on the base case's margins {verb} by an amount that grows evenly", path)
+        # The words are the exhibits' own (exhibit_catalog.ramp_base), and the figure still traces to its fact.
+        from investmentideas import exhibit_catalog as EC
+        self.assertIn(EC.ramp_base('up', year).replace(f' to {year}', ''), note.replace('adjusted', 'raised') + ' ')
+
+    # -- 5. the appendix is named in words --------------------------------------------------------------------------------
+    def test_the_appendix_block_does_not_teach_navigation(self):
+        block = W.appendix_block([{'number': 'F1', 'title': 'Table F1. Income statement, $B'}, {'number': 'F2', 'title': 'Cash flows'}])
+        self.assertNotRegex(block, r'table F\d|"table')
+        self.assertIn('never by a table number or code', block)
+        self.assertIn('- Income statement, $B', block)
+        self.assertNotIn('F1', block)
+        self.assertEqual(quality.style_problems(block.split('\n', 1)[0]), [])
+
+    def test_the_header_names_the_version_the_code_follows(self):
+        self.assertIn('report-style.md v0.17', W.__doc__)
+        self.assertNotIn('v0.14', W.__doc__)
+
+    # -- the measured limits --------------------------------------------------------------------------------------------------
+    def test_the_limits_are_the_styles_numbers_and_the_writer_is_told_each(self):
+        self.assertEqual(quality.REPORT_BULLETS_PER_1000, 0.9)
+        self.assertEqual(quality.REPORT_OVER30_SHARE, 0.08)
+        self.assertEqual(quality.REPORT_SENTENCE_MAX, 40)
+        self.assertEqual(quality.REPORT_SENTENCE_MEAN, (17.4, 19.9))
+        self.assertEqual(quality.REPORT_PARAGRAPH_WORDS, (53, 76))
+        self.assertEqual(quality.REPORT_HEDGES_PER_1000, (2.2, 3.9))
+        self.assertEqual(quality.REPORT_FIGURES_3PLUS_SHARE, 0.05)
+        for text in ('17.4 to 19.9', '18.1', 'median near 17', 'none over 40 words', '8% over 30', '53 to 76', 'near 64', '3.5 sentences',
+                     'one per 320 to 410 words', 'no heading of its own', 'cited in the prose once', '0.9 per 1,000', 'first-page key takeaways'.replace('first-page', 'page-1'),
+                     '3.3 per 1,000', '2.2 to 3.9', 'may, might, could, likely, suggest, tend',
+                     '5% of sentences hold three figures', '0.6 figures a sentence'):
+            self.assertIn(text, W.STYLE_LIMITS)
+        self.assertIn(W.STYLE_LIMITS, W.writer_prompt(company='A', ticker='A', reading='r', keys={'cases': [], 'engine': []},
+                                                      catalog=__import__('types').SimpleNamespace(available=lambda: [], skipped=lambda: []),
+                                                      valuation_text='v', sources=[], dossier={})[1])
+        self.assertEqual(quality.style_problems(W.STYLE_LIMITS), [])
+        self.assertEqual(quality.voice_tells(W.STYLE_LIMITS)[0], [])
+        self.assertEqual(len(quality.REPORT_FIRST_PERSON.findall(W.STYLE_LIMITS)), 0)
+        self.assertEqual(len(re.findall(r',\s+not\s+|\bnot\s+(?:only|just)\b', W.STYLE_LIMITS)), 0)
+        # Headings and exhibit citations are rules, not rates: no 575 words, no 2.5 per 1,000, no band.
+        for text in ('575', '2.5 times', '1.7 per', 'heading rate'):
+            self.assertNotIn(text, W.STYLE_LIMITS)
+        self.assertFalse(hasattr(quality, 'REPORT_HEADINGS_PER_1000') or hasattr(quality, 'REPORT_EXHIBIT_REFS_PER_1000'))
+
+    def sized_conclusion(self):
+        return '## 2. Conclusion {#conclusion}\n\n' + '\n\n'.join(paragraph(3, 18) for _ in range(3))
+
+    def test_a_short_body_is_not_read_against_the_rates(self):
+        found = self.issues(self.body(self.conclusion(3)))
+        for identifier in ('sentence-length', 'paragraph-size', 'hedge-rate'):
+            self.assertIsNone(issue(found, identifier), identifier)
+
+    def test_sentence_length_has_a_mean_a_median_a_share_over_thirty_and_a_maximum(self):
+        def body(*pairs):
+            return self.body('## 1. The business {#business}\n\n' + '\n\n'.join(paragraph(n, w) for n, w in pairs) + '\n\n' +
+                             self.sized_conclusion())
+        on_band = body(*[(4, 18)] * 12)                                          # 48 sentences of 18 words: mean 18, median 18
+        self.assertIsNone(self.items(on_band, 'sentence-length'))
+        self.assertIsNone(self.items(on_band, 'long-sentences'))
+        short = self.items(body(*[(4, 12)] * 20), 'sentence-length')
+        self.assertTrue(any('average' in i for i in short), short)
+        longer = self.items(body(*[(4, 22)] * 12), 'sentence-length')
+        self.assertTrue(any('average' in i for i in longer) and any('median' in i for i in longer), longer)
+        # Nine of a hundred over 30 words is over the 8%; seven is not. One over 40 words is named.
+        nine = body(*([(1, 31)] * 9 + [(1, 17)] * 91))
+        self.assertTrue(any('over 30 words' in i for i in self.items(nine, 'long-sentences')))
+        seven = body(*([(1, 31)] * 7 + [(1, 17)] * 93))
+        self.assertIsNone(self.items(seven, 'long-sentences'))
+        self.assertTrue(any('41 words' in i for i in self.items(body(*([(1, 41)] + [(1, 17)] * 99)), 'long-sentences')))
+        self.assertEqual(issue(self.issues(nine), 'long-sentences')['severity'], 'minor')
+
+    def test_paragraph_size_in_words_and_sentences(self):
+        def body(sentences, words):
+            return self.body('## 1. The business {#business}\n\n' + '\n\n'.join(paragraph(sentences, words) for _ in range(30)) +
+                             '\n\n' + self.sized_conclusion())
+        self.assertIsNone(self.items(body(3, 18), 'paragraph-size'))                  # 54 words, 3 sentences
+        self.assertIsNone(self.items(body(4, 17), 'paragraph-size'))                  # 68 words, 4 sentences
+        small = self.items(body(2, 17), 'paragraph-size')                             # 34 words, 2 sentences
+        self.assertTrue(any('words' in i for i in small) and any('sentences' in i for i in small), small)
+        big = self.items(body(5, 18), 'paragraph-size')                               # 90 words, 5 sentences
+        self.assertTrue(any('87 words' in i for i in big), big)
+        self.assertEqual(issue(self.issues(body(5, 18)), 'paragraph-size')['severity'], 'minor')
+
+    def test_hedge_words(self):
+        def body(hedges):
+            paragraphs = [paragraph(4, 18) for _ in range(20)]               # about 1,440 words
+            for i in range(hedges):
+                paragraphs[-1 - i] = paragraphs[-1 - i].replace('stores', 'stores may', 1)
+            return self.body('## 1. The business {#business}\n\n' + '\n\n'.join(paragraphs) + '\n\n' + self.sized_conclusion())
+        self.assertIsNone(self.items(body(4), 'hedge-rate'))                                    # 2.5 per 1,000
+        self.assertEqual(issue(self.issues(body(0)), 'hedge-rate')['severity'], 'minor')
+        self.assertIsNotNone(issue(self.issues(body(13)), 'hedge-rate'))                        # about 8 per 1,000
+        # "may" the month and "unlikely" are no hedge; "suggests" and "tended" are.
+        self.assertEqual(len(quality.REPORT_HEDGES.findall('In May 2026 it is unlikely. It suggests, tended, tends, could, might, likely.')), 6)
+
+    def test_a_section_carries_no_heading_of_its_own(self):
+        sections = ''.join(f'## {n}. {name} {{#{kind}}}\n\nText here.\n\n' for n, (name, kind) in
+                           enumerate((('The business', 'business'), ('The record', 'record'), ('The risks', 'change')), 1))
+        clean = self.body(sections.rstrip('\n'))
+        self.assertIsNone(issue(self.issues(clean), 'extra-headings'))         # the outline's own headings are never counted, however many
+        many = self.body(''.join(f'## {n}. Section {n} {{#business}}\n\nText here.\n\n' for n in range(1, 20)).rstrip('\n'))
+        self.assertIsNone(issue(self.issues(many), 'extra-headings'))
+        for label, text, want in (
+                ('a sub-heading', '### The fee lines\n\nText here.', 'sub-heading'),
+                ('a deeper one', '#### Fees\n\nText here.', 'sub-heading'),
+                ('a run-in heading', '**Fees.** Acme earns fees.', 'run-in'),
+                ('an untagged section', None, 'not an outline section'),
+                ('an unknown tag', None, 'not an outline section')):
+            if text:
+                body = self.body(sections.replace('Text here.', text, 1).rstrip('\n'))
+            else:
+                tag = '' if 'untagged' in label else ' {#fees}'
+                body = self.body(sections.rstrip('\n') + f'\n\n## 4. Fees{tag}\n\nText here.')
+            found = issue(self.issues(body), 'extra-headings')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'minor', label)
+            self.assertIn(want, ' '.join(found['items']), label)
+        # Page 1's debate heading and the appendices' own sub-heads are not a section's.
+        appendix = self.body(sections.rstrip('\n')).replace('- 2020: the company opened', '### Early years\n\n- 2020: the company opened')
+        self.assertIsNone(issue(self.issues(appendix), 'extra-headings'))
+        self.assertIn('no sub-heads and no run-in headings', W.WRITER_FORMAT)
+
+    def test_each_exhibit_placed_in_the_body_is_cited(self):
+        def body(prose, line='**Exhibit {summary}. level(fact_one)**'):
+            return self.body(f'## 1. The business {{#business}}\n\n{prose}\n\n{line}\n\nText here.')
+        found = issue(self.issues(body('Acme earns a margin.')), 'exhibit-uncited')
+        self.assertEqual(found['severity'], 'minor')
+        self.assertIn('Exhibit {summary} (1. The business)', found['items'])
+        self.assertIsNone(issue(self.issues(body('Exhibit {summary} shows the margin.')), 'exhibit-uncited'))
+        self.assertIsNone(issue(self.issues(body('Exhibits {summary} and {other} show the margin.')), 'exhibit-uncited'))
+        # Page 1's and the appendices' exhibits are not body exhibits; a second citation is exhibit-read-twice, not this.
+        self.assertIsNone(issue(self.issues(self.body('## 1. The business {#business}\n\nText here.')), 'exhibit-uncited'))
+        twice = self.issues(body('Exhibit {summary} shows it.\n\nExhibit {summary} shows the rest.'))
+        self.assertIsNone(issue(twice, 'exhibit-uncited'))
+        self.assertIsNotNone(issue(twice, 'exhibit-read-twice'))
+
+    # -- the disclosure --------------------------------------------------------------------------------------------------------
+    def test_the_foot_of_page_one_and_the_notice_carry_what_the_style_asks(self):
+        foot = R.DISCLOSURE.format(company='Acme (ACME)', run='run-1', date='November 28, 2026', writer='w/model', reviewer='r/model')
+        self.assertIn('Valuation research written with AI from public documents and the model.', foot)
+        self.assertTrue(foot.rstrip('*').endswith('Not investment advice.'))
+        self.assertEqual(quality._foot_problems(foot), [])
+        self.assertEqual(quality.style_problems(foot.strip('*')), [])
+        good = self.body(self.conclusion(3))
+        self.assertIsNone(issue(self.issues(good), 'ai-foot'))
+        old = ('*Acme (ACME), run run-1, November 28, 2026. Valuation research written with AI (w/model) from public documents and the '
+               'model, checked by code and reviewed by r/model. Not investment advice.*')
+        for label, reading, want in (
+                ('no foot', good + '\n\n' + NOTICE, 'no foot paragraph'),
+                ('the old wording', old + '\n\n' + good + '\n\n' + NOTICE, 'does not read'),
+                ('no closing sentence', foot.replace(' Not investment advice.', '') + '\n\n' + good + '\n\n' + NOTICE, 'Not investment advice'),
+                ('no models', '*Acme, run 1. Valuation research written with AI from public documents and the model. Not investment advice.*'
+                 + '\n\n' + good + '\n\n' + NOTICE, 'writing')):
+            found = issue(self.issues(good, reading=reading), 'ai-foot')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'major', label)
+            self.assertIn(want, ' '.join(found['items']), label)
+        self.assertIn('ai-foot', R.CODE_ONLY_CHECKS)          # code writes the foot: no edit to the prose can answer it
+        # The owner's approved lines drop the "written with AI" words only.
+        approved = foot.replace('written with AI ', '')
+        self.assertIsNotNone(issue(self.issues(good, reading=approved + '\n\n' + good + '\n\n' + NOTICE), 'ai-foot'))
+        self.assertIsNone(issue(self.issues(good, reading=approved + '\n\n' + good + '\n\n' + NOTICE, owner_lines_approved=True), 'ai-foot'))
+        # The closing notice states both dates.
+        for cut, want in (('Data as of November 28, 2026; ', 'data date'), ('; price at the November 25, 2026 close', 'price date')):
+            found = issue(self.issues(good, reading=foot + '\n\n' + good + '\n\n' + NOTICE.replace(cut, '')), 'ai-notice')
+            self.assertIn(want, ' '.join(found['items']))
+        self.assertIsNone(issue(self.issues(good), 'ai-notice'))
+
+    def test_a_required_margin_on_page_one_names_its_path(self):
+        path = "on the base case's margins raised by an amount that grows evenly to FY2035"
+        titled = GOOD_PAGE_ONE.replace('the price needs a margin of at least 30%', f'the price needs a margin of at least 30% {path}')
+        both = titled.replace('**The price needs a margin of at least 30% by 2035, held from then on.**',
+                              f'**The price needs a margin of at least 30% by 2035 {path}.**')
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3))), 'path-unnamed'))      # the title and the TL;DR say none
+        found = issue(self.issues(self.body(self.conclusion(3), page_one=titled)), 'path-unnamed')
+        self.assertTrue(found and len(found['items']) == 1 and 'held from then on' in found['items'][0], found)     # the TL;DR only
+        clean = issue(self.issues(self.body(self.conclusion(3), page_one=both)), 'path-unnamed')
+        self.assertIsNone(clean, clean)
+        self.assertEqual(issue(self.issues(self.body(self.conclusion(3))), 'path-unnamed')['severity'], 'minor')
+        # A body sentence may lean on the one before it; a sentence with no required margin is not read.
+        body = self.body(self.conclusion(3).replace('Text here.', 'The price needs a margin of at least 30% by 2035.'), page_one=both)
+        self.assertIsNone(issue(self.issues(body), 'path-unnamed'))
+
+    def test_bold_stands_only_on_the_tldr_and_the_takeaways(self):
+        good = self.body(self.conclusion(3))
+        self.assertIsNone(issue(self.issues(good), 'bold-use'))
+        takeaways = GOOD_PAGE_ONE.replace('### The debate', '**Key takeaways:**\n\n- **The price needs a margin of at least 30%.** It is a floor.\n\n### The debate')
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=takeaways)), 'bold-use'))
+        abstract = GOOD_PAGE_ONE.replace('Acme sells goods through stores and earns a thin operating margin.',
+                                         '**Acme sells goods through stores and earns a thin operating margin.**')
+        box = GOOD_PAGE_ONE.replace('The standard method gives $36 a share, against',
+                                    '**The standard method gives $36 a share, against $21 in the pessimistic case and $44 in the optimistic case.** Also')
+        for label, page in (('the summary paragraph', abstract), ('the answer box\'s second paragraph', box)):
+            found = issue(self.issues(self.body(self.conclusion(3), page_one=page)), 'bold-use')
+            self.assertIsNotNone(found, label)
+            self.assertEqual(found['severity'], 'major', label)
+
+    def test_tilde_and_american_spelling(self):
+        for text in ('The price needs ~$11B of profit.', 'Revenue is ~5% higher.'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', text))), 'newsletter-habits'), text)
+        heading = self.body(self.conclusion(3).replace('## 1. The business', '## 1. About ~$11B of profit'))
+        self.assertIsNotNone(issue(self.issues(heading), 'newsletter-habits'))
+        title = GOOD_PAGE_ONE.replace('$36 a share;', '~$36 a share;')
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=title)), 'newsletter-habits'))
+        box = GOOD_PAGE_ONE.replace('The standard method gives $36 a share, against', 'The standard method gives ~$36 a share, against')
+        self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3), page_one=box)), 'newsletter-habits'))
+        tldr = GOOD_PAGE_ONE.replace('The base case is worth $36 a share', 'The base case is worth ~$36 a share')
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=tldr)), 'newsletter-habits'))      # allowed in the TL;DR
+        bullets = GOOD_PAGE_ONE.replace('### The debate', '**Key takeaways:**\n\n- The price needs ~$11B of profit.\n\n### The debate')
+        self.assertIsNone(issue(self.issues(self.body(self.conclusion(3), page_one=bullets)), 'newsletter-habits'))   # and in a bullet
+        for word in ('amortisation', 'The analysed record', 'a per cent change', 'the judgement', 'to utilise it', 'stabilised'):
+            self.assertIsNotNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', f'The {word} matters.'))),
+                                       'newsletter-habits'), word)
+        for word in ('analyses', 'percent', 'judgment', 'amortization', 'raised', 'rising', 'revised', 'surprising'):
+            self.assertIsNone(issue(self.issues(self.body(self.conclusion(3).replace('Text here.', f'The {word} matter.'))),
+                                    'newsletter-habits'), word)
 
 
 if __name__ == '__main__':

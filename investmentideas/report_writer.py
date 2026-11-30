@@ -1,6 +1,6 @@
 """The research report's writer: the outline, the prompts, the writer's dialect, assembly and edits.
 
-The report follows house-style/report-style.md v0.14. A model writes the body in a small
+The report follows house-style/report-style.md v0.17. A model writes the body in a small
 dialect (``WRITER_FORMAT``); Python does everything else: it writes each exhibit title from
 the writer's claim (``exhibit_title``, which hands it to ``exhibits.compose_title``), fills each subtitle, chart or
 table and source line from the catalog, writes the meta line, the key-figure tiles, the
@@ -18,7 +18,8 @@ import json
 import re
 
 from . import exhibits, report_trace
-from .quality import (WRITING_STANDARD, citations, parse_json, report_paragraphs, strip_citations, style_problems,
+from . import quality
+from .quality import (citations, parse_json, report_paragraphs, strip_citations, style_problems,
                       REPORT_BANNED, REPORT_DASHES, REPORT_NOTICE_REMOVED, VOICE_FAIL, VOICE_BANNED, writer_units)
 
 SCHEMA = 'intrinsicvalue.report-draft/1'
@@ -57,13 +58,20 @@ SECTION_KINDS = (
                     'multiples cross-check.'),
     ('management', True, 'Management: pay, ownership and the board, and targets set against results.'),
     ('capital', True, 'Capital allocation: where the cash went, and what share repurchases paid against the model\'s values.'),
-    ('change', True, 'What would change the view, and the risks. Open with a plain paragraph of at most 80 words that states '
-                     'the report\'s conclusion once (the value on the standard method against the price, and why), under no '
-                     'label. Then the signposts that tell the paths apart, each path\'s level and value, as three to five '
-                     'observable conditions with today\'s figure beside each; the case against the view, each fact followed by '
-                     'why the view stands; the risks.'),
+    ('change', True, 'What would change the view, and the risks: the signposts that tell the paths apart, each path\'s level and '
+                     'value, as three to five observable conditions with the dated reading beside each; the case against the '
+                     'view, each fact followed by why the view stands; the risks. The conclusion is not stated here (it closes '
+                     'the report, in the last section).'),
+    ('conclusion', True, 'The plain closing section, headed "Conclusion" or "Summary" and nothing else: three to five paragraphs '
+                         'that restate what the price implies (the standard method\'s value against the price, and what the '
+                         'price requires) and the key value drivers, in plain prose with no action prescribed for a holder or '
+                         'a buyer. It is the last numbered section of the body; this is where the conclusion is stated once, '
+                         'under no label inside the text.'),
 )
-REQUIRED_KINDS = tuple(kind for kind, required, _ in SECTION_KINDS if required)
+# Kinds the writer must write but the free checks grade as minor (``quality._outline_issues``, check "conclusion-section"):
+# the saved drafts that the offline harness replays were written before the closing section existed.
+MINOR_KINDS = ('conclusion',)
+REQUIRED_KINDS = tuple(kind for kind, required, _ in SECTION_KINDS if required and kind not in MINOR_KINDS)
 KIND_NAMES = tuple(kind for kind, _, _ in SECTION_KINDS)
 # Where each catalog exhibit usually serves the argument (a suggestion, never a rule).
 EXHIBIT_HOMES = {
@@ -92,7 +100,8 @@ WHAT_THE_REPORT_IS = (
     'It reads as one argument in a neutral voice (no "I", "my", "we" or "our"), in long-form prose under plain descriptive '
     'headings, is simple to follow without the model open, and is sourced tightly enough to check. It carries no rating and no '
     'price target. The long form runs about twenty-eight printed pages of body with an exhibit or two on every page and 170 to '
-    '220 words of prose a page: about 4,800 to 6,200 words of prose.')
+    '220 words of prose a page: about 4,800 to 6,200 words of prose. The body ends with a plain Conclusion (or Summary) section '
+    'of three to five paragraphs that restates what the price implies and the key value drivers, and prescribes no action.')
 
 RULES = (
     'The twelve rules. 1. Use only what the dossier, the run\'s sources, the exhibits\' facts and the model hold. '
@@ -105,7 +114,11 @@ RULES = (
     'value per share; a second paragraph in the box gives that value with the pessimistic and optimistic cases\' values '
     'beside it), the key figures, one plain summary paragraph of about 120 words in the manner of a paper\'s abstract, and '
     'optionally "**Key takeaways:**" with at most four short bullets. State what the price requires as a level that must be '
-    'sustained, on more than one path. '
+    'sustained, on more than one path. A required path is the base case\'s margins raised by an amount that grows evenly to '
+    'the last forecast year (write it that way, with the year: "the base case\'s margins raised by an amount that grows evenly '
+    'to FY2036"), which keeps the base case\'s year-to-year shape; never describe it as rising or falling by the same or an '
+    'equal amount each year. Every required margin, in the title, the answer box and the key figures as in the body, names the '
+    'path it is quoted on. '
     '5. Plain descriptive headings (a numbered sentence-case heading of at most 8 words that names the subject: "Walmart '
     'U.S. and its margins", never a claim, a question or a figure unless the figure is the subject). A section is long-form '
     'prose: paragraphs that build one argument, with no bold, no question-and-answer opener and few bullets (a list only for '
@@ -129,7 +142,7 @@ RULES = (
     'Signposts must tell the paths apart: check each pair of the base, optimistic, pessimistic and price paths against '
     'the noise band, name the first year each pair clears it, and give each path\'s level and value. Every value the '
     'report prints is a model case. Never publish a to-do. (This rule is the working; in the prose say it in plain words: '
-    'the margin the price needs, the same rise each year, a range of error.) '
+    'the margin the price needs, the base case\'s margins raised by an amount that grows evenly to FY2036, a range of error.) '
     '10. Numbers as numbers (13%, $713B, 4x), terms as the trade uses them (operating expenses, ROIC, WACC, invested '
     'capital, share repurchases). The exhibits carry the data: a sentence holds one fact and at most three figures, the body '
     'averages at most 0.6 figures a sentence, and the prose interprets each exhibit once instead of repeating it. Dates are '
@@ -154,7 +167,9 @@ RULES = (
     '12. The sentences, in a neutral voice: plain declarative statements, verdict first, evidence inside the claim\'s '
     'sentence, plain connectors, one claim a sentence (none over 40 words). No first person ("I", "my", "we", "our", "us", "let\'s"), no '
     'label for a conclusion ("the read", "my read", "bottom line", "assessment", "verdict", "key insight", "takeaway", "net", '
-    '"key point", "what this means", "all told"): state the conclusion in the prose. No recommendation wording of any kind '
+    '"key point", "what this means", "all told"): state the conclusion in the prose, and close the body with the plain section '
+    'headed "Conclusion" or "Summary" (the one place the word may stand alone, as that section\'s numbered heading). No '
+    'recommendation wording of any kind '
     '("Recommendation:", "a short", "an attractive opportunity", the shares called cheap, expensive, rich, fully or fairly priced, '
     'overvalued or undervalued, an action for a holder or a buyer such as buy, sell, hold, trim, exit, take profits or wait for an '
     'entry, a "fair value", a return buyers can expect; and no idiom, rhetorical question or quotation that tells or implies what to do '
@@ -168,6 +183,42 @@ RULES = (
     'categorical than the evidence. American spelling. Bold only in the TL;DR and the key takeaways. The owner\'s standing '
     'rules: no "X, not Y" contrasts, no closing sentence that restates the paragraph, no consultant abstractions, no '
     'metaphor in place of analysis, no stacked caveats, no needless decimals, no em dashes.')
+
+
+def _band(band):
+    return f'{band[0]:g} to {band[1]:g}'
+
+
+# The measured limits of the house style (rules 5, 10 and 12; the Mauboussin corpus), told to the writer in the same numbers the
+# free checks read (quality.py), so the two cannot drift apart. The checks are advisory.
+STYLE_LIMITS = (
+    'Measured limits (the free checks read each one). Sentences average ' + _band(quality.REPORT_SENTENCE_MEAN) + ' words (near '
+    '18.1), with a median near 17, none over ' + str(quality.REPORT_SENTENCE_MAX) + ' words and at most ' +
+    f'{round(100 * quality.REPORT_OVER30_SHARE)}% over 30 words. Paragraphs run ' + _band(quality.REPORT_PARAGRAPH_WORDS) + ' words '
+    '(near 64) and about 3.5 sentences. The headings are the outline\'s numbered sections, about fifteen in the body (one per 320 to 410 '
+    'words), and a section carries no heading of its own. Each exhibit placed in the body is cited in the prose once, with the exhibit as '
+    'the subject of the sentence. Bullets run at most ' + str(quality.REPORT_BULLETS_PER_1000) + ' per 1,000 words '
+    'of body, outside the page-1 key takeaways. Hedge words (may, might, could, likely, suggest, tend) run near 3.3 per '
+    '1,000 words (the band is ' + _band(quality.REPORT_HEDGES_PER_1000) + '), placed on forecasts and causal links and left off '
+    'reported facts. No more than ' + f'{round(100 * quality.REPORT_FIGURES_3PLUS_SHARE)}% of sentences hold three figures, and the '
+    'body averages at most ' + str(quality.REPORT_FIGURES_MEAN) + ' figures a sentence.')
+
+# The writing standard of the report's prompt: the memo path's WRITING_STANDARD (quality.py) tells the writer to say "our value"
+# and "our forecast" and to state a figure "as ours", which the neutral voice forbids, so the report has its own.
+REPORT_WRITING_STANDARD = (
+    'Writing standard (rule RN2). Open each section and each paragraph with its claim, and keep only the figures that support '
+    'it. Write short declarative sentences that state the positive claim. Never use "X, not Y" or any other contrast formula, '
+    'and end no paragraph on a summary sentence. Use concrete nouns, never consultant abstractions or metaphors. Give a claim '
+    'one caveat at most, stated plainly. State each figure once and refer to it by name afterwards. Write for a reader who did not '
+    'build the model, in a neutral voice with no first person: "the value", "the forecast", "the base case", and a test named '
+    'by what it changes ("if new capital kept earning 15% after year 10, the value would be ..."). Plain words replace internal '
+    'labels: the pessimistic and optimistic cases, the step from enterprise value to equity value, the rest of the year, new '
+    'capital earning its cost. State a figure as the model\'s or as computed; do not narrate the table it came from. Numbers as a '
+    'reader reads them: no "USD" for a dollar filer; aggregates with at most one decimal ($11.6B for 11,599 million, $3.9T for '
+    '3,946 billion, $850M); per-share amounts from $100 in whole dollars ($464); 85 million shares, never 85.0 million; '
+    'percentages to one decimal at most; no number of seven or more digits; a computed metric (ROIC, an incremental return or '
+    'ratio, sales-to-capital, net reinvestment, a median, a percentile, an interim margin) is "computed from reported figures", '
+    'never "reported"; no em dashes.')
 
 VALUATION_RULES = (
     'Valuation research only: no rating, price target, upside or downside, entry level, position advice or '
@@ -183,8 +234,9 @@ WRITER_FORMAT = '''The writer's dialect. Return the body between the markers <<<
 between <<<DATA and DATA>>>. The body is Markdown, in this order.
 Page 1 (it must fit on one printed page: keep each block short):
 - "# Title": the standard method's value per share first, then the governing thought, a claim with its figures:
-  "# Walmart (WMT): $36 a share; the price needs a 7.3% margin, and the forecast is 5.0%". The value is the base case's
-  value per share on the standard method in the valuation summary, at the precision it shows there. No "we" or "our".
+  "# Walmart (WMT): $36 a share; the price needs a 7.3% margin by FY2036 on the base case's margins raised by an amount
+  that grows evenly, and the forecast is 5.0%". The value is the base case's value per share on the standard method in the
+  valuation summary, at the precision it shows there. A required margin names its path, here and everywhere. No "we" or "our".
 - The answer box, a block quote of two paragraphs. The first opens "**TL;DR:**" and holds three bold sentences, each of
   at most 25 words and two figures (the price and what it needs, the record against it, the value per share on the standard
   method): "> **TL;DR:** **First sentence.** **Second sentence.** **Third sentence.**". The second paragraph, in plain text
@@ -206,7 +258,8 @@ Then:
 - Numbered sections in the outline's order, each "## N. <plain descriptive heading> {#kind}" (kinds below): a heading of
   at most 8 words that names the subject, in sentence case. Each section is long-form prose in paragraphs of a few
   sentences, interpreting its exhibits once each, with no bold and no bullets except a short list of genuinely parallel
-  items. "### <plain description>" sub-heads where a section needs them.
+  items. A section carries no sub-heads and no run-in headings of its own. The last numbered section is the plain
+  "## N. Conclusion {#conclusion}" (or "Summary"), three to five paragraphs; the appendices follow it.
 - An exhibit is one line of its own: "**Exhibit {key}. type(fact_id[, fact_id])**", its title as a claim (below).
   Python writes the title and adds the subtitle, chart or table and source line. key is a catalog key below or the key
   of one of your evidence tables. Refer to an exhibit only as "Exhibit {key}" (never by a number), and refer to it in
@@ -251,17 +304,22 @@ def outline_text():
         homes = EXHIBIT_HOMES.get(kind)
         lines.append(f'- {{#{kind}}}{"" if required else " (optional)"}: {text}' +
                      (f' Exhibits that usually serve it: {", ".join(homes)}.' if homes else ''))
-    lines.append('Then the appendices: Appendix A. Timeline; Appendix B. Debt, leases and working capital (Exhibit '
-                 '{debt_leases} where available); the financial appendix; the sources.')
+    lines.append('The conclusion is the last numbered section. Then the appendices: Appendix A. Timeline; Appendix B. Debt, '
+                 'leases and working capital (Exhibit {debt_leases} where available); the financial appendix; the sources.')
     return '\n'.join(lines)
 
 
+_TABLE_LABEL = re.compile(r'^(?:Table\s+)?[A-Z]\d+[.:]?\s*')
+
+
 def appendix_block(tables):
-    """The financial appendix's tables, as the writer may refer to them ("table F3")."""
+    """The financial appendix's tables, listed so the writer knows what it holds. The body names the appendix in words and
+    never a table's number or code (rule 11: no navigation in a sentence)."""
     if not tables:
         return 'FINANCIAL APPENDIX: the workbook was not built, so the appendix has no tables to refer to.'
-    return 'FINANCIAL APPENDIX (Python writes it from the workbook; refer to a table as "table F1"):\n' + '\n'.join(
-        f'- {t.get("number")}: {t.get("title")}' for t in tables)
+    names = [_TABLE_LABEL.sub('', str(t.get('title') or '')) for t in tables]
+    return ('FINANCIAL APPENDIX (Python writes it from the workbook; it holds the tables below; refer to it only in words, as "the '
+            'financial appendix", and never by a table number or code):\n' + '\n'.join(f'- {name}' for name in names))
 
 
 REPORT_RUBRIC_RULES = (
@@ -298,6 +356,9 @@ REPORT_RUBRIC_RULES = (
     ('RN1', 'minor', 'rounding within the last digit shown'),
     ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold in the body, or a figure repeated'),
     ('RN3', 'minor', 'an omission that does not change the view'),
+    ('RN4', 'minor', 'no plain closing section headed "Conclusion" or "Summary", of three to five paragraphs, as the last numbered '
+                     'section, a heading a section carries of its own, an exhibit placed and never cited, or a measured limit of the '
+                     'style (sentence, paragraph, bullet or hedge rate) clearly missed'),
 )
 REPORT_RULE_SEVERITY = {rule: severity for rule, severity, _ in REPORT_RUBRIC_RULES}
 # Findings under these rules may change a figure in an edit.
@@ -741,7 +802,7 @@ def writer_prompt(*, company, ticker, reading, catalog, keys, valuation_text, so
               '\n\nVALUATION SUMMARY:\n' + valuation_text + '\n\n' + sources_block(sources, dossier) + '\n')
     prompt = (WRITER_OPENING + f'{company} ({ticker}) in the house style below.\n' + WHAT_THE_REPORT_IS + '\n' + RULES +
               '\n' + VALUATION_RULES + '\n' + outline_text() + '\n' + WRITER_FORMAT + '\n' + TITLE_RULES + '\n' + DATA_DOC +
-              '\n' + REPORT_RUBRIC + '\n' + WRITING_STANDARD +
+              '\n' + STYLE_LIMITS + '\n' + REPORT_RUBRIC + '\n' + REPORT_WRITING_STANDARD +
               ('\nCollection gaps (say what the dossier lacks where it matters; never publish a to-do):\n' +
                '\n'.join('- ' + str(gap)[:300] for gap in gaps[:30]) if gaps else '') +
               '\nThe dossier, the exhibits, the model\'s cases, the valuation and the sources are in the block above.')
