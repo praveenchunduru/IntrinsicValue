@@ -616,6 +616,9 @@ def _edge_strip(line):
     return _EDGE_PAGE.sub('', line).strip(' |')
 
 
+_URL_LINE = re.compile(r'(?i)^(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,6}(?:/\S*)?$')
+
+
 @lru_cache(maxsize=24)
 def page_layout(text):
     """(page-break line starts, furniture lines) of a cleaned document.
@@ -692,8 +695,9 @@ def page_layout(text):
             line = lines[other][2]
             core = _edge_strip(line)
             if not (3 <= len(core) <= 100) or not (re.search(r'[A-Za-z]{2}', core) or re.fullmatch(r'[A-Z]&[A-Z]', core)) or \
-                    _FIGURE.search(core) or \
-                    core.startswith('(') or (len(core.split()) < 2 and not core.isupper() and other not in nav):
+                    (_FIGURE.search(core) and not _URL_LINE.match(core)) or \
+                    core.startswith('(') or (len(core.split()) < 2 and not core.isupper() and other not in nav and
+                                             not _URL_LINE.match(core)):
                 continue  # one word in lower case is a table label ("Thereafter", "Carrying"), not a header
             positions.setdefault(core, set()).add(other)
             if core in seen:
@@ -1796,8 +1800,9 @@ NOTE_BONUS = 150
 NOTE_LOOKBACK = 400
 NOTE_KEYS = (('segment_note', r'segment'),
              ('revenue_note', r'^(?:net\s+)?(?:operating\s+)?revenues?$|^revenues?\s+(?:recognition|from\s+contracts.*)$|'
-                              r'^revenues?\s+and\s+|^net\s+sales$|^sales$|^revenue\s+by\s+|^revenues?\b|\bnet\s+(?:product\s+)?(?:sales|revenues?)\b|'
-                              r'noninterest\s+(?:revenue|income)|revenues?\s+from\s+contracts|revenue\s+recognition|'
+                              r'^revenues?\s+and\s+|^net\s+sales$|^sales$|^revenue\s+by\s+|^revenues?\b|'
+                              r'^(?:net\s+)?product\s+(?:sales|revenues?)\b|\bnet\s+(?:product\s+)?(?:sales|revenues?)\b|'
+                              r'noninterest\s+(?:revenue|income)|revenues?\s+from\s+contracts|revenue\s+recognition|\brevenues?\s+information\b|'
                               r'disaggregat\w*(?:\W+\w+){0,4}?\W+(?:revenues?|sales)|(?:revenues?|sales)(?:\W+\w+){0,4}?\W+disaggregat|'
                               # ASC 606's other disclosures, under their own titles ("Contract Balances and Performance Obligations").
                               r'contract\s+(?:balances?|assets?\s+and\s+(?:contract\s+)?liabilities|liabilities)|(?:remaining\s+)?performance\s+obligations'),
@@ -1819,8 +1824,18 @@ _NOTE_EXCLUDE = {
     'debt_note': re.compile(r'(?i)debt\s+(?:securities|instruments|investments)|investments?\s+in\s+debt|available[- ]for[- ]sale|'
                             r'debt\s+and\s+equity\s+(?:investments|securities)|^valuation\s+of|'
                             r'held[- ]to[- ]maturity|allowance|loans?\s+and\s+(?:leases|related|finance)|receivable|'
-                            r'bonds?\s+(?:securities|investments?|funds?)|investment\s+securities'),
+                            r'bonds?\s+(?:securities|investments?|funds?)|investment\s+securities|'
+                            r'supplier\s+financ|supply[- ]chain\s+financ|vendor\s+financ|accounts\s+payable'),
 }
+_DEBT_EXPLICIT_TITLE = re.compile(
+    r'(?i)\b(?:debt|indebtedness|borrowings?|credit\s+(?:facilit|agreement|arrangement|lines?)|lines?\s+of\s+credit|'
+    r'notes\s+payable|long-term\s+obligations|bonds?|bank\s+loans?|loans?\s+payable|term\s+loans?|'
+    r'mortgages?\s+(?:payable|notes|loans)|senior\s+(?:unsecured\s+)?notes|commercial\s+paper|'
+    r'convertible\s+(?:senior\s+)?notes|debentures)\b')
+_SUPPLIER_FINANCE = re.compile(r'(?i)\b(?:supplier|supply[- ]chain|vendor)\s+financ(?:ing|e)\b')
+_DEBT_BODY = re.compile(
+    r'(?i)\b(?:long[- ]term\s+debt|senior\s+(?:unsecured\s+)?notes|revolving\s+credit|credit\s+facilit(?:y|ies)|'
+    r'commercial\s+paper|term\s+loans?|debentures|indenture)\b')
 # Topics a filer may spread over several notes, taken whole.
 MULTI_NOTE_KEYS = frozenset({'debt_note', 'leases_note'})
 
@@ -2049,6 +2064,17 @@ def classify_note_topics(notes, text):
             if matching:
                 chosen[key] = matching
             continue
+        if key == 'debt_note' and matching:
+            # An ASC 405-50 supplier-finance (trade-payables) note titled generically "Financing Arrangements" is not a
+            # debt note when its opening identifies supplier financing and its body discusses no debt facilities.
+            filtered = []
+            for note in matching:
+                body = text[note['start_char']:note['end_char']]
+                if not _DEBT_EXPLICIT_TITLE.search(note['title']) and _SUPPLIER_FINANCE.search(body[:800]) and \
+                        not _DEBT_BODY.search(body):
+                    continue
+                filtered.append(note)
+            matching = filtered
         if matching:
             chosen[key] = matching if key in MULTI_NOTE_KEYS else matching[:1]
     if 'revenue_note' not in chosen:
@@ -3306,7 +3332,7 @@ _PROXY_BOUNDARY = re.compile(
     r"outstanding equity awards.*|(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested.*|stock vested.*|"
     # Canadian tables: "Outstanding Option-Based and Share-Based Awards", "Incentive Plan Awards – Value ...".
     r"outstanding (?:option|share)[- ]based.{0,60}|incentive plan awards.{0,80}|"
-    r"pension benefits.*|(?:fiscal\s+)?(?:20\d\d\s+)?non-?qualified deferred compensation.*|potential payments.*|"
+    r"pension benefits.*|(?:fiscal\s+)?(?:20\d\d\s+)?non-?qualified deferred compensation(?!\s+earnings\b).*|potential payments.*|"
     r"(?:ceo )?pay ratio.*|pay versus performance.*|director compensation.*|equity compensation plan information|"
     r"delinquent section 16\(a\).{0,60}|section 16\(a\).{0,60}|proposals? (?:requiring|for) (?:your|shareholder|stockholder) (?:vote|approval).{0,40}|"
     # Any committee's report, however the committee is named ("P&O Committee Report").
@@ -3374,7 +3400,7 @@ CDNA_TOPICS = (
     ('long_term_incentive',
      r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|(?:long[- ]term\s+)?performance[- ](?:based\s+)?(?:share|stock|restricted\s+stock|equity)"
      r"(?:\s+(?:units?|awards?))?|performance\s+shares|psus?|psas?|(?:long[- ]term\s+)?equity(?:\s+incentive)?\s+awards?|"
-     r"(?:long[- ]term\s+)?equity(?:\s+incentive)?\s+compensation|ltip?\b(?:\s+equity)?|long[- ]term\s+(?:incentive\s+)?plan",
+     r"(?:long[- ]term\s+)?equity(?:[- ]based|\s+incentive)?\s+compensation|ltip?\b(?:\s+equity)?|long[- ]term\s+(?:incentive\s+)?plan",
      r'(?is)perform|metric|measure|goal|vest', 1500),
 )
 # Other parts of a CD&A; a topic window ends at the first of them.
@@ -3384,6 +3410,8 @@ _CDNA_OTHER = re.compile(r"(?i)^(?:section\s+\d+\b.{0,80}|(?:other\s+)?(?:compen
                          # A "Benefits" (car, relocation) after its long-term incentive.
                          r"(?:(?:other|executive|employee|retirement|health|welfare)\s+)?benefits(?:\s+and\s+perquisites)?(?:\s*\(\d\))?|"
                          r"share ownership guidelines.{0,40}|other compensation.{0,40}|other benefits.{0,40}|"
+                         r"(?:\d{4}\s+)?compensation (?:of|for) (?:(?:the|our)\s+)?(?:ceo|chief executive officer|"
+                         r"named executive officers?|neos?|executive officers?|president).{0,40}|"
                          r"(?:\d{4}\s+)?compensation (?:of|for) (?:the|our) .{0,60}|"
                          r"(?:\d{4}\s+)?(?:ceo|chief executive officer|other neos?|named executive officers?) (?:compensation|pay).{0,40}|"
                          r"(?:retirement|health|welfare|deferred compensation) (?:and \w+ )?(?:benefits|plans?).{0,40}|"
@@ -3399,12 +3427,16 @@ _CDNA_OTHER = re.compile(r"(?i)^(?:section\s+\d+\b.{0,80}|(?:other\s+)?(?:compen
 _TOPIC_STRONG = re.compile(r'(?i)\b(?:goals?|metrics?|measures?|design|structure|framework|mix|weight\w*|opportunit\w*|scorecard)\b')
 _TOPIC_WEAK = re.compile(r'(?i)\b(?:results?|payouts?|achievement|how|why|overview)\b')
 _OWNERSHIP_HEAD = re.compile(
-    r"(?i)^(?:item\s+12\s*[:.\-–—]\s*)?(?:(?:(?!(?:executive|directors?|officers?|employees?|our|non-?employee)\b)[\w&.’'-]+\s+)?"
+    r"(?i)^(?:item\s+12\s*[:.\-–—]\s*)?(?:(?:information\s+(?:on|about|regarding|concerning)\s+|"
+    r"(?!(?:executive|directors?|officers?|employees?|our|non-?employee)\b)[\w&.’'-]+\s+)?"
     r"(?:common\s+)?(?:security|securities|stock|share|equity)\s+ownership"
     r"(?:\s+(?:of|by)\s+.{0,80}|\s+information|\s+table)?|"
+    # "Voting Securities of Directors, Officers, and Greater than 5% Owners".
+    r"(?:voting\s+securities|common\s+stock)\s+(?:beneficially\s+)?(?:owned\s+by|of)\s+(?:our\s+)?"
+    r"(?:directors|officers|executive\s+officers|management|certain|principal|greater\s+than|more\s+than).{0,80}|"
     # "Ownership of Directors and Executive Officers"; "<Registrant> stock ownership".
     r"ownership\s+of\s+(?:our\s+)?(?:directors|executive\s+officers|management|greater\s+than|more\s+than|certain|principal).{0,80}|"
-    r"beneficial ownership(?:\s+of\s+.{0,80}|\s+table)?|principal (?:share|stock)(?:holder|owner)s|"
+    r"beneficial ownership(?:\s+of\s+.{0,80}|\s+table)?|principal (?:share|stock)(?:holder|owner)s(?:\s+(?:and|&)\s+.{3,80})?|"
     r"(?:holders|owners) of (?:more than )?(?:5%|five percent).{0,60}|holdings of .{3,60}|"
     r"ownership of (?:our\s+)?(?:[A-Z][\w&.’'-]*\s+){0,3}(?:common\s+)?(?:stock|shares|(?:equity\s+)?securities).{0,60}|"
     r"(?:certain\s+)?beneficial owners.{0,60}|(?:five|5)\s*(?:%|percent) (?:beneficial )?(?:owners|holders|share(?:holder|owner)s|"
@@ -3535,6 +3567,8 @@ def _header_row_cell(lines, index, text):
     """True when the line at ``index`` follows two short labels in its own style: a cell of a table's header row."""
     before, other = [], index - 1
     while other >= 0 and len(before) < 2 and index - other <= 6:
+        if _is_page_break(text, lines[other][0]):
+            break
         line = lines[other][2]
         other -= 1
         if _PAGE_ONLY.match(line) or _TOC_LINK.match(line) or _is_furniture(line, text):
@@ -3546,6 +3580,8 @@ def _header_row_cell(lines, index, text):
 
 
 def _case_style(line):
+    if not re.search(r'[A-Za-z]{2}', line):
+        return 'numeric'
     return 'upper' if line.isupper() else 'title' if _title_case(line) else 'other'
 
 
@@ -3632,7 +3668,8 @@ def _boundary_after(text, lines, position, exclude=None, contents=frozenset(), g
             continue  # ("Section 16(a) Beneficial Ownership Reporting Compliance" ends the ownership section)
         if _continuation(lines, index, text):
             continue  # a wrapped column header "value and" / "nonqualified deferred compensation earnings3"
-        if re.match(r'(?i)(?:20\d\d\s+)?(?:summary compensation|grants? of plan|outstanding equity|option exercises)', line) and \
+        if re.match(r'(?i)(?:20\d\d\s+)?(?:summary compensation|grants? of plan|outstanding equity|option exercises|'
+                    r'non-?qualified deferred compensation|pension benefits)', line) and \
                 _header_row_cell(lines, index, text):
             continue  # a column header that names a table ("Award Type" / "Negotiated Equity Award Value" /
             # "Summary Compensation Table Value")
@@ -3750,9 +3787,10 @@ def _cdna_end(lines, index, text):
     line = lines[index][2]
     joined, used = line, index
     # A report heading wrapped over two or three lines ("REPORT OF THE" / "COMPENSATION COMMITTEE" / "of the
-    # Board of Directors").
-    while used + 1 < len(lines) and used - index < 2 and len(lines[used + 1][2].split()) <= 5 and len(joined) <= 100 and \
-            not _CDNA_END.match(joined):
+    # Board of Directors"); never pull a preceding bullet item onto a line that already matches _CDNA_END on its own.
+    bulleted = index > 0 and lines[index - 1][2] in ('•', '▶', '▪', '●', '▸', '►', '■')
+    while not bulleted and used + 1 < len(lines) and used - index < 2 and len(lines[used + 1][2].split()) <= 5 and \
+            len(joined) <= 100 and not _CDNA_END.match(joined) and not _CDNA_END.match(lines[used + 1][2]):
         used += 1
         joined = f'{joined} {lines[used][2]}'
     if re.fullmatch(r'(?i)(?:20\d\d\s+)?executive\s+compensation', line):
@@ -4066,6 +4104,7 @@ def proxy_sections(text):
                 # under 80 words of its own is never chosen. Ties
                 # go to the denser, then the later heading (executive summaries come first).
                 strong, weak = bool(_TOPIC_STRONG.search(line)), bool(_TOPIC_WEAK.search(line))
+                bulleted = index > 0 and lines[index - 1][2] in ('▶', '•', '▪', '●', '▸', '►', '■')
                 cell = start not in run_in and (_table_cell(lines, index, text) or _continuation(lines, index, text))
                 if cell and index + 1 < len(lines) and re.fullmatch(r'[A-Z][\w ]{0,20}:', lines[index + 1][2]):
                     continue  # a box of a pay-elements diagram ("Bonus" / "CEO:" / "15% Other NEOs: 40%")
@@ -4074,12 +4113,15 @@ def proxy_sections(text):
                 heading_years = [int(year) for year in re.findall(r'\b(20\d\d)\b', line)]
                 stale = bool(latest and heading_years and max(heading_years) < latest - 1) or \
                     bool(topic_latest and heading_years and max(heading_years) < topic_latest)
-                candidates.append((start, end, line, prose and not stale))
+                candidates.append((start, end, line, prose and not stale and not bulleted))
                 if not (prose or span >= 80 or strong):
                     continue
-                points = ((5 if strong else 1 if weak else 0) + (2 if prose else 0) +
+                # A bulleted callout item (usually in an executive summary) is not a top-level design section.
+                strong_pts = (0 if bulleted else 5) if strong else (0 if bulleted else 1) if weak else 0
+                points = (strong_pts + (2 if prose else 0) +
                           (2 if span >= 150 else 1 if span >= 60 else 0) +
-                          (2 if density >= 2 else 1 if density >= 0.8 else 0) - (2 if stale else 0))
+                          (2 if density >= 2 else 1 if density >= 0.8 else 0) - (2 if stale else 0) -
+                          (2 if bulleted else 0))
                 # The executive summary (the first fifth of the CD&A) restates every topic in tables.
                 points -= 1 if start < cdna[0] + (cdna[2] - cdna[0]) // 5 else 0
                 # A heading set once for each officer is one officer's paragraph, not the plan ("Annual
@@ -4091,14 +4133,29 @@ def proxy_sections(text):
                     points += 2 if re.search(r'(?i)\bmix\b', line) else 0
                 points -= 2 if re.search(r'(?i)\b(?:changes?|updates?|enhancements?)\b', line) else 0
                 score = (points, round(density, 3), start)
-                scored.append((score, start, own_end, line, stale or cell))
+                scored.append((score, start, own_end, line, stale or cell or bulleted, end, prose, span))
+            # When an incentive topic has a canonical body section past the first quarter of the CD&A, an
+            # executive-summary callout or overview in the first quarter gives way to the body section.
+            summary_cut = cdna[0] + (cdna[2] - cdna[0]) // 4
+            if key in ('annual_incentive', 'long_term_incentive') and any(
+                    entry[1] >= summary_cut and not entry[4] and entry[6] and entry[7] >= 150 and
+                    _TOPIC_OWN[key].match(' '.join(entry[3].split())) for entry in scored):
+                adjusted = []
+                for entry in scored:
+                    if entry[1] < summary_cut:
+                        sc = (entry[0][0] - 3, entry[0][1], entry[0][2])
+                        entry = (sc,) + entry[1:]
+                    adjusted.append(entry)
+                scored = adjusted
+            for entry in scored:
+                score, start, _, line, _, end, _, _ = entry
                 if best is None or score >= best[0]:
                     best = (score, start, end, line)
             rival = None
             if best:
                 # Two headings that each head a discussion of the topic, in different places, with nearly the same
                 # weight: the signals disagree on which is the topic's section, so it is a gap, not a guess.
-                best_end = next((own for score, start, own, _, _ in scored if start == best[1]), best[2])
+                best_end = next((entry[2] for entry in scored if entry[1] == best[1]), best[2])
                 rival = next((entry for entry in sorted(scored, reverse=True)
                               if entry[1] != best[1] and entry[0][0] >= best[0][0] - 1 and not entry[4] and
                               not (entry[1] < best_end and best[1] < entry[2]) and
@@ -4139,7 +4196,7 @@ def proxy_sections(text):
                        ([_next_same_style(text, lines, structure, start, end, cdna[2], key)] if structure is not None else []))
             stop = _trim(text, start, stop)
             found[key] = (start, end, bounded_end(text, start, stop, max_words), stop, line, 'proxy heading inside the CD&A')
-    ownership = _ownership_span(text, lines, contents)
+    ownership = _ownership_span(text, lines, contents, structure)
     if ownership:
         found['beneficial_ownership'] = ownership
     else:
@@ -4164,11 +4221,26 @@ def proxy_sections(text):
     return found, since, reasons, cdna
 
 
-def _ownership_span(text, lines, contents):
+_TABLE_COL_HEADER = re.compile(r'(?i)^(?:\([#%$]\)|percent\s+of\s+(?:class|shares|common\s+stock)|name\s+and\s+address|number\s+of\s+shares)$')
+
+
+def _under_table_headers(lines, index):
+    """True when ``index`` sits directly beneath column-header / unit cells ("(#)", "(%)", "Percent of Class")."""
+    return any(_TABLE_COL_HEADER.match(lines[other][2]) for other in range(max(0, index - 6), index))
+
+
+def _ownership_span(text, lines, contents, structure=None):
     """Beneficial ownership: the directors-and-officers table and, when beside it, the more-than-5% holders' table."""
+    if structure is None:
+        structure = filing_structure.structure_of(text)
     heads, five_heads = [], []
     for index, (start, end, line) in enumerate(lines):
         if index in contents or not _heading_like(line, 160) or _is_furniture(line, text):
+            continue
+        # An interior data-table sub-header cell ("5% Owners" directly under column-unit cells "(#)" / "(%)") is a
+        # divider row inside an already-open table, never the section's opening heading.
+        if (structure is not None and structure.cell_kind(start) == 'data' and structure.never_heading(start)) or \
+                (_FIVE_HEAD.search(line) and len(line.split()) <= 4 and _under_table_headers(lines, index)):
             continue
         ownership = _OWNERSHIP_HEAD.match(line)
         officers = _OFFICERS_HEAD.match(line) and re.search(r'(?i)beneficial', text[end:end + 800])
@@ -4227,7 +4299,7 @@ def _ownership_span(text, lines, contents):
                         start - lines[index][0] > 2500:
                     break
                 if _heading_like(joined, 80) and _OWNERSHIP_HEAD.match(joined) and not _FIVE_HEAD.search(joined) and \
-                        index not in contents:
+                        index not in contents and ' '.join(joined.split()).lower() != ' '.join(line.split()).lower():
                     start, end, line = lines[index][0], lines[index][1], joined
                     break
                 if _section_heading(lines, index, text=text) and not _OWNERSHIP_WORDS.match(other) and \
@@ -4275,9 +4347,12 @@ def _next_same_style(text, lines, structure, start, end, limit, key=None):
         if other_start - end < 200 or not _heading_like(other, 120) or structure.never_heading(other_start) or \
                 _is_furniture(other, text) or _continuation(lines, index, text):
             continue
-        # A heading that names the topic itself is a part of it ("ANNUAL INCENTIVE OBJECTIVES AND RESULTS" under
-        # its annual incentive; "FY 2025-26 STAR Annual Bonus").
-        if key is not None and any(re.search('(?i)\\b(?:' + core + ')', other) for topic, core, _, _ in CDNA_TOPICS if topic == key) and \
+        # A heading that names the topic itself (or, for long-term incentives, an equity award vehicle such as RSUs or
+        # stock options) is a part of it ("ANNUAL INCENTIVE OBJECTIVES AND RESULTS" under its annual incentive).
+        if key is not None and (
+                any(re.search('(?i)\\b(?:' + core + ')', other) for topic, core, _, _ in CDNA_TOPICS if topic == key) or
+                (key == 'long_term_incentive' and
+                 re.search(r'(?i)\b(?:rsus?|restricted\s+stock(?:\s+units?)?|stock\s+options?)\b', other))) and \
                 not re.match(r'(?i)(?:special|one[- ]time|sign[- ]on|retention|off[- ]cycle|new[- ]hire|transition|founders?)\b', other):
             continue  # (a one-time award beside the program is a part of its own: "Special Equity Awards")
         if _words(text[end:other_start]) < 150:
@@ -4725,6 +4800,9 @@ def page_break_run_on(text, end, core=None, seen=None, next_note=None):
             broke = broke or bool(re.search(r'(?:^\d{1,3}\b|\b\d{1,3}$)', line))
             position = stop
             continue
+        if _URL_LINE.match(line) or not re.search(r'[A-Za-z0-9]', line):
+            position = stop
+            continue
         if not broke:
             return None
         heading = re.match(r'^\((\d{1,2})\)\s*([A-Z][^.]{2,100})$', line)
@@ -4742,6 +4820,9 @@ def page_break_run_on(text, end, core=None, seen=None, next_note=None):
             return line  # the next page opens with a sub-heading of the same topic
         if seen is not None:
             seen.append(line)
+            if following:
+                seen.append(following)
+                seen.append(f'{line} {following}')
         return None
     return None
 
@@ -4753,6 +4834,7 @@ _ITEM_OF_KEY = {('10-K', 'business'): '1', ('10-K', 'risk_factors'): '1A', ('10-
 _RUN_INTO = {
     'summary_compensation_table': re.compile(
         r"(?i)^(?:(?:fiscal\s+)?(?:20\d\d\s+)?grants? of plan[- ]based awards|outstanding equity awards|"
+        r"outstanding (?:option|share)[- ]based|"
         r"(?:fiscal\s+)?(?:20\d\d\s+)?option exercises and stock vested|potential payments|(?:ceo\s+)?pay ratio|"
         r"pay versus performance|director compensation|compensation discussion (?:and|&) analysis)\b.{0,80}$"),
     'beneficial_ownership': re.compile(
@@ -4873,7 +4955,7 @@ BOUNDARY_WARNED_KEYS = ('compensation_discussion', 'pay_mix', 'annual_incentive'
 _TOPIC_NAMES = {
     'annual_incentive': r"annual\s+(?:cash\s+)?(?:incentives?|bonus(?:es)?)|short[- ]term\s+(?:cash\s+)?incentives?|aip|stip",
     'long_term_incentive': r"long[- ]term\s+(?:equity\s+|stock\s+|cash\s+)?incentives?|ltip?|"
-                           r"(?:long[- ]term\s+)?equity\s+(?:incentive\s+)?(?:awards?|compensation)",
+                           r"(?:long[- ]term\s+)?equity(?:[- ]based|\s+incentive)?\s+(?:awards?|compensation)",
     # The CD&A's pay mix topic (``CDNA_TOPICS``) is extracted the same way as the two incentives, so it is read the same way.
     'pay_mix': CDNA_TOPICS[0][1],
 }
@@ -4920,9 +5002,15 @@ def topic_boundary_doubts(text, lines, key, first, after, bounded, last=None):
     if key == 'compensation_discussion':
         own = any(_CDNA_HEAD.match(candidate) for candidate in (head, joined))
     elif key == 'beneficial_ownership':
-        own = any(_OWNERSHIP_HEAD.match(' '.join(candidate.split())) for candidate in (head, joined))
+        structure = filing_structure.structure_of(text)
+        mid_table = first < len(lines) and (
+            (structure is not None and structure.cell_kind(lines[first][0]) == 'data' and
+             structure.never_heading(lines[first][0])) or
+            (_FIVE_HEAD.search(head) and len(head.split()) <= 4 and _under_table_headers(lines, first)))
+        own = not mid_table and any(_OWNERSHIP_HEAD.match(' '.join(candidate.split())) for candidate in (head, joined))
     else:
-        own = any(_TOPIC_OWN[key].match(' '.join(candidate.split())) for candidate in (head, joined))
+        bulleted = first > 0 and first < len(lines) and lines[first - 1][2] in ('▶', '•', '▪', '●', '▸', '►', '■')
+        own = not bulleted and any(_TOPIC_OWN[key].match(' '.join(candidate.split())) for candidate in (head, joined))
     if not own:
         doubts.append(BOUNDARY_START_WARNING)
     if bounded:
@@ -5556,7 +5644,8 @@ class _Collector:
                 if (guard or {}).get('notes') else None
             run_on = page_break_run_on(text, full_end, core, at_break, following_note)
             next_lines = [' '.join(line.split()) for line in text[full_end:full_end + 900].split('\n') if line.strip()][:6]
-            if at_break and key in PAGE_BREAK_WARNED_KEYS and not any(_RUN_INTO[key].match(line) for line in next_lines):
+            if at_break and key in PAGE_BREAK_WARNED_KEYS and \
+                    not any(_RUN_INTO[key].match(line) for line in next_lines + at_break):
                 # The table ends at a page break and what follows the break is not one of the tables that rightly come
                 # after it: the heading may be a running header or a tab, and the rows or footnotes may go on.
                 notes = notes + [PAGE_BREAK_WARNING.format(heading=_quote(at_break[0], 70))]
@@ -6165,7 +6254,15 @@ class _Collector:
                 words = _words(owner_text[start:end])
                 label = ('Note ' + str(run[0]['number']) if len(run) == 1 else
                          f"Notes {run[0]['number']}-{run[-1]['number']}")
-                if len(notes) >= 8 and words > 0.25 * region_words and words > 3000:
+                pos = next((i for i, note in enumerate(notes) if note is run[-1]), len(notes) - 1)
+                last_num = run[-1]['number']
+                next_num = notes[pos + 1]['number'] if pos + 1 < len(notes) else None
+                contiguous_next = (
+                    (isinstance(last_num, int) and isinstance(next_num, int) and next_num == last_num + 1) or
+                    (isinstance(last_num, str) and isinstance(next_num, str) and len(last_num) == 1 and
+                     len(next_num) == 1 and ord(next_num) == ord(last_num) + 1))
+                share_limit = 0.50 if contiguous_next else 0.25
+                if len(notes) >= 8 and words > share_limit * region_words and words > 3000:
                     self.gap(role, ticker, f'{label} ("{run[0]["title"][:60]}") runs {words:,} words, over a quarter of all '
                                            f'{len(notes)} notes ({region_words:,} words), so its end was not found; it was not '
                                            'passed on', section=key, doc=owner, span=(start, end, words))
@@ -6176,13 +6273,20 @@ class _Collector:
                     other = registered[(start, end)]
                     # Revenue disaggregated inside the segment note is by design; any other shared note is a doubt
                     # (a commitments heading resolved to its lease note).
-                    doubt = (
-                        f'no note titled for revenue was matched, so the {other.replace("_", " ")} ({label} '
-                        f'"{run[0]["title"][:60]}"), which discloses revenue by segment or product, stands in for it; a note on '
-                        f'contract balances or performance obligations, if the filing has one, was not matched'
-                        if {key, other} == {'revenue_note', 'segment_note'} else
-                        f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): no separate '
-                        f'note on this topic was matched')
+                    if {key, other} == {'revenue_note', 'segment_note'}:
+                        # A note titled for both segments and disaggregated revenue matched revenue_note directly.
+                        if _note_matches('revenue_note', dict(NOTE_KEYS)['revenue_note'], run[0]['title']):
+                            doubt = None
+                        else:
+                            doubt = (
+                                f'no note titled for revenue was matched, so the {other.replace("_", " ")} ({label} '
+                                f'"{run[0]["title"][:60]}"), which discloses revenue by segment or product, stands in '
+                                f'for it; a note on contract balances or performance obligations, if the filing has '
+                                f'one, was not matched')
+                    else:
+                        doubt = (
+                            f'it is the same note as the {other.replace("_", " ")} ({label} "{run[0]["title"][:60]}"): '
+                            f'no separate note on this topic was matched')
                     self.same_as(owner, key, other, doubt)
                     continue
                 title = f"{label}. " + '; '.join(note['title'] for note in run)
