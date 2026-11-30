@@ -216,6 +216,8 @@ class WarningHonestyTests(unittest.TestCase):
         self.assertFalse(D._names_five_percent(small))
         # Bare decimals with no percent column at all are no holder's stake.
         self.assertFalse(D._names_five_percent('Jane Roe was paid 9.6 times the median in the year.'))
+        # A street number or a page number is no percentage (only a figure with its decimal point is read).
+        self.assertFalse(D._names_five_percent('Name Shares Percent of Class\nThe Founders Group\n100 Main Street\nJane Roe 1,200 0.1\n'))
         self.assertFalse(D._names_five_percent('Name Shares Percent of Class\nAll directors and officers as a group 20,000 9.6\n'))
         self.assertTrue(D._names_five_percent('Name Shares 5% Holders\nVanguard 12,345,678 9.6%\n'))
 
@@ -306,6 +308,67 @@ class GluedNoteHeadingTests(unittest.TestCase):
         notes = D.find_notes(text, 0, len(text))
         self.assertLess(len(notes), 3)  # a list of two is no run of notes (a section needs three)
         self.assertNotIn(3, [note['number'] for note in notes])
+
+
+class NextNoteAtPageBreakTests(unittest.TestCase):
+    def test_the_next_notes_parenthesised_heading_after_a_page_break_is_no_footnote(self):
+        footer = 'Acme Widgets Corporation 2026 Annual Report F-24'
+        text = '\n'.join([PROSE, 'Total 1,200 900', footer, '(14) Employee Benefit Plan', PROSE])
+        end = text.index(footer) + len(footer) + 1
+        self.assertTrue(D.page_break_run_on(text, end).startswith('(14)'))  # read as a footnote without the number
+        self.assertIsNone(D.page_break_run_on(text, end, None, None, 14))
+        # A footnote with the same number is still the table's own, and so is any other number.
+        footnote = '\n'.join([PROSE, 'Total 1,200 900', footer, '(14) Includes amounts accrued in the year.', PROSE])
+        self.assertTrue(D.page_break_run_on(footnote, footnote.index(footer) + len(footer) + 1, None, None, 14).startswith('(14)'))
+        self.assertTrue(D.page_break_run_on(text, end, None, None, 15).startswith('(14)'))
+
+
+class LetteredNoteTests(unittest.TestCase):
+    def test_notes_lettered_with_no_note_before_the_letter_are_notes(self):
+        body = ' '.join([PROSE] * 6)
+        rows = ['Notes to Consolidated Financial Statements']
+        for letter, title in zip('ABCD', ['Nature of Business', 'Summary of Significant Accounting Policies', 'Leases', 'Income Taxes']):
+            rows += [f'{letter}.{title}', body]
+        text = '\n'.join(rows)
+        notes = D.find_notes(text, 0, len(text))
+        self.assertEqual([note['number'] for note in notes], ['A', 'B', 'C', 'D'])
+
+
+class TenureTests(unittest.TestCase):
+    def test_non_employee_directors_are_the_board_not_the_workforce(self):
+        self.assertFalse(D._TENURE_OTHER.search('The average tenure of our Board’s non-employee director nominees is 8.9 years'))
+        self.assertFalse(D._TENURE_OTHER.search('The average tenure of our non employee directors is 8.9 years'))
+        self.assertTrue(D._TENURE_OTHER.search('The average tenure of our employees is 8.9 years'))
+        self.assertTrue(D._TENURE_OTHER.search('The average tenure of our executive officers is 8.9 years'))
+
+
+class LastNoteTests(unittest.TestCase):
+    COMPANY = {'cik': 1234, 'ticker': 'ZZZ', 'issuer': 'Zed Co'}
+    ROW = {'accessionNumber': '0000001234-26-000001', 'form': '10-K', 'filingDate': '2026-02-01', 'reportDate': '2025-12-31',
+           'primaryDocument': 'main.htm'}
+
+    def collect(self, last_words):
+        body = ' '.join([PROSE] * 8)
+        rows = ['Notes to Consolidated Financial Statements']
+        for number, title in enumerate(['Summary of Policies', 'Revenue from Contracts', 'Debt'], 1):
+            rows += [f'Note {number}. {title}', body]
+        rows += ['Note 4. Segment Information'] + [body] * (last_words // 120) + ['Item 9. Changes in and Disagreements with Accountants']
+        text = '\n'.join(rows)
+        found = collector(StubCache(text))
+        doc = {'doc_id': 'D1', 'role': 'annual_report', 'ticker': 'ZZZ', 'form': '10-K', 'sections': [], 'url': 'u'}
+        found.texts['D1'] = text
+        found.notes(doc, text, {}, 'annual_report', self.COMPANY, self.ROW, ['segment_note'])
+        return [s for s in doc['sections'] if s['key'] == 'segment_note'], found
+
+    def test_a_very_long_last_note_says_it_may_take_in_text_after_the_note(self):
+        sections, _ = self.collect(4500)
+        self.assertEqual(len(sections), 1)
+        self.assertTrue(any('last note of the statements' in w for w in sections[0].get('warnings', [])), sections[0].get('warnings'))
+
+    def test_a_last_note_of_ordinary_length_carries_no_such_warning(self):
+        sections, _ = self.collect(900)
+        self.assertEqual(len(sections), 1)
+        self.assertFalse(any('last note of the statements' in w for w in sections[0].get('warnings', [])))
 
 
 class CaptionRowTests(unittest.TestCase):

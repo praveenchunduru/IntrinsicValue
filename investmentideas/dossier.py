@@ -1733,7 +1733,10 @@ _SPLIT_NOTE_HEAD = re.compile(r'^(?P<num>\d{1,2})(?P<sfx>)\s*[.:]\s*(?P<title>)$
 _NOTE_KINDS = (('note', _NOTE_HEAD), ('bare', _BARE_NOTE_HEAD), ('paren', _PAREN_NOTE_HEAD), ('letter', _LETTER_NOTE_HEAD),
                ('section', _SECTION_NOTE_HEAD))
 # The two forms above are read inside the notes only (a lone "8." is a page number or a list item anywhere else).
-_NOTE_KINDS_IN_NOTES = _NOTE_KINDS + (('glued', _GLUED_NOTE_HEAD), ('split', _SPLIT_NOTE_HEAD))
+# Lettered notes with no "Note" before the letter ("A.Nature of Business", "B. Summary of Significant Accounting Policies").
+_LETTER_BARE_NOTE_HEAD = re.compile(r'^(?P<num>[A-Z])(?P<sfx>)\.\s*(?P<title>[A-Z][a-z][^\n]{2,150})$')
+_NOTE_KINDS_IN_NOTES = _NOTE_KINDS + (('glued', _GLUED_NOTE_HEAD), ('split', _SPLIT_NOTE_HEAD),
+                                      ('letter_bare', _LETTER_BARE_NOTE_HEAD))
 
 
 def _note_order(match):
@@ -1787,6 +1790,7 @@ _ITEM15_TITLE = re.compile(r'(?i)^(?:financial statements?|financial statement s
 _ABBREVIATION_END = re.compile(r'(?i)\b(?:inc|corp|co|ltd|plc|llc|l\.l\.c|l\.p|n\.a|s\.a|n\.v|b\.v|ag|se|u\.s|etc)\.$')
 # Step weights in the notes chain are capped, so many notes outweigh one long
 # span: an index or a numbered sub-list cannot win by covering a long stretch.
+LAST_NOTE_WORDS = 4000  # a last note longer than this is doubted
 NOTE_STEP_CAP = 2500
 NOTE_BONUS = 150
 NOTE_LOOKBACK = 400
@@ -1971,6 +1975,7 @@ def find_notes(text, start, end):
     barriers = [line_start for line_start, _, line in lines if _NOTE_BARRIER.match(line)]
     pools = (('note', found['note']), ('bare', found['bare']), ('paren', found['paren']), ('letter', found['letter']),
              ('section', found['section']), ('glued', found['glued']), ('split', found['split']),
+             ('letter_bare', found['letter_bare']),
              ('note+bare', sorted(found['note'] + found['bare'], key=lambda candidate: candidate['start'])))
     best = None
     for rank, (_, pool) in enumerate(pools):
@@ -3421,7 +3426,7 @@ _FIVE_PERCENT = re.compile(r'(?i)(?:more|greater)\s+than\s+(?:5|five)\s*(?:%|per
 _TENURE_LINE = re.compile(r'(?i)\btenure\b')
 _TENURE_STAT = re.compile(r'(?i)\b(?:averag(?:e|es|ing)|median|mean)\b[^\n]{0,60}\btenure\b|\btenure\b[^\n]{0,60}\b(?:average|median|mean)\b')
 _TENURE_BOARD = re.compile(r'(?i)\b(?:board|directors?|nominees?|independent)\b')
-_TENURE_OTHER = re.compile(r'(?i)executive\s+officers?|management\s+team|leadership\s+team|employees?\b|workforce|associates|'
+_TENURE_OTHER = re.compile(r'(?i)executive\s+officers?|management\s+team|leadership\s+team|(?<!non-)(?<!non\s)\bemployees?\b|workforce|associates|'
                            r'\bceos?\b|chief\s+executive|auditors?\b|audit\s+firm|engagement\s+partner')
 _YEARS = re.compile(r'(?i)\b\d{1,2}(?:\.\d{1,2})?\s*(?:\+\s*)?(?:years?|yrs)\b|\b\d{1,2}\s*[-–]\s*\d{1,2}\s*(?:years?|yrs)|'
                     r'\b(?:years?|yrs)\)?\s*[:\-–]\s*\d{1,2}(?:\.\d{1,2})?\b')
@@ -4313,7 +4318,7 @@ def _names_five_percent(text):
     if re.search(r'(?i)percent(?:age)?\s+of\s+(?:class|(?:common\s+|total\s+)?(?:stock|shares?)|outstanding)|\(\s*%\s*\)|%\s+of\s+class|five\s+percent\s+'
                  r'(?:stock|share)holders', text):
         # Figures under a "Percent of Class" column carry no % sign of their own ("Vanguard ... 9.6"; "Milton ... 99.9").
-        for match in re.finditer(r'(?<![\d,.$])(\d{1,2}\.\d{1,2}|100(?:\.0)?)(?![\d,%])', text):
+        for match in re.finditer(r'(?<![\d,.$])(\d{1,2}\.\d{1,2}|100\.0)(?![\d,%])', text):
             context = text[max(0, match.start() - 400):match.start()]
             if re.search(r'(?i)as\s+a\s+group', context[-200:]) and not re.search(
                     r'(?i)\b(?:inc|llc|l\.p|group,?\s+inc|vanguard|blackrock|capital|trust|fund)\b', context[-120:]):
@@ -4690,13 +4695,15 @@ def section_problems(text, key, start, end, context=None):
     return problems
 
 
-def page_break_run_on(text, end, core=None, seen=None):
+def page_break_run_on(text, end, core=None, seen=None, next_note=None):
     """The line that carries a section on past a page break at ``end``, or None.
 
     Past the page's furniture (a page number, a footer with its page number, the next page's running header, a
     contents link), the next line is a heading when the section ended rightly. A footnote, a sentence in lower case
     or a paragraph of prose there is the section's own text. ``seen`` (a list) receives the heading that follows the
-    page break when the section ended at one and nothing says the section went on: the caller may still doubt the end."""
+    page break when the section ended at one and nothing says the section went on: the caller may still doubt the end.
+    ``next_note`` is the number of the note that follows a note section: "(14) Employee Benefit Plan" opening the next page is
+    that note's heading, not a footnote of the table before it."""
     position, broke = end, False
     before = text[:end].rstrip().rsplit('\n', 1)[-1].strip()
     if len(before.split()) >= 3 and re.fullmatch(r'[^\d$%,]*(?:20\d\d)?[^\d$%,]*?\s*\|?\s*\d{1,3}', before):
@@ -4718,6 +4725,9 @@ def page_break_run_on(text, end, core=None, seen=None):
             position = stop
             continue
         if not broke:
+            return None
+        heading = re.match(r'^\((\d{1,2})\)\s*([A-Z][^.]{2,100})$', line)
+        if next_note is not None and heading and int(heading.group(1)) == next_note and _heading_like(heading.group(2), 100):
             return None
         if re.match(r'^\(?\d{1,2}\)\s*\S', line) or \
                 (line[:1].islower() and (len(line.split()) >= 8 or re.search(r'[.,;]$', line))) or \
@@ -5541,7 +5551,9 @@ class _Collector:
             # A section that stops at a page break while its own text goes on after it is cut short.
             core = next((topic[1] for topic in CDNA_TOPICS if topic[0] == key), None)
             at_break = []
-            run_on = page_break_run_on(text, full_end, core, at_break)
+            following_note = max((number for number in (guard or {}).get('notes', ()) if isinstance(number, int)), default=0) + 1 \
+                if (guard or {}).get('notes') else None
+            run_on = page_break_run_on(text, full_end, core, at_break, following_note)
             next_lines = [' '.join(line.split()) for line in text[full_end:full_end + 900].split('\n') if line.strip()][:6]
             if at_break and key in PAGE_BREAK_WARNED_KEYS and not any(_RUN_INTO[key].match(line) for line in next_lines):
                 # The table ends at a page break and what follows the break is not one of the tables that rightly come
@@ -6181,6 +6193,12 @@ class _Collector:
                                      guard={'family': 'note', 'notes': [note['number'] for note in run]})
                 if entry is not None:
                     registered.setdefault((start, end), key)
+                    if run[-1] is notes[-1] and words > LAST_NOTE_WORDS:
+                        # The last note has nothing after it to end it but the end of the notes (Item 9, the signatures): a
+                        # very long one may hold unaudited schedules or other text that follows the note itself.
+                        entry.setdefault('warnings', []).append(
+                            f'it is the last note of the statements and runs {words:,} words, so it may take in text after '
+                            f'the note\'s own end (supplemental schedules, unaudited data)')
 
     def annual(self, company, role, row, keys, bounds=None, extra=None):
         if row['form'] == '40-F':
