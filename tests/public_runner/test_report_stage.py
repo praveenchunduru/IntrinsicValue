@@ -2721,6 +2721,21 @@ class WriterStageSevenTests(unittest.TestCase):
                      ("Acme's revenue rose from 2015 to 2025.", "Acme's revenue rose from 2015 to 2025.")):
             self.assertIsNone(issue(self.issues(two(a, b), pool=pool), 'contradiction-direction'), (a, b))
 
+    def test_the_ledger_finds_two_values_for_one_line_year_and_case(self):
+        pool = acme_pool((47.9e9, 'usd', {'subject': 'Acme', 'years': {2025}, 'noun': 'revenue', 'origin': 'fact r.one'}),
+                         (52.0e9, 'usd', {'subject': 'Acme', 'years': {2025}, 'noun': 'revenue', 'origin': 'workbook Cases revenue'}),
+                         (49.0e9, 'usd', {'subject': 'Acme', 'years': {2024}, 'noun': 'revenue', 'origin': 'fact r.two'}))
+
+        def two(a, b):
+            return self.body(self.sections(('The record', 'record'), ('Capital', 'capital')).replace('Acme sells goods in stores.', a, 1).replace(
+                'Acme sells goods in stores.', b, 1))
+        found = issue(self.issues(two("Acme's revenue was $47.9B in 2025.", "Acme's revenue was $52.0B in 2025."), pool=pool), 'contradiction-value')
+        self.assertEqual(found['severity'], 'major')
+        for a, b in (("Acme's revenue was $47.9B in 2025.", "Acme's revenue was $47.9B in 2025."),
+                     ("Acme's revenue was $47.9B in 2025.", "Acme's revenue was $49.0B in 2024."),
+                     ("Acme's revenue was $47.9B in 2025.", "Acme's revenue would be $52.0B in 2025 if the stores doubled.")):
+            self.assertIsNone(issue(self.issues(two(a, b), pool=pool), 'contradiction-value'), (a, b))
+
     # -- 1. the edit guards ---------------------------------------------------------------------------------------------------------
     def test_an_edit_may_not_add_a_finding_the_free_checks_refuse(self):
         body = self.body(self.sections(('The business', 'business'), ('The record', 'record'), ('Capital', 'capital')),
