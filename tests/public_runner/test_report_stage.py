@@ -25,6 +25,15 @@ def load(name):
         return json.load(handle)
 
 
+def load_history(scope=True):
+    """The KO history with a scope reading: in scope by default (the fixture predates the scope read), or the one given."""
+    history = load('history')
+    if scope is not None:
+        history['filer_scope'] = scope if isinstance(scope, dict) else {
+            'supported': True, 'category': 'operating', 'reasons': ['US domestic 10-K operating company'], 'evidence': {}}
+    return history
+
+
 def issue(issues, identifier):
     return next((i for i in issues if i['id'] == identifier), None)
 
@@ -1232,7 +1241,7 @@ class KOStageEndToEndTests(unittest.TestCase):
             for name in ('valuation', 'assumptions', 'sources'):
                 (folder / f'{name}.json').write_text(json.dumps(load(name)))
             prices = load('prices')
-            collector = R.SavedCollector({'dossier': load('dossier'), 'history': load('history'), 'peers': load('peers'),
+            collector = R.SavedCollector({'dossier': load('dossier'), 'history': load_history(), 'peers': load('peers'),
                                           'peers_latest': load('peers-latest')}, directory={
                 str(i): {'cik_str': i + 1, 'ticker': t, 'title': t} for i, t in enumerate(('PEP', 'KDP', 'MNST', 'MDLZ', 'KO'))})
             state = {'ticker': 'KO', 'plan_peers': [{'ticker': t, 'reason': 'beverages'} for t in ('PEP', 'KDP', 'MNST', 'MDLZ')]}
@@ -1345,6 +1354,101 @@ class PipelineWiringTests(unittest.TestCase):
             test.tearDown()
 
 
+class ScopeGateTests(unittest.TestCase):
+    """Version 1 covers US domestic 10-K operating companies. A filer the history's scope reading marks out of scope (a REIT,
+    a foreign filer, a utility), or whose scope could not be read, stops before any paid call: at the stage's collection and
+    at the pipeline, whose router refuses every call."""
+
+    DIRECTORY = {str(i): {'cik_str': i + 1, 'ticker': t, 'title': t} for i, t in enumerate(('PEP', 'KDP', 'MNST', 'MDLZ', 'KO'))}
+
+    CASES = (
+        ('reit', {'supported': False, 'category': 'reit',
+                  'reasons': ['Real estate investment property is 71% of assets.'], 'evidence': {}}, ('reit', 'Real estate investment property')),
+        ('foreign filer', {'supported': False, 'category': 'foreign',
+                           'reasons': ['Files its annual report on Form 20-F as a foreign private issuer.'], 'evidence': {}},
+         ('foreign', '20-F')),
+        ('utility', {'supported': False, 'category': 'utility',
+                     'reasons': ['Regulatory assets are 6% of assets.'], 'evidence': {}}, ('utility', 'Regulatory assets')),
+        ('scope unread', {'supported': None, 'category': None, 'reasons': ['Scope not read: submissions index unavailable'],
+                          'evidence': {}}, ('could not be read', 'submissions index unavailable')),
+        ('no scope reading at all', None, ('was not read',)),
+    )
+
+    def collector(self, scope):
+        history = load_history(scope) if scope is not None else load('history')
+        return R.SavedCollector({'dossier': load('dossier'), 'history': history, 'peers': load('peers'),
+                                 'peers_latest': load('peers-latest')}, directory=self.DIRECTORY)
+
+    def test_stage_refuses_each_category_and_names_it(self):
+        for label, scope, words in self.CASES:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / 'KO'
+                folder.mkdir()
+                state = {'ticker': 'KO'}
+                with self.assertRaises(R.ReportStageError) as raised:
+                    R.collect_before_plan(folder, state, 'KO', collector=self.collector(scope))
+                text = str(raised.exception)
+                self.assertIn('Nothing paid has run', text)
+                for word in words:
+                    self.assertIn(word, text)
+                self.assertEqual(state['report']['status'], 'out_of_scope')
+
+    def test_stage_accepts_an_operating_company(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'KO'
+            folder.mkdir()
+            state = {'ticker': 'KO'}
+            R.collect_before_plan(folder, state, 'KO', collector=self.collector(True))
+            self.assertEqual(R.inputs_status(state).get('history'), 'ok')
+
+    def test_gate_checks_a_saved_history_on_resume_and_for_a_run_without_a_report(self):
+        for label, scope, words in self.CASES:
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / 'KO'
+                (folder / R.INPUTS).mkdir(parents=True)
+                history = load_history(scope) if scope is not None else load('history')
+                R._save(folder / R.INPUTS / 'history.json', history)
+                state = {'ticker': 'KO', 'report': {'inputs': {'history': {'status': 'ok'}}, 'iteration': 0, 'reviews': [],
+                                                    'status': 'collecting'}}
+                for required in (True, False):
+                    with self.assertRaises(R.ReportStageError) as raised:
+                        R.scope_gate(folder, state, required=required)
+                    self.assertTrue(all(word in str(raised.exception) for word in words))
+        with tempfile.TemporaryDirectory() as tmp:        # a run that collects no history has no reading to act on
+            state = {'ticker': 'KO'}
+            self.assertIs(R.scope_gate(Path(tmp), state, required=False), state)
+
+    def test_pipeline_stops_before_the_router_for_each_category(self):
+        from tests.public_runner import test_full_pipeline as T
+        for label, scope, words in self.CASES:
+            stages, built = [], []
+
+            class Router(T.FakeRouter):
+                def __init__(self, *a, **k):
+                    built.append(1)
+                    super().__init__(*a, **k)
+
+                def complete(self, stage, model, prompt, max_tokens=6000, web=False, prefix=None, **kw):
+                    stages.append(stage)
+                    raise AssertionError('a paid call was attempted: ' + stage)
+            test = T.FullPipelineTests(next(name for name in dir(T.FullPipelineTests) if name.startswith('test')))
+            test.setUp()
+            try:
+                with self.subTest(label), tempfile.TemporaryDirectory() as tmp, mock.patch.object(pipeline.core, 'Router', Router), \
+                        mock.patch.dict(pipeline.DEFAULT_OUTPUTS, {'memo': False, 'report': True}):
+                    with self.assertRaises(R.ReportStageError) as raised:
+                        pipeline.run('MSFT', 'sk-or-v1-dummy', directory=tmp, report_collector=self.collector(scope), pdf=False,
+                                     max_revisions=1)
+                    self.assertTrue(all(word in str(raised.exception) for word in words), str(raised.exception))
+                    self.assertEqual(stages, [])
+                    self.assertEqual(built, [], 'the router was built before the scope gate')
+                    state = json.loads(next(Path(tmp).rglob('state.json')).read_text())
+                    self.assertEqual(state['report']['status'], 'out_of_scope')
+                    self.assertFalse(state['ledger'])
+            finally:
+                test.tearDown()
+
+
 class StageStopsTests(unittest.TestCase):
     """The writer is never paid without a workbook whose checks pass, and a draft the writer twice returns unreadable
     is not cached for the next run."""
@@ -1405,7 +1509,7 @@ class IndexPricesTests(unittest.TestCase):
     the share price against the index can be built (exhibits fix 3, note 4)."""
 
     def test_index_prices_reach_the_catalog(self):
-        history = load('history')
+        history = load_history()
         ends = {row['fiscal_year']: row['end'] for row in history['fiscal_years']}
 
         def closes(symbol, start):

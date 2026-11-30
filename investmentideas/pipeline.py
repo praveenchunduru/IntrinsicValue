@@ -7782,6 +7782,16 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             raise
         state['report']['collected_before_plan']=True
         checkpoint()
+    # Version 1's scope gate, before the router exists and so before any paid call, on every run and every resume: a REIT,
+    # a foreign filer, a utility or another filer the history's scope reading marks out of scope stops here, and so does a
+    # scope that could not be read. A memo-only run collects no history; it stops on a saved scope reading, if any.
+    from . import report_stage
+    try:
+        report_stage.scope_gate(folder,state,required=outputs['report'])
+    except report_stage.ReportStageError as exc:
+        exc.folder=folder
+        checkpoint()
+        raise
     try:
         router=core.Router(key,budget,state['ledger'],checkpoint)
         # One provider per run keeps the cached evidence prefix warm across stages.

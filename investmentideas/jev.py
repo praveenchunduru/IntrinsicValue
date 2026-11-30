@@ -41,9 +41,12 @@ Do not trust Jev below ``CONFIDENCE_THRESHOLD`` (0.9) and never let Jev override
 accounting identities or subtotal checks:
 
 1. Scope classification (``history.filer_scope``, ``history.scope_from_submissions``
-   and ``history.collect_history``; checked before paid stages in
-   ``pipeline._run`` alongside ``inputs.operating_company_gate`` and in
-   ``peers.company`` when screening peer filers):
+   and ``history.collect_history``; the reading is acted on before any paid
+   call by ``report_stage.scope_gate`` (``report_stage.collect_before_plan``
+   and ``pipeline._run``, before the router is built), which refuses a filer
+   whose ``supported`` is False and stops when it is None; the SIC-code
+   ``inputs.operating_company_gate`` runs beside it; ``peers.company`` uses it
+   when screening peer filers):
    - Pass the opening of the registrant's latest 10-K Item 1 business section
      from ``dossier`` to ``classify_filer(business_text, client=jev_client,
      company=entity_name)``.

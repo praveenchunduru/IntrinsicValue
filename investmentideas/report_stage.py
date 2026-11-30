@@ -284,6 +284,48 @@ def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, pr
         raise ReportStageError(f'The report cannot be written without its dossier and its history, and collection failed '
                                f'({reasons}). Nothing paid has run. Fix the cause and run the same command again: the run '
                                f'resumes and collects again.')
+    scope_gate(folder, state, required=True)
+    return state
+
+
+def scope_problem(history):
+    """None when the history's scope reading says version 1 covers the filer; else the plain reason it stops.
+
+    ``history.filer_scope`` is {'supported': True | False | None, 'category', 'reasons', 'evidence'}. False means a
+    category version 1 does not cover (a REIT, a foreign filer, a utility, a bank, ...). None, or no reading at all,
+    means the scope could not be read, and the run stops: a filer that may be out of scope is not valued.
+    """
+    scope = (history or {}).get('filer_scope') if isinstance(history, dict) else None
+    if not isinstance(scope, dict) or 'supported' not in scope:
+        return ('the filer\'s scope was not read (the history holds no scope reading), so it is not known whether version 1 '
+                'covers it')
+    supported = scope.get('supported')
+    reasons = [str(r) for r in (scope.get('reasons') or []) if r]
+    why = ' '.join(reasons[:3])
+    if supported is True:
+        return None
+    if supported is False:
+        category = str(scope.get('category') or 'unclassified').replace('_', ' ')
+        return (f'version 1 does not cover this filer: its category is {category}' + (f' ({why})' if why else '') +
+                '. Version 1 covers US domestic 10-K filers other than banks, insurers, other financials, REITs, utilities, '
+                'partnerships and foreign filers.')
+    return ('the filer\'s scope could not be read, so it is not known whether version 1 covers it' + (f' ({why})' if why else ''))
+
+
+def scope_gate(folder, state, *, required=False):
+    """Stop before any paid call when the filer is outside version 1 or its scope could not be read.
+
+    Reads the saved history (``report-inputs/history.json``), so a resumed run is checked again each time. With
+    ``required`` a missing history stops too (a report run); without it (a memo run, which collects no history) a
+    missing history is no reading to refuse on, and only a saved scope is acted on.
+    """
+    history = _load_input(folder, state, 'history')
+    if history is None and not required:
+        return state
+    problem = scope_problem(history)
+    if problem:
+        _record(state)['status'] = 'out_of_scope'
+        raise ReportStageError(f'The run stops before any paid call: {problem} Nothing paid has run.')
     return state
 
 
@@ -1216,6 +1258,15 @@ def segment_names(catalog, company):
                    if f.get('subject') and f.get('subject') != company})
 
 
+def _year_end_month(history):
+    """The month the company's fiscal year ends in (1 to 12), from its latest annual period in the history, or None."""
+    for row in sorted((history or {}).get('fiscal_years') or [], key=lambda r: str(r.get('end') or ''), reverse=True):
+        m = re.match(r'^\d{4}-(\d{2})-\d{2}', str(row.get('end') or ''))
+        if m and 1 <= int(m.group(1)) <= 12:
+            return int(m.group(1))
+    return None
+
+
 def base_pool(material):
     """The run's typed facts, built once: the catalog, the workbook, the valuation, the peers and the cited texts."""
     if material._pool is not None:
@@ -1224,13 +1275,13 @@ def base_pool(material):
     peers = [inputs.peer_name(c.get('ticker')) for c in inputs.peers_included() if c.get('ticker') != inputs.ticker]
     history = inputs.records.get('history') or {}
     pool = report_trace.Pool(inputs.name, inputs.base_fy, aliases=[history.get('entity') or '', inputs.ticker or ''],
-                             peers=peers, segments=segment_names(material.catalog, inputs.name))
+                             peers=peers, segments=segment_names(material.catalog, inputs.name), fye_month=_year_end_month(history))
     for record in material.catalog.available():
         report_trace.add_record(pool, record, inputs.base_fy)
     report_trace.add_workbook(pool, material.values or {}, material.keys, inputs.base_fy)
     valuation = _read(folder / 'valuation.json') if (folder / 'valuation.json').is_file() else inputs.records.get('valuation')
     report_trace.add_valuation(pool, valuation, inputs.base_fy)
-    report_trace.add_peers(pool, inputs.records.get('peers'), inputs.base_fy)
+    report_trace.add_peers(pool, inputs.records.get('peers'), inputs.base_fy, name_of=inputs.peer_name)
     _gap_split(pool, material, valuation)
     for identifier, text in source_texts(inputs.records.get('sources'), material.dossier).items():
         pool.add_text(identifier, text)
