@@ -10,15 +10,12 @@ and make mistakes. Do your own work before you invest.
 
 ## Get started
 
-Needs Python 3.9 or newer. On Windows, use `py` in place of `python3`.
+**Mac and Windows:** Extract the desktop download and open **Start IntrinsicValue**
+inside the folder. Your browser opens the research form. The download includes
+Python. Look for `IntrinsicValue-Mac.tar.gz` or `IntrinsicValue-Windows.zip`.
+[Desktop builds](https://github.com/praveenchunduru/IntrinsicValue/actions/workflows/desktop-downloads.yml)
 
-```bash
-git clone https://github.com/praveenchunduru/IntrinsicValue.git
-cd IntrinsicValue
-python3 -m intrinsicvalue
-```
-
-The command opens a local form. Enter a ticker and an email for SEC filings, then
+Enter a ticker and an email for SEC filings, then
 answer two questions for each paid request.
 
 1. **Which OpenRouter key should pay?** Sign in, add credits, then select **Create API Key**.
@@ -27,7 +24,13 @@ answer two questions for each paid request.
 2. **Do you authorize up to $10 for this request?** Check the approval box and click **Start research**.
    The cap covers this run, including charges already recorded if you resume it.
 
-From a terminal, run `python3 -m intrinsicvalue MSFT --memo --sec-contact you@example.com`.
+Your computer sends the key directly to OpenRouter, and your own account pays for the run.
+When it finishes, get the memo and Excel model from the browser's download buttons.
+
+To run from source, open a terminal in the repository folder and enter
+`python3 -m intrinsicvalue` (`py -m intrinsicvalue` on Windows). Source runs need
+Python 3.9 or newer. For a memo directly from the terminal, use
+`python3 -m intrinsicvalue MSFT --memo --sec-contact you@example.com`.
 It prompts for a key and asks you to approve the cap. An explicit `--budget 10` supplies
 that approval for commands run from scripts.
 

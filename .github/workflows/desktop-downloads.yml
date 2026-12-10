@@ -1,0 +1,58 @@
+name: Desktop downloads
+
+on:
+  push:
+    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tools/build_desktop.py', '.github/workflows/desktop-downloads.yml', 'LICENSE']
+  pull_request:
+    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tools/build_desktop.py', '.github/workflows/desktop-downloads.yml', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [mac, windows]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tools/build_desktop.py build ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist/IntrinsicValue-*
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: mac
+            archive: IntrinsicValue-Mac.tar.gz
+          - runner: macos-15-intel
+            platform: mac
+            archive: IntrinsicValue-Mac.tar.gz
+          - runner: windows-2025
+            platform: windows
+            archive: IntrinsicValue-Windows.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist
+      - run: python tools/build_desktop.py smoke dist/${{ matrix.archive }}

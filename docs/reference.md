@@ -22,6 +22,13 @@ Without Git, use **Code → Download ZIP** on the repository page, unpack it, an
 same commands from the extracted folder. `python3 -m investmentideas` is the same program
 under its package name.
 
+The desktop archives bundle Python for Macs with Apple silicon or Intel processors
+and for 64-bit Windows PCs. Extract the archive, open the IntrinsicValue folder, and
+double-click **Start IntrinsicValue**. A launcher window opens the browser form.
+If the browser stays closed, copy the full address printed in that window into your browser.
+Desktop runs save in `IntrinsicValue/research-output` in your home folder.
+[Desktop builds](https://github.com/praveenchunduru/IntrinsicValue/actions/workflows/desktop-downloads.yml)
+
 Sign in to OpenRouter and add credits. Open the API keys page, choose **Create API Key**,
 name the key, optionally set its credit limit, then copy it into IntrinsicValue.
 The SEC also requires a contact email for filings. [OpenRouter credits](https://openrouter.ai/settings/credits) · [API keys](https://openrouter.ai/settings/keys)
