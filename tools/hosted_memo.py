@@ -128,6 +128,12 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             finish('complete', 'Your memo is ready and archived.', url=url)
         except ArchiveError as exc:
             finish('stopped', str(exc))
+        except core.BudgetExceeded as exc:
+            initial = re.search(r'allowance is below the \$([\d,.]+) known-context', str(exc))
+            if initial:
+                finish('stopped', f'This memo needs at least ${initial.group(1)} of allowance to start. Nothing was charged.')
+            else:
+                finish('stopped', 'The next step exceeds the approved allowance. Finished work is saved.')
         except (OSError, TypeError, ValueError, RuntimeError):
             finish('stopped', 'The run stopped. OpenRouter records any calls that were made.')
 

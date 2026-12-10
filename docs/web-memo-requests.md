@@ -41,6 +41,8 @@ Set these values in the worker's private environment.
 
 The OpenRouter key issued for the request is used in memory. Before making paid
 calls, the worker verifies the key has a spending limit within the approved amount.
+If Balanced needs more allowance to start, the page gives the starting amount
+and the run stops without charges.
 Give the worker time to finish a full review even if the requester closes the tab.
 Use a proxy configuration that suppresses callback query strings and request
 headers in logs. The repository's rules for `main` must permit the publishing app
