@@ -1,9 +1,9 @@
 name: Portable OpenRouter runner
 on:
   push:
-    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tests/public_runner/**', 'pyproject.toml', '.github/workflows/public-runner.yml']
+    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tests/public_runner/**', 'tools/hosted_memo.py', 'tools/public_memos.py', 'pyproject.toml', '.github/workflows/public-runner.yml']
   pull_request:
-    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tests/public_runner/**', 'pyproject.toml', '.github/workflows/public-runner.yml']
+    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tests/public_runner/**', 'tools/hosted_memo.py', 'tools/public_memos.py', 'pyproject.toml', '.github/workflows/public-runner.yml']
 permissions:
   contents: read
 jobs:
