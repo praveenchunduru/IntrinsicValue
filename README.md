@@ -25,7 +25,8 @@ serves filings) and saves them in `.env`. Prefer a form? Run `python3 -m intrins
 with no ticker and your browser opens it. On Windows, use `py` in place of `python3`.
 
 The local runner saves research on your computer. The invitation-only hosted worker
-publishes completed, reviewed memos anonymously to the repository when configured.
+archives completed memos, reports, and Excel models without requester attribution
+when configured.
 [Web requests and the public archive](docs/web-memo-requests.md)
 
 - **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.

@@ -15,6 +15,7 @@ from time import monotonic, sleep
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from investmentideas import core, pipeline, preflight
+from investmentideas.costs import cost_summary
 from investmentideas.sec_http import sec_contact_scope
 from tools.public_memos import ArchiveError, ArchiveUnavailable, BRANCH, REPOSITORY, publish_completed_memo
 
@@ -32,19 +33,23 @@ button{background:#163f32;color:white;margin-top:1.4rem;cursor:pointer}button:di
 .approval{margin-top:1rem}a{color:#174a3a}
 </style>
 <h1>Request a research memo</h1>
-<p>OpenRouter bills your account. When the memo is ready, it goes into the public
-IntrinsicValue archive without your name or account details.</p>
+<p>OpenRouter bills your account. The reviewed memo, report and Excel model go into the
+public archive without your name, account details or the source of the request.</p>
 <form>
 <label for="ticker">Stock ticker</label>
 <input type="text" id="ticker" placeholder="MSFT" maxlength="15" autocapitalize="characters" required>
 <label class="approval"><input type="checkbox" required id="approve">
-I authorize up to $__BUDGET__ in OpenRouter charges and agree to public posting of the memo.</label>
+I authorize up to $__BUDGET__ in OpenRouter charges and agree to public posting of the research.</label>
 <button type="submit" disabled>Continue to OpenRouter</button>
 </form>
 <p id="status" role="status"></p>
-<a id="memo" hidden>Read the archived memo on GitHub</a>
+<a id="memo" hidden>View the archived research on GitHub</a>
+<details id="costs" hidden><summary id="cost-total"></summary><ul id="cost-stages"></ul></details>
 <script>
 const form=document.querySelector('form'),button=form.querySelector('button'),status=document.querySelector('#status');
+const ticker=document.querySelector('#ticker');
+const suggested=new URLSearchParams(location.search).get('ticker');
+if(suggested && /^[A-Za-z0-9][A-Za-z0-9.-]{0,14}$/.test(suggested))ticker.value=suggested.toUpperCase();
 let token=location.hash.slice(1);
 if(token){sessionStorage.setItem('memo-invitation',token);history.replaceState(null,'','/');}
 token=token||sessionStorage.getItem('memo-invitation');
@@ -54,6 +59,19 @@ async function poll(){
   status.textContent=data.message;
   button.disabled=!['ready','pending'].includes(data.status);
   if(data.url){const link=document.querySelector('#memo');link.href=data.url;link.hidden=false;}
+  if(data.costs){
+    const usd=value=>'$'+value.toFixed(2);
+    const totals=data.costs.totals;
+    document.querySelector('#cost-total').textContent=
+      `${totals.request_count} model calls · ${usd(totals.known_usage_cost_usd)} reported · ${usd(totals.retained_estimates_usd)} held`;
+    const items=data.costs.by_stage.map(stage=>{
+      const item=document.createElement('li');
+      item.textContent=`${stage.stage.replaceAll('_',' ')} · ${stage.request_count} calls · ${usd(stage.known_usage_cost_usd)} reported · ${usd(stage.retained_estimates_usd)} held`;
+      return item;
+    });
+    document.querySelector('#cost-stages').replaceChildren(...items);
+    document.querySelector('#costs').hidden=false;
+  }
   if(data.status==='pending'||data.status==='running')setTimeout(refresh,3000);
 }
 function refresh(){poll().catch(()=>{status.textContent='Waiting for the worker. Reload to check again.';});}
@@ -61,7 +79,7 @@ form.addEventListener('submit',async event=>{
   event.preventDefault();button.disabled=true;
   try{
     const data=await fetch('/start',{method:'POST',headers,body:JSON.stringify({
-      ticker:document.querySelector('#ticker').value,approved:document.querySelector('#approve').checked
+      ticker:ticker.value,approved:document.querySelector('#approve').checked
     })});
     const reply=await data.json();
     if(data.ok){location.assign(reply.url);return;}
@@ -97,7 +115,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
     if not math.isfinite(budget) or not 1 <= budget <= 100 or budget != round(budget, 2):
         raise ValueError('Set a budget from $1 to $100 in dollars and cents.')
     if not sec_contact or not re.fullmatch(r'ghs_[A-Za-z0-9_]+', app_token):
-        raise ValueError('Set the service SEC contact and its GitHub App installation token.')
+        raise ValueError('Set the service SEC contact and repository archive credential.')
     preflight.check_contact(sec_contact, {})
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -109,6 +127,20 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         with lock:
             state.update(status=status, message=message, **values)
 
+    def remember_costs(folder):
+        if folder is None:
+            return
+        try:
+            path = Path(folder) / 'usage.json'
+            with path.open('rb') as stream:
+                ledger = json.loads(stream.read(5_000_000))
+            summary = cost_summary(ledger)
+        except (OSError, TypeError, ValueError):
+            return
+        with lock:
+            state['costs'] = {'totals': summary['totals'], 'by_stage': summary['by_stage'],
+                              'by_model': summary['by_model']}
+
     def work(ticker, code, verifier):
         try:
             key = exchange(code, verifier)
@@ -118,23 +150,26 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                 return
             with sec_contact_scope(sec_contact):
                 folder = research(ticker, key, remaining, mkdtemp(prefix='memo-', dir=directory))
+            remember_costs(folder)
             try:
                 path = publish(folder, ticker, app_token, private_values=(key, sec_contact, invitation))
             except ArchiveUnavailable:
-                finish('running', 'Memo generated. Retrying the GitHub archive.')
+                finish('running', 'Research generated. Retrying the GitHub archive.')
                 sleep(2)
                 path = publish(folder, ticker, app_token, private_values=(key, sec_contact, invitation))
-            url = f'https://github.com/{REPOSITORY}/blob/{BRANCH}/{path}'
-            finish('complete', 'Your memo is ready and archived.', url=url)
+            url = f'https://github.com/{REPOSITORY}/tree/{BRANCH}/{path}'
+            finish('complete', 'Your research is ready and archived.', url=url)
         except ArchiveError as exc:
             finish('stopped', str(exc))
         except core.BudgetExceeded as exc:
+            remember_costs(getattr(exc, 'folder', None))
             initial = re.search(r'allowance is below the \$([\d,.]+) known-context', str(exc))
             if initial:
                 finish('stopped', f'This memo needs at least ${initial.group(1)} of allowance to start. Nothing was charged.')
             else:
                 finish('stopped', 'The next step exceeds the approved allowance. Finished work is saved.')
-        except (OSError, TypeError, ValueError, RuntimeError):
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            remember_costs(getattr(exc, 'folder', None))
             finish('stopped', 'The run stopped. OpenRouter records any calls that were made.')
 
     class Handler(BaseHTTPRequestHandler):
@@ -233,6 +268,6 @@ if __name__ == '__main__':
         origin=os.environ['MEMO_ORIGIN'], invitation=os.environ['MEMO_INVITATION'],
         budget=float(os.environ.get('MEMO_BUDGET', '10')),
         directory=os.environ.get('MEMO_OUTPUT', 'research-output/public-web'),
-        sec_contact=os.environ['SEC_CONTACT_EMAIL'], app_token=os.environ['MEMO_GITHUB_APP_TOKEN'],
+        sec_contact=os.environ['SEC_CONTACT_EMAIL'], app_token=os.environ['MEMO_ARCHIVE_TOKEN'],
     ) as server:
         server.serve_forever()
