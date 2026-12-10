@@ -40,7 +40,8 @@ jobs:
   # The workbook builder's five fixture runs recalculated in LibreOffice: every formula cell against the cached
   # values the builder's own evaluator wrote, and the three status cells at OK.
   workbook-libreoffice:
-    runs-on: ubuntu-latest
+    # Use the LTS image that provides libreoffice-calc through its configured APT sources.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
