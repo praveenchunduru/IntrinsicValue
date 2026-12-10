@@ -1,0 +1,3904 @@
+{
+"exhibits": [
+{
+"number": "Exhibit 1",
+"title": "The argument in six charts",
+"subtitle": "Each chart appears at full size later in the report",
+"source": "Source: Walmart's filings and our model (History, Inputs and Cases sheets).",
+"classes": [
+"exhibit",
+"chart",
+"tall"
+],
+"cells": [],
+"texts": [
+"FY2012",
+"FY2026",
+"Revenue 160",
+"Profit 113",
+"FY2012",
+"FY2026",
+"Gross margin 24.9%",
+"Expenses 20.7%",
+"Advertising FY25",
+"$4.4B",
+"Advertising FY26",
+"$6.4B",
+"Membership FY25",
+"$3.8B",
+"Membership FY26",
+"$4.4B",
+"Gained",
+"58 bp",
+"Given back",
+"56 bp",
+"Net",
+"2 bp",
+"FY2012",
+"FY2036",
+"Needed 7.3%",
+"Base case 5.0%",
+"Standard method",
+"$36",
+"Fairer range, top",
+"$66",
+"Highest case",
+"$113",
+"Price $132"
+],
+"mini_titles": [
+"Revenue is up 60% since FY2012 and operating profit 13%",
+"Gross margin held near 25%; expenses rose 1.7 points",
+"Advertising grew 46% and membership fees 16% in FY2026",
+"In two years the margin gained 58 bp and gave back 56",
+"The price needs 7.3% by FY2036; our base case reaches 5.0%",
+"No version of our method reaches $132"
+],
+"placeholder": "chart:thesis_grid",
+"key": "thesis_grid"
+},
+{
+"number": "Exhibit 2",
+"title": "The case that Walmart keeps its fee income, and the case that it reinvests it",
+"subtitle": "Evidence on each side, by section",
+"source": "Source: Walmart's and competitors' filings, earnings calls and FTC v. Kroger; our model for the figures.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Walmart keeps it",
+"Walmart reinvests it"
+],
+[
+"Operating profit has outgrown revenue since FY2020, by 45% against 36% (section 4)",
+"From FY2024 to FY2026 the margin gained 58 bp and gave back 56 (section 7)"
+],
+[
+"FY2027 guidance has adjusted operating income up 8.0% to 8.6% on sales up 4.9% to 5.2% (section 13)",
+"Operating expenses rose 1.7 points of revenue since FY2012, against a stated aim to cut them by 1 point (section 4)"
+],
+[
+"U.S. e-commerce earned an incremental margin above 12% in the quarter to October 2026 (section 7)",
+"Kroger and Albertsons price against Walmart, a court recorded in 2024 (section 5)"
+],
+[
+"Advertising per dollar of merchandise is half the industry's best, so the fee stream can grow (section 7)",
+"Costco and Kroger say they pass their fee income to customers (section 6)"
+],
+[
+"Amazon's North America retail margin went from a loss to 7% in three years, as fee income grew and fulfillment and shipping costs fell 3 points of sales (section 6)",
+"None of the four store-based peers in our table has added a point of margin in ten years (section 6)"
+],
+[
+"Share gains are led by upper-income households, who are less sensitive to price (section 5)",
+"The new $120 membership is \"cannibalizing and refunding fees\", and pay counts sales twice (sections 7 and 13)"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 3",
+"title": "In ten years only Amazon added more than a point of margin",
+"subtitle": "Operating margin ten years earlier and in the latest fiscal year",
+"source": "Source: each company's filings. Kroger's latest year is before $2.9B of one-time charges. Target's earlier point is nine years back, since three of its years are missing from the data. Amazon includes its cloud business. Model sheet: Peers.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"2%",
+"4%",
+"6%",
+"8%",
+"10%",
+"12%",
+"Ten years earlier",
+"Latest fiscal year",
+"Walmart",
+"-0.8 pts",
+"Costco",
+"+0.8 pts",
+"Kroger",
+"+0.0 pts",
+"Target (nine years)",
+"-2.0 pts",
+"Dollar General",
+"-4.4 pts",
+"Amazon",
+"+9.1 pts"
+],
+"mini_titles": [],
+"placeholder": "chart:peer_dots",
+"key": "peer_dots"
+},
+{
+"number": "Exhibit 4",
+"title": "Walmart keeps about $4 of each $100 of revenue",
+"subtitle": "Where $100 of FY2026 revenue went",
+"source": "Source: Walmart FY2026 10-K. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Cost of goods sold $75.1",
+"Operating expenses $20.7",
+"Operating profit $4.2"
+],
+"mini_titles": [],
+"placeholder": "chart:dollar",
+"key": "dollar"
+},
+{
+"number": "Exhibit 5",
+"title": "Walmart U.S. is 68% of sales and 77% of segment profit",
+"subtitle": "Share of net sales and of segment operating profit, FY2026",
+"source": "Source: Walmart FY2026 10-K. Segment operating profit is before $2.9B of corporate and support costs. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"20%",
+"40%",
+"60%",
+"80%",
+"Walmart U.S.",
+"68%",
+"77%",
+"Walmart International",
+"18%",
+"16%",
+"Sam's Club",
+"13%",
+"7%",
+"Share of net sales",
+"Share of segment operating profit"
+],
+"mini_titles": [],
+"placeholder": "chart:seg_share",
+"key": "seg_share"
+},
+{
+"number": "Exhibit 6",
+"title": "Health and wellness grew 27% in two years and general merchandise 1%",
+"subtitle": "Walmart U.S. net sales by category, $B, with growth from FY2024 to FY2026",
+"source": "Source: Walmart FY2026 10-K, note 11.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$100",
+"$200",
+"$300",
+"Grocery +8%",
+"$286B",
+"General merchandise +1%",
+"$115B",
+"Health and wellness +27%",
+"$70B",
+"Other, incl. advertising +48%",
+"$12.9B",
+"FY2024",
+"FY2026"
+],
+"mini_titles": [],
+"placeholder": "chart:categories",
+"key": "categories"
+},
+{
+"number": "Exhibit 7",
+"title": "Costco sells three times as much per square foot as Walmart U.S.",
+"subtitle": "Net sales per square foot of store space, latest fiscal year",
+"source": "Source: each company's latest annual report; our calculation from net sales and square feet. Kroger includes fuel. Dollar General reports on selling space. Walmart U.S. has 4,611 stores and 698.7M square feet; Sam's Club has 601 clubs and 80.5M.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Costco",
+"$2,140",
+"Sam's Club",
+"$1,160",
+"Kroger (with fuel)",
+"$820",
+"Walmart U.S.",
+"$690",
+"Target",
+"$420",
+"Dollar General (selling space)",
+"$270"
+],
+"mini_titles": [],
+"placeholder": "chart:sqft",
+"key": "sqft"
+},
+{
+"number": "Exhibit 8",
+"title": "Advertising reached $6.4B and membership fees $4.4B in FY2026",
+"subtitle": "Global advertising revenue, membership fees and Walmart U.S. \"other\" sales, $B",
+"source": "Source: Walmart FY2026 10-K (notes 1 and 11) and earnings releases. Advertising for FY2024 is not disclosed. FY2026 advertising includes VIZIO, acquired in December 2024. The \"other\" line includes advertising and services recorded in Walmart U.S. net sales.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$2",
+"$4",
+"$6",
+"$8",
+"$10",
+"$12",
+"$14",
+"Advertising (global)",
+"Membership fees",
+"Walmart U.S. “other” sales",
+"FY2024",
+"FY2025",
+"FY2026"
+],
+"mini_titles": [],
+"placeholder": "chart:fee_rev",
+"key": "fee_rev"
+},
+{
+"number": "Exhibit 9",
+"title": "Walmart Connect is growing 36% and membership fees 17%",
+"subtitle": "Year-on-year growth by quarter",
+"source": "Source: Walmart's quarterly earnings releases, November 2025 to November 2026.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"10%",
+"20%",
+"30%",
+"40%",
+"50%",
+"60%",
+"Q3 FY26",
+"Q4 FY26",
+"Q1 FY27",
+"Q2 FY27",
+"Q3 FY27",
+"Walmart Connect excl. VIZIO 36%",
+"Global advertising 25%",
+"Membership fees 17%"
+],
+"mini_titles": [],
+"placeholder": "chart:fee_growth",
+"key": "fee_growth"
+},
+{
+"number": "Exhibit 10",
+"title": "Competitors disclose members, renewal and profit; Walmart discloses revenue",
+"subtitle": "What each company reports about its fee income, latest fiscal year",
+"source": "Source: each company's latest annual report and quarterly releases.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Fee income",
+"Share of the business",
+"Also disclosed",
+"Not disclosed"
+],
+[
+"Walmart",
+"Advertising $6.4B; membership fees $4.4B",
+"1.5% of revenue",
+"Marketplace seller sales up 49% in the latest quarter; Walmart+ members spend about 4x other customers",
+"Members, renewal, advertising profit, marketplace volume"
+],
+[
+"Costco",
+"Membership fees $5.9B",
+"51% of operating profit",
+"84.1M paid members; 92.3% renewal in the U.S. and Canada; $3.4B of rewards paid back",
+""
+],
+[
+"BJ's",
+"Membership fees $0.5B",
+"61% of operating profit",
+"More than 8M members; 90% tenured renewal",
+""
+],
+[
+"Kroger",
+"$1.5B of profit from advertising, data and financial services",
+"About 31% of adjusted operating profit",
+"Retail media profit up 24% in its latest quarter",
+"Revenue"
+],
+[
+"Target",
+"Advertising $0.9B; card profit sharing $0.5B; other $0.6B",
+"2.0% of sales",
+"",
+"Profit"
+],
+[
+"Amazon",
+"Advertising $68.6B; subscriptions $49.6B; seller services $172.2B",
+"41% of revenue",
+"Advertising up 22% in 2025",
+"Profit by line"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 11",
+"title": "Walmart U.S. lost 2.7 points of margin between FY2014 and FY2020 and has recovered 0.1",
+"subtitle": "Operating margin by segment, on net sales and before corporate costs",
+"source": "Source: Walmart's annual reports for FY2013 to FY2026 (segment note). Segment profit was restated in the FY2015 and FY2019 reports, so the series has two breaks of about 0.2 points each; like for like, the fall from FY2014 to FY2020 is about 2.4 points. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"1%",
+"2%",
+"3%",
+"4%",
+"5%",
+"6%",
+"7%",
+"8%",
+"9%",
+"FY2012",
+"FY2014",
+"FY2016",
+"FY2018",
+"FY2020",
+"FY2022",
+"FY2024",
+"FY2026",
+"Walmart U.S. 5.2%",
+"International 3.9%",
+"Sam's Club 2.6%"
+],
+"mini_titles": [],
+"placeholder": "chart:seg_margin",
+"key": "seg_margin"
+},
+{
+"number": "Exhibit 12",
+"title": "Walmart U.S. sells 64% more per square foot than in FY2012",
+"subtitle": "Walmart U.S. net sales per square foot of store space",
+"source": "Source: Walmart's annual reports; our calculation from segment net sales and year-end retail square feet. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$200",
+"$400",
+"$600",
+"$800",
+"FY12",
+"FY13",
+"FY14",
+"FY15",
+"FY16",
+"FY17",
+"FY18",
+"FY19",
+"FY20",
+"FY21",
+"FY22",
+"FY23",
+"FY24",
+"FY25",
+"FY26"
+],
+"mini_titles": [],
+"placeholder": "chart:us_psf",
+"key": "us_psf"
+},
+{
+"number": "Exhibit 13",
+"title": "E-commerce supplied 4.3 points of FY2026's 4.3% growth in comparable sales",
+"subtitle": "Walmart U.S. comparable sales growth without fuel, and the part from e-commerce",
+"source": "Source: Walmart's annual reports and fourth-quarter releases. The e-commerce contribution is not given before FY2014. FY2021 includes the pandemic. Comparable sales are on the 10-K's basis. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"-1%",
+"0%",
+"1%",
+"2%",
+"3%",
+"4%",
+"5%",
+"6%",
+"7%",
+"8%",
+"9%",
+"10%",
+"FY14",
+"FY15",
+"FY16",
+"FY17",
+"FY18",
+"FY19",
+"FY20",
+"FY21",
+"FY22",
+"FY23",
+"FY24",
+"FY25",
+"FY26",
+"Comparable sales growth",
+"Of which e-commerce"
+],
+"mini_titles": [],
+"placeholder": "chart:us_comp",
+"key": "us_comp"
+},
+{
+"number": "Exhibit 14",
+"title": "Sam's Club earns $2.5B of membership and other income and loses $0.7B on merchandise before fees and fuel",
+"subtitle": "Sam's Club operating income, FY2026, $B",
+"source": "Source: Walmart FY2026 10-K. Fuel profit is segment operating income less the figure the 10-K gives without fuel; the merchandise bar is the remainder and is our calculation.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Membership and other income",
+"$2.5B",
+"Fuel",
+"$0.6B",
+"Merchandise, before fees and fuel",
+"($0.7B)",
+"Segment operating income",
+"$2.4B"
+],
+"mini_titles": [],
+"placeholder": "chart:sams",
+"key": "sams"
+},
+{
+"number": "Exhibit 15",
+"title": "Mexico and Central America are 40% of International",
+"subtitle": "Walmart International net sales by market, FY2026, $B",
+"source": "Source: Walmart FY2026 10-K, note 11.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Mexico and Central America",
+"$52.5B",
+"China",
+"$24.6B",
+"Canada",
+"$23.7B",
+"Other",
+"$29.6B"
+],
+"mini_titles": [],
+"placeholder": "chart:intl",
+"key": "intl"
+},
+{
+"number": "Exhibit 16",
+"title": "Walmart has spent $24.7B on acquisitions since FY2012 and lost $13B leaving three markets",
+"subtitle": "Acquisitions and exits",
+"source": "Source: Walmart's annual reports. The $3.5B paid in FY2024 bought out minority holders and is outside the $24.7B of acquisitions. Flipkart was still unprofitable overall in spring 2026. About $3B of stock compensation vests if PhonePe lists.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Year",
+"Event",
+"Amount"
+],
+[
+"FY2019",
+"Majority stakes in Flipkart and PhonePe (India) acquired",
+"$14.7B paid"
+],
+[
+"FY2019",
+"Majority of Walmart Brazil sold",
+"$4.8B pre-tax loss"
+],
+[
+"FY2021 to FY2022",
+"Asda (U.K.) and Japan sold, removing $32.6B of sales",
+"$8.3B pre-tax loss"
+],
+[
+"FY2024",
+"Flipkart stake raised from about 75% to about 85%",
+"$3.5B paid"
+],
+[
+"FY2025",
+"VIZIO acquired; JD.com stake sold",
+"$1.9B paid; about $3.6B received"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 17",
+"title": "Revenue grew 60% and operating profit 13%",
+"subtitle": "Revenue and operating profit, FY2012 = 100",
+"source": "Source: Walmart's filings. The dip in FY2023 includes $3.3B of opioid settlement charges. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"80",
+"100",
+"120",
+"140",
+"160",
+"FY2012",
+"FY2014",
+"FY2016",
+"FY2018",
+"FY2020",
+"FY2022",
+"FY2024",
+"FY2026",
+"Revenue 160",
+"Operating profit 113",
+"Revenue",
+"Operating profit"
+],
+"mini_titles": [],
+"placeholder": "chart:index",
+"key": "index"
+},
+{
+"number": "Exhibit 18",
+"title": "Gross margin held near 25% while operating expenses rose 1.7 points",
+"subtitle": "Share of revenue, FY2012 to FY2026; the shaded gap is the operating margin",
+"source": "Source: Walmart's filings. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"18%",
+"20%",
+"22%",
+"24%",
+"26%",
+"FY2012",
+"FY2014",
+"FY2016",
+"FY2018",
+"FY2020",
+"FY2022",
+"FY2024",
+"FY2026",
+"Gross margin 24.9%",
+"Operating expenses 20.7%",
+"5.9 pts",
+"4.2 pts",
+"operating margin"
+],
+"mini_titles": [],
+"placeholder": "chart:scissors",
+"key": "scissors"
+},
+{
+"number": "Exhibit 19",
+"title": "The expense ratio rose 173 bp in FY2016 and FY2017, on new wages, store closures and digital spending, and has not come back",
+"subtitle": "Change in operating expenses as a share of revenue, by year, in basis points",
+"source": "Source: Walmart's annual reports; causes as stated in each year's MD&A. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"-80",
+"-40",
+"0",
+"+40",
+"+80",
+"+120",
+"-13",
+"FY13",
+"+27",
+"FY14",
+"+6",
+"FY15",
+"+89",
+"FY16",
+"+84",
+"FY17",
+"+32",
+"FY18",
+"-46",
+"FY19",
+"-7",
+"FY20",
+"+3",
+"FY21",
+"-23",
+"FY22",
+"+23",
+"FY23",
+"-59",
+"FY24",
+"+33",
+"FY25",
+"+20",
+"FY26"
+],
+"mini_titles": [],
+"placeholder": "chart:opex_change",
+"key": "opex_change"
+},
+{
+"number": "Exhibit 20",
+"title": "Walmart's capex has doubled as a share of revenue since FY2021 and is now the highest among store-based competitors",
+"subtitle": "Capital expenditure as a share of revenue, fifteen fiscal years",
+"source": "Source: each company's filings. Amazon (18% in 2025) is left out. Model sheet: Peers.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"1%",
+"2%",
+"3%",
+"4%",
+"5%",
+"6%",
+"7%",
+"14 years earlier",
+"7 years earlier",
+"Latest year",
+"Walmart 3.7%",
+"Target 3.6%",
+"Dollar General 2.9%",
+"Kroger 2.6%",
+"Costco 2.1%"
+],
+"mini_titles": [],
+"placeholder": "chart:capex_peers",
+"key": "capex_peers"
+},
+{
+"number": "Exhibit 21",
+"title": "Supply chain, customer-facing projects and technology took 62% of FY2026 capex",
+"subtitle": "Capital expenditure by purpose, $B",
+"source": "Source: Walmart FY2026 10-K and second-quarter FY2027 report.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$10",
+"$20",
+"$30",
+"FY2025",
+"$23.8B",
+"FY2026",
+"$26.6B",
+"First half FY2027",
+"$14.2B",
+"Supply chain and technology",
+"Remodels",
+"New U.S. stores",
+"International"
+],
+"mini_titles": [],
+"placeholder": "chart:capex_purpose",
+"key": "capex_purpose"
+},
+{
+"number": "Exhibit 22",
+"title": "Supercenters and clubs took 17 points of food spending in 28 years",
+"subtitle": "Share of U.S. food-at-home spending by format",
+"source": "Source: U.S. Department of Agriculture, Economic Research Service. Food at home was $1.10T in 2025.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"20%",
+"40%",
+"60%",
+"80%",
+"Warehouse clubs and supercenters",
+"9%",
+"26%",
+"Grocery stores and supermarkets",
+"72%",
+"56%",
+"1997",
+"2025"
+],
+"mini_titles": [],
+"placeholder": "chart:formats",
+"key": "formats"
+},
+{
+"number": "Exhibit 23",
+"title": "Grocery sales grew 3.6% a year in dollars and about 1% in volume",
+"subtitle": "Growth a year in U.S. retail sales by channel",
+"source": "Source: U.S. Census Bureau, Monthly Retail Trade Survey; Bureau of Labor Statistics, Consumer Price Index.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"2005 to 2025",
+"2019 to 2025"
+],
+[
+"Grocery stores",
+"3.6%",
+"4.8%"
+],
+[
+"Warehouse clubs and supercenters (to 2024)",
+"4.8%",
+""
+],
+[
+"General merchandise stores",
+"2.9%",
+"4.1%"
+],
+[
+"Health and personal care stores",
+"4.2%",
+"5.7%"
+],
+[
+"Nonstore retailers (mostly online)",
+"9.1%",
+"11.6%"
+],
+[
+"Food-at-home prices (CPI)",
+"2.5%",
+"4.4%"
+],
+[
+"Grocery stores, after inflation",
+"about 1.0%",
+"about 0.4%"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 24",
+"title": "Walmart has about 20% of U.S. grocery, more than Kroger and Costco together",
+"subtitle": "Share of U.S. grocery sales, twelve months to March 2026",
+"source": "Source: Numerator, as reported by Grocery Dive, April 2026; competitor figures from Food Trade News, which names no source. A commercial estimate on Numerator's definition; other panels differ.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Walmart",
+"19.9%",
+"Kroger",
+"8.3%",
+"Costco",
+"8.2%",
+"Albertsons",
+"4.5%"
+],
+"mini_titles": [],
+"placeholder": "chart:shares",
+"key": "shares"
+},
+{
+"number": "Exhibit 25",
+"title": "The newest academic measurement of Walmart's price gap uses data from the early 2000s",
+"subtitle": "What has been measured or found about Walmart's price position",
+"source": "Source: the studies and the court's opinion as cited in Sources; Walmart's earnings call and the JPMorgan Retail Roundup. No competitor's filing gives a measured gap against Walmart.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Source",
+"Data",
+"Finding"
+],
+[
+"Hausman and Leibtag (2004)",
+"Published 2004",
+"Supercenter food prices 15% to 25% below traditional supermarkets"
+],
+[
+"Basker and Noel (2009)",
+"Early 2000s",
+"Walmart's grocery prices about 10% below competitors'; competitors cut about 1% after a supercenter opened"
+],
+[
+"Arcidiacono and colleagues (2020)",
+"Eleven years of checkout data",
+"A supermarket within a mile of a new supercenter lost about 16% of its revenue and did not cut prices"
+],
+[
+"FTC v. Kroger (December 2024)",
+"Trial record",
+"Kroger described a 20-year effort to move its prices toward Walmart's; Albertsons called the same goal \"very far away\""
+],
+[
+"Walmart's CFO (April 2026)",
+"Company statement",
+"By some measures, price gaps are at a wide point historically"
+],
+[
+"Walmart (quarter to October 2026)",
+"Company statement",
+"About 7,700 price rollbacks at quarter end, against 5,000 to 5,500 historically"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 26",
+"title": "The lowest-income fifth spend a third of their income on food",
+"subtitle": "Food spending as a share of pre-tax income, 2024",
+"source": "Source: U.S. Department of Agriculture, Economic Research Service.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Lowest-income fifth",
+"33%",
+"Middle fifth",
+"12%",
+"Highest-income fifth",
+"6%"
+],
+"mini_titles": [],
+"placeholder": "chart:quintile",
+"key": "quintile"
+},
+{
+"number": "Exhibit 27",
+"title": "Supercenters took 53% of food-stamp spending",
+"subtitle": "Share of food-stamp redemptions by store type, federal fiscal 2021",
+"source": "Source: U.S. Department of Agriculture. Fiscal 2021 is the latest year we could obtain by store type, and it was raised by emergency allotments. Walmart's own share is not disclosed.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Supercenters",
+"53%",
+"Supermarkets",
+"27%",
+"Other stores",
+"16%",
+"Online retailers",
+"4%"
+],
+"mini_titles": [],
+"placeholder": "chart:snap",
+"key": "snap"
+},
+{
+"number": "Exhibit 28",
+"title": "Six business models in figures",
+"subtitle": "Latest fiscal year",
+"source": "Source: our calculation from each company's filings, made the same way for all six. Kroger and Target report depreciation outside the expense line shown. Kroger's expense ratio and operating margin are before $2.9B of one-time charges; with them its expense ratio is 19.2%. Amazon includes its cloud business; its North America retail segment earned 7.0%. Model sheet: Peers.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Revenue ($B)",
+"Gross margin",
+"Operating expenses / revenue",
+"Operating margin",
+"Capex / revenue",
+"ROIC, five-year average",
+"Fee income"
+],
+[
+"Walmart",
+"713",
+"24.9%",
+"20.7%",
+"4.2%",
+"3.7%",
+"13%",
+"1.5% of revenue"
+],
+[
+"Costco",
+"303",
+"12.8%",
+"9.0%",
+"3.9%",
+"2.1%",
+"26%",
+"Fees are 51% of operating profit"
+],
+[
+"Kroger",
+"148",
+"23.3%",
+"17.3%",
+"3.2%",
+"2.6%",
+"8%",
+"$1.5B of profit"
+],
+[
+"Target",
+"105",
+"27.9%",
+"20.6%",
+"4.9%",
+"3.6%",
+"16%",
+"2.0% of sales"
+],
+[
+"Dollar General",
+"43",
+"30.7%",
+"25.5%",
+"5.2%",
+"2.9%",
+"11%",
+"Not stated"
+],
+[
+"Amazon",
+"717",
+"50.3%",
+"",
+"11.2%",
+"18.4%",
+"13%",
+"41% of revenue"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 29",
+"title": "Costco earns 29% on capital with a 3% after-tax margin; Walmart earns 14% with 3.6%",
+"subtitle": "After-tax operating margin against capital turnover, latest fiscal year; dashed lines join points of equal ROIC",
+"source": "Source: each company's filings; our calculation. FY2026 uses that year's tax charge of 13.9% of operating income; at 24% the after-tax margin is 3.2% and ROIC 12.7%. Model sheets: History and Peers.",
+"classes": [
+"exhibit",
+"chart",
+"tall"
+],
+"cells": [],
+"texts": [
+"0%",
+"2%",
+"4%",
+"6%",
+"8%",
+"10%",
+"12%",
+"2x",
+"4x",
+"6x",
+"8x",
+"10x",
+"Revenue per $1 of invested capital",
+"After-tax operating margin",
+"ROIC 10%",
+"ROIC 20%",
+"ROIC 30%",
+"Walmart FY2012",
+"Walmart FY2026",
+"Costco",
+"Kroger",
+"Target",
+"Dollar General",
+"Amazon"
+],
+"mini_titles": [],
+"placeholder": "chart:roic_path",
+"key": "roic_path"
+},
+{
+"number": "Exhibit 30",
+"title": "Costco gained a point in fourteen years, Target and Dollar General lost 2.6 and 4.9 points, and Amazon gained nine",
+"subtitle": "Operating margin, fifteen fiscal years; the grey line is Walmart",
+"source": "Source: each company's filings. Kroger's latest year is 3.2% before one-time charges. Amazon includes its cloud business. Model sheet: Peers.",
+"classes": [
+"exhibit",
+"chart",
+"tall"
+],
+"cells": [],
+"texts": [
+"0%",
+"4%",
+"8%",
+"12%",
+"Costco: 2.8% to 3.9%",
+"0%",
+"4%",
+"8%",
+"12%",
+"Kroger: 1.4% to 1.3%",
+"0%",
+"4%",
+"8%",
+"12%",
+"Target: 7.5% to 4.9%",
+"0%",
+"4%",
+"8%",
+"12%",
+"Dollar General: 10.1% to 5.2%",
+"0%",
+"4%",
+"8%",
+"12%",
+"Amazon: 1.8% to 11.2%",
+"Dark line: the competitor.",
+"Grey line: Walmart, 5.9% to 4.2%.",
+"Fourteen years earlier to the",
+"latest fiscal year."
+],
+"mini_titles": [],
+"placeholder": "chart:peer_panels",
+"key": "peer_panels"
+},
+{
+"number": "Exhibit 31",
+"title": "Costco and Kroger say they pass fee income to customers; Amazon's margin rose as fee income grew and delivery costs fell",
+"subtitle": "Fee income and the FY2027 tariff refunds at Walmart and five competitors",
+"source": "Source: each company's latest annual report and quarterly releases. Walmart's tariff figures are from its 10-Q for the quarter to July 31, 2026. Dollar General (not shown) reported a second-quarter margin of 6.8% that included 0.7 points of refunds.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Fee income",
+"What happened to it",
+"Tariff refunds"
+],
+[
+"Walmart",
+"Advertising and membership fees: 1.5% of revenue",
+"Kept 28% to 57% (FY2024 to FY2026)",
+"Received 0.8 points of first-half sales; margin rose 0.4 points"
+],
+[
+"Costco",
+"Membership fees: half of operating profit",
+"Holds or cuts prices when costs rise. Margin rose from 2.8% to 3.9% since FY2012, mostly through lower expenses",
+"Says the majority goes to member value"
+],
+[
+"BJ's",
+"Membership fees: 61% of operating profit",
+"Operating profit before fees was flat in its latest year",
+""
+],
+[
+"Kroger",
+"$1.5B of profit from advertising, data and financial services",
+"Its 10-K says retail media profit is reinvested in lower prices. Margin before one-time charges is where it was ten years ago",
+""
+],
+[
+"Target",
+"Advertising and other non-merchandise revenue: 2.0% of sales",
+"Margin fell from 8.4% to 4.9% in four years, starting with markdowns to clear excess inventory",
+"Guided margin of 6.2% includes 1.1 points of refunds"
+],
+[
+"Amazon",
+"Advertising, seller services and subscriptions: 41% of revenue",
+"North America retail went from a loss in 2022 to a 7% margin in 2025",
+""
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 32",
+"title": "Walmart gained 58 bp and gave back 56 bp",
+"subtitle": "Change in the consolidated operating margin, FY2024 to FY2026, in basis points of net sales",
+"source": "Source: Walmart FY2026 10-K. The four expense items sum to the rise in operating expenses. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Gross profit rate",
+"+48 bp",
+"Membership and other income",
+"+10 bp",
+"Depreciation and amortization",
+"(17 bp)",
+"Walmart's own advertising",
+"(8 bp)",
+"Stock-based compensation",
+"(18 bp)",
+"U.S. liability claims",
+"(13 bp)",
+"Net change in operating margin",
+"+2 bp"
+],
+"mini_titles": [],
+"placeholder": "chart:bridge_bp",
+"key": "bridge_bp"
+},
+{
+"number": "Exhibit 33",
+"title": "E-commerce grew from 16% of net sales to 21% in two years",
+"subtitle": "E-commerce net sales by segment, $B",
+"source": "Source: Walmart FY2026 10-K. In the quarter to October 2026 the share was 24%.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$25",
+"$50",
+"$75",
+"$100",
+"$125",
+"$150",
+"$175",
+"FY2024: 15.6% of net sales",
+"$100B",
+"FY2025: 17.9% of net sales",
+"$121B",
+"FY2026: 21.3% of net sales",
+"$150B",
+"Walmart U.S.",
+"International",
+"Sam's Club"
+],
+"mini_titles": [],
+"placeholder": "chart:ecom",
+"key": "ecom"
+},
+{
+"number": "Exhibit 34",
+"title": "Amazon spends 30% of sales on fulfillment and shipping; Walmart does not disclose its cost",
+"subtitle": "What each retailer reports about the cost and profit of online orders",
+"source": "Source: each company's latest annual report and earnings calls.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Online share of sales",
+"Cost disclosed",
+"Profit disclosed"
+],
+[
+"Walmart",
+"21% (FY2026)",
+"None. Automated centers more than 20% cheaper a unit",
+"\"Pretty close to breakeven\" before advertising; incremental margin above 12%"
+],
+[
+"Amazon",
+"Mostly online",
+"Fulfillment 15.2% and shipping 14.3% of sales (2025)",
+"North America segment margin 7.0%"
+],
+[
+"Target",
+"20.6%; 97.6% filled from stores",
+"Supply chain and digital fulfillment 7.2% of sales",
+"None"
+],
+[
+"Kroger",
+"About 11%",
+"Wrote off $2.5B on three automated centers",
+"\"Set to be profitable\" in fiscal 2026 for the first time"
+],
+[
+"Costco",
+"11%",
+"None",
+"None"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 35",
+"title": "Walmart U.S. supplies about 60% of the base case's growth",
+"subtitle": "Contribution to revenue growth by segment, in percentage points; FY2024 to FY2026 reported, FY2027 onward base case",
+"source": "Source: Walmart's annual reports for the reported years; our model, Inputs sheet, for the forecast.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0%",
+"1%",
+"2%",
+"3%",
+"4%",
+"5%",
+"6%",
+"7%",
+"FY24",
+"6.0%",
+"FY25",
+"5.1%",
+"FY26",
+"4.7%",
+"FY27",
+"5.1%",
+"FY28",
+"4.7%",
+"FY29",
+"4.6%",
+"FY30",
+"4.3%",
+"FY31",
+"4.1%",
+"FY32",
+"3.8%",
+"FY33",
+"3.5%",
+"FY34",
+"3.3%",
+"FY35",
+"3.3%",
+"FY36",
+"3.1%",
+"Walmart U.S.",
+"International",
+"Sam's Club",
+"Membership and other"
+],
+"mini_titles": [],
+"placeholder": "chart:rev_build",
+"key": "rev_build"
+},
+{
+"number": "Exhibit 36",
+"title": "The base case raises the Walmart U.S. gross margin by 1.5 points and keeps 57% of the gain",
+"subtitle": "Three scenarios in FY2036, and where each margin comes from",
+"source": "Source: our calculation from the model's Inputs sheet, where the segment forecast drives each scenario's growth and margin. Segment gross margins are on net sales and the company's is on total revenue. Pessimistic: gains go into price and fee growth slows. Optimistic: advertising, membership and e-commerce economics keep compounding. We put no odds on the scenarios.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"FY2026 actual",
+"Pessimistic",
+"Base",
+"Optimistic"
+],
+[
+"Revenue growth a year, ten years",
+"",
+"3.0%",
+"4.0%",
+"4.6%"
+],
+[
+"Walmart U.S. gross margin",
+"27.5%",
+"27.6%",
+"29.0%",
+"29.5%"
+],
+[
+"Walmart International gross margin",
+"21.4%",
+"21.0%",
+"22.0%",
+"22.5%"
+],
+[
+"Sam's Club gross margin",
+"11.3%",
+"11.0%",
+"11.5%",
+"11.7%"
+],
+[
+"Membership and other income ($B)",
+"6.8",
+"13.8",
+"17.8",
+"22.0"
+],
+[
+"Company gross margin",
+"24.9%",
+"25.1%",
+"26.4%",
+"27.0%"
+],
+[
+"Operating expenses / revenue",
+"20.7%",
+"21.4%",
+"21.4%",
+"21.3%"
+],
+[
+"Operating margin",
+"4.2%",
+"3.7%",
+"5.0%",
+"5.7%"
+],
+[
+"Share of the gross margin gain kept",
+"",
+"none",
+"57%",
+"74%"
+],
+[
+"Value per share",
+"",
+"$21",
+"$36",
+"$44"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 37",
+"title": "The base case adds $16B of gross profit and keeps $9B",
+"subtitle": "Operating profit in FY2036 above what FY2026 margins would give on the same revenue, $B",
+"source": "Source: our model, Inputs sheet. The membership bar is its growth above the company's, at its 97% margin less the company's gross margin. Walmart U.S. falls from 68% of revenue to 65%, which is the mix effect.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Walmart U.S. gross margin",
+"+$10.2B",
+"International and Sam's Club margins",
+"+$1.6B",
+"Membership and other income",
+"+$5.6B",
+"Mix of the retail segments",
+"($1.4B)",
+"Added gross profit",
+"+$16.0B",
+"Operating expenses",
+"($6.9B)",
+"Added operating profit",
+"+$9.1B"
+],
+"mini_titles": [],
+"placeholder": "chart:bridge_36",
+"key": "bridge_36"
+},
+{
+"number": "Exhibit 38",
+"title": "The price needs fee revenue to grow 20% a year with 64% of the increase kept",
+"subtitle": "Operating profit advertising and membership could add by FY2036, $B (an illustration)",
+"source": "Source: our calculation from the model's Sensitivity sheet. Growth rates and shares kept are illustrative. Marketplace is excluded. Both requirements are operating profit beyond today's margin on base-case revenue; the price's is the 7.3% margin of Exhibit 48.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"10% growth a year",
+"15% growth a year",
+"20% growth a year"
+],
+[
+"Fee revenue in FY2036 ($10.8B in FY2026)",
+"28.0",
+"43.7",
+"66.9"
+],
+[
+"Increase beyond growing in line with revenue",
+"12.0",
+"27.7",
+"50.9"
+],
+[
+"Operating profit if 25% of the increase is kept",
+"3.0",
+"6.9",
+"12.7"
+],
+[
+"Operating profit if 50% is kept",
+"6.0",
+"13.9",
+"25.5"
+],
+[
+"Share that must be kept for our base case ($9.1B)",
+"75%",
+"33%",
+"18%"
+],
+[
+"Share that must be kept for the share price ($32.4B)",
+"more than all",
+"more than all",
+"64%"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 39",
+"title": "Net new investment takes $16B of FY2027's $25B of NOPAT and $12B of FY2036's $40B",
+"subtitle": "Base-case NOPAT split into net new investment and free cash flow, $B",
+"source": "Source: our model, Cases sheet. Net new investment is the added revenue divided by the sales-to-capital assumption. The financial appendix shows every year.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$10",
+"$20",
+"$30",
+"$40",
+"FY2027",
+"$24.7B",
+"FY2028",
+"$26.4B",
+"FY2029",
+"$28.4B",
+"FY2030",
+"$30.2B",
+"FY2031",
+"$31.9B",
+"FY2032",
+"$33.8B",
+"FY2033",
+"$35.5B",
+"FY2034",
+"$37.2B",
+"FY2035",
+"$38.8B",
+"FY2036",
+"$40.4B",
+"Free cash flow",
+"Net new investment"
+],
+"mini_titles": [],
+"placeholder": "chart:nopat_split",
+"key": "nopat_split"
+},
+{
+"number": "Exhibit 40",
+"title": "Capex ran close to depreciation from FY2017 to FY2021 and is now almost twice it",
+"subtitle": "Capital expenditure and depreciation and amortization, $B",
+"source": "Source: Walmart's filings. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$10",
+"$20",
+"$30",
+"FY12",
+"FY13",
+"FY14",
+"FY15",
+"FY16",
+"FY17",
+"FY18",
+"FY19",
+"FY20",
+"FY21",
+"FY22",
+"FY23",
+"FY24",
+"FY25",
+"FY26",
+"Capital expenditure",
+"Depreciation and amortization"
+],
+"mini_titles": [],
+"placeholder": "chart:capex_da",
+"key": "capex_da"
+},
+{
+"number": "Exhibit 41",
+"title": "Terminal value is 64% of our enterprise value, and our whole forecast explains under a third of the price",
+"subtitle": "Enterprise value by period, base case, against enterprise value at the share price",
+"source": "Source: our calculation from the model's Cases sheet.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Our base case",
+"$333B",
+"At the share price",
+"$1104B",
+"Ten years of cash flow $119B",
+"Terminal value $215B (64%)",
+"Beyond our forecast $771B"
+],
+"mini_titles": [],
+"placeholder": "chart:ev_split",
+"key": "ev_split"
+},
+{
+"number": "Exhibit 42",
+"title": "Debt, leases and minority interests, net of cash, take $47B, leaving $286B for 8.0B shares",
+"subtitle": "From enterprise value to equity value, base case, $B",
+"source": "Source: our model, Inputs and DCF sheets. January 2026 balances. Finance leases are deducted; operating leases (a present value of about $15.6B) stay in operating costs. Noncontrolling interests are at book value.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Enterprise value",
+"$333.5B",
+"Cash",
+"$10.7B",
+"Short-term borrowings",
+"($6.6B)",
+"Long-term debt",
+"($38.2B)",
+"Finance leases",
+"($6.8B)",
+"Noncontrolling interests",
+"($6.6B)",
+"Equity value",
+"$286.1B"
+],
+"mini_titles": [],
+"placeholder": "chart:ev_bridge",
+"key": "ev_bridge"
+},
+{
+"number": "Exhibit 43",
+"title": "Method and forecast changes take the value from $36 to $110, and $22 is not reached on this path",
+"subtitle": "Value per share: each step is a full recalculation that adds one change to the last",
+"source": "Source: our model, Cases sheet.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Standard method, today's rates",
+"$36",
+"New investment earns 15% in perpetuity",
+"+$14, to $50",
+"Median interest rates",
+"+$16, to $66",
+"August 2021 rates in place of the median",
+"+$24, to $90",
+"Our optimistic forecast",
+"+$20, to $110",
+"Not reached on this path",
+"$22",
+"Share price",
+"$132"
+],
+"mini_titles": [],
+"placeholder": "chart:value",
+"key": "value"
+},
+{
+"number": "Exhibit 44",
+"title": "Value per share ranges from $36 to $93 across method and rates",
+"subtitle": "Value per share by the return on new capital after year ten and by the rates used; base-case forecast",
+"source": "Source: our model, Sensitivity sheet. Each cell is a full recalculation.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Today's rates",
+"Median rates, last ten years",
+"August 2021 rates"
+],
+[
+"Return equals the cost of capital (standard method)",
+"$36",
+"$51",
+"$76"
+],
+[
+"15% in perpetuity",
+"$50",
+"$66",
+"$90"
+],
+[
+"25% in perpetuity",
+"$58",
+"$71",
+"$93"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 45",
+"title": "Today's rates are near the highest of the last ten years",
+"subtitle": "Treasury rate plus equity risk premium, by month",
+"source": "Source: Damodaran's monthly implied equity risk premium and matched Treasury rate. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"4%",
+"5%",
+"6%",
+"7%",
+"8%",
+"9%",
+"10%",
+"2017",
+"2019",
+"2021",
+"2023",
+"2025",
+"Sum of medians 7.5%",
+"August 2021: 5.5%",
+"Today 9.35%"
+],
+"mini_titles": [],
+"placeholder": "chart:rates",
+"key": "rates"
+},
+{
+"number": "Exhibit 46",
+"title": "At today's margin, three more points of growth a year add $1 to $14 a share",
+"subtitle": "Value per share with the operating margin held at the FY2026 level, by extra revenue growth and method",
+"source": "Source: the valuation engine's cases, quoted on the model's Inputs sheet. Each extra dollar of revenue needs net new investment at the base case's sales-to-capital ratio.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Revenue growth, FY2027 to FY2036",
+"Standard method, today's rates",
+"15% return, today's rates",
+"15% return, median rates",
+"15% return, August 2021 rates"
+],
+[
+"Base-case growth",
+"$28",
+"$40",
+"$53",
+"$73"
+],
+[
+"+1 point a year",
+"$29",
+"$41",
+"$56",
+"$77"
+],
+[
+"+2 points a year",
+"$29",
+"$43",
+"$58",
+"$82"
+],
+[
+"+3 points a year",
+"$29",
+"$45",
+"$61",
+"$87"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": "table:growth_grid",
+"key": "growth_grid"
+},
+{
+"number": "Exhibit 47",
+"title": "Every version of the method needs a margin above any Walmart has reported since FY2012",
+"subtitle": "Operating margin: reported, our three scenarios, and the paths the share price requires",
+"source": "Source: our model, History, Inputs and Cases sheets. Under the standard method at today's rates the required margin is 17.0% (not shown).",
+"classes": [
+"exhibit",
+"chart",
+"tall"
+],
+"cells": [],
+"texts": [
+"3%",
+"4%",
+"5%",
+"6%",
+"7%",
+"8%",
+"9%",
+"10%",
+"FY2012",
+"FY2016",
+"FY2020",
+"FY2024",
+"FY2028",
+"FY2032",
+"FY2036",
+"forecast",
+"Highest since FY2012: 5.9%",
+"Our base case 5.0%",
+"Optimistic 5.7%",
+"Pessimistic 3.7%",
+"Needed: 15% return, 2021 rates 7.3%",
+"Needed: 15% return, median rates 9.8%",
+"Reported"
+],
+"mini_titles": [],
+"placeholder": "chart:required",
+"key": "required"
+},
+{
+"number": "Exhibit 48",
+"title": "Across method and rates, the price requires a margin of 7.1% to 17.0%",
+"subtitle": "Operating margin in FY2036 that makes value equal the share price",
+"source": "Source: our model, Sensitivity sheet. Walmart's highest operating margin since FY2012 was 5.9%, and our base case reaches 5.0%.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Today's rates",
+"Median rates, last ten years",
+"August 2021 rates"
+],
+[
+"Return equals the cost of capital (standard method)",
+"17.0%",
+"12.5%",
+"8.5%"
+],
+[
+"15% in perpetuity",
+"12.6%",
+"9.8%",
+"7.3%"
+],
+[
+"25% in perpetuity",
+"11.0%",
+"9.1%",
+"7.1%"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 49",
+"title": "Value reaches the price only above a 7% margin, with a 15% return at August 2021 rates",
+"subtitle": "Value per share by FY2036 operating margin and method; bold where value is at or above $132",
+"source": "Source: our model, Sensitivity sheet. The margin rises in equal steps from the FY2027 forecast. Value is linear in the margin path, so each cell is exact.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Operating margin in FY2036",
+"Standard method, today's rates",
+"15% return, median rates",
+"15% return, August 2021 rates"
+],
+[
+"4%",
+"$27",
+"$51",
+"$70"
+],
+[
+"5%",
+"$35",
+"$65",
+"$89"
+],
+[
+"6%",
+"$43",
+"$79",
+"$108"
+],
+[
+"7%",
+"$51",
+"$93",
+"$127"
+],
+[
+"8%",
+"$59",
+"$107",
+"$146"
+],
+[
+"9%",
+"$67",
+"$121",
+"$165"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": "table:value_grid",
+"key": "value_grid"
+},
+{
+"number": "Exhibit 50",
+"title": "The market pays Costco's multiple for half Costco's return on capital",
+"subtitle": "Enterprise value over operating income, against five-year average ROIC",
+"source": "Source: prices at the November 25, 2026 close and latest fiscal-year balances from Yahoo Finance; operating income and ROIC from each company's filings, calculated the same way for all six. Kroger's operating income is before $2.9B of one-time charges. Model sheet: Peers.",
+"classes": [
+"exhibit",
+"chart",
+"tall"
+],
+"cells": [],
+"texts": [
+"0x",
+"10x",
+"20x",
+"30x",
+"40x",
+"0%",
+"10%",
+"20%",
+"30%",
+"Return on invested capital, five-year average",
+"EV / operating income",
+"Walmart 37x",
+"Costco 40x",
+"Kroger 13x",
+"Target 18x",
+"Dollar General 21x",
+"Amazon 33x"
+],
+"mini_titles": [],
+"placeholder": "chart:multiples",
+"key": "multiples"
+},
+{
+"number": "Exhibit 51",
+"title": "Our values put Walmart at 12x to 20x operating income, close to where Kroger, Target and Dollar General trade (13x to 21x)",
+"subtitle": "Latest fiscal year; prices at the November 25, 2026 close",
+"source": "Source: as Exhibit 50; the two Walmart rows are our calculation from the Peers sheet. Debt includes lease obligations as the data source reports them. Kroger's market value over net income is 43x after one-time charges and is not comparable. Amazon includes its cloud business. Model sheet: Peers.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"Market value / net income",
+"EV / operating income",
+"EV / invested capital",
+"ROIC, five-year average",
+"Operating margin"
+],
+[
+"Walmart",
+"48x",
+"37x",
+"6.2x",
+"13%",
+"4.2%"
+],
+[
+"Costco",
+"52x",
+"40x",
+"15.0x",
+"26%",
+"3.9%"
+],
+[
+"Kroger",
+"n.m.",
+"13x",
+"1.8x",
+"8%",
+"3.2%"
+],
+[
+"Target",
+"21x",
+"18x",
+"2.6x",
+"16%",
+"4.9%"
+],
+[
+"Dollar General",
+"20x",
+"21x",
+"1.9x",
+"11%",
+"5.2%"
+],
+[
+"Amazon",
+"34x",
+"33x",
+"6.3x",
+"13%",
+"11.2%"
+],
+[
+"Walmart at $66 (top of our range)",
+"24x",
+"20x",
+"3.3x",
+"",
+""
+],
+[
+"Walmart at $36 (our standard value)",
+"13x",
+"12x",
+"1.9x",
+"",
+""
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": "table:multiples",
+"key": "multiples"
+},
+{
+"number": "Exhibit 52",
+"title": "Walmart's multiple of earnings went from 14x to 48x in fifteen years",
+"subtitle": "Share price over trailing diluted EPS at each fiscal year end; dashed lines show the multiple at our values",
+"source": "Source: Walmart's filings for EPS; Yahoo Finance for split-adjusted prices on the last trading day of each January. FY2018 and FY2019 earnings were depressed by one-time charges. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"0x",
+"10x",
+"20x",
+"30x",
+"40x",
+"50x",
+"FY2012",
+"FY2014",
+"FY2016",
+"FY2018",
+"FY2020",
+"FY2022",
+"FY2024",
+"FY2026",
+"At $66: 24x",
+"At $36: 13x",
+"November 2026: 48x",
+"14x"
+],
+"mini_titles": [],
+"placeholder": "chart:pe_hist",
+"key": "pe_hist"
+},
+{
+"number": "Exhibit 53",
+"title": "Five signals, and the level at which each would move us",
+"subtitle": "What we are watching",
+"source": "Source: Walmart's filings and guidance; values from the model's Inputs sheet (quoted engine cases).",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Signal",
+"Today",
+"What would change our view",
+"Next reading"
+],
+[
+"FY2028 guidance",
+"FY2027 guidance implies about 4.3% on reported operating income (4.5% on Walmart's adjusted figure), including tariff refunds",
+"An implied margin above 4.5% on reported operating income over total revenue, the best of the last five years, without refunds",
+"February 2027 (expected)"
+],
+[
+"FY2029 guidance",
+"Management's framework: operating profit growing faster than sales",
+"A second year at that level",
+"February 2028 (expected)"
+],
+[
+"Walmart U.S. gross margin",
+"27.5%, up 0.7 points in two years",
+"Still rising. If it stops, our value falls to $28",
+"Each quarter"
+],
+[
+"Walmart U.S. operating margin",
+"5.2%",
+"Moving toward the 7% that management has called an opportunity",
+"Each quarter"
+],
+[
+"Membership and other income",
+"$6.8B, growing 18% in our FY2027 forecast",
+"Growth holding up. If it slows sharply, our value falls to $31",
+"Each quarter"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 54",
+"title": "Fuel and liability claims have added about $3B of annual cost; food stamps, drug pricing and shopping agents are not sized",
+"subtitle": "Risks, with the size the documents give and the line of the forecast each would hit",
+"source": "Source: Walmart FY2026 10-K, quarterly report and earnings calls; Congressional Research Service. The pessimistic case ($21 a share) is our measure of several of these arriving together.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Risk",
+"How it works",
+"Size in the documents",
+"Line it hits"
+],
+[
+"Fuel and transportation",
+"Diesel and freight in distribution and delivery",
+"More than $2B of extra cost in FY2027; diesel up 42% on 2025",
+"Operating expenses"
+],
+[
+"Liability claims",
+"The cost of settling claims is rising across retail",
+"About $0.9B more in FY2026, and still rising",
+"Operating expenses"
+],
+[
+"Tariffs",
+"Under a third of U.S. sales are imported; the $2.9B was substantially all the refunds Walmart requested",
+"About $2.9B of refunds received; new 10% to 12.5% duties from July 2026 with no refund route",
+"Gross margin"
+],
+[
+"Food stamps",
+"Supercenters take more than half of redemptions",
+"Federal cuts of almost $187B over ten years",
+"Revenue growth"
+],
+[
+"Drug pricing",
+"Medicare's negotiated prices lower branded drug sales",
+"7 to 9 points off health and wellness comparable sales each quarter in FY2027; management reports no profit effect",
+"Revenue growth"
+],
+[
+"AI shopping agents",
+"Agents compare prices and may move advertising elsewhere",
+"Not sized",
+"Fee income"
+],
+[
+"India",
+"Enforcement notices and foreign-ownership limits on e-commerce",
+"Not sized; about $3B of stock compensation vests if PhonePe lists",
+"International; noncontrolling interests"
+],
+[
+"Pricing and supplier laws",
+"State laws on pricing with personal data; supplier-discount enforcement",
+"Bills in at least 22 states in 2026",
+"Fee income; gross margin"
+],
+[
+"Contingent claims",
+"Indemnities given on divestitures",
+"Up to $3.4B, of which $0.7B is recorded",
+"Equity bridge"
+],
+[
+"Membership bundle",
+"The $120 bundle moves fees between Walmart+ and Sam's Club",
+"Weighs on Sam's Club profit until late FY2028",
+"Membership income"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 55",
+"title": "Scale and density pass the test against supermarkets; fee income is a benefit with no barrier",
+"subtitle": "Eight possible sources of advantage, each tested for a benefit and a barrier",
+"source": "Source: our assessment from the evidence in this report. Model sheet: Advantage.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Source of advantage",
+"Benefit shown",
+"Barrier shown",
+"Verdict"
+],
+[
+"Scale and density",
+"Yes. Lower shelf prices, and an operating margin above Kroger's over five years.",
+"Yes. A rival needs the same volume and store density, and large food stores are being added at under 3% a year.",
+"Present against supermarkets. Absent against Costco and Amazon."
+],
+[
+"Cornered resource: stores as a delivery network",
+"Hard to find in the accounts. U.S. online sales are close to breakeven before advertising.",
+"Yes. Kroger wrote off the automated warehouses it built to do the same job without stores.",
+"Partial."
+],
+[
+"Network economies: the marketplace",
+"Too early to show.",
+"Too early to show.",
+"Open."
+],
+[
+"Switching costs",
+"Early signs. Walmart+ members spend four times what other customers do, on the company's figures.",
+"None in the core. A grocery shopper can go elsewhere next week at no cost.",
+"Absent in the core. Open for membership."
+],
+[
+"Branding",
+"None. The name promises a lower price and earns no premium.",
+"Does not arise.",
+"Absent."
+],
+[
+"Counter-positioning",
+"None for Walmart.",
+"Costco has it against Walmart. A supercenter could copy the warehouse format only by giving up more than half its gross margin.",
+"Absent. It is a rival's advantage."
+],
+[
+"Process power",
+"Unproven. Running costs take a larger share of sales than in fiscal 2012.",
+"Unproven.",
+"Open."
+],
+[
+"Fee income: advertising, membership, seller services",
+"Yes. About $11B of revenue from the two lines the company discloses.",
+"None. Rivals have the same income and spend it on price, as Kroger's annual report says.",
+"A benefit with no barrier. This is the advantage the market price requires."
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": "table:advantage",
+"key": "advantage"
+},
+{
+"number": "Exhibit 56",
+"title": "The Walton family's holding company owns 44%",
+"subtitle": "Ownership of Walmart's shares, April 2026",
+"source": "Source: Walmart proxy statement, April 2026.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Walton Enterprises 44%",
+"Other shareholders 56%",
+"Directors and officers: under 1%"
+],
+"mini_titles": [],
+"placeholder": "chart:owner",
+"key": "owner"
+},
+{
+"number": "Exhibit 57",
+"title": "Two-thirds of the CEO's target pay is performance shares measured on ROI and sales over one year",
+"subtitle": "Chief executive's target pay by element, FY2026",
+"source": "Source: Walmart proxy statement, April 2026. The return measure used for pay was 15.7% in FY2026, against 15.1% as Walmart reports it and 14.4% on our calculation. FY2026 uses that year's tax charge of 13.9% of operating income; at 24% the after-tax margin is 3.2% and ROIC 12.7%.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Performance shares, on ROI and sales: 68%",
+"Annual cash incentive, on operating income and sales: 14%",
+"Restricted stock 12%, salary 6%"
+],
+"mini_titles": [],
+"placeholder": "chart:paymix",
+"key": "paymix"
+},
+{
+"number": "Exhibit 58",
+"title": "Management missed its expense target of FY2013 and has raised FY2027 guidance twice",
+"subtitle": "What management said it would do, and what happened",
+"source": "Source: Walmart's annual reports, investor meetings and earnings releases. Adjusted operating income was $31.0B in FY2026 against $29.8B reported; the model uses reported figures.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Target",
+"Set",
+"Outcome"
+],
+[
+"Cut operating expenses by at least 1 point of sales in five years",
+"FY2013",
+"The ratio rose from 18.9% to 21.3% by FY2018"
+],
+[
+"Grow operating income faster than sales",
+"Before FY2014",
+"Missed in FY2014 and FY2015"
+],
+[
+"Sales growth of about 4% a year with operating income growing faster; capex of 3.0% to 3.5% of sales",
+"April 2025",
+"FY2026 revenue up 4.7% and reported operating income up 1.6%; capex 3.8% of net sales, guided to about 4.0% in FY2027"
+],
+[
+"U.S. e-commerce profitable in FY2026",
+"April 2025",
+"Profitable from the first quarter of FY2026; \"pretty close to breakeven\" before advertising in FY2027"
+],
+[
+"FY2027 adjusted operating income growth",
+"February 2026: 6.0% to 8.0%",
+"Raised in August to 7.0% to 8.5% and in November to 8.0% to 8.6%"
+],
+[
+"Walmart U.S. operating margin of about 7% within the planning horizon",
+"April 2026",
+"5.2% in FY2026"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 59",
+"title": "Half of fifteen years' operating cash flow went to capex and 42% to shareholders",
+"subtitle": "Uses of $445B of operating cash flow, FY2012 to FY2026",
+"source": "Source: Walmart's filings. Model sheet: History.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"Capital expenditure",
+"$216B, 49%",
+"Share repurchases",
+"$93B, 21%",
+"Dividends",
+"$92B, 21%",
+"Acquisitions",
+"$25B, 6%",
+"Debt, cash and other",
+"$19B, 4%"
+],
+"mini_titles": [],
+"placeholder": "chart:cash",
+"key": "cash"
+},
+{
+"number": "Exhibit 60",
+"title": "Walmart has paid more for its shares each year, and now pays above every value our forecasts support",
+"subtitle": "Average price paid on share repurchases, against our values and the share price",
+"source": "Source: Walmart FY2026 10-K and third-quarter FY2027 release; the last price is cash ($7.8B) divided by shares (67.0M). Model sheets: History and Cases.",
+"classes": [
+"exhibit",
+"chart"
+],
+"cells": [],
+"texts": [
+"$0",
+"$40",
+"$80",
+"$120",
+"$51",
+"FY2024",
+"$73",
+"FY2025",
+"$95",
+"FY2026",
+"$116",
+"Nine months to Oct. 2026",
+"Share price $132",
+"Top of our range $66",
+"Our standard value $36"
+],
+"mini_titles": [],
+"placeholder": "chart:buyback",
+"key": "buyback"
+},
+{
+"number": "Exhibit 61",
+"title": "Debt and finance leases are 1.7x operating profit; all three agencies rate Walmart AA",
+"subtitle": "Debt, leases and working capital at January 31, 2026, $B",
+"source": "Source: Walmart FY2026 10-K and third-quarter FY2027 release. Most U.S. stores are owned (3,728 of 4,611).",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"",
+"$B",
+"Note"
+],
+[
+"Short-term borrowings",
+"6.6",
+"$12.3B at October 31, 2026"
+],
+[
+"Long-term debt",
+"38.2",
+"About 27% at variable rates; $3.0B and C$5.0B issued in October 2026"
+],
+[
+"Finance leases",
+"6.8",
+"Deducted in our bridge to equity"
+],
+[
+"Debt including finance leases",
+"51.5",
+"$64.3B at October 31, 2026"
+],
+[
+"Operating leases, present value",
+"15.6",
+"Kept in operating costs in our valuation"
+],
+[
+"Working capital",
+"(22.6)",
+"A deficit: suppliers in its finance programs are paid in 30 to 90 days"
+],
+[
+"Credit ratings",
+"",
+"AA (S&P), Aa2 (Moody's), AA (Fitch)"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+},
+{
+"number": "Exhibit 62",
+"title": "Eighty years in twenty dates",
+"subtitle": "Formats, markets entered and left, acquisitions and leadership",
+"source": "Source: Walmart's annual reports and announcements.",
+"classes": [
+"exhibit",
+"tbl"
+],
+"cells": [
+[
+"Date",
+"Event"
+],
+[
+"1945",
+"Sam Walton opens a franchised variety store in Newport, Arkansas"
+],
+[
+"1962",
+"First discount store"
+],
+[
+"1970",
+"Initial public offering"
+],
+[
+"1983",
+"First Sam's Club"
+],
+[
+"1988",
+"First supercenter"
+],
+[
+"1991",
+"First step abroad: a joint venture in Mexico"
+],
+[
+"1998",
+"First Neighborhood Market"
+],
+[
+"FY2016",
+"New wage structure for U.S. store employees; about $0.9B of store closures announced"
+],
+[
+"FY2017",
+"Yihaodian (China) sold to JD.com"
+],
+[
+"August 2018",
+"Majority stakes in Flipkart and PhonePe (India) acquired"
+],
+[
+"FY2019",
+"Majority of Walmart Brazil sold, at a $4.8B loss"
+],
+[
+"FY2021 to FY2022",
+"Asda (U.K.) and Japan divested, at an $8.3B loss, removing $32.6B of sales"
+],
+[
+"FY2023",
+"About $3.3B accrued for opioid settlements"
+],
+[
+"February 2024",
+"3-for-1 stock split"
+],
+[
+"December 2024",
+"VIZIO acquired for about $1.9B"
+],
+[
+"April 2025",
+"Investment Community Meeting sets the financial framework"
+],
+[
+"December 2025",
+"Listing moves from the NYSE to Nasdaq"
+],
+[
+"February 2026",
+"John Furner becomes CEO; $30B buyback authorized"
+],
+[
+"May 2026",
+"Sam's Club membership fees raised for the first time in almost four years"
+],
+[
+"October 2026",
+"Walmart+ and Sam's Club Plus bundled at $120 a year"
+]
+],
+"texts": [],
+"mini_titles": [],
+"placeholder": null,
+"key": null
+}
+],
+"appendix": [
+{
+"number": "",
+"title": "A1. Reported history, FY2012 to FY2019",
+"subtitle": "",
+"source": "Source: Walmart's filings; capital turnover and ROIC are our calculation. Model sheet: History.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2012",
+"FY2013",
+"FY2014",
+"FY2015",
+"FY2016",
+"FY2017",
+"FY2018",
+"FY2019"
+],
+[
+"Revenue",
+"446.5",
+"468.7",
+"476.3",
+"485.7",
+"482.1",
+"485.9",
+"500.3",
+"514.4"
+],
+[
+"Operating profit",
+"26.5",
+"27.7",
+"26.9",
+"27.1",
+"24.1",
+"22.8",
+"20.4",
+"22.0"
+],
+[
+"Gross margin",
+"25.0%",
+"24.8%",
+"24.8%",
+"24.8%",
+"25.1%",
+"25.6%",
+"25.4%",
+"25.1%"
+],
+[
+"Operating expenses / revenue",
+"19.0%",
+"18.9%",
+"19.2%",
+"19.2%",
+"20.1%",
+"21.0%",
+"21.3%",
+"20.8%"
+],
+[
+"Operating margin",
+"5.9%",
+"5.9%",
+"5.6%",
+"5.6%",
+"5.0%",
+"4.7%",
+"4.1%",
+"4.3%"
+],
+[
+"Capex",
+"13.5",
+"12.9",
+"13.1",
+"12.2",
+"11.5",
+"10.6",
+"10.1",
+"10.3"
+],
+[
+"Capital turnover",
+"3.37x",
+"3.34x",
+"3.28x",
+"3.33x",
+"3.38x",
+"3.53x",
+"3.70x",
+"3.62x"
+],
+[
+"ROIC",
+"14.5%",
+"13.6%",
+"12.0%",
+"12.2%",
+"11.0%",
+"12.1%",
+"10.3%",
+"9.1%"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A2. Reported history, FY2020 to FY2026",
+"subtitle": "",
+"source": "Source: Walmart's filings; capital turnover and ROIC are our calculation. Model sheet: History.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2020",
+"FY2021",
+"FY2022",
+"FY2023",
+"FY2024",
+"FY2025",
+"FY2026"
+],
+[
+"Revenue",
+"524.0",
+"559.2",
+"572.8",
+"611.3",
+"648.1",
+"681.0",
+"713.2"
+],
+[
+"Operating profit",
+"20.6",
+"22.5",
+"25.9",
+"20.4",
+"27.0",
+"29.3",
+"29.8"
+],
+[
+"Gross margin",
+"24.7%",
+"24.8%",
+"25.1%",
+"24.1%",
+"24.4%",
+"24.9%",
+"24.9%"
+],
+[
+"Operating expenses / revenue",
+"20.8%",
+"20.8%",
+"20.6%",
+"20.8%",
+"20.2%",
+"20.5%",
+"20.7%"
+],
+[
+"Operating margin",
+"3.9%",
+"4.0%",
+"4.5%",
+"3.3%",
+"4.2%",
+"4.3%",
+"4.2%"
+],
+[
+"Capex",
+"10.7",
+"10.3",
+"13.1",
+"16.9",
+"20.6",
+"23.8",
+"26.6"
+],
+[
+"Capital turnover",
+"3.39x",
+"3.70x",
+"3.98x",
+"4.16x",
+"4.20x",
+"4.13x",
+"3.99x"
+],
+[
+"ROIC",
+"10.8%",
+"11.9%",
+"13.1%",
+"10.0%",
+"13.3%",
+"13.6%",
+"14.4%"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A3. Forecast assumptions by scenario",
+"subtitle": "",
+"source": "Source: the saved run's segment forecast, from which the Inputs sheet computes each growth and margin path. Tax rate on operating profit: 25.0% pessimistic, 24.0% base, 23.5% optimistic.",
+"classes": [
+"exhibit",
+"wide",
+"long"
+],
+"cells": [
+[
+"",
+"FY2027",
+"FY2031",
+"FY2036"
+],
+[
+"Revenue growth: pessimistic",
+"4.5%",
+"3.0%",
+"2.2%"
+],
+[
+"Revenue growth: base",
+"5.1%",
+"4.1%",
+"3.1%"
+],
+[
+"Revenue growth: optimistic",
+"5.7%",
+"4.6%",
+"3.8%"
+],
+[
+"Walmart U.S. gross margin: pessimistic",
+"27.9%",
+"27.7%",
+"27.6%"
+],
+[
+"Walmart U.S. gross margin: base",
+"28.1%",
+"28.5%",
+"29.0%"
+],
+[
+"Walmart U.S. gross margin: optimistic",
+"28.2%",
+"28.8%",
+"29.5%"
+],
+[
+"Membership and other income ($B): pessimistic",
+"7.8",
+"11.2",
+"13.8"
+],
+[
+"Membership and other income ($B): base",
+"8.0",
+"12.7",
+"17.8"
+],
+[
+"Membership and other income ($B): optimistic",
+"8.1",
+"14.2",
+"22.0"
+],
+[
+"Company gross margin: pessimistic",
+"25.2%",
+"25.1%",
+"25.1%"
+],
+[
+"Company gross margin: base",
+"25.4%",
+"25.9%",
+"26.4%"
+],
+[
+"Company gross margin: optimistic",
+"25.5%",
+"26.2%",
+"27.0%"
+],
+[
+"Operating expenses / revenue: pessimistic",
+"21.2%",
+"21.4%",
+"21.4%"
+],
+[
+"Operating expenses / revenue: base",
+"21.0%",
+"21.2%",
+"21.4%"
+],
+[
+"Operating expenses / revenue: optimistic",
+"21.1%",
+"21.2%",
+"21.3%"
+],
+[
+"Operating margin: pessimistic",
+"4.0%",
+"3.7%",
+"3.7%"
+],
+[
+"Operating margin: base",
+"4.3%",
+"4.7%",
+"5.0%"
+],
+[
+"Operating margin: optimistic",
+"4.4%",
+"5.1%",
+"5.7%"
+],
+[
+"Sales per $1 of new capital: pessimistic",
+"2.20x",
+"2.20x",
+"2.20x"
+],
+[
+"Sales per $1 of new capital: base",
+"2.30x",
+"2.62x",
+"2.70x"
+],
+[
+"Sales per $1 of new capital: optimistic",
+"2.40x",
+"2.80x",
+"2.90x"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A4. Base-case cash flows, FY2027 to FY2031",
+"subtitle": "",
+"source": "Source: our model, Cases sheet, case 1. FY2027 counts only the part of the year after the valuation date in present value.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2027",
+"FY2028",
+"FY2029",
+"FY2030",
+"FY2031"
+],
+[
+"Revenue",
+"749.7",
+"785.3",
+"821.3",
+"857.0",
+"892.0"
+],
+[
+"Operating profit",
+"32.5",
+"34.8",
+"37.3",
+"39.7",
+"41.9"
+],
+[
+"Taxes",
+"(7.8)",
+"(8.4)",
+"(9.0)",
+"(9.5)",
+"(10.1)"
+],
+[
+"NOPAT",
+"24.7",
+"26.4",
+"28.4",
+"30.2",
+"31.9"
+],
+[
+"Net new investment",
+"(15.9)",
+"(15.0)",
+"(14.6)",
+"(14.1)",
+"(13.4)"
+],
+[
+"Free cash flow to the firm",
+"8.8",
+"11.5",
+"13.7",
+"16.1",
+"18.5"
+],
+[
+"Discount rate",
+"8.46%",
+"8.46%",
+"8.46%",
+"8.46%",
+"8.46%"
+],
+[
+"Discount factor",
+"0.986",
+"0.909",
+"0.838",
+"0.773",
+"0.712"
+],
+[
+"Present value",
+"1.5",
+"10.4",
+"11.5",
+"12.5",
+"13.2"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A5. Base-case cash flows, FY2032 to FY2036",
+"subtitle": "",
+"source": "Source: our model, Cases sheet, case 1. The terminal column capitalizes year-ten NOPAT, as the engine does.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2032",
+"FY2033",
+"FY2034",
+"FY2035",
+"FY2036",
+"Terminal"
+],
+[
+"Revenue",
+"926.1",
+"958.8",
+"990.1",
+"1022.4",
+"1054.5",
+""
+],
+[
+"Operating profit",
+"44.5",
+"46.7",
+"49.0",
+"51.1",
+"53.2",
+""
+],
+[
+"Taxes",
+"(10.7)",
+"(11.2)",
+"(11.8)",
+"(12.3)",
+"(12.8)",
+""
+],
+[
+"NOPAT",
+"33.8",
+"35.5",
+"37.2",
+"38.8",
+"40.4",
+"40.4"
+],
+[
+"Net new investment",
+"(12.6)",
+"(12.1)",
+"(11.6)",
+"(11.9)",
+"(11.9)",
+"(22.6)"
+],
+[
+"Free cash flow to the firm",
+"21.2",
+"23.3",
+"25.6",
+"26.9",
+"28.5",
+"17.8"
+],
+[
+"Discount rate",
+"8.53%",
+"8.61%",
+"8.68%",
+"8.76%",
+"8.83%",
+""
+],
+[
+"Discount factor",
+"0.656",
+"0.604",
+"0.556",
+"0.511",
+"0.470",
+""
+],
+[
+"Present value",
+"13.9",
+"14.1",
+"14.2",
+"13.7",
+"13.4",
+""
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A6. Cost of capital",
+"subtitle": "",
+"source": "Source: our model, WACC sheet. The rate holds for five years and reaches the terminal rate in year ten.",
+"classes": [
+"exhibit",
+"narrow"
+],
+"cells": [
+[
+"",
+""
+],
+[
+"Treasury rate",
+"4.94%"
+],
+[
+"Equity risk premium",
+"4.41%"
+],
+[
+"Unlevered beta (two retail sectors, equally weighted)",
+"0.815"
+],
+[
+"Relevered beta",
+"0.845"
+],
+[
+"Cost of equity",
+"8.67%"
+],
+[
+"Pretax cost of debt",
+"5.63%"
+],
+[
+"After-tax cost of debt",
+"4.22%"
+],
+[
+"Weight of equity / debt",
+"95.3% / 4.7%"
+],
+[
+"Initial discount rate (WACC)",
+"8.46%"
+],
+[
+"Relevered beta of the whole market, for the terminal rate",
+"0.933"
+],
+[
+"Terminal discount rate",
+"8.83%"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A7. Enterprise value to value per share, base case",
+"subtitle": "",
+"source": "Source: our model, DCF and Summary sheets; October figures from the third-quarter release. October shares are the third-quarter diluted weighted average.",
+"classes": [
+"exhibit",
+"narrow"
+],
+"cells": [
+[
+"$B",
+"January 2026 balances (the engine)",
+"October 2026 balances"
+],
+[
+"Enterprise value",
+"333.5",
+"333.5"
+],
+[
+"Cash",
+"10.7",
+"13.4"
+],
+[
+"Short-term borrowings",
+"(6.6)",
+"(12.3)"
+],
+[
+"Long-term debt",
+"(38.2)",
+"(45.2)"
+],
+[
+"Finance leases",
+"(6.8)",
+"(6.8)"
+],
+[
+"Noncontrolling interests",
+"(6.6)",
+"(6.5)"
+],
+[
+"Equity value",
+"286.1",
+"276.1"
+],
+[
+"Diluted shares (millions)",
+"8,011",
+"7,952"
+],
+[
+"Value per share",
+"$35.72",
+"$34.72"
+],
+[
+"Value per share with year-eleven NOPAT capitalized",
+"$37.04",
+"$36.05"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A8. Every case: value and the margin the share price requires",
+"subtitle": "",
+"source": "Source: our model, Cases sheet. Each case is a full recalculation. The margin rises in equal steps from the FY2027 forecast. Cases 22 to 25 in the model are proofs that the solved margins return the share price.",
+"classes": [
+"exhibit",
+"wide",
+"long"
+],
+"cells": [
+[
+"Case",
+"Value per share",
+"Share of the price",
+"Discount rate, year 1",
+"Margin required in FY2036"
+],
+[
+"1. Base case",
+"$35.72",
+"27%",
+"8.46%",
+"17.0%"
+],
+[
+"2. Pessimistic case",
+"$21.37",
+"16%",
+"8.46%",
+"18.9%"
+],
+[
+"3. Optimistic case",
+"$43.60",
+"33%",
+"8.46%",
+"16.1%"
+],
+[
+"4. New investment earns 15% for ever",
+"$49.74",
+"38%",
+"8.46%",
+"12.6%"
+],
+[
+"5. New investment earns 25% for ever",
+"$57.76",
+"44%",
+"8.46%",
+"11.0%"
+],
+[
+"6. Median rates of the last ten years",
+"$50.51",
+"38%",
+"6.55%",
+"12.5%"
+],
+[
+"7. Rates of August 2021",
+"$76.46",
+"58%",
+"4.71%",
+"8.5%"
+],
+[
+"8. 15% for ever, median rates",
+"$65.68",
+"50%",
+"6.55%",
+"9.8%"
+],
+[
+"9. 25% for ever, median rates",
+"$70.91",
+"54%",
+"6.55%",
+"9.1%"
+],
+[
+"10. 15% for ever, August 2021 rates",
+"$90.11",
+"68%",
+"4.71%",
+"7.3%"
+],
+[
+"11. 25% for ever, August 2021 rates",
+"$92.90",
+"70%",
+"4.71%",
+"7.1%"
+],
+[
+"12. Optimistic, 15% for ever, median rates",
+"$80.04",
+"61%",
+"6.55%",
+"9.2%"
+],
+[
+"13. Optimistic, 25% for ever, median rates",
+"$86.40",
+"65%",
+"6.55%",
+"8.6%"
+],
+[
+"14. Optimistic, 15% for ever, August 2021 rates",
+"$109.72",
+"83%",
+"4.71%",
+"6.8%"
+],
+[
+"15. Optimistic, 25% for ever, August 2021 rates",
+"$113.12",
+"86%",
+"4.71%",
+"6.6%"
+],
+[
+"16. Every discount rate 1 point lower",
+"$42.57",
+"32%",
+"7.46%",
+"14.6%"
+],
+[
+"17. Every discount rate 1 point higher",
+"$30.34",
+"23%",
+"9.46%",
+"19.7%"
+],
+[
+"18. Treasury rate 2 points lower",
+"$51.34",
+"39%",
+"6.48%",
+"12.3%"
+],
+[
+"19. Treasury rate 1 point lower",
+"$42.48",
+"32%",
+"7.47%",
+"14.6%"
+],
+[
+"20. Treasury rate 1 point higher",
+"$30.40",
+"23%",
+"9.45%",
+"19.6%"
+],
+[
+"21. Treasury rate 2 points higher",
+"$26.12",
+"20%",
+"10.44%",
+"22.4%"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A9. Income statement, FY2024 to FY2026",
+"subtitle": "",
+"source": "Source: Walmart's filings, as reported to the SEC. Model sheet: History.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2024",
+"FY2025",
+"FY2026"
+],
+[
+"Revenue",
+"648.1",
+"681.0",
+"713.2"
+],
+[
+"Cost of sales",
+"(490.1)",
+"(511.8)",
+"(535.4)"
+],
+[
+"Operating, selling, general and administrative expenses",
+"(131.0)",
+"(139.9)",
+"(147.9)"
+],
+[
+"Operating income",
+"27.0",
+"29.3",
+"29.8"
+],
+[
+"Interest expense on debt",
+"(2.3)",
+"(2.2)",
+"(2.3)"
+],
+[
+"Income taxes",
+"(5.6)",
+"(6.2)",
+"(7.2)"
+],
+[
+"Net income including noncontrolling interests",
+"16.3",
+"20.2",
+"22.3"
+],
+[
+"Net income to Walmart",
+"15.5",
+"19.4",
+"21.9"
+],
+[
+"Diluted EPS",
+"$1.91",
+"$2.41",
+"$2.73"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A10. Balance sheet, selected lines, at January 31",
+"subtitle": "",
+"source": "Source: Walmart's filings, as reported to the SEC. Model sheet: History.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2024",
+"FY2025",
+"FY2026"
+],
+[
+"Cash and cash equivalents",
+"9.9",
+"9.0",
+"10.7"
+],
+[
+"Inventories",
+"54.9",
+"56.4",
+"58.9"
+],
+[
+"Current assets",
+"76.9",
+"79.5",
+"84.9"
+],
+[
+"Property and equipment, net",
+"110.8",
+"120.0",
+"136.1"
+],
+[
+"Operating lease assets",
+"13.7",
+"13.6",
+"14.8"
+],
+[
+"Goodwill",
+"28.1",
+"28.8",
+"28.7"
+],
+[
+"Total assets",
+"252.4",
+"260.8",
+"284.7"
+],
+[
+"Accounts payable",
+"56.8",
+"58.7",
+"63.1"
+],
+[
+"Current liabilities",
+"92.4",
+"96.6",
+"107.5"
+],
+[
+"Short-term borrowings",
+"0.9",
+"3.1",
+"6.6"
+],
+[
+"Long-term debt, including the part due within a year",
+"39.6",
+"36.0",
+"38.2"
+],
+[
+"Operating lease obligations, long term",
+"12.9",
+"12.8",
+"13.9"
+],
+[
+"Walmart shareholders' equity",
+"83.9",
+"91.0",
+"99.6"
+],
+[
+"Total equity",
+"90.3",
+"97.4",
+"105.9"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A11. Cash flow, selected lines, FY2024 to FY2026",
+"subtitle": "",
+"source": "Source: Walmart's filings, as reported to the SEC. Model sheet: History.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2024",
+"FY2025",
+"FY2026"
+],
+[
+"Cash from operations",
+"35.7",
+"36.4",
+"41.6"
+],
+[
+"Capital expenditure",
+"(20.6)",
+"(23.8)",
+"(26.6)"
+],
+[
+"Cash from operations less capital expenditure",
+"15.1",
+"12.7",
+"14.9"
+],
+[
+"Depreciation and amortization (inside cash from operations)",
+"11.9",
+"13.0",
+"14.2"
+],
+[
+"Acquisitions",
+"(0.0)",
+"(1.9)",
+"(0.1)"
+],
+[
+"Share repurchases",
+"(2.8)",
+"(4.5)",
+"(8.1)"
+],
+[
+"Dividends",
+"(6.1)",
+"(6.7)",
+"(7.5)"
+],
+[
+"Cash used in investing activities",
+"(21.3)",
+"(21.4)",
+"(26.4)"
+],
+[
+"Cash used in financing activities",
+"(13.4)",
+"(14.8)",
+"(13.6)"
+]
+],
+"texts": [],
+"mini_titles": []
+},
+{
+"number": "",
+"title": "A12. The forecast by segment, three scenarios",
+"subtitle": "",
+"source": "Source: the saved run's segment forecast. Segment gross margins are on net sales. Model sheet: Inputs.",
+"classes": [
+"exhibit",
+"wide"
+],
+"cells": [
+[
+"$B",
+"FY2026",
+"FY2031",
+"FY2036",
+"Growth a year",
+"Gross margin, FY2036"
+],
+[
+"Pessimistic: Walmart U.S.",
+"483.0",
+"556.7",
+"618.2",
+"2.5%",
+"27.6%"
+],
+[
+"Pessimistic: International",
+"130.4",
+"171.2",
+"201.4",
+"4.4%",
+"21.0%"
+],
+[
+"Pessimistic: Sam's Club",
+"93.0",
+"111.5",
+"124.3",
+"2.9%",
+"11.0%"
+],
+[
+"Pessimistic: Membership and other income",
+"6.8",
+"11.2",
+"13.8",
+"7.4%",
+""
+],
+[
+"Base: Walmart U.S.",
+"483.0",
+"584.3",
+"681.3",
+"3.5%",
+"29.0%"
+],
+[
+"Base: International",
+"130.4",
+"179.5",
+"220.4",
+"5.4%",
+"22.0%"
+],
+[
+"Base: Sam's Club",
+"93.0",
+"115.7",
+"135.0",
+"3.8%",
+"11.5%"
+],
+[
+"Base: Membership and other income",
+"6.8",
+"12.7",
+"17.8",
+"10.1%",
+""
+],
+[
+"Optimistic: Walmart U.S.",
+"483.0",
+"596.7",
+"712.8",
+"4.0%",
+"29.5%"
+],
+[
+"Optimistic: International",
+"130.4",
+"189.8",
+"243.4",
+"6.4%",
+"22.5%"
+],
+[
+"Optimistic: Sam's Club",
+"93.0",
+"119.2",
+"142.9",
+"4.4%",
+"11.7%"
+],
+[
+"Optimistic: Membership and other income",
+"6.8",
+"14.2",
+"22.0",
+"12.5%",
+""
+]
+],
+"texts": [],
+"mini_titles": []
+}
+],
+"tiles": [
+[
+"$132",
+"Share price",
+"November 25, 2026"
+],
+[
+"$36",
+"Our value",
+"standard method"
+],
+[
+"$50 to $66",
+"Fairer range",
+"method adjusted for this business"
+],
+[
+"4.2%",
+"Operating margin",
+"FY2026"
+],
+[
+"5.0%",
+"Our base case",
+"FY2036"
+],
+[
+"7.3%",
+"Margin the price needs",
+"FY2036, 15% return, 2021 rates"
+]
+]
+}

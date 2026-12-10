@@ -1,0 +1,342 @@
+{
+ "about": "Trimmed from the Walmart confirmation run full-f82ba466e87f1d11 (writer draft, report.draft in state.json): the key-variable section with the writer's own margin_readings and debate exhibit lines and prose, both evidence tables as written (the validator rejects both), and for each quote of the tables a source section holding just that quote. For test_evidence_exhibits.py.",
+ "body": "# Walmart (WMT): $38.22 a share; even on favorable settings the price needs a 7.0% operating margin by FY2036 on the base case's margins raised by an amount that grows evenly to FY2036, against a 5.9% record\n\n### The debate: how far fee and mix businesses can lift the margin\n\nThe value turns on whether advertising, membership and eCommerce can lift the operating margin well above its fifteen-year record.\n\n**Exhibit {debate}. count(debate)**\n\n## 8. Operating margin, the variable the value turns on {#key_variable}\n\nOperating margin, the variable the value turns on, is operating income divided by total revenues, after every operating cost including corporate overhead. This report measures it that way throughout. The 10-K reports operating income against net sales, which gives the same 4.2% for FY2026 at one decimal [D1#mdna]. Segment margins exclude corporate costs and are a different subject.\n\n**Exhibit {margin_readings}. values(operating_margin_fy2026, operating_margin_9m_to_oct_2026)**\n\nExhibit {margin_readings} sets out every reading of the margin the evidence holds, with its window and basis. On the reported basis, which counts every cost, the margin ran from 4.0% in the nine months to October 2025 to 4.4% in the nine months to October 2026. The adjusted readings exclude the PhonePe charge, certain legal matters and reorganization costs [D4]. Those costs are real cash or share costs, and the method counts them, so the range used here is the reported one.\n",
+ "evidence_tables": [
+  {
+   "schema": "intrinsicvalue.evidence-table/1",
+   "key": "debate",
+   "name": "The debate on Walmart's margin",
+   "subtitle": "Evidence for and against a margin well above the record",
+   "columns": [
+    {
+     "name": "",
+     "kind": "label"
+    },
+    {
+     "name": "For a higher margin",
+     "kind": "text"
+    },
+    {
+     "name": "Against",
+     "kind": "text"
+    }
+   ],
+   "rows": [
+    {
+     "cells": [
+      {
+       "value": "Fee and mix businesses"
+      },
+      {
+       "text": "Walmart U.S. advertising up 37% in the quarter to October 2026",
+       "source": "D4",
+       "section": "release",
+       "quote": "Walmart U.S. advertising2 up 37%"
+      },
+      {
+       "text": "U.S. operating expenses deleveraged 45 bp on depreciation and claims",
+       "source": "D4",
+       "section": "release",
+       "quote": "Operating expense deleveraged 45 bps due primarily to depreciation expense and higher claims costs"
+      }
+     ]
+    },
+    {
+     "cells": [
+      {
+       "value": "Year-to-date margin"
+      },
+      {
+       "text": "Operating margin up 42 bp in the first half of FY2027",
+       "source": "D2",
+       "section": "mdna",
+       "quote": "Operating income as a percentage of net sales increased 89 and 42 basis points for the three and six months ended July 31, 2026"
+      },
+      {
+       "text": "About $2.9B of one-off tariff refunds in the quarter to July 2026",
+       "source": "D2",
+       "section": "mdna",
+       "quote": "During the quarter ended July 31, 2026, the Company received approximately $2.9 billion in tariff refunds pursuant to the CBP process"
+      }
+     ]
+    },
+    {
+     "cells": [
+      {
+       "value": "FY2026 result"
+      },
+      {
+       "text": "Growth in higher-margin businesses",
+       "source": "D1",
+       "section": "mdna",
+       "quote": "as well as growth in higher margin businesses globally"
+      },
+      {
+       "text": "Operating margin down 13 bp in FY2026",
+       "source": "D1",
+       "section": "mdna",
+       "quote": "Operating income as a percentage of net sales decreased 13 basis points for fiscal 2026"
+      }
+     ]
+    }
+   ],
+   "source_line": "Walmart's FY2026 10-K, second-quarter FY2027 10-Q and third-quarter FY2027 earnings release",
+   "sheet": null,
+   "chart": null
+  },
+  {
+   "schema": "intrinsicvalue.evidence-table/1",
+   "key": "margin_readings",
+   "name": "Readings of Walmart's operating margin",
+   "subtitle": "Operating income over total revenues, reported and adjusted, by window, $B unless stated; adjusted figures exclude costs the method counts",
+   "columns": [
+    {
+     "name": "",
+     "kind": "label"
+    },
+    {
+     "name": "FY2024",
+     "kind": "usd",
+     "scale": "B",
+     "decimals": 1
+    },
+    {
+     "name": "FY2025",
+     "kind": "usd",
+     "scale": "B",
+     "decimals": 1
+    },
+    {
+     "name": "FY2026",
+     "kind": "usd",
+     "scale": "B",
+     "decimals": 1
+    },
+    {
+     "name": "9M to Oct 2025",
+     "kind": "usd",
+     "scale": "B",
+     "decimals": 1
+    },
+    {
+     "name": "9M to Oct 2026",
+     "kind": "usd",
+     "scale": "B",
+     "decimals": 1
+    }
+   ],
+   "series_columns": [
+    1,
+    2,
+    3
+   ],
+   "rows": [
+    {
+     "cells": [
+      {
+       "value": "Operating income"
+      },
+      {
+       "value": 27012000000.0,
+       "source": "D1",
+       "section": "mdna",
+       "quote": "Operating income 29,825 29,348 27,012",
+       "quote_unit": "M",
+       "quote_index": 2
+      },
+      {
+       "value": 29348000000.0,
+       "source": "D1",
+       "section": "mdna",
+       "quote": "Operating income 29,825 29,348 27,012",
+       "quote_unit": "M",
+       "quote_index": 1
+      },
+      {
+       "value": 29825000000.0,
+       "source": "D1",
+       "section": "mdna",
+       "quote": "Operating income 29,825 29,348 27,012",
+       "quote_unit": "M",
+       "quote_index": 0
+      },
+      {
+       "value": 21117000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "Operating income 7,770 6,696 16.0 % 24,646 21,117 16.7 %",
+       "quote_unit": "M",
+       "quote_index": 3
+      },
+      {
+       "value": 24646000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "Operating income 7,770 6,696 16.0 % 24,646 21,117 16.7 %",
+       "quote_unit": "M",
+       "quote_index": 2
+      }
+     ]
+    },
+    {
+     "cells": [
+      {
+       "value": "Total revenues"
+      },
+      {
+       "value": 648125000000.0,
+       "source": "D1",
+       "section": "segment_note",
+       "quote": "Total revenues $ 713,163 $ 680,985 $ 648,125",
+       "quote_unit": "M",
+       "quote_index": 2
+      },
+      {
+       "value": 680985000000.0,
+       "source": "D1",
+       "section": "segment_note",
+       "quote": "Total revenues $ 713,163 $ 680,985 $ 648,125",
+       "quote_unit": "M",
+       "quote_index": 1
+      },
+      {
+       "value": 713163000000.0,
+       "source": "D1",
+       "section": "segment_note",
+       "quote": "Total revenues $ 713,163 $ 680,985 $ 648,125",
+       "quote_unit": "M",
+       "quote_index": 0
+      },
+      {
+       "value": 522507000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "Total revenues 188,835 179,496 5.2 % 554,523 522,507 6.1 %",
+       "quote_unit": "M",
+       "quote_index": 3
+      },
+      {
+       "value": 554523000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "Total revenues 188,835 179,496 5.2 % 554,523 522,507 6.1 %",
+       "quote_unit": "M",
+       "quote_index": 2
+      }
+     ]
+    },
+    {
+     "cells": [
+      {
+       "value": "Operating margin (reported, all costs)"
+      },
+      {
+       "derived": "r0c1 / r1c1"
+      },
+      {
+       "derived": "r0c2 / r1c2"
+      },
+      {
+       "derived": "r0c3 / r1c3"
+      },
+      {
+       "derived": "r0c4 / r1c4"
+      },
+      {
+       "derived": "r0c5 / r1c5"
+      }
+     ]
+    },
+    {
+     "cells": [
+      {
+       "value": "Adjusted operating income"
+      },
+      {
+       "text": "not given",
+       "source": "D4",
+       "section": "release",
+       "quote": "Growth rates reflect an adjusted basis for prior year results."
+      },
+      {
+       "text": "not given",
+       "source": "D4",
+       "section": "release",
+       "quote": "Growth rates reflect an adjusted basis for prior year results."
+      },
+      {
+       "value": 31000000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "adjusted operating income1: $31.0 billion",
+       "quote_index": 0
+      },
+      {
+       "value": 22274000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "Adjusted operating income $ 20,467 $ 18,231 $ 4,669 $ 3,949 $ 1,899 $ 1,866 $ 24,827 $ 22,274",
+       "quote_unit": "M",
+       "quote_index": 7
+      },
+      {
+       "value": 24827000000.0,
+       "source": "D4",
+       "section": "release",
+       "quote": "Adjusted operating income $ 20,467 $ 18,231 $ 4,669 $ 3,949 $ 1,899 $ 1,866 $ 24,827 $ 22,274",
+       "quote_unit": "M",
+       "quote_index": 6
+      }
+     ]
+    },
+    {
+     "cells": [
+      {
+       "value": "Adjusted operating margin (excludes certain items)"
+      },
+      {
+       "text": "not given",
+       "source": "D4",
+       "section": "release",
+       "quote": "Growth rates reflect an adjusted basis for prior year results."
+      },
+      {
+       "text": "not given",
+       "source": "D4",
+       "section": "release",
+       "quote": "Growth rates reflect an adjusted basis for prior year results."
+      },
+      {
+       "derived": "r3c3 / r1c3"
+      },
+      {
+       "derived": "r3c4 / r1c4"
+      },
+      {
+       "derived": "r3c5 / r1c5"
+      }
+     ]
+    }
+   ],
+   "source_line": "Walmart's FY2026 10-K and third-quarter FY2027 earnings release",
+   "sheet": null,
+   "chart": null
+  }
+ ],
+ "key_variable": {
+  "term": "operating margin",
+  "definition": "Operating margin, the variable the value turns on, is operating income divided by total revenues, after every operating cost including corporate overhead."
+ },
+ "sources": {
+  "D4": {
+   "release": "Walmart U.S. advertising2 up 37%\nOperating expense deleveraged 45 bps due primarily to depreciation expense and higher claims costs\nOperating income 7,770 6,696 16.0 % 24,646 21,117 16.7 %\nTotal revenues 188,835 179,496 5.2 % 554,523 522,507 6.1 %\nGrowth rates reflect an adjusted basis for prior year results.\nadjusted operating income1: $31.0 billion\nAdjusted operating income $ 20,467 $ 18,231 $ 4,669 $ 3,949 $ 1,899 $ 1,866 $ 24,827 $ 22,274"
+  },
+  "D2": {
+   "mdna": "Operating income as a percentage of net sales increased 89 and 42 basis points for the three and six months ended July 31, 2026\nDuring the quarter ended July 31, 2026, the Company received approximately $2.9 billion in tariff refunds pursuant to the CBP process"
+  },
+  "D1": {
+   "mdna": "as well as growth in higher margin businesses globally\nOperating income as a percentage of net sales decreased 13 basis points for fiscal 2026\nOperating income 29,825 29,348 27,012",
+   "segment_note": "Total revenues $ 713,163 $ 680,985 $ 648,125"
+  }
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "runs": {
+  "WMT": "2026-11-29-WMT-base-rebased",
+  "MSFT": "2026-11-27-MSFT-approved-edde0a4",
+  "KO": "2026-11-27-KO-approved-d22951b",
+  "GOOGL": "2026-11-27-GOOGL-confirm-edde0a4",
+  "AAPL": "2026-11-27-AAPL-balanced-c1158dc"
+ },
+ "built": "2026-11-28",
+ "note": "Trimmed by workbook-proof/scripts/trim.py to the fields a build reads; a build from these equals a build from the full pulls in every cell but the run-folder location on Sources."
+}

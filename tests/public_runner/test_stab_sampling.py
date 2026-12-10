@@ -22,6 +22,24 @@ import test_underwriting_integration as underwriting
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import replay  # noqa: E402
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+
+
+def tearDownModule():
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 REAL_ROUTER = core.Router
 EASY, STRONG, REVIEWER = 'anthropic/claude-haiku-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-6.2-sol'
 

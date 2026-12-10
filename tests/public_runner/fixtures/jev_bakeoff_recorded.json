@@ -1,0 +1,581 @@
+{
+  "lines": {
+    "0-0": {
+      "request_sha256": "cf68654568ce7686182147a2bee884c949f4e2254ba3342ddf314cb43df5850e",
+      "response": {
+        "answers": {
+          "line": {
+            "choice": "revenue",
+            "confidence": 1,
+            "probabilities": {
+              "capital_expenditure": 0,
+              "cash_and_equivalents": 0,
+              "diluted_shares": 0,
+              "equity": 0,
+              "income_tax_expense": 0,
+              "lease_liability": 0,
+              "long_term_debt": 0,
+              "net_income": 0,
+              "none": 0,
+              "operating_cash_flow": 0,
+              "operating_income": 0,
+              "preferred_stock": 0,
+              "related_party_debt": 0,
+              "revenue": 1,
+              "shares_issued": 0,
+              "shares_outstanding": 0,
+              "short_term_debt": 0,
+              "short_term_investments": 0,
+              "treasury_shares": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993134-gsyYPTb7m9gDfVrOEsRy",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 4.9518e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 4.9518e-05,
+            "upstream_inference_prompt_cost": 4.9518e-05
+          },
+          "input_tokens": 1179,
+          "is_byok": false,
+          "output_tokens": 201
+        }
+      },
+      "row": {
+        "after": [
+          "COST OF SALES:",
+          "Product"
+        ],
+        "before": [
+          "Product",
+          "Service"
+        ],
+        "concept": "us-gaap:SalesRevenueNet",
+        "first_value": "46,061",
+        "id": "0-0",
+        "index": 3,
+        "label": "Total net sales",
+        "n_rows": 31,
+        "section": "NET SALES:",
+        "statement": "Consolidated Statements Of Operations (USD $)In Millions, except Per Share data, unless otherwise specified"
+      }
+    },
+    "189-0": {
+      "request_sha256": "22f31395f48ff651ce25eb647ee982a87ff33e5ad827620014c7e071165244a0",
+      "response": {
+        "answers": {
+          "line": {
+            "choice": "long_term_debt",
+            "confidence": 0.9,
+            "probabilities": {
+              "capital_expenditure": 0,
+              "cash_and_equivalents": 0,
+              "diluted_shares": 0,
+              "equity": 0,
+              "income_tax_expense": 0,
+              "lease_liability": 0,
+              "long_term_debt": 0.91,
+              "net_income": 0,
+              "none": 0.06,
+              "operating_cash_flow": 0,
+              "operating_income": 0,
+              "preferred_stock": 0,
+              "related_party_debt": 0,
+              "revenue": 0,
+              "shares_issued": 0,
+              "shares_outstanding": 0,
+              "short_term_debt": 0.03,
+              "short_term_investments": 0,
+              "treasury_shares": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993142-Dnog0ZpAhuun4tWyXrCh",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 5.0694e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 5.0694e-05,
+            "upstream_inference_prompt_cost": 5.0694e-05
+          },
+          "input_tokens": 1207,
+          "is_byok": false,
+          "output_tokens": 203
+        }
+      },
+      "row": {
+        "after": [
+          "Accounts payable, accrued expenses, intangibles, and deferred revenues",
+          "Cash distributions and losses in unconsolidated entities, at equity"
+        ],
+        "before": [
+          "Total assets",
+          "LIABILITIES:"
+        ],
+        "concept": "us-gaap:LongTermDebt",
+        "first_value": "28,430,175",
+        "id": "189-0",
+        "index": 10,
+        "label": "Mortgages and unsecured indebtedness",
+        "n_rows": 79,
+        "section": "LIABILITIES:",
+        "statement": "Consolidated Balance Sheets - USD ($) $ in Thousands"
+      }
+    },
+    "294-1": {
+      "request_sha256": "2e7d7134e1cdd6cc2f82e1013be42f65a01efcea729aa0111cd4d275fb4f5b6a",
+      "response": {
+        "answers": {
+          "line": {
+            "choice": "short_term_debt",
+            "confidence": 0.89,
+            "probabilities": {
+              "capital_expenditure": 0,
+              "cash_and_equivalents": 0,
+              "diluted_shares": 0,
+              "equity": 0,
+              "income_tax_expense": 0,
+              "lease_liability": 0,
+              "long_term_debt": 0.09,
+              "net_income": 0,
+              "none": 0.01,
+              "operating_cash_flow": 0,
+              "operating_income": 0,
+              "preferred_stock": 0,
+              "related_party_debt": 0,
+              "revenue": 0,
+              "shares_issued": 0,
+              "shares_outstanding": 0,
+              "short_term_debt": 0.9,
+              "short_term_investments": 0,
+              "treasury_shares": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993146-KtAT54deEfIyka1WM2RS",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 4.9308e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 4.9308e-05,
+            "upstream_inference_prompt_cost": 4.9308e-05
+          },
+          "input_tokens": 1174,
+          "is_byok": false,
+          "output_tokens": 203
+        }
+      },
+      "row": {
+        "after": [
+          "Accounts payable, accrued expenses and other current liabilities",
+          "Total current liabilities"
+        ],
+        "before": [
+          "Total assets",
+          "Current liabilities"
+        ],
+        "concept": "us-gaap:LongTermDebtCurrent",
+        "first_value": "0",
+        "id": "294-1",
+        "index": 14,
+        "label": "Borrowings",
+        "n_rows": 38,
+        "section": "Current liabilities",
+        "statement": "CONSOLIDATED BALANCE SHEETS - USD ($) $ in Millions"
+      }
+    },
+    "365-2": {
+      "request_sha256": "e6bdd1e4862e91a7e3fb4fd9c3b2f0e49859099c9b8bdd1c1ddf10300eba4f1b",
+      "response": {
+        "answers": {
+          "line": {
+            "choice": "related_party_debt",
+            "confidence": 1,
+            "probabilities": {
+              "capital_expenditure": 0,
+              "cash_and_equivalents": 0,
+              "diluted_shares": 0,
+              "equity": 0,
+              "income_tax_expense": 0,
+              "lease_liability": 0,
+              "long_term_debt": 0,
+              "net_income": 0,
+              "none": 0,
+              "operating_cash_flow": 0,
+              "operating_income": 0,
+              "preferred_stock": 0,
+              "related_party_debt": 1,
+              "revenue": 0,
+              "shares_issued": 0,
+              "shares_outstanding": 0,
+              "short_term_debt": 0,
+              "short_term_investments": 0,
+              "treasury_shares": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993149-SON5c5rEPViZlg6gEcON",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 4.9434e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 4.9434e-05,
+            "upstream_inference_prompt_cost": 4.9434e-05
+          },
+          "input_tokens": 1177,
+          "is_byok": false,
+          "output_tokens": 203
+        }
+      },
+      "row": {
+        "after": [
+          "Tower obligations",
+          "Deferred tax liabilities"
+        ],
+        "before": [
+          "Total current liabilities",
+          "Long-term debt"
+        ],
+        "concept": "us-gaap:DueToAffiliateNoncurrent",
+        "first_value": "13,986",
+        "id": "365-2",
+        "index": 28,
+        "label": "Long-term debt to affiliates",
+        "n_rows": 45,
+        "section": "Current liabilities",
+        "statement": "Consolidated Balance Sheets - USD ($) $ in Millions"
+      }
+    },
+    "37-0": {
+      "request_sha256": "6352f101b81068ea1564ce134574ccdcb62b0d199f12f1c84a977107f6741c9c",
+      "response": {
+        "answers": {
+          "line": {
+            "choice": "diluted_shares",
+            "confidence": 0.57,
+            "probabilities": {
+              "capital_expenditure": 0,
+              "cash_and_equivalents": 0,
+              "diluted_shares": 0.59,
+              "equity": 0,
+              "income_tax_expense": 0,
+              "lease_liability": 0,
+              "long_term_debt": 0,
+              "net_income": 0.03,
+              "none": 0.38,
+              "operating_cash_flow": 0,
+              "operating_income": 0,
+              "preferred_stock": 0,
+              "related_party_debt": 0,
+              "revenue": 0,
+              "shares_issued": 0,
+              "shares_outstanding": 0,
+              "short_term_debt": 0,
+              "short_term_investments": 0,
+              "treasury_shares": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993136-5euwA0Ul9GYMeQQMDIZx",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 5.0652e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 5.0652e-05,
+            "upstream_inference_prompt_cost": 5.0652e-05
+          },
+          "input_tokens": 1206,
+          "is_byok": false,
+          "output_tokens": 204
+        }
+      },
+      "row": {
+        "after": [
+          "Weighted average shares outstanding assuming dilution",
+          "Cash dividends per share"
+        ],
+        "before": [
+          "Diluted net earnings per share",
+          "Weighted average shares outstanding"
+        ],
+        "concept": "lnn:DilutedEffectOfStockEquivalents",
+        "first_value": "106",
+        "id": "37-0",
+        "index": 21,
+        "label": "Diluted effect of stock equivalents",
+        "n_rows": 24,
+        "section": "Other (expense) income:",
+        "statement": "Condensed Consolidated Statements Of Operations (USD $)In Thousands, except Per Share data, unless otherwise specified"
+      }
+    },
+    "neg-293": {
+      "request_sha256": "0d161ffd95eda1da65ac0dea0b270b0c4a5a447394d91870a316a1e94ae367c3",
+      "response": {
+        "answers": {
+          "line": {
+            "choice": "none",
+            "confidence": 0.95,
+            "probabilities": {
+              "capital_expenditure": 0,
+              "cash_and_equivalents": 0,
+              "diluted_shares": 0,
+              "equity": 0,
+              "income_tax_expense": 0,
+              "lease_liability": 0,
+              "long_term_debt": 0.05,
+              "net_income": 0,
+              "none": 0.95,
+              "operating_cash_flow": 0,
+              "operating_income": 0,
+              "preferred_stock": 0,
+              "related_party_debt": 0,
+              "revenue": 0,
+              "shares_issued": 0,
+              "shares_outstanding": 0,
+              "short_term_debt": 0,
+              "short_term_investments": 0,
+              "treasury_shares": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993162-S7VSJIXUXBf4nA6eushD",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 5.0568e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 5.0568e-05,
+            "upstream_inference_prompt_cost": 5.0568e-05
+          },
+          "input_tokens": 1204,
+          "is_byok": false,
+          "output_tokens": 200
+        }
+      },
+      "row": {
+        "after": [
+          "Interest rate swap termination",
+          "Customer funds administered"
+        ],
+        "before": [
+          "(Repayments of) proceeds from commercial paper, net",
+          "Proceeds from issuance of long-term debt"
+        ],
+        "concept": "us-gaap:RepaymentsOfLongTermDebt",
+        "first_value": "(955)",
+        "id": "neg-293",
+        "index": 30,
+        "label": "Repayments of long-term debt",
+        "n_rows": 42,
+        "section": "Financing activities",
+        "statement": "Condensed Consolidated Statements of Cash Flows (USD $)In Millions, unless otherwise specified"
+      }
+    }
+  },
+  "scope": {
+    "AEP": {
+      "company": "AMERICAN ELECTRIC POWER CO INC",
+      "item1": "GENERAL Overview and Description of Major Subsidiaries AEP was incorporated under the laws of the State of New York in 1906 and reorganized in 1925. It is a public utility holding company that directly owns all of the outstanding common stock of the public utility subsidiaries identified below. The service areas of AEP\u2019s public utility subsidiaries cover portions of the states of Arkansas, Indiana, Kentucky, Louisiana, Michigan, Ohio, Oklahoma, Tennessee, Texas, Virginia and West Virginia. Transmission networks are interconnected with extensive distribution facilities in the territories served. The public utility subsidiaries of AEP have traditionally provided electric service, consisting of generation, transmission and distribution, on an integrated basis to their retail customers. Restructuring laws in Michigan, Ohio and the ERCOT area of Texas have caused AEP public utility subsidiaries in those states to unbundle previously integrated regulated rates for their retail customers. The member companies of AEP have contractual, financial and other business relationships with the other member companies, such as participation in AEP savings and retirement plans and tax returns, sales of electricity and transportation and handling of fuel. The member companies of AEP also obtain certain accounting, administrative, information systems, engineering, financial, legal, maintenance and other services at cost from a common provider, AEPSC. As of December 31, 2025, the subsidiaries of AEP had a total of 17,581 employees. As a holding company rather than an operating company, AEP has no employees. Summary information related to AEP subsidiary operating companies as of December 31, 2025 is shown in the table below: AEP Texas AEPTCo APCo I&M KGPCo (a) KPCo OPCo (b) PSO SWEPCo WPCo State of Incorporation Delaware, 1925 Delaware, 2006 Virginia, 1926 Indiana, 1907 Virginia, 1917 Kentucky, 1919 Ohio, 1907 Oklahoma, 1913 Delaware, 1912 West Virginia, 1883 AEP Reportable Segment T&D AEPTHCo VIU VIU VIU VIU T&D VIU VIU VIU RTO Affiliation ERCOT (c) PJM PJM PJM PJM PJM SPP SPP PJM Approximate Number of Retail Customers 1,133,000 (c) 971,000 621,000 50,000 161,000 1,547,000 588,000 558,000 41,000 Number of Employees 1,730 (c) 1,682 2,152 48 304 1,556 1,150 1,392 229 (a) KGPCo does not own any generating facilities and purchases electric power from APCo for distribution to its customers. (b) OPCo purchases energy and capacity at auction to serve generation service customers who have not switched to a competitive generation supplier. (c) AEPTCo is a holding company for the State Transcos, other than IMTCo and OHTCo, and Midwest Transmission Holdings. Five State Transcos are members of PJM and two State Transcos are members of SPP. Neither AEPTCo nor its subsidiaries have any employees. Instead, AEPSC and certain AEP utility subsidiaries provide services to these entities. Service Company Subsidiary AEPSC is a service company subsidiary that provides accounting, administrative, information systems, engineering, financial, legal, maintenance and other services at cost to AEP subsidiaries. The executive officers of AEP and certain of the executive officers of its public utility subsidiaries are employees of AEPSC. As of December 31, 2025, AEPSC had 6,994 employees. 1 Principal Industries Served The following table illustrates the principal industries and wholesale electric markets served by AEP\u2019s public utility subsidiaries. AEP Texas APCo I&M KGPCo KPCo OPCo PSO SWEPCo WPCo Principal Industries Served: Petroleum and Coal Products Manufacturing X X X X Chemical Manufacturing X X X X X X X X Oil and Gas Extraction X X X X Pipeline Transportation X X X X X X Primary Metal Manufacturing X X X X X X Data Processing (a) X X X Coal-Mining X X X Paper Manufacturing X X X Transportation Equipment X X Plastics and Rubber Products X X X X Fabricated Metals Product Manufacturing X X Food Manufacturing X X X Supply and Market Electric Power at Wholesale to: Other Electric Utility Companies X X X X X X Rural Electric Cooperatives X X X Municipalities X X X X X Other Market Participants X X X X X X (a) Primarily includes data centers and cryptocurrency operations. Public Utility Subsidiaries by Jurisdiction The following table illustrates certain regulatory information with respect to the jurisdictions in which the public utility subsidiaries of AEP operate: Principal Jurisdiction AEP Utility Subsidiaries Operating in that Jurisdiction Authorized Return on Equity (a) Arkansas SWEPCo 9.65",
+      "request_sha256": "ea0f84fc4b55c330aa0e364f78c5555ba0441823eb86380a287a334321cf1c5d",
+      "response": {
+        "answers": {
+          "category": {
+            "choice": "utility",
+            "confidence": 0.92,
+            "probabilities": {
+              "bank": 0,
+              "insurer": 0,
+              "operating": 0.03,
+              "other_financial": 0.04,
+              "partnership_or_trust": 0,
+              "reit": 0,
+              "utility": 0.93
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993757-RGKDkvDxudR6bV24NTHI",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 7.3332e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 7.3332e-05,
+            "upstream_inference_prompt_cost": 7.3332e-05
+          },
+          "input_tokens": 1746,
+          "is_byok": false,
+          "output_tokens": 77
+        }
+      }
+    },
+    "AXP": {
+      "company": "AMERICAN EXPRESS CO",
+      "item1": "Overview American Express is a global payments and premium lifestyle brand powered by technology. Founded in 1850 and headquartered in New York, American Express\u2019 card-issuing, merchant-acquiring and card network businesses offer products and services to a broad range of customers, including consumers, small businesses, mid-sized companies and large corporations around the world. Our range of products and services includes: \u2022 Credit and charge cards and complementary products and services, including travel, dining, lifestyle and expense management products and services \u2022 Banking and other payment and financing products and services, including deposits and non-card lending \u2022 Merchant acquisition and processing, servicing and settlement, fraud prevention, and point-of-sale marketing and information products and services \u2022 Network services These products and services are offered through various channels, including mobile and online applications, affiliate marketing, customer referral programs, third-party service providers and business partners, in-house sales teams, direct mail, telephone and direct response advertising. We were founded as a joint stock association and incorporated in 1965 as a New York corporation. American Express Company and its principal operating subsidiary, American Express Travel Related Services Company, Inc. (TRS), are bank holding companies under the Bank Holding Company Act of 1956, as amended (the BHC Act), subject to supervision and examination by The Board of Governors of the Federal Reserve System (the Federal Reserve). We principally engage in businesses comprising four reportable operating segments: U.S. Consumer Services (USCS), Commercial Services (CS), International Card Services (ICS) and Global Merchant and Network Services (GMNS). Corporate functions and certain other businesses are included in Corporate & Other. Our businesses function together to form our end-to-end integrated payments platform, which we believe is a differentiator that underpins our business model. For further information about our reportable operating segments, see \u201cBusiness Segment Results of Operations\u201d under \u201cMD&A.\u201d 1 Table of Contents Our Integrated Payments Platform and Technology Through our card-issuing, merchant-acquiring and card network businesses, we are able to connect participants and provide differentiated value across the commerce path. We maintain direct relationships with Card Members (as a card issuer) and merchants (as an acquirer), which provides us with access to information at both ends of the card transaction, distinguishing our integrated payments platform from the bankcard networks. Through contractual relationships, we also obtain information from third-party card issuers, merchant acquirers, processors and payment facilitators with whom we do business. Our integrated payments platform and the systems and infrastructure that underlie it provide us with data and analytics, while maintaining our commitment to respect Card Member preferences and protect Card Member and merchant data in compliance with applicable policies and legal requirements. Our models and analytical tools help us reduce fraud and underwrite risk, such as in determinations regarding the extension of credit. We also leverage our technology to provide differentiated value to customers, such as special offers and benefits to Card Members and targeted marketing and other information services for merchants and partners, as well as to develop and improve our customer interfaces and service capabilities to continue to deliver a high-quality customer experience. We also continue to explore ways to deploy new and developing technologies to enhance our payments platform and customer experience, such as uses for generative artificial intelligence (AI) and the integration of our products and services in agentic commerce. Card Issuing Businesses We are a leader in providing general purpose credit and charge cards to consumers, small businesses, mid-sized companies and large corporations. We offer a broad set of card products, rewards and services to this premium consumer and broad commercial customer base, in the United States and internationally, through our USCS, CS and ICS reportable operating segments. We focus on differentiating American Express Membership through our Membership Model of premium products, lifestyle services for consumers and business-centric solutions for our commercial customers, and benefits for our Card Members that we co-create and co-fund with our business partners. We believe the many benefits that come with American Express Membership build a strong, emotional connection with our brand across generations and geographies. We acquire and retain high-spending, engaged and creditworthy Card Members by designing innovative credit, charge and debit card products and payment and lending solutions that appeal to our target customer base and meet their spending",
+      "request_sha256": "c8965bd1a21a34c63ff22267a5114f1c09c32762ee23004f087b06863ad88e5c",
+      "response": {
+        "answers": {
+          "category": {
+            "choice": "bank",
+            "confidence": 0.89,
+            "probabilities": {
+              "bank": 0.91,
+              "insurer": 0,
+              "operating": 0.03,
+              "other_financial": 0.06,
+              "partnership_or_trust": 0,
+              "reit": 0,
+              "utility": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993756-43FeihsDmT7wUqduhbRC",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 6.2706e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 6.2706e-05,
+            "upstream_inference_prompt_cost": 6.2706e-05
+          },
+          "input_tokens": 1493,
+          "is_byok": false,
+          "output_tokens": 77
+        }
+      }
+    },
+    "JPM": {
+      "company": "JPMORGAN CHASE & CO",
+      "item1": ". Overview JPMorgan Chase & Co. (\u201cJPMorganChase\u201d or the \u201cFirm\u201d, NYSE: JPM), a financial holding company incorporated under Delaware law in 1968, is a leading financial services firm based in the United States of America (\u201cU.S.\u201d), with operations worldwide. JPMorganChase had $4.4 trillion in assets and $362.4 billion in stockholders\u2019 equity as of December 31, 2025. The Firm is a leader in investment banking, financial services for consumers and small businesses, commercial banking, financial transaction processing and asset management. Under the J.P. Morgan and Chase brands, the Firm serves millions of customers, predominantly in the U.S., and many of the world\u2019s most prominent corporate, institutional and government clients globally. JPMorganChase\u2019s principal bank subsidiary is JPMorgan Chase Bank, National Association (\u201cJPMorgan Chase Bank, N.A.\u201d), a national banking association with U.S. branches in 48 states and Washington, D.C. JPMorganChase\u2019s principal non-bank subsidiary is J.P. Morgan Securities LLC (\u201cJ.P. Morgan Securities\u201d), a U.S. broker-dealer. The bank and non-bank subsidiaries of JPMorganChase operate nationally as well as through overseas branches and subsidiaries, representative offices and subsidiary foreign banks. The Firm\u2019s principal operating subsidiaries outside the U.S. are J.P. Morgan Securities plc and J.P. Morgan SE (\u201cJPMSE\u201d), which are subsidiaries of JPMorgan Chase Bank, N.A. and are based in the United Kingdom (\u201cU.K.\u201d) and Germany, respectively. The Firm\u2019s website is www.jpmorganchase.com. JPMorganChase makes available on its website, free of charge, annual reports on Form 10-K, quarterly reports on Form 10-Q and current reports on Form 8-K pursuant to Section 13(a) or Section 15(d) of the Securities Exchange Act of 1934, as soon as reasonably practicable after it electronically files or furnishes such material to the U.S. Securities and Exchange Commission (the \u201cSEC\u201d) at www.sec.gov. JPMorganChase makes new and important information about the Firm available on its website at https://www.jpmorganchase.com, including on the Investor Relations section of its website at https://www.jpmorganchase.com/ir. Information on the Firm's website, including documents on the website that are referenced in this Form 10-K, is not incorporated by reference into this Annual Report on Form 10-K for the year ended December 31, 2025 (\u201c2025 Form 10-K\u201d or \u201cForm 10-K\u201d) or the Firm\u2019s other filings with the SEC. Business segments & Corporate For management reporting purposes, the Firm has three reportable business segments \u2013 Consumer & Community Banking (\u201cCCB\u201d), Commercial & Investment Bank (\u201cCIB\u201d) and Asset & Wealth Management (\u201cAWM\u201d) \u2013 with the remaining activities in Corporate. The Firm\u2019s consumer business segment is CCB, and the Firm\u2019s wholesale business segments are CIB and AWM. A description of the Firm\u2019s reportable business segments and the products and services that they provide to their respective client bases, as well as a description of Corporate activities, is provided in the Management\u2019s discussion and analysis of financial condition and results of operations section of this Form 10-K (\u201cManagement\u2019s discussion and analysis\u201d or \u201cMD&A\u201d) under the heading \u201cBusiness Segment & Corporate Results,\u201d which begins on page 46, and in Note 32. Competition JPMorganChase and its subsidiaries and affiliates operate in highly competitive environments. Competitors include other banks, brokerage firms, investment banking companies, merchant banks, hedge funds, commodity trading companies, private equity firms, insurance companies, mutual fund companies, investment managers, credit card companies, mortgage banking companies, trust companies, securities processing companies, automobile financing companies, leasing companies, e-commerce and other internet-based companies, digital asset and other financial technology companies, and other companies engaged in providing similar and new products and services. The Firm\u2019s businesses generally compete on the basis of the quality and variety of the Firm\u2019s products and services, transaction execution, innovation, reputation and price. Competition also varies based on the types of clients, customers, industries and geographies served. With respect to some of its geographies and products, JPMorganChase competes globally; with respect to others, the Firm competes on a national or regional basis. New competitors in the financial services industry continue to emerge, including firms that offer products and services solely through the internet and non-financial companies that offer products and services that disintermediate traditional banking products and services offered by financial services firms such as JPMorganChase. 1 Part I Supervision and regulation The Firm is subject to extensive and comprehensive regulation under U.S. federal and state laws, as well as the applicable laws of the jurisdictions outside",
+      "request_sha256": "30efbe5a7855e00393738ed8b7058456b2e2ad5f27e3e8144e793cfed84f45b9",
+      "response": {
+        "answers": {
+          "category": {
+            "choice": "bank",
+            "confidence": 0.99,
+            "probabilities": {
+              "bank": 0.99,
+              "insurer": 0,
+              "operating": 0,
+              "other_financial": 0.01,
+              "partnership_or_trust": 0,
+              "reit": 0,
+              "utility": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993755-lNaK0xT9VM1BC4nC1Dd9",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 7.0266e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 7.0266e-05,
+            "upstream_inference_prompt_cost": 7.0266e-05
+          },
+          "input_tokens": 1673,
+          "is_byok": false,
+          "output_tokens": 77
+        }
+      }
+    },
+    "MSTR": {
+      "company": "Strategy Inc",
+      "item1": "Our Company Strategy is the world's first and largest Bitcoin Treasury Company. We pursue financial innovation strategies designed to generate value from our bitcoin holdings, including by developing and issuing novel fixed-income instruments that provide investors varying degrees of economic exposure to bitcoin. In addition, we are an industry leader in AI-powered enterprise analytics software, advancing our vision of Intelligence Everywhere\u2122. We believe our combination of active bitcoin-focused capital management and a scaled operating software business positions us for long-term value creation across both digital asset and enterprise analytics markets. On August 11, 2025, we changed our name from \u201cMicroStrategy Incorporated\u201d to \u201cStrategy Inc\u201d. Bitcoin Strategy Overview We believe that bitcoin is a financial and technological innovation and represents a compelling long-term treasury reserve asset due to its scarcity, durability, and global liquidity. Through our bitcoin treasury operations, we execute on our bitcoin acquisitions, capital management and capital markets strategies, which are designed to enable us to accumulate bitcoin in a manner we believe to be accretive to our shareholders in the long term and to generate value from our bitcoin holdings. We announced our first acquisition of bitcoin in August 2020. In September 2020, our board of directors adopted a Treasury Reserve Policy, under which our treasury reserve assets consist of: \u2022 cash and cash equivalents and short-term investments (\u201cCash Assets\u201d) in excess of working capital requirements; and \u2022 bitcoin, which serves as the primary treasury reserve asset on an ongoing basis, subject to market conditions and anticipated needs of the business for Cash Assets. In the first quarter of 2021, we adopted, in addition to and in conjunction with our Treasury Reserve Policy, a corporate strategy of acquiring and holding bitcoin, including with the proceeds of capital raising transactions. Our capital markets strategy generally involves issuing Class A common stock and preferred securities through at-the-market equity offering programs (\u201cATMs\u201d) when we deem advantageous. Prior to 2025, we primarily relied on proceeds from sales of class A common stock and senior convertible notes to purchase bitcoin. We also previously purchased bitcoin using cash flow from operations, and borrowings under senior secured notes and a collateralized term loan. In 2025, we structured and issued five classes of Preferred Stock (defined below) instruments, which provide differentiated indirect economic exposure to our class A common stock and bitcoin holdings, which we collectively refer to as \u201cdigital credit.\u201d As used in this Annual Report, the term \u201cPreferred Stock\u201d refers to, collectively, our 10.00% Series A Perpetual Strife Preferred Stock (\u201cSTRF Stock\u201d), Variable Rate Series A Perpetual Stretch Preferred Stock (\"STRC Stock\"), 10.00% Series A Perpetual Stream Preferred Stock (\u201cSTRE Stock\u201d), 8.00% Series A Perpetual Strike Preferred Stock (\u201cSTRK Stock\u201d) and 10.00% Series A Perpetual Stride Preferred Stock (\u201cSTRD Stock\u201d). In December 2025, as part of our capital management strategy, we established a US dollar reserve (\u201cUSD Reserve\u201d) to support the payment of dividends on our preferred stock and interest on our outstanding indebtedness. As of February 13, 2026, the balance of the USD Reserve was $2.25 billion. We evaluate our bitcoin strategy on an ongoing basis in light of market conditions, our capital structure, our contractual obligations, and our anticipated operating needs for cash resources. We intend for our bitcoin strategy to remain adaptable. While our bitcoin strategy today includes developing and issuing novel \u201cdigital credit\u201d instruments, we regularly evaluate other potential financial innovation opportunities that complement our bitcoin strategy. These opportunities may include, among others, additional financing structures and strategies intended to generate income streams or otherwise generate funds using our bitcoin holdings. There can be no assurance that any such opportunities will be available on attractive terms, or at all, or that we will pursue or successfully implement any particular strategy. 7 Bitcoin Holdings We are the largest corporate holder of bitcoin globally. Our bitcoin holdings represent a core component of our balance sheet and capital structure and provide the economic backing for our equity and fixed income securities, which enables our capital markets strategy. As of February 13, 2026, we held approximately 717,131 bitcoins that were acquired at an aggregate purchase price of $54.5 billion and an average purchase price of approximately $76,027 per bitcoin, inclusive of fees and expenses.",
+      "request_sha256": "2dabe826afe6a18ffb3b92074f29679a196c7f703eb21750b3f90dfa9cc8bbab",
+      "response": {
+        "answers": {
+          "category": {
+            "choice": "operating",
+            "confidence": 0.53,
+            "probabilities": {
+              "bank": 0,
+              "insurer": 0,
+              "operating": 0.6,
+              "other_financial": 0.4,
+              "partnership_or_trust": 0,
+              "reit": 0,
+              "utility": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993760-VGLzScsCVuACSslOYzQc",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 6.4386e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 6.4386e-05,
+            "upstream_inference_prompt_cost": 6.4386e-05
+          },
+          "input_tokens": 1533,
+          "is_byok": false,
+          "output_tokens": 78
+        }
+      }
+    },
+    "WMT": {
+      "company": "Walmart Inc.",
+      "item1": "\" above for additional discussion of the competitive landscape of our business. Further, the protection of our proprietary rights, including our trademarks, copyrights, domain names, patents and trade secrets, is important to our business. Effective protection of our proprietary rights may not be available in every jurisdiction in which we offer our products and services, and we may not be able to prevent or deter third parties from infringing or misappropriating our intellectual property, or ensure that third parties will not independently develop equivalent or superior intellectual property rights, which could affect our ability to maintain a competitive advantage and adversely impact our business. Certain segments of the retail industry are undergoing consolidation or substantially reducing operations, whether due to bankruptcy, economics or other factors. Such consolidation, or other business combinations or alliances, competitive omnichannel ecosystems or reductions in operations may result in competitors with improved financial resources, improved access to merchandise, greater market penetration and other improvements in their competitive positions. Such business combinations or alliances could allow these companies to provide a wider variety of products and services at competitive prices, which could adversely affect our financial performance. General or macro-economic factors, both domestically and internationally, may materially adversely affect our financial performance. General economic conditions and other economic factors, globally or in one or more of the markets we serve, may adversely affect our financial performance. Higher interest rates, higher prices of petroleum products, including crude oil, natural gas, gasoline and diesel fuel, increased costs for electricity and other energy, weakness in the housing market, inflation, deflation, increased costs of essential services, such as medical care and utilities, higher levels of unemployment, decreases in GDP and consumer purchasing power (including from reductions resulting from changes to government programs), unavailability of 14 consumer credit, higher consumer debt levels, changes in consumer spending and shopping patterns, fluctuations in currency exchange rates, higher tax rates, imposition of new taxes or other changes in tax laws, changes in healthcare laws, other regulatory changes, the imposition of export and import restrictions, tariffs, trade barriers or other measures that create barriers to or increase the costs associated with international trade, overall economic slowdown or recession and other economic factors in the U.S., or in any of the other markets in which we operate, could adversely affect consumer demand for the products and services we sell in the U.S. or such other markets, change the mix of products we sell to any one or more markets with a lower average gross margin, cause a slowdown in discretionary purchases of goods, adversely affect our net sales, growth rates, operating income and result in slower inventory turnover and greater markdowns of inventory, or otherwise materially adversely affect our operations and operating results and could result in impairment charges to intangible assets, goodwill or other long-lived assets. In addition, the economic factors listed above, any other economic factors or circumstances resulting in higher transportation, labor, insurance or healthcare costs or commodity prices, including energy prices, and other economic factors in the U.S. and other countries in which we operate can increase our cost of sales and operating, selling, general and administrative expenses and otherwise materially adversely affect our operations and operating results. The economic factors that affect our operations may also adversely affect the operations of our suppliers, which can result in an increase in the cost to us of the goods we sell to our customers or, in more extreme cases, in certain suppliers not producing goods in the volume typically available to us for sale, or adversely impact product margins due to higher labor and material costs of our suppliers that we are unable, or choose not, to pass on to our customers. The performance of strategic alliances and other business relationships to support the expansion of our business could materially adversely affect our financial performance. We may enter into strategic alliances and other business relationships in the countries in which we have existing operations or in other markets to expand our business. These arrangements may not generate the level of sales or profitability we anticipate when entering into the arrangement or may otherwise adversely impact our business and competitive position relative to the results",
+      "request_sha256": "318aec3a944fb460e1b6fb2104f920fc4386aa92ab55647e6e36021938a2f299",
+      "response": {
+        "answers": {
+          "category": {
+            "choice": "operating",
+            "confidence": 1,
+            "probabilities": {
+              "bank": 0,
+              "insurer": 0,
+              "operating": 1,
+              "other_financial": 0,
+              "partnership_or_trust": 0,
+              "reit": 0,
+              "utility": 0
+            },
+            "type": "choice"
+          }
+        },
+        "id": "gen-dec-1795993758-DnaADtyJVAz7zGd93a7j",
+        "model": "typesafe/jev-1.14-20261014",
+        "provider": "TypeSafe",
+        "usage": {
+          "cost": 6.0228e-05,
+          "cost_details": {
+            "upstream_inference_completions_cost": 0,
+            "upstream_inference_cost": 6.0228e-05,
+            "upstream_inference_prompt_cost": 6.0228e-05
+          },
+          "input_tokens": 1434,
+          "is_byok": false,
+          "output_tokens": 78
+        }
+      }
+    }
+  }
+}

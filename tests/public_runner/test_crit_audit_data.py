@@ -6,7 +6,13 @@ definitions, member names, history-table bases and the ROIC notes.
 """
 import json
 from pathlib import Path
+import sys
 import unittest
+
+# The sibling test module is imported by name: put this folder on the path, so the file runs as a module of the
+# package (python -m unittest tests.public_runner.test_crit_audit_data) as well as from discovery.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from investmentideas import country_risk, evidence_tables as et, roic
 from investmentideas.inputs import PLAN_LEVEL_NOT_READ, canonical_reported_inputs
@@ -235,7 +241,7 @@ class RoicNoteTests(unittest.TestCase):
         self.assertIn('current tax rate for the fiscal years ending 2025-09-27', note)
         self.assertIn('income tax provision less deferred tax expense, divided by pretax income', note)
         self.assertIn('effective tax rate', note)
-        self.assertIn('taken as zero', note)
+        self.assertIn('nothing is added for it', note)
         self.assertNotIn('weighted-average discount rate.', note)
         rows[0]['operating_lease_interest'] = .1
         self.assertIn('no rate is tagged for the fiscal years ending 2026-09-26', et._nopat_note(rows))

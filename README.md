@@ -2,10 +2,10 @@
 
 **Open-source equity valuation built to a hedge-fund research standard.**
 
-Enter a ticker. Get a discounted cash flow valuation, an editable model and a sourced
-research memo in under 30 minutes, for about $5 in model fees.
+Enter a ticker. Get a discounted cash flow valuation, a long-form research report with its
+Excel model and every source linked, in under an hour, for an estimated $4 to $8 in model fees.
 
-**Not investment advice.** Research and education only. Language models write the memo
+**Not investment advice.** Research and education only. Language models write the report
 and make mistakes. Do your own work before you invest.
 
 ## Get started
@@ -24,8 +24,9 @@ python3 -m intrinsicvalue MSFT
 serves filings) and saves them in `.env`. Prefer a form? Run `python3 -m intrinsicvalue`
 with no ticker and your browser opens it. On Windows, use `py` in place of `python3`.
 
-- **Output:** keep the window open until the run ends. It prints the value, the cost and the path to `memo.html`, which opens in a browser and prints to PDF.
-- **Past runs:** `--list` shows each run's date, value, cost and memo.
+- **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.
+- **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. `--memo` also writes the earlier, shorter memo for comparison.
+- **Past runs:** `--list` shows each run's date, value, cost and report.
 - **Rerun:** an unfinished run of the same ticker resumes within 24 hours and does not pay twice. `--dry-run` checks inputs for free.
 - **Spend:** `--budget` sets the ceiling for a run. The default is $20.
 - **Revalue:** edit `assumptions.json` and recompute offline at no cost with `--revalue`.
@@ -43,6 +44,7 @@ The rules follow best practice from leading investors and valuation experts.
 - **Terminal value:** new investment earns its cost of capital. Growth equals the risk-free rate.
 - **Cases:** the base case is the headline. Bear and bull are unweighted stress cases.
 - **Benchmark:** a stylized S&P 500 values at about 0.80 of its price under the same rules (November 2026).
-- **Review:** a model from a different lab checks the memo against the evidence.
+- **Report:** written from the company's filings, its peers' filings and the model. Code ties each printed figure to one fact of the run, with its unit, company and year; a report with an open blocking finding is marked not final.
+- **Review:** a model from a different lab checks the report against the evidence.
 
-More: [method](docs/underwriting.md) · [commands and outputs](docs/reference.md) · [audit record](docs/audit-status.md)
+More: [method](docs/underwriting.md) · [commands and outputs](docs/reference.md) · [known limits](docs/known-limits.md) · [audit record](docs/audit-status.md)

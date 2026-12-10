@@ -318,8 +318,19 @@ def history(rows):
         lease = _number(row.get('operating_lease_liability'))
         rate = _number(row.get('operating_lease_rate'))
         opening_lease = _number(prior.get('operating_lease_liability')) if prior else None
-        lease_interest = (rate * ((lease + opening_lease) / 2 if opening_lease is not None else lease)
-                          if lease is not None and rate is not None and 0 <= rate < .5 else 0.0)
+        # Lease interest is a figure only where the year's discount rate is stated. With a liability and no rate it is
+        # not known, so it is None with the reason (never 0.0, which would read as "no interest"); with no liability
+        # reported as positive it is a true zero. EBITA adds nothing in either case, so ROIC does not change.
+        rate_known = rate is not None and 0 <= rate < .5
+        lease_interest, lease_reason = None, None
+        if lease is not None and rate_known:
+            lease_interest = rate * ((lease + opening_lease) / 2 if opening_lease is not None else lease)
+        elif lease is not None and lease <= 0:
+            lease_interest = 0.0
+        elif lease is not None:
+            lease_reason = 'the filing gives no operating lease discount rate'
+        else:
+            lease_reason = 'no operating lease liability or discount rate is tagged for the year'
         operating, ebit_basis = _number(row.get('operating_income')), 'operating income'
         if operating is None and _number(row.get('pretax_income')) is not None and _number(row.get('interest_expense')) is not None:
             # No operating income line: pretax income plus net interest expense, so
@@ -327,11 +338,12 @@ def history(rows):
             operating = row['pretax_income'] + row['interest_expense'] - _amount(row, 'interest_income')
             ebit_basis = 'pretax income plus net interest expense'
         tax_rate, tax_basis = cash_tax_rate(row)
-        ebita = (operating + _amount(row, 'amortization_acquired_intangibles') + lease_interest
+        ebita = (operating + _amount(row, 'amortization_acquired_intangibles') + (lease_interest or 0.0)
                  if operating is not None else None)
         nopat = ebita * (1 - tax_rate) if ebita is not None else None
         item = {'fiscal_year_end': row.get('fiscal_year_end'), 'ebita': ebita, 'nopat': nopat, 'ebit_basis': ebit_basis,
-                'operating_lease_interest': lease_interest, 'nopat_tax_rate': tax_rate, 'nopat_tax_basis': tax_basis,
+                'operating_lease_interest': lease_interest, 'operating_lease_interest_reason': lease_reason,
+                'nopat_tax_rate': tax_rate, 'nopat_tax_basis': tax_basis,
                 'invested_capital': capital,
                 'invested_capital_excluding_acquired': capital - acquired if capital is not None and acquired is not None else None}
         revenue = _number(row.get('revenue'))

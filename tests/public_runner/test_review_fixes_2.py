@@ -18,6 +18,24 @@ import test_full_pipeline as full_pipeline
 import test_plan_repair as plan_repair
 
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+
+
+def tearDownModule():
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 class PinFixTests(unittest.TestCase):
     def test_no_stub_is_pinned_on_the_days_the_engine_rejects(self):
         for day in ('2026-12-31', '2027-01-01'):  # 365 and 366 days after a 2025-12-31 anchor

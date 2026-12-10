@@ -18,6 +18,24 @@ from investmentideas.valuation import evaluate
 from tests.public_runner import test_full_pipeline as full
 from tests.public_runner.test_market_consistency import plan as market_plan
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+
+
+def tearDownModule():
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 APPLE = ROOT / 'examples' / 'AAPL-2026-11-06-revised' / 'assumptions.json'
 

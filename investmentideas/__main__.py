@@ -80,7 +80,7 @@ def build_parser(prog=None):
     parser.add_argument('--dry-run', action='store_true',
                         help='Collect evidence and check inputs only: no key needed, no model calls, nothing charged')
     parser.add_argument('--list', action='store_true', help='List past runs under the output folder, newest first')
-    parser.add_argument('--open', action='store_true', help='Open the finished memo in your browser')
+    parser.add_argument('--open', action='store_true', help='Open the finished report (or memo) in your browser')
     parser.add_argument('--quick', action='store_true', help='A four-call overview with no valuation model (about $0.50)')
     parser.add_argument('--profile', choices=MODELS, default='balanced', metavar='{balanced,economy}',
                         help='Models to use: balanced (Claude Opus writes, GPT reviews; the default) or economy (open-weight models, cheaper)')
@@ -110,6 +110,13 @@ def build_parser(prog=None):
                           help='Replay a saved source list instead of collecting evidence (up to 3 MB)')
     advanced.add_argument('--forecast-plan', type=Path, metavar='FILE', help='Review your own forecast JSON (up to 150 KB)')
     advanced.add_argument('--draft', type=Path, metavar='FILE', help='Review your edited memo text in the same run (up to 150 KB)')
+    advanced.add_argument('--memo', action='store_true',
+                          help='Also write the earlier, shorter memo (memo.md) beside the report, for comparison')
+    advanced.add_argument('--memo-only', action='store_true',
+                          help='Write only the earlier memo, without the report and its Excel model')
+    advanced.add_argument('--report-draft', type=Path, metavar='FILE',
+                          help='Review your edited report text (the writer\'s dialect) in the same run (up to 1.5 MB)')
+    advanced.add_argument('--no-pdf', action='store_true', help='Do not print the report to PDF (Chrome is used when found)')
     advanced.add_argument('--counterfactuals', type=Path, metavar='FILE',
                           help='JSON object of named what-if changes to the base case (up to 64 KB)')
     advanced.add_argument('--review-notes', type=Path, metavar='FILE',
@@ -363,12 +370,24 @@ def _inputs(args):
             extra['draft'] = read_text(args.draft, 150_000, '--draft')
         if args.counterfactuals:
             extra['counterfactuals'] = _read_json(args.counterfactuals, 64_000, 'counterfactuals', '--counterfactuals')
+        if getattr(args, 'memo_only', False) and getattr(args, 'report_draft', None):
+            raise ValueError('--report-draft needs the report; leave out --memo-only')
+        if getattr(args, 'memo', False) or getattr(args, 'memo_only', False):
+            extra['memo'] = True
+        if getattr(args, 'memo_only', False):
+            extra['report'] = False
+        if getattr(args, 'report_draft', None):
+            extra['report_draft'] = read_text(args.report_draft, 1_500_000, '--report-draft')
+        if getattr(args, 'no_pdf', False):
+            extra['pdf'] = False
     else:
         full_only = [flag for flag, used in (
             ('--review-notes', args.review_notes), ('--counterfactuals', args.counterfactuals), ('--draft', args.draft),
             ('--snapshot', args.snapshot), ('--sources', args.sources), ('--forecast-plan', args.forecast_plan),
             ('--plan-samples', args.plan_samples), ('--max-revisions', args.max_revisions is not None),
-            ('--review-model', args.review_model)) if used]
+            ('--review-model', args.review_model), ('--memo', getattr(args, 'memo', False)),
+            ('--memo-only', getattr(args, 'memo_only', False)), ('--report-draft', getattr(args, 'report_draft', None)),
+            ('--no-pdf', getattr(args, 'no_pdf', False))) if used]
         if full_only:
             raise ValueError(', '.join(full_only) + ' apply only to full research; leave out --quick or leave them out')
     return evidence, extra
@@ -454,10 +473,13 @@ def _research(args):
         runs.replace_stale_memo(folder, started, stopped, 'Fix the cause above and run the same command again; '
                                 'finished steps are reused.')
     html_path = None
-    try:
-        html_path = memo_html.write_beside(folder)
-    except OSError as exc:
-        warn(f'The readable memo.html could not be written: {exc.strerror or exc}')
+    if (Path(folder) / 'memo.md').is_file():
+        try:
+            html_path = memo_html.write_beside(folder)
+        except OSError as exc:
+            warn(f'The readable memo.html could not be written: {exc.strerror or exc}')
+    if (Path(folder) / 'report.html').is_file():
+        html_path = Path(folder) / 'report.html'
     say('')
     for line in runs.final_summary(folder, budget=args.budget, stopped=stopped):
         (warn if stopped and line.startswith('Stopped') else say)(line)
@@ -473,7 +495,9 @@ def _next_step(folder):
     from .runs import summarize
     row = summarize(folder)
     if row['status'] in ('needs_review', 'unresolved_findings'):
-        return ('Next: read the open findings under "Review status" at the end of the memo. To change the '
+        where = ('reviews/report-review-*.json and report-checks.json' if row.get('report') else
+                 'under "Review status" at the end of the memo')
+        return (f'Next: read the open findings in {where}. To change the '
                 f'forecast, edit {Path(folder).resolve() / "assumptions.json"} and run --revalue on it.')
     if row.get('base') is not None:
         return (f'Next: to try your own assumptions, edit {Path(folder).resolve() / "assumptions.json"} and run '

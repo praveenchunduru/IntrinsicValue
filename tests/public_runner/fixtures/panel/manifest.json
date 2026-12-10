@@ -1,0 +1,269 @@
+{
+ "APA": {
+  "as_of": "2026-06-30",
+  "cik": 1841666,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001841666.json": "APA/ef9bee540e987371a96e.gz",
+   "https://data.sec.gov/submissions/CIK0001841666.json": "APA/7c42b83f81150dd7fd8a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000184166626000015/0001841666-26-000015-index.htm": "APA/6f36d7ca7e9e3f4533f8.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000184166626000015/apa-20251231.xsd": "APA/f01a5b5c7035a2b92f5f.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000184166626000015/apa-20251231_lab.xml": "APA/420f048eb1297bf5faa8.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000184166626000015/apa-20251231_pre.xml": "APA/91dd0e8e1a1af9826126.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000184166626000015/fixture-instance.xml": "APA/b9aff80af9f9902c83a4.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000204026625000007/0002040266-25-000007-index.htm": "APA/ee81778127cc74c038f8.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000204026625000007/apa-20241231.xsd": "APA/26372c6769747a095cce.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000204026625000007/apa-20241231_lab.xml": "APA/43a1935631489eed0b53.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000204026625000007/apa-20241231_pre.xml": "APA/6df38a0a05ea6c3b124e.gz",
+   "https://www.sec.gov/Archives/edgar/data/1841666/000204026625000007/fixture-instance.xml": "APA/e1f36d01471469670752.gz"
+  },
+  "years": 2
+ },
+ "BA": {
+  "as_of": null,
+  "cik": 12927,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000012927.json": "BA/2f1b6cd68fc53d6d8c9d.gz",
+   "https://data.sec.gov/submissions/CIK0000012927.json": "BA/275773115c2ac50d4ee4.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000001292725000015/0000012927-25-000015-index.htm": "BA/3cf332383414b0ab8b52.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000001292725000015/ba-20241231.xsd": "BA/b19a401b4409e0171a4b.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000001292725000015/ba-20241231_lab.xml": "BA/b8380c06602b5a388afe.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000001292725000015/ba-20241231_pre.xml": "BA/abdfe5aef0b7e9487d57.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000001292725000015/fixture-instance.xml": "BA/eaacd4ff7b562cee72b5.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000162828026004357/0001628280-26-004357-index.htm": "BA/4358f973c5d5f441ea01.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000162828026004357/ba-20251231.xsd": "BA/1e24f40f200e3dd30039.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000162828026004357/ba-20251231_lab.xml": "BA/f7e417b22f6ad5559a44.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000162828026004357/ba-20251231_pre.xml": "BA/9d57e47903682012ff03.gz",
+   "https://www.sec.gov/Archives/edgar/data/12927/000162828026004357/fixture-instance.xml": "BA/e40cf7d3e224e3396f2a.gz"
+  },
+  "years": 2
+ },
+ "CMCSA": {
+  "as_of": "2017-06-30",
+  "cik": 1166691,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001166691.json": "CMCSA/506027489ce7fef07d38.gz",
+   "https://data.sec.gov/submissions/CIK0001166691.json": "CMCSA/eb8351e4adcdac1df43b.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312516452423/0001193125-16-452423-index.htm": "CMCSA/6d461b2b75db6aa2ed4d.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312516452423/cmcsa-20151231.xsd": "CMCSA/5d0aeec5058266ffc53a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312516452423/cmcsa-20151231_lab.xml": "CMCSA/9235ccd874bd0bddb259.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312516452423/cmcsa-20151231_pre.xml": "CMCSA/3b34447ac1c010f3aef4.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312516452423/fixture-instance.xml": "CMCSA/e97e9ddf27e2ea4c0b4e.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312517030512/0001193125-17-030512-index.htm": "CMCSA/4b6cea1684eb873b5c2a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312517030512/cmcsa-20161231.xsd": "CMCSA/f9b26cea164f775b2e34.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312517030512/cmcsa-20161231_lab.xml": "CMCSA/7678831444253679d04b.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312517030512/cmcsa-20161231_pre.xml": "CMCSA/c534591b458b194e70bd.gz",
+   "https://www.sec.gov/Archives/edgar/data/1166691/000119312517030512/fixture-instance.xml": "CMCSA/b895a90bcf24b674a383.gz"
+  },
+  "years": 2
+ },
+ "CRM": {
+  "as_of": null,
+  "cik": 1108524,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001108524.json": "CRM/54660e82c5b06acdd941.gz",
+   "https://data.sec.gov/submissions/CIK0001108524.json": "CRM/32a16ea810474665913c.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852424000005/0001108524-24-000005-index.htm": "CRM/ecfd946cafe45153b1ae.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852424000005/crm-20240131.xsd": "CRM/557b41bcc2126e43c463.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852424000005/crm-20240131_lab.xml": "CRM/e5ab876b79ed327f4ad3.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852424000005/crm-20240131_pre.xml": "CRM/6ee15aa025ae524411ec.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852424000005/fixture-instance.xml": "CRM/03d4bdcde1aab476a321.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852425000006/0001108524-25-000006-index.htm": "CRM/887118e9a4614b76eefe.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852425000006/crm-20250131.xsd": "CRM/d834f1ee544a303d1d65.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852425000006/crm-20250131_lab.xml": "CRM/2817d9bea7611bc9b4f7.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852425000006/crm-20250131_pre.xml": "CRM/1fb3e5d1c0ed56b6b5b0.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852425000006/fixture-instance.xml": "CRM/5589670fb4a544e73c01.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852426000060/0001108524-26-000060-index.htm": "CRM/61dbe89bcf5311e161e5.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852426000060/crm-20260131.xsd": "CRM/ebfe2faee057dfd2ecca.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852426000060/crm-20260131_lab.xml": "CRM/a3713b6d537c2a76ab3d.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852426000060/crm-20260131_pre.xml": "CRM/7ccf39650bb44c5b913a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1108524/000110852426000060/fixture-instance.xml": "CRM/fdefe2d994117588d6bb.gz"
+  },
+  "years": 3
+ },
+ "DE": {
+  "as_of": null,
+  "cik": 315189,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000315189.json": "DE/6fc8caee55eaa43697bf.gz",
+   "https://data.sec.gov/submissions/CIK0000315189.json": "DE/82b9924e500d2c17e345.gz",
+   "https://www.sec.gov/Archives/edgar/data/315189/000110465925122321/0001104659-25-122321-index.htm": "DE/2f2f3b82377823daf8ea.gz",
+   "https://www.sec.gov/Archives/edgar/data/315189/000110465925122321/de-20251102.xsd": "DE/30f681074b3be9c550ff.gz",
+   "https://www.sec.gov/Archives/edgar/data/315189/000110465925122321/de-20251102_lab.xml": "DE/99f1748da30a14eb2cd8.gz",
+   "https://www.sec.gov/Archives/edgar/data/315189/000110465925122321/de-20251102_pre.xml": "DE/56b35a7b18433f392931.gz",
+   "https://www.sec.gov/Archives/edgar/data/315189/000110465925122321/fixture-instance.xml": "DE/c3497af19cefd3524dde.gz"
+  },
+  "years": 1
+ },
+ "F": {
+  "as_of": "2022-06-30",
+  "cik": 37996,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000037996.json": "F/59ca4b25e741f725e270.gz",
+   "https://data.sec.gov/submissions/CIK0000037996.json": "F/318292ef5323ca876c3f.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799619000012/0000037996-19-000012-index.htm": "F/252ab1a6615ab6105706.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799619000012/f-20181231.xsd": "F/8d31d06fbe41ba8b64f2.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799619000012/f-20181231_lab.xml": "F/c2ac36fdffe1d1910a64.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799619000012/f-20181231_pre.xml": "F/0d98adbd881e172142bd.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799619000012/fixture-instance.xml": "F/e1fbb6a03efb6fd91b1a.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799620000010/0000037996-20-000010-index.htm": "F/6b8072d98e046b7a27f4.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799620000010/f-20191231.xsd": "F/234bf71b8b06d60ea6a7.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799620000010/f-20191231_lab.xml": "F/361aca7d7e6441885ebc.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799620000010/f-20191231_pre.xml": "F/ede7a8f08dcefadacb52.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799620000010/fixture-instance.xml": "F/46ff8e11a7f85d590d3e.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799621000012/0000037996-21-000012-index.htm": "F/51a9e98a859b841ba9e0.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799621000012/f-20201231.xsd": "F/7d602d41e16c18b302f4.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799621000012/f-20201231_lab.xml": "F/4593b033fdb481f19cce.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799621000012/f-20201231_pre.xml": "F/760fa1a3cb59fcd10eb6.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799621000012/fixture-instance.xml": "F/26faf8a3d7cf6cf029fc.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799622000013/0000037996-22-000013-index.htm": "F/66c4a040b358eb58b43d.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799622000013/f-20211231.xsd": "F/7297654d47e87d06de83.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799622000013/f-20211231_lab.xml": "F/695ad05b50acb8963ece.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799622000013/f-20211231_pre.xml": "F/f988de7f2f9301e03d5b.gz",
+   "https://www.sec.gov/Archives/edgar/data/37996/000003799622000013/fixture-instance.xml": "F/675c6b586fb638711f5f.gz"
+  },
+  "years": 4
+ },
+ "FDX": {
+  "as_of": "2017-09-30",
+  "cik": 1048911,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001048911.json": "FDX/906890e6b0f5b4a09cfd.gz",
+   "https://data.sec.gov/submissions/CIK0001048911.json": "FDX/b16cf63db2ee84649997.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000095012317006152/0000950123-17-006152-index.htm": "FDX/3ada8b38692d87c35960.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000095012317006152/fdx-20170531.xsd": "FDX/3bf7fe73db100e0ef848.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000095012317006152/fdx-20170531_lab.xml": "FDX/e544ef99fdc342aeedc1.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000095012317006152/fdx-20170531_pre.xml": "FDX/fa8bda2abe2214b86259.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000095012317006152/fixture-instance.xml": "FDX/5fd163912154f9609228.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000119312516650267/0001193125-16-650267-index.htm": "FDX/178151730addfc7b68c3.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000119312516650267/fdx-20160531.xsd": "FDX/864fe7c1c148bbd1f1d3.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000119312516650267/fdx-20160531_lab.xml": "FDX/fd1bf15fb7988cdfdc04.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000119312516650267/fdx-20160531_pre.xml": "FDX/30bb23996bd5ff50d0ac.gz",
+   "https://www.sec.gov/Archives/edgar/data/1048911/000119312516650267/fixture-instance.xml": "FDX/5f382d8ac2431cedde0b.gz"
+  },
+  "years": 2
+ },
+ "GE": {
+  "as_of": "2017-06-30",
+  "cik": 40545,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000040545.json": "GE/ab6985fa235473b9c1da.gz",
+   "https://data.sec.gov/submissions/CIK0000040545.json": "GE/926e2626570c3940f8aa.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054515000030/0000040545-15-000030-index.htm": "GE/2d901c5f55e970fdaf26.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054515000030/fixture-instance.xml": "GE/af23431e3ea8a363dd51.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054515000030/ge-20141231.xsd": "GE/6dd156fe4533e20017f6.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054515000030/ge-20141231_lab.xml": "GE/3d4e9a8bf0c9560a57be.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054515000030/ge-20141231_pre.xml": "GE/283c58dda8220037d0e4.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054516000145/0000040545-16-000145-index.htm": "GE/474a9c4493f5d66281ad.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054516000145/fixture-instance.xml": "GE/cf001e53549e326dda0a.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054516000145/ge-20151231.xsd": "GE/6858fb6f7420ef13a9e8.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054516000145/ge-20151231_lab.xml": "GE/8c41c0ddf9ae59c07157.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054516000145/ge-20151231_pre.xml": "GE/f919c798b88d33f4bb7c.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054517000010/0000040545-17-000010-index.htm": "GE/ebfb3759624ee249a6bb.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054517000010/fixture-instance.xml": "GE/3db7adda60c86566f1ca.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054517000010/ge-20161231.xsd": "GE/876f0207411ceffae37a.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054517000010/ge-20161231_lab.xml": "GE/8179e2f9a566b986db0d.gz",
+   "https://www.sec.gov/Archives/edgar/data/40545/000004054517000010/ge-20161231_pre.xml": "GE/5e39da57bcc1b7d3e476.gz"
+  },
+  "years": 3
+ },
+ "KHC": {
+  "as_of": "2017-03-31",
+  "cik": 1637459,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001637459.json": "KHC/310932868f5ca125062a.gz",
+   "https://data.sec.gov/submissions/CIK0001637459.json": "KHC/91f2144b68bd2091849a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745916000100/0001637459-16-000100-index.htm": "KHC/9d35ca3743c9fc8118be.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745916000100/fixture-instance.xml": "KHC/b77d8ccfb5ec6aea1d32.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745916000100/khc-20160103.xsd": "KHC/ffecd0114b1e98048dfd.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745916000100/khc-20160103_lab.xml": "KHC/abb20defe35486ff42c0.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745916000100/khc-20160103_pre.xml": "KHC/f926a81eebe01d54b67a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745917000007/0001637459-17-000007-index.htm": "KHC/c1c4c9f00b0968941b66.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745917000007/fixture-instance.xml": "KHC/9c01485e97e14d58c46c.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745917000007/khc-20161231.xsd": "KHC/2f9a1afe582b34b926cf.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745917000007/khc-20161231_lab.xml": "KHC/6c7fda9da5d910ae5966.gz",
+   "https://www.sec.gov/Archives/edgar/data/1637459/000163745917000007/khc-20161231_pre.xml": "KHC/34ec8b6ef6f6d033ffee.gz"
+  },
+  "years": 3
+ },
+ "NEE": {
+  "as_of": "2019-06-30",
+  "cik": 753308,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000753308.json": "NEE/3fa72e823589695e5186.gz",
+   "https://data.sec.gov/submissions/CIK0000753308.json": "NEE/be5f6834d989dc94d0c0.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330817000060/0000753308-17-000060-index.htm": "NEE/bfd3f3a3fc58dae75d0d.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330817000060/fixture-instance.xml": "NEE/94a44dfbf71cf5bf4bdb.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330817000060/nee-20161231.xsd": "NEE/b56e39c247379c4a23a6.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330817000060/nee-20161231_lab.xml": "NEE/37b274129368ce8901fa.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330817000060/nee-20161231_pre.xml": "NEE/a0e08d499a7b93b7ab19.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330818000013/0000753308-18-000013-index.htm": "NEE/e0651cfa08df27652d4f.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330818000013/fixture-instance.xml": "NEE/944ec94124576309eded.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330818000013/nee-20171231.xsd": "NEE/84a318b6c06fcd445151.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330818000013/nee-20171231_lab.xml": "NEE/1b6f979ded0e5674a326.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330818000013/nee-20171231_pre.xml": "NEE/32ff9e3afd5ce3e26dc8.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330819000039/0000753308-19-000039-index.htm": "NEE/699d8f4dae5f9e085b28.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330819000039/fixture-instance.xml": "NEE/02086f38b655c0f2c52b.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330819000039/nee-20181231.xsd": "NEE/75fd4a9d06d0d97a22d0.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330819000039/nee-20181231_lab.xml": "NEE/88df530951254308e2fc.gz",
+   "https://www.sec.gov/Archives/edgar/data/753308/000075330819000039/nee-20181231_pre.xml": "NEE/b834acfc329f07929991.gz"
+  },
+  "years": 3
+ },
+ "PFE": {
+  "as_of": "2014-06-30",
+  "cik": 78003,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000078003.json": "PFE/4578cea90428e686297c.gz",
+   "https://data.sec.gov/submissions/CIK0000078003.json": "PFE/a79cfc12915afdbe7d08.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800313000006/0000078003-13-000006-index.htm": "PFE/d548ee8ac4ff21dec1dc.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800313000006/fixture-instance.xml": "PFE/942f21828f393534cab6.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800313000006/pfe-20121231.xsd": "PFE/a2d4f64871525943039e.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800313000006/pfe-20121231_lab.xml": "PFE/6e5806e795ccb2a90fd0.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800313000006/pfe-20121231_pre.xml": "PFE/760e92c3482910085193.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800314000018/0000078003-14-000018-index.htm": "PFE/74c8ce72b29023c9f27c.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800314000018/fixture-instance.xml": "PFE/4c34f4337ae84f36e613.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800314000018/pfe-20131231.xsd": "PFE/89f5f29399e075bca66e.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800314000018/pfe-20131231_lab.xml": "PFE/6aa1a3d68496438dc3a8.gz",
+   "https://www.sec.gov/Archives/edgar/data/78003/000007800314000018/pfe-20131231_pre.xml": "PFE/4a726a2697c714cac372.gz"
+  },
+  "years": 2
+ },
+ "T": {
+  "as_of": "2026-06-30",
+  "cik": 732717,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0000732717.json": "T/507b9963bbf6187429a2.gz",
+   "https://data.sec.gov/submissions/CIK0000732717.json": "T/a2a053f2dfc5bba7b381.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271725000013/0000732717-25-000013-index.htm": "T/e7a82f3b0adcadb79459.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271725000013/fixture-instance.xml": "T/59c6507ddff182023124.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271725000013/t-20241231.xsd": "T/68fe27e062fb549a008f.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271725000013/t-20241231_lab.xml": "T/6ffd81633d0d0b6899f8.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271725000013/t-20241231_pre.xml": "T/0305ecdba52c668ed761.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271726000120/0000732717-26-000120-index.htm": "T/6c7d771b835f797a0cd9.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271726000120/fixture-instance.xml": "T/c394375ea6fe9b19d195.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271726000120/t-20251231.xsd": "T/0a5abf424cea2e049d83.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271726000120/t-20251231_lab.xml": "T/760d732fcdc3ece2d9d1.gz",
+   "https://www.sec.gov/Archives/edgar/data/732717/000073271726000120/t-20251231_pre.xml": "T/35e1a90cabeb7a5fde4a.gz"
+  },
+  "years": 2
+ },
+ "TMUS": {
+  "as_of": "2014-06-30",
+  "cik": 1283699,
+  "files": {
+   "https://data.sec.gov/api/xbrl/companyfacts/CIK0001283699.json": "TMUS/28e2a59c6e137d223cca.gz",
+   "https://data.sec.gov/submissions/CIK0001283699.json": "TMUS/264985d7f8e4e2119cf7.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369913000031/0001283699-13-000031-index.htm": "TMUS/74c000c34bd73a0403c9.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369913000031/fixture-instance.xml": "TMUS/6a645f08cec181e5a58d.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369913000031/pcs-20121231.xsd": "TMUS/54c6f6ff8273cb4f00cc.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369913000031/pcs-20121231_lab.xml": "TMUS/62b7fc469c8edf48c65e.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369913000031/pcs-20121231_pre.xml": "TMUS/49ea130acf52a99f5d54.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369914000012/0001283699-14-000012-index.htm": "TMUS/e85528b41f1c21472d4d.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369914000012/fixture-instance.xml": "TMUS/c1516b4379dfe16d414a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369914000012/tmo-20131231.xsd": "TMUS/24f3ab2c8c67b5e5429a.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369914000012/tmo-20131231_lab.xml": "TMUS/9432d283ca1792c951b1.gz",
+   "https://www.sec.gov/Archives/edgar/data/1283699/000128369914000012/tmo-20131231_pre.xml": "TMUS/e75f13c0edffc42a2c84.gz"
+  },
+  "years": 2
+ }
+}

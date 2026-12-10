@@ -23,6 +23,12 @@ from .core import run
 from .sec_http import sec_contact_scope
 
 DOWNLOADS = {
+    'report.pdf': 'application/pdf',
+    'report.html': 'text/html; charset=utf-8',
+    'model.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'report.md': 'text/markdown; charset=utf-8',
+    'report-sources.json': 'application/json',
+    'report-checks.json': 'application/json',
     'memo.html': 'text/html; charset=utf-8',
     'memo.md': 'text/markdown; charset=utf-8',
     'method-notes.md': 'text/markdown; charset=utf-8',
@@ -57,14 +63,14 @@ code{font-size:14px;overflow-wrap:anywhere;background:var(--panel);padding:2px 5
 #status{color:var(--ink);font-weight:600}.held{color:var(--accent)}
 </style>
 <h1>IntrinsicValue</h1>
-<p>Values a company from its SEC filings and writes a research memo, using your OpenRouter key. Valuation research only; it is not investment advice.</p>
+<p>Values a company from its SEC filings and writes a research report with its Excel model, using your OpenRouter key. Valuation research only; it is not investment advice.</p>
 <form id="form" novalidate>
 <label for="ticker">Ticker</label><input id="ticker" required maxlength="15" placeholder="MSFT" autocapitalize="characters" autocomplete="off">
 <label for="key">OpenRouter key</label><input id="key" type="password" autocomplete="off" placeholder="__KEY_PLACEHOLDER__">
 <small>__KEY_HELP__</small>
 <label for="sec-contact">Your email (the SEC asks for one)</label><input id="sec-contact" type="email" autocomplete="email" placeholder="__CONTACT_PLACEHOLDER__" __CONTACT_REQUIRED__>
 <small>__CONTACT_HELP__</small>
-<label for="mode">Depth</label><select id="mode"><option value="full" __FULL_SELECTED__>Full research: memo, valuation and independent review</option><option value="quick" __QUICK_SELECTED__>Quick overview: four model calls, no valuation</option></select>
+<label for="mode">Depth</label><select id="mode"><option value="full" __FULL_SELECTED__>Full research: report, Excel model, valuation and independent review</option><option value="quick" __QUICK_SELECTED__>Quick overview: four model calls, no valuation</option></select>
 <details><summary>More options</summary>
 <label for="profile">Models</label><select id="profile"><option value="balanced">Balanced: Claude Opus writes, GPT reviews</option><option value="economy">Economy: open-weight models, cheaper</option></select>
 <label for="samples">Forecasts</label><select id="samples"><option value="">Default (three for Balanced, one for Economy)</option><option value="1">One</option><option value="3">Three, combined input by input</option><option value="5">Five, combined input by input</option></select>
@@ -79,8 +85,8 @@ code{font-size:14px;overflow-wrap:anywhere;background:var(--panel);padding:2px 5
 <p id="files" hidden></p>
 <p id="summary" hidden></p><div id="downloads" aria-label="Download research files"></div>
 <p id="revalue" hidden>To try your own assumptions, edit assumptions.json in the run folder, then run this in a terminal (free, no model calls):<br><code id="revalue-cmd"></code></p>
-<iframe id="memo" title="Research memo" sandbox hidden></iframe>
-<p><small>Keep the terminal window that started IntrinsicValue open until the run finishes. Model review does not establish investment truth; read the open findings before using a memo.</small></p>
+<iframe id="memo" title="Research report" sandbox hidden></iframe>
+<p><small>Keep the terminal window that started IntrinsicValue open until the run finishes. Model review does not establish investment truth; read the open findings before using a report.</small></p>
 <script>
 let csrf='';try{const h=new URLSearchParams(location.hash.slice(1)).get('token');if(h){sessionStorage.setItem('iv-token',h);history.replaceState(null,'',location.pathname);}csrf=sessionStorage.getItem('iv-token')||'';}catch(e){csrf=new URLSearchParams(location.hash.slice(1)).get('token')||'';}
 let polling,failures=0,running=false;
@@ -109,7 +115,7 @@ const parts=[];if(typeof data.cost_usd==='number')parts.push(data.cost_usd>0?'$'
 if(parts.length){summary.textContent=parts.join(' · ');summary.hidden=false;}
 downloads.replaceChildren();if(data.artifact_integrity_error)return;
 const names=data.downloads||[];if(names.includes('assumptions.json')&&data.revalue_command){$('revalue-cmd').textContent=data.revalue_command;revalue.hidden=false;}
-for(const name of names){const button=document.createElement('button');button.type='button';button.textContent=(name==='memo.html'?'Download memo (HTML, prints to PDF)':'Download '+name);button.addEventListener('click',()=>download(name,data.download_prefix||''));downloads.append(button);}}
+for(const name of names){const button=document.createElement('button');button.type='button';button.textContent=({'report.pdf':'Download report (PDF)','report.html':'Download report (HTML)','model.xlsx':'Download Excel model','memo.html':'Download memo (HTML, prints to PDF)'}[name]||'Download '+name);button.addEventListener('click',()=>download(name,data.download_prefix||''));downloads.append(button);}}
 async function download(name,prefix){try{const r=await fetch('/download/'+encodeURIComponent(name),{headers:{'X-Research-Token':csrf}});if(!r.ok){let m='That file is not available.';try{m=(await r.json()).error||m;}catch(e){}throw Error(m);}const u=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=u;a.download=prefix+name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch(err){statusText(err.message);}}
 async function poll(){try{const r=await fetch('/status',{headers:{'X-Research-Token':csrf}});if(!r.ok)throw Error('status');const data=await r.json();failures=0;
 if(data.message)statusText(data.message);
@@ -131,8 +137,23 @@ def _available_files(folder):
     return names
 
 
-_CRITICAL_ARTIFACTS=('memo.md','assumptions.json','valuation.json','sources.json',
-    'cashflows.csv','sensitivity.csv','source-ledger.json')
+# The files a finished run's review vouches for: the model's always, and those of the outputs the run wrote (the memo's
+# for the memo, the report's for the report). A file the run did not write (report.pdf where no Chrome was found) must
+# still be absent: a bound hash of None is checked as "no such file".
+_MODEL_ARTIFACTS=('assumptions.json','valuation.json','sources.json','cashflows.csv','sensitivity.csv')
+_MEMO_ARTIFACTS=('memo.md','source-ledger.json')
+_REPORT_ARTIFACTS=('report.md','report.html','report.pdf','model.xlsx','report-draft.json')
+_CRITICAL_ARTIFACTS=_MODEL_ARTIFACTS+_MEMO_ARTIFACTS
+
+
+def _critical_artifacts(saved):
+    outputs=saved.get('outputs') if isinstance(saved.get('outputs'),dict) else {'memo': True, 'report': False}
+    names=list(_MODEL_ARTIFACTS)
+    if outputs.get('memo'):
+        names+=_MEMO_ARTIFACTS
+    if outputs.get('report'):
+        names+=_REPORT_ARTIFACTS
+    return names
 
 
 def _browser_artifact_integrity(folder,saved,*,target=None):
@@ -143,15 +164,17 @@ def _browser_artifact_integrity(folder,saved,*,target=None):
     bound=saved.get('completed_artifact_hashes')
     if not isinstance(bound,dict):
         return 'This finished run has no record of its reviewed files. Start the same ticker again for a fresh review.'
-    names=set(_CRITICAL_ARTIFACTS)|({target} if target else set())
+    names=set(_critical_artifacts(saved))|({target} if target else set())
     changed=[]
     base=folder.resolve()
     for name in names:
         expected=bound.get(name)
         path=folder/name
+        if name in bound and expected is None and not path.exists() and not path.is_symlink():
+            continue                       # bound as absent (no PDF printed) and still absent
         if (not isinstance(expected,str) or len(expected)!=64 or path.is_symlink() or
                 not path.resolve().is_relative_to(base) or not path.is_file() or
-                path.stat().st_size>10_000_000):
+                path.stat().st_size>MAX_DOWNLOAD_BYTES):
             changed.append(name)
             continue
         if hashlib.sha256(path.read_bytes()).hexdigest()!=expected:
@@ -217,9 +240,20 @@ def _describe(folder, result):
     return extra
 
 
+REPORT_PAGE_BYTES = 8_000_000
+MAX_DOWNLOAD_BYTES = 10_000_000
+
+
 def _memo_html(folder):
-    """The memo as a self-contained page made from memo.md (bounded), or None."""
+    """The page the results show: report.html when the run wrote the report (it is self-contained, with its own
+    content security policy, and the page shows it in a sandboxed frame), else the memo made from memo.md; or None."""
     from .memo_html import MAX_MEMO_BYTES, convert
+    report = Path(folder) / 'report.html'
+    try:
+        if report.is_file() and not report.is_symlink() and report.stat().st_size <= REPORT_PAGE_BYTES:
+            return report.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        pass
     path = Path(folder) / 'memo.md'
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_000_000:

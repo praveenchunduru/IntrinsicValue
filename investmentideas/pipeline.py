@@ -138,6 +138,13 @@ their values. A plausible competing market-pricing case can be included without 
 value before calculation. Never invent calculated sensitivities absent the computed output.
 For banks, insurers, funds or liquidation cases, return {"unavailable":true,
 "missing_inputs":["appropriate sector model"],"reason":"..."} instead of forcing FCFF.
+Name the company's peers for the report's comparison: "peers":[{"ticker":"<US ticker of an SEC filer of
+10-K reports>","reason":"one line: the business it competes with or the model it is compared on"}], four
+to six companies, chosen with judgment (the competitors the filings name, the companies whose economics
+test the thesis), never the company itself. Python collects their filings and figures free.
+The report can print only values the model computes: when its argument needs a sensitivity the
+standard cases do not hold (a share of a gain kept, a revenue line's growth path), name it as a
+counterfactual above, so the engine computes it.
 """
 UNDERWRITING_GUIDANCE = '''When reliable category revenue is supplied, build a company-specific
 operating_model instead of guessing consolidated growth/margins. Its shape is
@@ -841,6 +848,7 @@ def _refuted_findings(raw, material):
 # (about $0.03 more reservation per call at Haiku prices).
 WEB_RESEARCH_TOKENS = 12000
 EVIDENCE_SYNTHESIS_TOKENS = 12000
+FORECAST_TOKENS = 18000       # a normal ten-year plan plus reasoning must fit on its first paid request
 # Plans are validated strictly and each failure names one defect. A single
 # repair could not clear two independent format defects in one live plan
 # (2026-11-14), which ended the run before a draft existed.
@@ -1769,7 +1777,8 @@ def _register(folder, sources, source, *, _prepared=False):
 
 _DELIVERED_FILES=('memo.md','method-notes.md','assumptions.json','valuation.json','sources.json',
     'cashflows.csv','sensitivity.csv','source-ledger.json','usage.json','cost-summary.json',
-    'reported-inputs.json','budget-preflight.json')
+    'reported-inputs.json','budget-preflight.json','report.md','report-draft.json','report.html','report.pdf',
+    'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json')
 
 
 def _artifact_file_hash(folder,name):
@@ -2100,11 +2109,19 @@ def _workflow_contract():
     return {'system':_digest(core.SYSTEM),
             'forecast':_digest([FORECAST_SCHEMA,UNDERWRITING_GUIDANCE]),
             'review':_digest(REVIEW_SCHEMA), 'sections':_digest(SECTIONS),
+            'report':_report_contract(),
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
                              'macro.py','consensus.py')
                 if (root/name).is_file()})}
+
+
+def _report_contract():
+    """The report writer's and reviewer's prompts: a change drafts and reviews the report again (the plan stands)."""
+    from . import report_writer as W
+    return _digest([W.WHAT_THE_REPORT_IS, W.RULES, W.VALUATION_RULES, W.outline_text(), W.WRITER_FORMAT, W.TITLE_RULES,
+                    W.DATA_DOC, W.REPORT_RUBRIC, W.REVIEW_INSTRUCTIONS, W.REVIEW_SCHEMA, W.EDIT_INSTRUCTIONS, W.FIX_INSTRUCTIONS])
 
 
 def _revisions_used(state):
@@ -2150,6 +2167,11 @@ def _refresh_workflow_contract(folder,state):
             state['web_research_complete']=False
     elif previous and 'sections' in changed and not state.get('provided_draft_digest'):
         state.pop('current_memo',None)
+    if previous and any(name in changed for name in ('system','forecast','implementation','report')) and state.get('report'):
+        # The report is drafted from the plan and its own prompts: either changing means a new draft and review.
+        for field in ('draft','reviews','fixed','status'):
+            state['report'].pop(field,None)
+        state['report']['iteration']=0
     if not state.get('plan'):
         for name in ('assumptions.json','valuation.json','cashflows.csv','sensitivity.csv'):
             (folder/name).unlink(missing_ok=True)
@@ -2190,8 +2212,22 @@ def _recover_supplied_evidence(folder,state,evidence):
         'Its model and memo require a fresh review against the recovered source; prior artifacts remain under revisions/.\n')
 
 
+def _report_prompt_bytes(folder, state):
+    """Known size of the report writer's context before the plan: the dossier's reading copy, else its budget."""
+    from . import report_stage, report_writer
+    try:
+        dossier=report_stage._load_input(folder,state,'dossier')
+        if dossier:
+            from .dossier import reading_copy
+            return len(reading_copy(dossier,report_writer.READING_COPY_WORDS)['text'].encode())
+    except (ValueError,KeyError,TypeError,OSError):
+        pass
+    return report_writer.READING_COPY_WORDS*6
+
+
 def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
-                              forecast_plan=None, draft=None, max_revisions=DEFAULT_MAX_REVISIONS, plan_samples=1):
+                              forecast_plan=None, draft=None, max_revisions=DEFAULT_MAX_REVISIONS, plan_samples=1,
+                              outputs=None, report_bytes=0):
     """Price known repeated context before the first potentially billed call.
 
     Future search excerpts, forecasts, derived valuation data and memo prose are
@@ -2223,32 +2259,41 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
             add('web_'+lane,easy,f'Research {ticker}: {lane}.',WEB_RESEARCH_TOKENS,web=True)
     supplied_model = forecast_plan is not None or state.get('plan')
     supplied_memo = draft is not None or state.get('current_memo')
-    if not (supplied_model and supplied_memo):
+    outputs = outputs or {'memo': True, 'report': False}
+    # Only the plan and the memo's first draft read the synthesis: a report-only run with its plan never calls it.
+    if not supplied_model or (outputs['memo'] and not supplied_memo):
         add('evidence_synthesis',easy,'Build a dated evidence table.\nEvidence:\n'+context,EVIDENCE_SYNTHESIS_TOKENS)
     if not supplied_model:
         add('valuation_plan',strong,'Build an investment valuation plan.\n'+
-            FORECAST_SCHEMA+UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE+'\nEvidence:\n'+context,12000)
+            FORECAST_SCHEMA+UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE+'\nEvidence:\n'+context,FORECAST_TOKENS)
         # Later samples resend the evidence prefix the first one writes: reserved at the cache-read price.
         for sample in range(2,plan_samples+1):
             add(_plan_stage_name(sample),strong,'Build an investment valuation plan.\n'+FORECAST_SCHEMA+
-                UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE,12000,cached_prefix=_evidence_prefix(context))
+                UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE,FORECAST_TOKENS,cached_prefix=_evidence_prefix(context))
     valuation = ''
     if state.get('valuation') is not None and state.get('plan'):
         valuation = _model_valuation_context(state['plan'],state['valuation'])
     memo = draft or state.get('current_memo','')
-    if not supplied_memo:
+    if outputs['memo'] and not supplied_memo:
         add('full_draft',strong,'Write a complete investment-committee draft.\nEvidence:\n'+
             context+'\nValuation:\n'+valuation,MEMO_TOKENS)
         # The free checks flagged every saved draft, so the fix call is planned for.
         add('draft_check_fix_'+str(state['iteration']),strong,'Correct only the problems listed below.\nEvidence:\n'+context,8000)
-    add('review_'+str(state['iteration']),reviewer,'Independently audit the complete memo.\n'+
-        REVIEW_SCHEMA+'\nEvidence:\n'+context+'\nValuation:\n'+valuation+
-        '\nDraft:\n'+memo,12000)
-    add('finding_check_'+str(state['iteration']),reviewer,FINDING_CHECK+'\nEvidence:\n'+context+'\nValuation:\n'+valuation+
-        '\nDraft:\n'+memo,FINDING_CHECK_TOKENS)
+    if outputs['memo']:
+        add('review_'+str(state['iteration']),reviewer,'Independently audit the complete memo.\n'+
+            REVIEW_SCHEMA+'\nEvidence:\n'+context+'\nValuation:\n'+valuation+
+            '\nDraft:\n'+memo,12000)
+        add('finding_check_'+str(state['iteration']),reviewer,FINDING_CHECK+'\nEvidence:\n'+context+'\nValuation:\n'+valuation+
+            '\nDraft:\n'+memo,FINDING_CHECK_TOKENS)
+    report_rounds = []
+    if outputs.get('report'):
+        from . import report_stage
+        first, report_rounds = report_stage.preflight_stages(priced, strong=strong, reviewer=reviewer,
+                                                             reading_bytes=report_bytes, max_revisions=max_revisions)
+        stages.extend(first)
     floor = sum(row['reservation_floor_usd'] for row in stages)
     rounds = []
-    for number in range(state['iteration']+1, state['iteration']+1+max_revisions):
+    for number in (range(state['iteration']+1, state['iteration']+1+max_revisions) if outputs['memo'] else ()):
         usual = [priced(f'targeted_research_{number}',easy,f'Investigate {ticker} primary evidence.',WEB_RESEARCH_TOKENS,web=True),
                  priced(f'prose_edits_{number}',strong,EDIT_INSTRUCTIONS+'\nEvidence:\n'+context+'\nMemo:\n'+memo,EDIT_TOKENS),
                  priced(f'draft_check_fix_{number}',strong,'Correct only the problems listed below.\nEvidence:\n'+context,8000),
@@ -2258,15 +2303,17 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
                         '\nDraft:\n'+memo,FINDING_CHECK_TOKENS)]
         conditional = [priced(f'prose_edits_{number}_retry',strong,EDIT_INSTRUCTIONS+'\nEvidence:\n'+context+'\nMemo:\n'+memo,EDIT_TOKENS),
                        priced(f'model_response_{number}',strong,'Address these review findings.\n'+FORECAST_SCHEMA+
-                              UNDERWRITING_GUIDANCE+'\nEvidence:\n'+context+'\nMemo:\n'+memo,12000),
+                              UNDERWRITING_GUIDANCE+'\nEvidence:\n'+context+'\nMemo:\n'+memo,FORECAST_TOKENS),
                        priced(f'revise_{number}',strong,'Revise the complete memo.\nEvidence:\n'+context+'\nValuation:\n'+
                               valuation+'\nMemo:\n'+memo,MEMO_TOKENS)]
         rounds.append({'round':number,'usual_stages':usual,'conditional_stages':conditional,
                        'usual_floor_usd':sum(row['reservation_floor_usd'] for row in usual),
                        'conditional_floor_usd':sum(row['reservation_floor_usd'] for row in conditional)})
+    rounds += report_rounds
     every = stages+[row for item in rounds for row in item['usual_stages']+item['conditional_stages']]
     suggested=max(DEFAULT_BUDGET,float(math.ceil(floor)))
-    return {'scope':'First draft, its fix call, one review and its finding check'+
+    return {'scope':('The report\'s writer, its fix call, one review and its finding check' if outputs.get('report') and not outputs['memo']
+                     else 'First draft, its fix call, one review and its finding check'+(' and the report\'s writer, fix, review and check' if outputs.get('report') else ''))+
                      (f', and {plan_samples} forecast plan samples, the later ones at the cache-read price' if plan_samples>1 else '')+
                      '; revision rounds are priced separately and format/forecast repairs are excluded',
             'basis':'Uncached UTF-8 byte reservations at maximum catalog price tiers and configured output limits. '
@@ -7025,7 +7072,7 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
     before; with several they are not, so a resumed run resends identical prompts.
     """
     later = sample > 1
-    text = call(_plan_stage_name(sample), strong, prompt, tokens=12000, prefix=prefix, reserve_cached=later)
+    text = call(_plan_stage_name(sample), strong, prompt, tokens=FORECAST_TOKENS, prefix=prefix, reserve_cached=later)
     failures = []
     for repair in range(PLAN_REPAIRS+1):
         try:
@@ -7042,10 +7089,12 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
                 raise ValueError('Valuation plan must be an object')
             if plan.get('unavailable'):
                 return {'status': 'unavailable', 'plan': plan}
+            # The peers are the report's input, not the valuation's: kept beside the plan, never valued.
+            plan, peers = _split_peers(plan)
             (locked, changes, result), omitted = _omit_invalid_optional_sections(
                 plan, lambda candidate: _lock_and_value(candidate, state))
             return {'status': 'valid', 'proposal': plan, 'plan': locked, 'changes': changes, 'result': result,
-                    'omitted': omitted, 'repair_reasons': failures}
+                    'omitted': omitted, 'repair_reasons': failures, 'peers': peers}
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             failures.append(str(exc))
             if single:
@@ -7059,7 +7108,7 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
                         ('\nEarlier attempts were rejected for these reasons; do not reintroduce them: '+
                          ' | '.join(failures[:-1]) if failures[:-1] else '')+
                         '\nReturn only the complete corrected JSON object, with no analysis before or after it.'+PLAN_FIELD_RULES,
-                        tokens=12000, prefix=prefix, reserve_cached=later)
+                        tokens=FORECAST_TOKENS, prefix=prefix, reserve_cached=later)
             if text.strip() == rejected.strip():
                 # A repair that returns the rejected plan unchanged will not
                 # pass on a further paid attempt (Microsoft replay, 2026-11-15).
@@ -7068,6 +7117,15 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
                     state['plan_repair_reasons'] = list(failures)
                 return {'status': 'failed', 'repair_reasons': failures,
                         'reason': 'Valuation plan repair returned the rejected plan unchanged: '+str(exc)}
+
+
+def _split_peers(plan):
+    """(plan without its peers field, the peers as given or None): the report collects them; the engine never sees them."""
+    if not isinstance(plan, dict) or 'peers' not in plan:
+        return plan, None
+    plan = dict(plan)
+    peers = plan.pop('peers')
+    return plan, peers if isinstance(peers, list) and peers else None
 
 
 def _discard_plan_stages(state, checkpoint):
@@ -7208,6 +7266,11 @@ def _plan_samples_stage(folder, state, call, checkpoint, progress, prompt, prefi
     state.setdefault('actual_input_corrections', []).extend(chosen['changes'])
     _reset_plan_notes(state)
     _record_omitted_sections(state, chosen['omitted'], 'forecast plan\'s')
+    named = chosen.get('peers') or next((item.get('peers') for item in valid if item.get('peers')), None)
+    if named:
+        state['plan_peers'] = named
+    else:
+        state.pop('plan_peers', None)
     state['plan'], state['valuation'] = chosen['plan'], chosen['result']
     state['plan_conventions'] = PLAN_CONVENTIONS
     if report is not None:
@@ -7281,8 +7344,17 @@ def _coverage_stop_text(coverage, gate, gaps, snapshot):
 
 def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='research-output', evidence='',
         easy_model=None, strong_model=None, progress=lambda message: None, max_revisions=DEFAULT_MAX_REVISIONS, review_notes='', extra_sources=None, counterfactuals=None, draft=None, review_model=None,
-        source_snapshot=None, forecast_plan=None, plan_samples=None):
+        source_snapshot=None, forecast_plan=None, plan_samples=None, memo=None, report=None, report_collector=None,
+        report_draft=None, pdf=True):
+    """One full run. ``report`` (default DEFAULT_OUTPUTS) writes the long-form research report and its Excel
+    model; ``memo`` also writes the older memo for comparison. ``report_collector`` replaces the free
+    collection (report_stage.SavedCollector for offline runs), ``report_draft`` supplies the writer's text
+    and ``pdf`` prints the report when Chrome is found."""
     ticker = core.symbol(ticker)
+    outputs = _outputs(memo, report)
+    if report_draft is not None and (not isinstance(report_draft, str) or not report_draft.strip() or
+                                     len(report_draft.encode()) > 1500000):
+        raise ValueError('Provided report draft must be nonempty text of at most 1.5 MB')
     if plan_samples is None:
         plan_samples = default_plan_samples(profile)
     if isinstance(plan_samples, bool) or not isinstance(plan_samples, int) or not 1 <= plan_samples <= MAX_PLAN_SAMPLES:
@@ -7382,10 +7454,27 @@ def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='re
             marker.setdefault('legacy_stage_system_sha256',_digest(core.SYSTEM))
         core.save(marker_path,marker)
         default_reviewer=_default_reviewer(profile,strong)
-        return _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources or [],counterfactuals,draft,review_model,source_snapshot,forecast_plan,default_reviewer=default_reviewer,plan_samples=plan_samples)
+        return _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources or [],counterfactuals,draft,review_model,source_snapshot,forecast_plan,default_reviewer=default_reviewer,plan_samples=plan_samples,
+                    outputs=outputs,report_collector=report_collector,report_draft=report_draft,pdf=pdf)
 
 
-def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources,counterfactuals,draft,review_model,source_snapshot=None,forecast_plan=None,default_reviewer=None,plan_samples=1):
+# What a run writes by default: the long-form research report and its workbook. The memo stays
+# available behind --memo for comparison until the owner retires it (2026-11-29).
+DEFAULT_OUTPUTS = {'memo': False, 'report': True}
+
+
+def _outputs(memo=None, report=None):
+    """{'memo', 'report'} for a run: each flag as given, or the default; at least one."""
+    chosen = {'memo': DEFAULT_OUTPUTS['memo'] if memo is None else bool(memo),
+              'report': DEFAULT_OUTPUTS['report'] if report is None else bool(report)}
+    if not chosen['memo'] and not chosen['report']:
+        raise ValueError('A run must write the report, the memo or both')
+    return chosen
+
+
+def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources,counterfactuals,draft,review_model,source_snapshot=None,forecast_plan=None,default_reviewer=None,plan_samples=1,
+         outputs=None,report_collector=None,report_draft=None,pdf=True):
+    outputs=outputs or _outputs()
     default_reviewer=default_reviewer or strong
     if isinstance(plan_samples,bool) or not isinstance(plan_samples,int) or not 1<=plan_samples<=MAX_PLAN_SAMPLES:
         raise ValueError(f'plan_samples must be an integer from 1 to {MAX_PLAN_SAMPLES}')
@@ -7488,8 +7577,24 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         if state.get('current_memo'):
             _write_memo(folder,state['current_memo'],state['sources'],state['gaps'],
                 state.get('plan',{}),state.get('valuation'),state)
+    if state.get('outputs') and state['outputs']!=outputs:
+        # A completed report-only run asked for the memo too (or the reverse): the new output still needs its draft.
+        if state.get('complete'):
+            state['complete']=False
+            state['quality_status']='needs_review'
+    state['outputs']=dict(outputs)
+    if report_draft is not None and _digest(report_draft)!=(state.get('report') or {}).get('provided_digest'):
+        # An edited report supplied for review: the saved draft gives way to it and the run is reviewed again.
+        state.setdefault('report',{'inputs':{},'iteration':0,'reviews':[],'status':'collecting'})
+        for field in ('draft','reviews','fixed','fix_attempts','status'):
+            state['report'].pop(field,None)
+        state['report']['iteration']=0
+        state['report']['provided_digest']=_digest(report_draft)
+        state['complete']=False
+        state['quality_status']='needs_review'
+    checkpoint()
     if state.get('complete') and not extra_sources:
-        progress(f'Using completed research: {folder / "memo.md"}')
+        progress(f'Using completed research: {folder / ("report.md" if outputs["report"] else "memo.md")}')
         return folder
     if _revisions_used(state) > max_revisions:
         raise ValueError(f'Increase max_revisions to at least {_revisions_used(state)} to investigate the new review notes')
@@ -7645,7 +7750,10 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         state.pop('plan_conventions',None)
     state.pop('coverage_preflight_failed',None)
     if forecast_plan is not None and (changed_forecast or not state.get('plan')):
-        supplied,changes=_lock_plan(forecast_plan,state['sources'],apply_conventions=False)
+        stripped,named=_split_peers(forecast_plan)
+        if named:
+            state['plan_peers']=named
+        supplied,changes=_lock_plan(stripped,state['sources'],apply_conventions=False)
         _freeze_evidence(state,refresh=True)
         if 'requested_counterfactuals' in state:
             supplied['counterfactuals']=copy.deepcopy(state['requested_counterfactuals'])
@@ -7663,6 +7771,32 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             state.get('plan',{}),state.get('valuation'),state)
         core.save(folder/'source-ledger.json',claim_ledger(pending_report))
         checkpoint()
+    if outputs['report'] and not (state.get('report') or {}).get('collected_before_plan'):
+        # Free and before any paid stage: a collection that cannot run (no SEC contact) costs nothing.
+        from . import report_stage
+        try:
+            report_stage.collect_before_plan(folder,state,ticker,collector=report_collector,
+                                             as_of=_evidence_day(state['sources']),progress=progress)
+        except report_stage.ReportStageError as exc:
+            exc.folder=folder
+            checkpoint()
+            raise
+        state['report']['collected_before_plan']=True
+        checkpoint()
+    # Version 1's scope gate, before the router exists and so before any paid call, on every run and every resume: a REIT,
+    # a foreign filer, a utility or another filer the history's scope reading marks out of scope stops here, and so does a
+    # scope that could not be read. A memo-only run collects no history, so it reads the scope alone first (free: the SEC
+    # company facts and submissions, through the package's own fetchers).
+    from . import report_stage
+    try:
+        if not outputs['report']:
+            report_stage.collect_scope(folder,state,ticker,collector=report_collector,
+                                       as_of=_evidence_day(state['sources']),progress=progress)
+        report_stage.scope_gate(folder,state)
+    except report_stage.ReportStageError as exc:
+        exc.folder=folder
+        checkpoint()
+        raise
     try:
         router=core.Router(key,budget,state['ledger'],checkpoint)
         # One provider per run keeps the cached evidence prefix warm across stages.
@@ -7674,7 +7808,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         raise
     if not state['ledger']:
         preflight=_initial_budget_preflight(router,state,ticker=ticker,easy=easy,strong=strong,
-            reviewer=reviewer,forecast_plan=forecast_plan,draft=draft,max_revisions=max_revisions,plan_samples=plan_samples)
+            reviewer=reviewer,forecast_plan=forecast_plan,draft=draft,max_revisions=max_revisions,plan_samples=plan_samples,
+            outputs=outputs,report_bytes=_report_prompt_bytes(folder,state) if outputs['report'] else 0)
         state['budget_preflight']=preflight
         core.save(folder/'budget-preflight.json',preflight)
         progress(f'Initial budget preflight: ${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
@@ -7797,7 +7932,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     # Only the plan and the first draft read the synthesis. Once both exist it is
     # not requested again: a rerun after targeted research had added sources
     # otherwise paid for a new synthesis that no later stage reads.
-    thesis='' if resume_revision or (draft is not None and (state.get('plan') or forecast_plan is not None)) or (
+    thesis='' if resume_revision or (not outputs['memo'] and (state.get('plan') or forecast_plan is not None)) or (
+        draft is not None and (state.get('plan') or forecast_plan is not None)) or (
         'plan' in state and state.get('current_memo')) else call('evidence_synthesis',easy,
                 'Build a dated evidence table and a decision-focused issue tree for this equity valuation. '
                 'Separate reported facts, house assumptions, competing explanations, and missing evidence. '
@@ -7849,729 +7985,759 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         'full_json_utf8_bytes':len(json.dumps({'assumptions':plan,'computed':result},ensure_ascii=False).encode()),
         'presentation_utf8_bytes':len(valuation_context.encode()),
         'basis':'Deterministic presentation size, not a token count or a promised cost saving. Full saved math remains authoritative.'}
-    if not state.get('current_memo'):
-        draft=call('full_draft',strong,
-            WRITER_OPENING+ticker+', '+MEMO_WORDS+'. '+SECTIONS+
-            '\nThe FIRST PAGE below is placed above your text. Copy any computed or reported figure exactly as the first '
-            'page, the COMPUTED FROM REPORTED FILINGS tables, the valuation output or a source shows it, in the memo\'s '
-            'number style. Calculate no new figures (growth rates, margins, per-share amounts, differences or sums); if a '
-            'figure you need is missing, make the point without it. Cite every factual claim with [S#] from the evidence, '
-            'placed directly after the reported or sourced figure it supports; a causal claim (driven by, reflected, '
-            'helped by) needs a source that states that cause. Name a model output as ours or computed ("our forecast", '
-            '"the computed exit multiple"); it carries no [S#].\n'+
-            EVIDENCE_TIER_RULE+'\n'+RUBRIC+'\n'
-            'Take monitoring, counterfactual, multiple and repurchase figures from the computed cases and say which '
-            'inputs each holds fixed; reverse-DCF and implied-return figures are conditional on named fixed assumptions and describe no '
-            'market belief. GAAP EBIT already expenses stock compensation, which is a real cost. Do not invent '
-            'transcripts, guidance, consensus, dates or quotes. Valuation research only: no ratings, target prices, '
-            'entry levels, margins of safety, upside or downside, or position sizing; write value / price. '
-            'Do not reproduce outside ratings, price targets or recommendations either, even attributed or labelled '
-            'unverified; give an outside view as its economic argument. Write plain analytical prose without slogans or '
-            'superlatives. Never mention Python, prompts or instructions, and add no tables of your own.'
-            '\nFIRST PAGE (placed above your text):\n'+computed_summary(plan,result)+
-            evidence_above()+'\nSynthesis:\n'+thesis+'\nValuation:\n'+valuation_context+'\nGaps:\n'+gaps,tokens=MEMO_TOKENS,
-            prefix=_evidence_prefix(context))
-        state['current_memo']=_label_unverified(draft,state['sources'])
-        checkpoint()
-    revisions=folder/'revisions';revisions.mkdir(exist_ok=True)
-    reviews=folder/'reviews';reviews.mkdir(exist_ok=True)
-    def finish_revision(iteration,memo,combined,candidate):
-        # Publish an explicitly pending reader surface alongside the committed
-        # model before a network call that can fail or consume its reservation.
-        state['complete']=False
-        state['quality_status']='needs_review'
-        pending_report=_write_memo(folder,memo,state['sources'],state['gaps'],plan,result,state)
-        core.save(folder/'source-ledger.json',claim_ledger(pending_report))
-        checkpoint()
-        corrected=call(f'revise_{iteration+1}',strong,
-            'Revise the complete memo to address every material finding below. Do not hide missing evidence '
-            'or change actuals/valuation numbers to make a review disappear. Use the newly recomputed model below '
-            'and drop stale values from the prior draft. Explain material valuation changes and why the evidence '
-            'or our assumptions justified them. Retain all required decision sections and specific citations. '
-            'Correct verified defects and preserve legitimate disclosed assumptions; do not copy invalid reviewer '
-            'accusations or unsupported fixes into reader prose. A valid narrative finding still needs correction '
-            'when the model response says it has no forecast impact; do not confuse that with a false accusation. '
-            'Distinguish evidence that falsifies our '
-            'valuation conclusion from evidence that falsifies a competing bullish/bearish case. '
-            'Use computed_diagnostics for sensitivity statements; do not mentally invent tax or WACC ranges. '
-            'All reverse-DCF statements are conditional on fixed named assumptions and explicit horizon. '
-            'Keep the source-to-driver links, the strongest sourced opposing case and the answer to it, the rate '
-            'build, the dated monitoring cases, the computed exit multiple and the repurchase comparison with our '
-            'value, each once, in the section that holds it. '
-            'Adopt a reviewer-proposed number only when it appears in the computed output or a source; otherwise '
-            'keep the computed figure. Copy computed and reported figures exactly and do not calculate new ones; '
-            'name a model output as ours or computed, never narrating the table, and place each [S#] after '
-            'the sourced figure it supports. Python places the first page above your text and the valuation detail '
-            'after it; do not re-type their tables. Do not resolve a finding by inventing '
-            'a policy discount, nonrecurring adjustment, source passage or double-counted cash distribution. '
-            'Return the full revised memo only, '+word_limit(memo)[1]+' words of prose in total; Python adds the tables. '
-            'The current prose is '+str(prose_words(memo))+' words; the revision must not be longer, and should be '
-            'shorter where it exceeds that budget. Keep the current headings and their order.\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+evidence_above()+
-            ('\nNo forecast response was requested for these findings; the valuation below is unchanged.'
-             if isinstance(candidate,dict) and candidate.get('skipped') else '')+
-            ('\nThe forecast correction for these findings was rejected; the valuation below is unchanged. Do not '
-             'describe any forecast change as made.' if isinstance(candidate,dict) and candidate.get('correction_rejected') else '')+
-            ('\nNotes on the plan now valued:\n'+'\n'.join(state.get('plan_gap_notes',[])) if state.get('plan_gap_notes') else '')+
-            '\nValuation:\n'+valuation_context+'\nMemo:\n'+memo+'\nFindings:\n'+json.dumps(combined)+'\nAdjudicated model response:\n'+json.dumps(candidate),tokens=MEMO_TOKENS,
-            prefix=_evidence_prefix(context))
-        state['current_memo']=_label_unverified(corrected,state['sources'])
-        state['iteration']=iteration+1
-        state.pop('pending_revision',None)
-        checkpoint()
+    if outputs['memo']:
+        if not state.get('current_memo'):
+            draft=call('full_draft',strong,
+                WRITER_OPENING+ticker+', '+MEMO_WORDS+'. '+SECTIONS+
+                '\nThe FIRST PAGE below is placed above your text. Copy any computed or reported figure exactly as the first '
+                'page, the COMPUTED FROM REPORTED FILINGS tables, the valuation output or a source shows it, in the memo\'s '
+                'number style. Calculate no new figures (growth rates, margins, per-share amounts, differences or sums); if a '
+                'figure you need is missing, make the point without it. Cite every factual claim with [S#] from the evidence, '
+                'placed directly after the reported or sourced figure it supports; a causal claim (driven by, reflected, '
+                'helped by) needs a source that states that cause. Name a model output as ours or computed ("our forecast", '
+                '"the computed exit multiple"); it carries no [S#].\n'+
+                EVIDENCE_TIER_RULE+'\n'+RUBRIC+'\n'
+                'Take monitoring, counterfactual, multiple and repurchase figures from the computed cases and say which '
+                'inputs each holds fixed; reverse-DCF and implied-return figures are conditional on named fixed assumptions and describe no '
+                'market belief. GAAP EBIT already expenses stock compensation, which is a real cost. Do not invent '
+                'transcripts, guidance, consensus, dates or quotes. Valuation research only: no ratings, target prices, '
+                'entry levels, margins of safety, upside or downside, or position sizing; write value / price. '
+                'Do not reproduce outside ratings, price targets or recommendations either, even attributed or labelled '
+                'unverified; give an outside view as its economic argument. Write plain analytical prose without slogans or '
+                'superlatives. Never mention Python, prompts or instructions, and add no tables of your own.'
+                '\nFIRST PAGE (placed above your text):\n'+computed_summary(plan,result)+
+                evidence_above()+'\nSynthesis:\n'+thesis+'\nValuation:\n'+valuation_context+'\nGaps:\n'+gaps,tokens=MEMO_TOKENS,
+                prefix=_evidence_prefix(context))
+            state['current_memo']=_label_unverified(draft,state['sources'])
+            checkpoint()
+        revisions=folder/'revisions';revisions.mkdir(exist_ok=True)
+        reviews=folder/'reviews';reviews.mkdir(exist_ok=True)
+        def finish_revision(iteration,memo,combined,candidate):
+            # Publish an explicitly pending reader surface alongside the committed
+            # model before a network call that can fail or consume its reservation.
+            state['complete']=False
+            state['quality_status']='needs_review'
+            pending_report=_write_memo(folder,memo,state['sources'],state['gaps'],plan,result,state)
+            core.save(folder/'source-ledger.json',claim_ledger(pending_report))
+            checkpoint()
+            corrected=call(f'revise_{iteration+1}',strong,
+                'Revise the complete memo to address every material finding below. Do not hide missing evidence '
+                'or change actuals/valuation numbers to make a review disappear. Use the newly recomputed model below '
+                'and drop stale values from the prior draft. Explain material valuation changes and why the evidence '
+                'or our assumptions justified them. Retain all required decision sections and specific citations. '
+                'Correct verified defects and preserve legitimate disclosed assumptions; do not copy invalid reviewer '
+                'accusations or unsupported fixes into reader prose. A valid narrative finding still needs correction '
+                'when the model response says it has no forecast impact; do not confuse that with a false accusation. '
+                'Distinguish evidence that falsifies our '
+                'valuation conclusion from evidence that falsifies a competing bullish/bearish case. '
+                'Use computed_diagnostics for sensitivity statements; do not mentally invent tax or WACC ranges. '
+                'All reverse-DCF statements are conditional on fixed named assumptions and explicit horizon. '
+                'Keep the source-to-driver links, the strongest sourced opposing case and the answer to it, the rate '
+                'build, the dated monitoring cases, the computed exit multiple and the repurchase comparison with our '
+                'value, each once, in the section that holds it. '
+                'Adopt a reviewer-proposed number only when it appears in the computed output or a source; otherwise '
+                'keep the computed figure. Copy computed and reported figures exactly and do not calculate new ones; '
+                'name a model output as ours or computed, never narrating the table, and place each [S#] after '
+                'the sourced figure it supports. Python places the first page above your text and the valuation detail '
+                'after it; do not re-type their tables. Do not resolve a finding by inventing '
+                'a policy discount, nonrecurring adjustment, source passage or double-counted cash distribution. '
+                'Return the full revised memo only, '+word_limit(memo)[1]+' words of prose in total; Python adds the tables. '
+                'The current prose is '+str(prose_words(memo))+' words; the revision must not be longer, and should be '
+                'shorter where it exceeds that budget. Keep the current headings and their order.\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+evidence_above()+
+                ('\nNo forecast response was requested for these findings; the valuation below is unchanged.'
+                 if isinstance(candidate,dict) and candidate.get('skipped') else '')+
+                ('\nThe forecast correction for these findings was rejected; the valuation below is unchanged. Do not '
+                 'describe any forecast change as made.' if isinstance(candidate,dict) and candidate.get('correction_rejected') else '')+
+                ('\nNotes on the plan now valued:\n'+'\n'.join(state.get('plan_gap_notes',[])) if state.get('plan_gap_notes') else '')+
+                '\nValuation:\n'+valuation_context+'\nMemo:\n'+memo+'\nFindings:\n'+json.dumps(combined)+'\nAdjudicated model response:\n'+json.dumps(candidate),tokens=MEMO_TOKENS,
+                prefix=_evidence_prefix(context))
+            state['current_memo']=_label_unverified(corrected,state['sources'])
+            state['iteration']=iteration+1
+            state.pop('pending_revision',None)
+            checkpoint()
 
-    def forecast_response(iteration,memo,combined):
-        """The forecast response to a review: (adjudication, decision), and the recomputed model when corrected."""
-        nonlocal plan,result,valuation_context
-        apply=not state.get('provided_forecast_digest')
-        rate_text=_correction_rate_text(state['sources'],plan,apply)
-        # Python's own fields are not offered for editing (see PYTHON_OWNED_PLAN_FIELDS).
-        sent_view=_forecast_view(plan,apply)
-        model_response=call(f'model_response_{iteration+1}',strong,
-            'Address these review findings. Return ONLY JSON {"unchanged":true,"reason":"..."} '
-            'if the existing valuation plan is still appropriate, otherwise return the COMPLETE corrected '
-            'forecast proposal in the schema below. Do not change source-supported actuals just to get a pass. '
-            'First verify each reviewer accusation against the actual memo, sources and model. Reject unsupported '
-            'accusations or suggested fixes instead of replacing one unsupported story with another. A valid '
-            'prose-only finding may leave forecasts unchanged; label it memo_only and keep it. Include compact '
-            'finding_dispositions mapping finding IDs to accepted/rejected/clarified with source-backed reasons. '
-            'Preserve or explicitly rejustify the repurchase illustrations when forecasts change; '
-            'do not silently drop their scope or invent a discount to satisfy a review. '
-            'Forecast changes must be explicit house assumptions and economically justified. '
-            +FORECAST_SCHEMA+rate_text+UNDERWRITING_GUIDANCE+PLAN_FIELD_RULES+PLAN_SOURCE_RULE+
-            evidence_above()+'\nCurrent memo (verify allegations against this exact text):\n'+memo+'\nCurrent forecast proposal:\n'+json.dumps(sent_view)+
-            '\nLocked actuals (reference only; omit from your proposal):\n'+_prompt_json(plan.get('actuals',{}))+
-            '\nReported operating lines (reference for year-1 continuity):\n'+
-            _prompt_json((plan.get('reported_inputs') or {}).get('operating_reference'))+
-            ('\nReinvestment computed from reported lines (reference for years 1-3 reinvestment):\n'+_prompt_json(plan['reinvestment_reference'])
-             if plan.get('reinvestment_reference') else '')+
-            ('\nReported operating margins (reference for the final-year margin ceilings):\n'+_prompt_json(plan['cost_path_reference'])
-             if plan.get('cost_path_reference') else '')+
-            base_rates.result_context(result)+
-            '\nComputed diagnostics for verification:\n'+_prompt_json((result or {}).get('computed_diagnostics',{}))+
-            '\nComputed counterfactuals:\n'+_prompt_json((result or {}).get('counterfactuals',{}))+
-            '\nComputed reverse-DCF projections:\n'+_prompt_json((result or {}).get('reverse_dcf',{}).get('solution_projections',[]))+
-            '\nFindings:\n'+json.dumps(combined),tokens=12000,prefix=_evidence_prefix(context))
-        def parsed(text, stage):
-            try:
-                value,normalized=_response_json(text)
-            except ValueError as error:
-                return None,str(error)
-            if normalized:
-                recovery={'stage':stage,'method':'one_explicit_complete_json_fence'}
-                if recovery not in state.setdefault('response_normalizations',[]):
-                    state['response_normalizations'].append(recovery)
-            return value,None
-        candidate,parse_error=parsed(model_response,f'model_response_{iteration+1}')
-        if parse_error:
-            model_response=call(f'model_response_format_{iteration+1}',easy,
-                'Reformat this existing model response as exactly ONE compact JSON value. Remove analysis and '
-                'Markdown outside the proposal. Preserve every field, number, forecast and finding disposition; '
-                'do not add facts or change the proposal. Return JSON only.\nResponse:\n'+model_response,tokens=12000)
-            candidate,parse_error=parsed(model_response,f'model_response_format_{iteration+1}')
-        # Every malformed or invalid correction goes through the same bounded
-        # repair as the first plan. If none validates, the prior valuation
-        # stands and the run says so, rather than ending after a paid draft
-        # and review, or replaying the same failure on every resume.
-        original=copy.deepcopy(candidate) if isinstance(candidate,dict) else model_response
-        prior_valuation=(plan,result) if result is not None else None
-        correction,failures,decision,locked,omitted=model_response,[],'rejected',None,{}
-        for repair in range(PLAN_REPAIRS+1):
-            try:
-                if parse_error:
-                    raise ValueError(parse_error)
-                if not isinstance(candidate,dict):
-                    raise ValueError('The model correction must be one JSON object')
-                if candidate.get('unchanged') is not None and not isinstance(candidate['unchanged'],bool):
-                    raise ValueError('The unchanged flag must be true or false')
-                if candidate.get('unchanged') is True:
-                    decision='unchanged'
+        def forecast_response(iteration,memo,combined):
+            """The forecast response to a review: (adjudication, decision), and the recomputed model when corrected."""
+            nonlocal plan,result,valuation_context
+            apply=not state.get('provided_forecast_digest')
+            rate_text=_correction_rate_text(state['sources'],plan,apply)
+            # Python's own fields are not offered for editing (see PYTHON_OWNED_PLAN_FIELDS).
+            sent_view=_forecast_view(plan,apply)
+            model_response=call(f'model_response_{iteration+1}',strong,
+                'Address these review findings. Return ONLY JSON {"unchanged":true,"reason":"..."} '
+                'if the existing valuation plan is still appropriate, otherwise return the COMPLETE corrected '
+                'forecast proposal in the schema below. Do not change source-supported actuals just to get a pass. '
+                'First verify each reviewer accusation against the actual memo, sources and model. Reject unsupported '
+                'accusations or suggested fixes instead of replacing one unsupported story with another. A valid '
+                'prose-only finding may leave forecasts unchanged; label it memo_only and keep it. Include compact '
+                'finding_dispositions mapping finding IDs to accepted/rejected/clarified with source-backed reasons. '
+                'Preserve or explicitly rejustify the repurchase illustrations when forecasts change; '
+                'do not silently drop their scope or invent a discount to satisfy a review. '
+                'Forecast changes must be explicit house assumptions and economically justified. '
+                +FORECAST_SCHEMA+rate_text+UNDERWRITING_GUIDANCE+PLAN_FIELD_RULES+PLAN_SOURCE_RULE+
+                evidence_above()+'\nCurrent memo (verify allegations against this exact text):\n'+memo+'\nCurrent forecast proposal:\n'+json.dumps(sent_view)+
+                '\nLocked actuals (reference only; omit from your proposal):\n'+_prompt_json(plan.get('actuals',{}))+
+                '\nReported operating lines (reference for year-1 continuity):\n'+
+                _prompt_json((plan.get('reported_inputs') or {}).get('operating_reference'))+
+                ('\nReinvestment computed from reported lines (reference for years 1-3 reinvestment):\n'+_prompt_json(plan['reinvestment_reference'])
+                 if plan.get('reinvestment_reference') else '')+
+                ('\nReported operating margins (reference for the final-year margin ceilings):\n'+_prompt_json(plan['cost_path_reference'])
+                 if plan.get('cost_path_reference') else '')+
+                base_rates.result_context(result)+
+                '\nComputed diagnostics for verification:\n'+_prompt_json((result or {}).get('computed_diagnostics',{}))+
+                '\nComputed counterfactuals:\n'+_prompt_json((result or {}).get('counterfactuals',{}))+
+                '\nComputed reverse-DCF projections:\n'+_prompt_json((result or {}).get('reverse_dcf',{}).get('solution_projections',[]))+
+                '\nFindings:\n'+json.dumps(combined),tokens=FORECAST_TOKENS,prefix=_evidence_prefix(context))
+            def parsed(text, stage):
+                try:
+                    value,normalized=_response_json(text)
+                except ValueError as error:
+                    return None,str(error)
+                if normalized:
+                    recovery={'stage':stage,'method':'one_explicit_complete_json_fence'}
+                    if recovery not in state.setdefault('response_normalizations',[]):
+                        state['response_normalizations'].append(recovery)
+                return value,None
+            candidate,parse_error=parsed(model_response,f'model_response_{iteration+1}')
+            if parse_error:
+                model_response=call(f'model_response_format_{iteration+1}',easy,
+                    'Reformat this existing model response as exactly ONE compact JSON value. Remove analysis and '
+                    'Markdown outside the proposal. Preserve every field, number, forecast and finding disposition; '
+                    'do not add facts or change the proposal. Return JSON only.\nResponse:\n'+model_response,tokens=FORECAST_TOKENS)
+                candidate,parse_error=parsed(model_response,f'model_response_format_{iteration+1}')
+            # Every malformed or invalid correction goes through the same bounded
+            # repair as the first plan. If none validates, the prior valuation
+            # stands and the run says so, rather than ending after a paid draft
+            # and review, or replaying the same failure on every resume.
+            original=copy.deepcopy(candidate) if isinstance(candidate,dict) else model_response
+            prior_valuation=(plan,result) if result is not None else None
+            correction,failures,decision,locked,omitted=model_response,[],'rejected',None,{}
+            for repair in range(PLAN_REPAIRS+1):
+                try:
+                    if parse_error:
+                        raise ValueError(parse_error)
+                    if not isinstance(candidate,dict):
+                        raise ValueError('The model correction must be one JSON object')
+                    if candidate.get('unchanged') is not None and not isinstance(candidate['unchanged'],bool):
+                        raise ValueError('The unchanged flag must be true or false')
+                    if candidate.get('unchanged') is True:
+                        decision='unchanged'
+                        break
+                    if candidate.get('unavailable'):
+                        decision='unavailable'
+                        break
+                    proposal={k:v for k,v in candidate.items() if k not in ('finding_dispositions','unchanged','reason','peers')}
+                    proposal=_restore_python_fields(proposal,plan,sent_view,apply)
+                    (locked,changes,corrected),omitted=_omit_invalid_optional_sections(
+                        proposal,lambda value:_lock_and_value(value,state,apply_conventions=apply,prior=prior_valuation))
+                    decision='corrected'
                     break
-                if candidate.get('unavailable'):
-                    decision='unavailable'
-                    break
-                proposal={k:v for k,v in candidate.items() if k not in ('finding_dispositions','unchanged','reason')}
-                proposal=_restore_python_fields(proposal,plan,sent_view,apply)
-                (locked,changes,corrected),omitted=_omit_invalid_optional_sections(
-                    proposal,lambda value:_lock_and_value(value,state,apply_conventions=apply,prior=prior_valuation))
-                decision='corrected'
-                break
-            except (ValueError,KeyError,TypeError,AttributeError) as exc:
-                failures.append(str(exc))
-                if repair==PLAN_REPAIRS:
-                    break
-                stage=f'model_response_repair_{iteration+1}'+('' if repair==0 else f'_{repair+1}')
-                correction=call(stage,strong,
-                    'Repair this corrected valuation plan. Return only the complete corrected JSON object, keeping '
-                    'finding_dispositions, or {"unchanged":true,"reason":"..."} with finding_dispositions to keep the '
-                    'current plan.'+FORECAST_SCHEMA+rate_text+CONTINUITY_RULE+PLAN_FIELD_RULES+
-                    '\nValid source IDs: '+'; '.join(f"{source['id']} {str(source.get('title',''))[:80]}" for source in state['sources'])+
-                    '\nRejected response:\n'+(correction if isinstance(correction,str) else json.dumps(correction))+
-                    '\nRepair this precise validation failure without inventing actuals: '+str(exc)+
-                    ('\nEarlier attempts were rejected for these reasons; do not reintroduce them: '+
-                     ' | '.join(failures[:-1]) if failures[:-1] else ''),tokens=12000)
-                candidate,parse_error=parsed(correction,stage)
-        dispositions=(candidate.get('finding_dispositions') if isinstance(candidate,dict) else None) or \
-                     (original.get('finding_dispositions') if isinstance(original,dict) else None)
-        # "Corrected" counts only when a forecast input changed (consensus.fingerprint).
-        # A response that rewrote text alone keeps the valuation: no rewrite of the
-        # memo, and no new valuation for the reviewer unless model-owned text changed.
-        text_changes=[]
-        if (decision=='corrected' and result is not None and isinstance(plan,dict) and
-                consensus.fingerprint(locked)==consensus.fingerprint(plan)):
-            text_changes=[key for key in MODEL_TEXT_FIELDS if locked.get(key)!=plan.get(key)]
-            decision='text_only' if text_changes else 'unchanged'
-            candidate={'unchanged':True,'reason':'The response changed no forecast input'+
-                       (' and only model-owned text: '+', '.join(text_changes) if text_changes else
-                        '; text Python writes is rebuilt at lock')+'. The valuation is unchanged.',
-                       'finding_dispositions':dispositions}
-        if decision=='unchanged':
-            adjudication=copy.deepcopy(candidate)
-            if repair:
-                adjudication['correction_repairs']=repair
-        elif decision=='text_only':
-            # The same forecast inputs, so the same values; the changed text is re-rendered.
-            # The response's locked plan has the same inputs and Python's fields rebuilt; only the text differs.
-            plan,result=locked,corrected
-            _attach_consensus(state,plan,result)
-            save_valuation(folder,plan,result)
-            state['plan'],state['valuation']=plan,result
-            valuation_context=_model_valuation_context(plan,result)
-            adjudication=dict(candidate,text_changed=text_changes)
-        else:
-            if decision in ('unavailable','corrected'):
-                backup=folder/'revisions'/f'model-before-{iteration+1}'
-                backup.mkdir(parents=True,exist_ok=True)
-                model_files=['assumptions.json','valuation.json','cashflows.csv','sensitivity.csv']
-                for name in model_files:
-                    if (folder/name).exists() and not (backup/name).exists():
-                        shutil.copyfile(folder/name,backup/name)
-            if decision=='unavailable':
-                for name in model_files:
-                    (folder/name).unlink(missing_ok=True)
-                plan,result={k:v for k,v in candidate.items() if k!='finding_dispositions'},None
-                state.pop('valuation',None)
+                except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                    failures.append(str(exc))
+                    if repair==PLAN_REPAIRS:
+                        break
+                    stage=f'model_response_repair_{iteration+1}'+('' if repair==0 else f'_{repair+1}')
+                    correction=call(stage,strong,
+                        'Repair this corrected valuation plan. Return only the complete corrected JSON object, keeping '
+                        'finding_dispositions, or {"unchanged":true,"reason":"..."} with finding_dispositions to keep the '
+                        'current plan.'+FORECAST_SCHEMA+rate_text+CONTINUITY_RULE+PLAN_FIELD_RULES+
+                        '\nValid source IDs: '+'; '.join(f"{source['id']} {str(source.get('title',''))[:80]}" for source in state['sources'])+
+                        '\nRejected response:\n'+(correction if isinstance(correction,str) else json.dumps(correction))+
+                        '\nRepair this precise validation failure without inventing actuals: '+str(exc)+
+                        ('\nEarlier attempts were rejected for these reasons; do not reintroduce them: '+
+                         ' | '.join(failures[:-1]) if failures[:-1] else ''),tokens=FORECAST_TOKENS)
+                    candidate,parse_error=parsed(correction,stage)
+            dispositions=(candidate.get('finding_dispositions') if isinstance(candidate,dict) else None) or \
+                         (original.get('finding_dispositions') if isinstance(original,dict) else None)
+            # "Corrected" counts only when a forecast input changed (consensus.fingerprint).
+            # A response that rewrote text alone keeps the valuation: no rewrite of the
+            # memo, and no new valuation for the reviewer unless model-owned text changed.
+            text_changes=[]
+            if (decision=='corrected' and result is not None and isinstance(plan,dict) and
+                    consensus.fingerprint(locked)==consensus.fingerprint(plan)):
+                text_changes=[key for key in MODEL_TEXT_FIELDS if locked.get(key)!=plan.get(key)]
+                decision='text_only' if text_changes else 'unchanged'
+                candidate={'unchanged':True,'reason':'The response changed no forecast input'+
+                           (' and only model-owned text: '+', '.join(text_changes) if text_changes else
+                            '; text Python writes is rebuilt at lock')+'. The valuation is unchanged.',
+                           'finding_dispositions':dispositions}
+            if decision=='unchanged':
                 adjudication=copy.deepcopy(candidate)
-            elif decision=='corrected':
-                state.setdefault('actual_input_corrections',[]).extend(changes)
-                _reset_plan_notes(state)
-                _record_omitted_sections(state,omitted,f'review {iteration+1} correction\'s')
+                if repair:
+                    adjudication['correction_repairs']=repair
+            elif decision=='text_only':
+                # The same forecast inputs, so the same values; the changed text is re-rendered.
+                # The response's locked plan has the same inputs and Python's fields rebuilt; only the text differs.
                 plan,result=locked,corrected
                 _attach_consensus(state,plan,result)
                 save_valuation(folder,plan,result)
-                state['valuation']=result
-                if apply:
-                    state['plan_conventions']=PLAN_CONVENTIONS
-                # What the memo author receives is the plan that was valued.
-                adjudication={'finding_dispositions':dispositions,
-                              'accepted_proposal':{k:copy.deepcopy(plan[k]) for k in
-                                  ('assumptions_label','scenario_rationales','scenarios','operating_model','discount_rate',
-                                   'margin_continuity_basis','capital_efficiency_basis','valuation_timing','counterfactuals','calibration_comparisons',
-                                   'monitoring','repurchase_tests') if k in plan}}
-                if omitted:
-                    adjudication['omitted_sections']=omitted
-                if repair:
-                    adjudication.update(correction_repairs=repair,original_proposal=original)
+                state['plan'],state['valuation']=plan,result
+                valuation_context=_model_valuation_context(plan,result)
+                adjudication=dict(candidate,text_changed=text_changes)
             else:
-                reason=failures[-1][:500] if failures else 'no valid correction'
-                _add_plan_note(state,f'The model correction after review {iteration+1} remained invalid after {PLAN_REPAIRS} '
-                                     f'repairs ({reason[:300]}); the prior valuation stands and the memo is revised against it.')
-                adjudication={'finding_dispositions':dispositions,
-                              'correction_rejected':{'reason':reason,'repairs':PLAN_REPAIRS},
-                              'note':'The forecast correction was rejected and the prior valuation stands. No forecast '
-                                     'change named in these dispositions took effect; treat them as findings the memo '
-                                     'must address in prose against the unchanged valuation.'}
-            state['plan']=plan
-            valuation_context=_model_valuation_context(plan,result)
-        core.save(reviews/f'model-response-{iteration+1}.json',adjudication)
-        return adjudication,decision
+                if decision in ('unavailable','corrected'):
+                    backup=folder/'revisions'/f'model-before-{iteration+1}'
+                    backup.mkdir(parents=True,exist_ok=True)
+                    model_files=['assumptions.json','valuation.json','cashflows.csv','sensitivity.csv']
+                    for name in model_files:
+                        if (folder/name).exists() and not (backup/name).exists():
+                            shutil.copyfile(folder/name,backup/name)
+                if decision=='unavailable':
+                    for name in model_files:
+                        (folder/name).unlink(missing_ok=True)
+                    plan,result={k:v for k,v in candidate.items() if k!='finding_dispositions'},None
+                    state.pop('valuation',None)
+                    adjudication=copy.deepcopy(candidate)
+                elif decision=='corrected':
+                    state.setdefault('actual_input_corrections',[]).extend(changes)
+                    _reset_plan_notes(state)
+                    _record_omitted_sections(state,omitted,f'review {iteration+1} correction\'s')
+                    plan,result=locked,corrected
+                    _attach_consensus(state,plan,result)
+                    save_valuation(folder,plan,result)
+                    state['valuation']=result
+                    if apply:
+                        state['plan_conventions']=PLAN_CONVENTIONS
+                    # What the memo author receives is the plan that was valued.
+                    adjudication={'finding_dispositions':dispositions,
+                                  'accepted_proposal':{k:copy.deepcopy(plan[k]) for k in
+                                      ('assumptions_label','scenario_rationales','scenarios','operating_model','discount_rate',
+                                       'margin_continuity_basis','capital_efficiency_basis','valuation_timing','counterfactuals','calibration_comparisons',
+                                       'monitoring','repurchase_tests') if k in plan}}
+                    if omitted:
+                        adjudication['omitted_sections']=omitted
+                    if repair:
+                        adjudication.update(correction_repairs=repair,original_proposal=original)
+                else:
+                    reason=failures[-1][:500] if failures else 'no valid correction'
+                    _add_plan_note(state,f'The model correction after review {iteration+1} remained invalid after {PLAN_REPAIRS} '
+                                         f'repairs ({reason[:300]}); the prior valuation stands and the memo is revised against it.')
+                    adjudication={'finding_dispositions':dispositions,
+                                  'correction_rejected':{'reason':reason,'repairs':PLAN_REPAIRS},
+                                  'note':'The forecast correction was rejected and the prior valuation stands. No forecast '
+                                         'change named in these dispositions took effect; treat them as findings the memo '
+                                         'must address in prose against the unchanged valuation.'}
+                state['plan']=plan
+                valuation_context=_model_valuation_context(plan,result)
+            core.save(reviews/f'model-response-{iteration+1}.json',adjudication)
+            return adjudication,decision
 
-    def save_pending(iteration,memo,combined,adjudication,mode,manifest,required=()):
-        # The committed findings, forecast response and next step, so an
-        # interrupted round resumes without paying for the review again.
-        state['pending_revision']={
-            'iteration':iteration,
-            'memo_sha256':hashlib.sha256(memo.encode()).hexdigest(),
-            'plan_sha256':_digest(plan),'valuation_sha256':_digest(result),
-            'sources_sha256':_digest(state['sources']),
-            'external_notes_digest':state.get('external_notes_digest'),
-            'review_manifest':copy.deepcopy(manifest),
-            'findings':copy.deepcopy(combined),'model_response':copy.deepcopy(adjudication),
-            'mode':mode,'edit_required':list(required)}
-        checkpoint()
+        def save_pending(iteration,memo,combined,adjudication,mode,manifest,required=()):
+            # The committed findings, forecast response and next step, so an
+            # interrupted round resumes without paying for the review again.
+            state['pending_revision']={
+                'iteration':iteration,
+                'memo_sha256':hashlib.sha256(memo.encode()).hexdigest(),
+                'plan_sha256':_digest(plan),'valuation_sha256':_digest(result),
+                'sources_sha256':_digest(state['sources']),
+                'external_notes_digest':state.get('external_notes_digest'),
+                'review_manifest':copy.deepcopy(manifest),
+                'findings':copy.deepcopy(combined),'model_response':copy.deepcopy(adjudication),
+                'mode':mode,'edit_required':list(required)}
+            checkpoint()
 
-    def record_computed_text(iteration,combined,stuck):
-        # Findings on text Python writes, kept for a code fix: in state for Review status,
-        # and in computed-text-findings.json for collection across runs.
-        if stuck:
-            state['computed_text_findings']={'iteration':iteration,'ids':list(stuck)}
-        else:
-            state.pop('computed_text_findings',None)
-        core.save(folder/'computed-text-findings.json',{
-            'iteration':iteration,'review_model':reviewer,
-            'basis':'Blockers or majors that quote text Python writes (first page, valuation detail, tables, method notes) '
-                    'and name no forecast input, or were already answered without a forecast change. No revision stage '
-                    'can change that text; fix it in code.',
-            'findings':[{key:f.get(key) for key in ('id','severity','rule','issue','current_excerpt','fix','source_refs')}
-                        for f in combined if isinstance(f,dict) and f.get('id') in set(stuck)]})
-        checkpoint()
-
-    def stop_on_computed_text(iteration,stuck):
-        state['complete']=False
-        state['quality_status']='unresolved_findings'
-        state.pop('pending_revision',None)
-        checkpoint()
-
-    def note_round(number,**fields):
-        rounds=state.setdefault('revision_rounds',[])
-        entry=next((item for item in rounds if item.get('round')==number and item.get('cycle')==state.get('revision_base',0)),None)
-        if entry is None:
-            entry={'round':number,'cycle':state.get('revision_base',0)}
-            rounds.append(entry)
-        entry.update(fields)
-        checkpoint()
-
-    def edit_round(iteration,memo,combined,adjudication,required,manifest):
-        """Answer the findings with exact edits to the prose, with one retry for required findings left unanswered."""
-        number=iteration+1
-        material={f.get('id') for f in combined if isinstance(f,dict) and f.get('severity') in {'blocker','major'}}
-        shown=[{key:f[key] for key in ('id','severity','rule','issue','current_excerpt','fix','source_refs') if f.get(key) is not None}
-               for f in combined if isinstance(f,dict)]
-        prompt=(EDIT_INSTRUCTIONS+'\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+
-                ('' if adjudication.get('skipped') else
-                 '\nForecast response to these findings (the valuation below is unchanged):\n'+json.dumps(adjudication))+
-                '\nFindings:\n'+json.dumps(shown)+
-                '\nCOMPUTED SUMMARY:\n'+computed_summary(plan,result)+evidence_above()+
-                '\nComputed exhibits:\n'+valuation_section(plan,result)+
-                '\nMemo:\n'+memo)
-        try:
-            text=call(f'prose_edits_{number}',strong,prompt,tokens=EDIT_TOKENS,prefix=_evidence_prefix(context))
-        except core.IncompleteResponse as exc:
-            # Charged and recorded; an unusable answer falls back to the rewrite.
-            text=''
-            progress(f'Prose edits not applied: {exc}'.split(', so it')[0])
-        edits,flags=_edit_response(text)
-        # The edit call may reopen the forecast only for a finding that quotes the prose. Text Python
-        # writes reaches the forecast response only when the finding names a forecast input, which
-        # _forecast_findings already routes (live run, 2026-11-27: a method-note finding paid two rounds).
-        quoted={f.get('id') for f in combined if isinstance(f,dict) and _in_prose(f,memo)}
-        flagged=[item for item in flags if item['finding'] in material and item['finding'] in quoted]
-        if flagged and adjudication.get('skipped'):
-            # The author says only a forecast change answers these: reopen the forecast once.
-            note_round(number,forecast_reasons=[[item['finding'],'the edit call says only a forecast change can answer it']
-                                                for item in flagged])
-            adjudication,decision=forecast_response(iteration,memo,combined)
-            note_round(number,forecast_response=decision)
-            if decision in ('corrected','unavailable'):
-                core.save(reviews/f'edits-{number}.json',{'iteration':iteration,'round':number,'edits':[],'forecast':flags,
-                          'required':list(required),'unanswered':[],'outcome':'forecast_changed'})
-                save_pending(iteration,memo,combined,adjudication,'rewrite',manifest)
-                note_round(number,revision='rewrite',rewrite_reason='the plan changed')
-                finish_revision(iteration,memo,combined,adjudication)
-                return
-            # The forecast stands: ask for the edits again with its dispositions in view.
-            save_pending(iteration,memo,combined,adjudication,'edits',manifest,required)
-            return edit_round(iteration,memo,combined,adjudication,required,manifest)
-        computed=(result,plan,_computed_tables(state['sources']))+_rounded_inputs(plan,result)
-        pools=trace_pools(state['sources'],computed)
-        by_id={f.get('id'):f for f in combined if isinstance(f,dict)}
-        def apply(current,proposed):
-            out,records=_apply_finding_edits(current,proposed or [],by_id,pools,_dollar_filer(plan,result),_valued_figures(result))
-            return _label_unverified(out,state['sources']),records
-        edited,records=apply(memo,edits)
-        answered={item['finding'] for item in records if item['applied']}
-        missing=[identifier for identifier in required if identifier not in answered]
-        retry_records=[]
-        if missing:
-            # One retry for just the findings whose edit did not apply, each told why. A
-            # rewrite after two live rounds (GOOGL, KO, 2026-11-27) brought new findings;
-            # an edit that still fails is carried to the next review instead.
-            reasons={identifier:_unapplied_reason(identifier,records,text,edits) for identifier in missing}
-            retry=(EDIT_INSTRUCTIONS+'\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+
-                   '\nThe edits below were not applied. Answer only these findings, and avoid the stated reason.\n'+
-                   'Findings and reasons:\n'+json.dumps([dict({key:by_id[i][key] for key in
-                       ('id','severity','rule','issue','current_excerpt','fix','source_refs') if by_id[i].get(key) is not None},
-                       not_applied=reasons[i]) for i in missing])+
-                   '\nCOMPUTED SUMMARY:\n'+computed_summary(plan,result)+evidence_above()+
-                   '\nComputed exhibits:\n'+valuation_section(plan,result)+
-                   '\nMemo:\n'+edited)
-            try:
-                retry_text=call(f'prose_edits_{number}_retry',strong,retry,tokens=EDIT_TOKENS,prefix=_evidence_prefix(context))
-            except core.IncompleteResponse as exc:
-                retry_text=''
-                progress(f'Prose edit retry not applied: {exc}'.split(', so it')[0])
-            retry_edits,_=_edit_response(retry_text)
-            retry_edits=[edit for edit in retry_edits or [] if isinstance(edit,dict) and edit.get('finding') in missing]
-            edited,retry_records=apply(edited,retry_edits)
-            answered|={item['finding'] for item in retry_records if item['applied']}
-            missing=[identifier for identifier in required if identifier not in answered]
-        after=prereview_checks(_with_summary(edited,plan,result,state['sources'],ticker),state['sources'],computed) if result else []
-        log={'iteration':iteration,'round':number,'edits':records,'forecast':flags,'required':list(required),
-             'retry':retry_records,'unanswered':missing,'free_checks_after':[issue['id'] for issue in after],
-             'outcome':'carried' if missing else 'edited'}
-        if missing:
-            log['unanswered_reasons']={i:_unapplied_reason(i,records+retry_records,'x',[]) for i in missing}
-        if not text:
-            log['note']='the edit response was incomplete and was not used'
-        elif edits is None:
-            log['note']='no complete edits object could be parsed from the response'
-        core.save(reviews/f'edits-{number}.json',log)
-        # Without a forecast change there is no rewrite: findings still unanswered go to the
-        # next review as unresolved prose and use up rounds as any other finding does.
-        state['current_memo']=edited
-        state['iteration']=number
-        state.pop('pending_revision',None)
-        every=records+retry_records
-        note_round(number,revision='edits',edits_applied=sum(1 for item in every if item['applied']),
-                   edits_rejected=sum(1 for item in every if not item['applied']),
-                   **({'carried_unanswered':missing} if missing else {}))
-
-    while _revisions_used(state)<=max_revisions:
-        iteration=state['iteration']
-        memo=state['current_memo']
-        pending=state.get('pending_revision')
-        if _pending_revision_matches(pending,state):
-            if _revisions_used(state)>=max_revisions:
-                raise ValueError(f'Increase max_revisions to at least {_revisions_used(state)+1} to resume the pending prose revision')
-            if pending.get('mode')=='edits':
-                edit_round(iteration,memo,pending['findings'],pending['model_response'],
-                           pending.get('edit_required') or [],pending.get('review_manifest'))
+        def record_computed_text(iteration,combined,stuck):
+            # Findings on text Python writes, kept for a code fix: in state for Review status,
+            # and in computed-text-findings.json for collection across runs.
+            if stuck:
+                state['computed_text_findings']={'iteration':iteration,'ids':list(stuck)}
             else:
-                finish_revision(iteration,memo,pending['findings'],pending['model_response'])
-            continue
-        if pending:
-            state.pop('pending_revision',None)
+                state.pop('computed_text_findings',None)
+            core.save(folder/'computed-text-findings.json',{
+                'iteration':iteration,'review_model':reviewer,
+                'basis':'Blockers or majors that quote text Python writes (first page, valuation detail, tables, method notes) '
+                        'and name no forecast input, or were already answered without a forecast change. No revision stage '
+                        'can change that text; fix it in code.',
+                'findings':[{key:f.get(key) for key in ('id','severity','rule','issue','current_excerpt','fix','source_refs')}
+                            for f in combined if isinstance(f,dict) and f.get('id') in set(stuck)]})
             checkpoint()
-        # Free checks before the paid review, and one targeted fix call when they
-        # find defects (untraced or unlabelled figures, added convention rows,
-        # length). Edits are exact quote replacements applied by Python.
-        computed_inputs=(result,plan,_computed_tables(state['sources']))+_rounded_inputs(plan,result)
-        issues=prereview_checks(_with_summary(memo,plan,result,state['sources'],ticker),state['sources'],computed_inputs) if result else []
-        fixed=state.setdefault('prereview_fixes',{})
-        # Keyed by the draft's own text: a contract refresh can replace the draft
-        # within one iteration, and the new draft must be checked and fixed.
-        memo_key=hashlib.sha256(memo.encode()).hexdigest()[:16]
-        done=any(memo_key in (record.get('memo_sha256'),record.get('fixed_memo_sha256'))
-                 for record in fixed.values() if isinstance(record,dict))
-        # Length is left to the writing stages: a live fix call (2026-11-14) asked to
-        # cut 1,300 words overran its output limit and was deleting the conclusion's
-        # required rows. The fix call corrects figures, labels and added rows only.
-        fixable=[issue for issue in issues if issue['id']!='length']
-        # The same problems that an earlier fix call in this cycle left in place are
-        # not sent again: edits leave most sentences as they were, so a second call
-        # would be asked to fix exactly what it already declined to change.
-        attempted=_digest(fixable)
-        repeated=bool(fixable) and not done and any(
-            isinstance(record,dict) and record.get('remaining_sha256')==attempted and
-            record.get('cycle',0)==state.get('revision_base',0) for record in fixed.values())
-        if repeated:
-            fixed[f'{iteration}:{memo_key}']={'memo_sha256':memo_key,'fixed_memo_sha256':memo_key,
-                                             'issues':[issue['id'] for issue in issues],'edits_applied':0,
-                                             'skipped_call':'the same problems remained after an earlier fix call',
-                                             'cycle':state.get('revision_base',0),'remaining_sha256':attempted}
-            checkpoint()
-        elif fixable and not done:
-            try:
-                response=call(f'draft_check_fix_{iteration}',strong,
-                'Correct only the problems listed below in this memo draft. Return ONLY JSON {"edits":[{"quote":"exact '
-                'contiguous text copied from the memo","replacement":"corrected text"}]}. Each quote must appear exactly '
-                'once in the memo; keep each quote to one sentence or less. For an untraced figure, use the exact figure from '
-                'the computed summary, the COMPUTED FROM REPORTED FILINGS tables, the valuation output or a primary source, '
-                'or remove the figure. For a figure found only in unverified excerpts, cite the primary source that contains '
-                'it, label it as unverified context, or remove it. For an unverified company fact (unverified-company-fact): '
-                +UNVERIFIED_FACT_FIX+' Describe convention rows separately, never as adding up. '
-                'For an empty or unfinished section, quote its last sentence, or its heading when it has none, and '
-                'replace it with that text followed by the rest of the section. For a figure repeated across sections, '
-                'keep it in the section that owns it and refer to it by name elsewhere. The In brief may be quoted and '
-                'replaced whole. For a style problem, rewrite the sentence to the writing standard below. Change '
-                'nothing else.\n'+
-                EVIDENCE_TIER_RULE+'\n'+WRITING_STANDARD+'\nProblems:\n'+json.dumps(fixable)+'\nCOMPUTED SUMMARY:\n'+computed_summary(plan,result)+
-                evidence_above()+'\nComputed exhibits:\n'+valuation_section(plan,result)+'\nMemo:\n'+memo,tokens=8000,
-                prefix=_evidence_prefix(context))
-            except core.IncompleteResponse as exc:
-                # The fix is a free-check convenience; the review still sees the draft
-                # and the same checks. A charged but unusable answer does not stop the run.
-                response=''
-                progress(f'Pre-review fix not applied: {exc}'.split(', so it')[0])
-            # A live fix response (2026-11-14) gave edits, wrote "Wait, I need to
-            # re-read", and gave corrected edits. The last complete block is the
-            # model's answer; each edit is still applied only on an exact match.
-            edits=_last_edits(response) if response else []
-            memo,applied,skipped=_apply_edits(memo,edits,_dollar_filer(plan,result))
-            memo=_label_unverified(memo,state['sources'])
-            if not response:
-                skipped=['the fix response was incomplete and was not used']
-            elif edits is None:
-                skipped=['no complete edits object could be parsed from the response']
-            fixed[f'{iteration}:{memo_key}']={'memo_sha256':memo_key,'fixed_memo_sha256':hashlib.sha256(memo.encode()).hexdigest()[:16],
-                                             'issues':[issue['id'] for issue in issues],'edits_applied':applied,'edits_skipped':skipped[:20]}
-            state['current_memo']=memo
-            checkpoint()
-            issues=prereview_checks(_with_summary(memo,plan,result,state['sources'],ticker),state['sources'],computed_inputs)
-            if response and edits is not None:
-                # A complete answer that left these problems is not asked again.
-                fixed[f'{iteration}:{memo_key}'].update(cycle=state.get('revision_base',0),
-                    remaining_sha256=_digest([issue for issue in issues if issue['id']!='length']))
-                checkpoint()
-        visible=reader_view(memo,state['sources'],plan,result,ticker,state)
-        (revisions/f'memo-{iteration}.md').write_text(visible,encoding='utf-8')
-        # A review can fail after a new draft/model is saved. Keep the reader
-        # download consistent with those artifacts even before review succeeds.
-        state['complete']=False
-        state['quality_status']='needs_review'
-        pending=_write_memo(folder,memo,state['sources'],state['gaps'],plan,result,state)
-        core.save(folder/'source-ledger.json',claim_ledger(pending))
-        checkpoint()
-        manifest={'memo_sha256':hashlib.sha256(visible.encode()).hexdigest(),
-                  'sources_sha256':_digest(state['sources']),'valuation_sha256':_digest(result),
-                  'review_type':'model_peer_review_not_publication_certification'}
-        deterministic=inspect_memo(_inspected_text(memo,state['sources'],plan,result,ticker),state['sources'],result)+[
-            {key:value for key,value in issue.items() if key!='items'}|{'issue':issue['issue']+' Examples: '+
-             '; '.join(item['figure'] or item['sentence'][:80] for item in issue['items'][:8])} for issue in issues]
-        fresh_notes=(state.get('external_notes','') if state.get('external_notes_digest') !=
-                     state.get('external_notes_reviewed_digest') else '')
-        earlier=state['review_history'][-1] if iteration and state.get('review_history') else None
-        ledger=('\nFindings from the previous review. Verify whether each is resolved in this draft; do not re-raise a '
-                'resolved one, and raise a new material finding only for a defect present in this draft:\n'+
-                json.dumps([{key:finding.get(key) for key in ('id','severity','issue')} for finding in earlier.get('findings',[])])
-                if earlier else '')
-        prompt=('Review this equity memo against its supplied evidence and the Python valuation, using the shared quality '
-                'standard below, and classify each defect as blocker, major or minor by that standard. A breach of the '
-                'writing standard is minor (N2), and other style preferences are no finding. Check: (1) every figure in '
-                'the prose against the computed summary, the computed tables, the valuation output or the cited source, '
-                'and every comparison with the price by arithmetic; (2) that the prose agrees with the first page, the '
-                'tables, the method notes and its own other sections: a contradiction is major under M7 whatever its '
-                'value effect, and the finding quotes the prose side and names what it contradicts; (3) that the memo does not contradict the computed account of which inputs alone reach the '
-                'price within the ranges tested, given in full by the first-page table "What the price needs" '
-                '(explaining why our forecast differs from what the price requires contradicts nothing, and the prose '
-                'need not restate the account); (4) that company facts rest on primary sources and unverified excerpts '
-                'are labelled context; (5) that the strongest sourced opposing case is answered with evidence; (6) that '
-                'no trading-layer language appears; (7) that convention rows are never added together; (8) that '
-                'repurchase, multiple and monitoring statements use the computed diagnostics and their fixed inputs; '
-                '(9) that no section of the prose is empty or stops mid-sentence (B4). A disclosed forecast assumption '
-                'is a judgment and is a defect only when primary evidence contradicts it or it is unexplained. Never '
-                'write a fix that asks the author to compute a value the engine has not computed. '
-                'Before flagging an omission, check the whole memo. Report every material defect you find and at most '
-                'three minor ones; there is no target number of findings. '
-                'Every finding must quote one contiguous passage of the CURRENT draft (between the draft markers) verbatim, without added quotation '
-                'marks or ellipses; for an omission, quote the heading or sentence where the missing content belongs and '
-                'name the omission in issue. Earlier notes can be stale; never report an accusation that the current '
-                'draft already resolves. Keep each issue under 100 words and each fix under 70.\n'+
-                EVIDENCE_TIER_RULE+'\n'+RUBRIC+ledger+'\n'+REVIEW_SCHEMA+
-                '\nThe evidence and the valuation are in the blocks above; the draft is at the end.'+
-                '\nDeterministic diagnostics (not semantic proof):\n'+json.dumps(deterministic)+
-                '\nNew external notes for this draft only; verify against the CURRENT wording and omit resolved allegations:\n'+fresh_notes+
-                ('\nArtifact integrity recheck record: '+state['artifact_review_record']+
-                 '. Original state-derived artifacts were reconstructed; deliberate edits require explicit supplied inputs. '
-                 'Reassess this frozen draft and model.' if state.get('artifact_review_record') else '')+
-                (LATER_EVIDENCE+later if later else '')+_draft_block(visible))
-        prior_review=next((r for r in reversed(state['review_history']) if r['iteration']==iteration),None)
-        reusable=(prior_review and not state.get('review_invalidated') and
-                  prior_review.get('review_model',strong)==reviewer and
-                  prior_review.get('manifest',{}).get('memo_sha256')==manifest['memo_sha256'] and
-                  prior_review.get('manifest',{}).get('valuation_sha256')==manifest['valuation_sha256'])
-        if reusable:
-            # Targeted evidence may have arrived after this frozen review. It
-            # belongs in the correction; the unchanged draft need not be paid
-            # for again after an interrupted model-response or revision step.
-            record=prior_review
-            combined=record['findings']
-        else:
-            review_prefix=_review_prefix(context,valuation_context)
-            raw=call(f'review_{iteration}',reviewer,prompt,tokens=12000,prefix=review_prefix)
-            try:
-                review_value,normalized=_response_json(raw)
-                # Live GPT-5.4 reviews (2026-11-14) wrapped quotes in quotation
-                # marks or joined fragments, and each paid a format repair whose
-                # result was then anchored to its longest exact span anyway. The
-                # same anchoring applies to the first response; the reviewer's
-                # wording stays on record beside the anchored excerpt.
-                review=parse_review(json.dumps(review_value),memo=visible,anchor_embellished=True)
-            except ValueError as exc:
-                (reviews/f'review-{iteration}-unparsed.txt').write_text(raw,encoding='utf-8')
-                # This call repairs presentation only. Repeating the full source
-                # packet and valuation wastes context and invites a new audit.
-                repair=('Reformat the recorded review below; do not conduct a new audit, add findings, '
-                        'or discard unresolved substantive findings. Preserve IDs, severities and meaning. '
-                        'For each finding copy ONE short contiguous verbatim excerpt, preferably 50–300 '
-                        'characters, from the CURRENT FROZEN MEMO. Do not join passages, use ellipses, '
-                        'wrap the excerpt in extra quotation marks, or write literal backslash-n text. '
-                        'For an omission quote the adjacent actual wording and describe the omission in issue. '
-                        'Omit only accusations explicitly withdrawn or described as already resolved in '
-                        'the recorded review. Return exactly the schema.\n'+REVIEW_SCHEMA+
-                        '\nFormat error: '+str(exc)+'\nCURRENT FROZEN MEMO:\n'+visible+
-                        '\nRECORDED REVIEW:\n'+raw)
-                raw=call(f'review_format_{iteration}',reviewer,repair,tokens=12000)
-                (reviews/f'review-{iteration}-reformatted.txt').write_text(raw,encoding='utf-8')
-                try:
-                    review_value,normalized=_response_json(raw)
-                    review=parse_review(json.dumps(review_value),memo=visible,anchor_embellished=True)
-                except ValueError as failed:
-                    # A saved response is replayed on resume. Keeping a review
-                    # that cannot be validated would stop every later attempt
-                    # here, so it is discarded (both raw texts stay on disk and
-                    # the spending stays in the ledger) and the next attempt
-                    # requests a fresh review.
-                    for name in [name for name in state['stages']
-                                 if name.split(':')[0] in (f'review_{iteration}',f'review_format_{iteration}')]:
-                        state['stages'].pop(name)
-                    checkpoint()
-                    raise ValueError(str(failed)+'. The rejected review was discarded; run the same command again '
-                                     'for a fresh review') from None
-            if normalized:
-                recovery={'stage':f'review_{iteration}','method':'one_explicit_complete_json_fence'}
-                if recovery not in state.setdefault('response_normalizations',[]):
-                    state['response_normalizations'].append(recovery)
-            known={s['id'] for s in state['sources']}
-            for finding in review['findings']:
-                if not set(finding['source_refs']).issubset(known):
-                    raise RuntimeError('Reviewer cited a source outside the research snapshot')
-            # A reviewer ID equal to one Python assigns (the assessment finding, a
-            # deterministic check) is renamed so records and the check stay distinct.
-            reserved={'central-weakness-unhandled','review-assessment-missing'}|{f.get('id') for f in deterministic}
-            for finding in review['findings']:
-                if finding['id'] in reserved:
-                    finding['id']=finding['id']+'-reviewer'
-            # The reviewer's assessment finding is checked with its majors. It is
-            # kept only when no checked reviewer major survives, as before the
-            # check existed; its minor form (assessment missing) is always kept.
-            assessment=assessment_findings({**review,'findings':[]})
-            material=[f for f in review['findings']+assessment if f.get('severity') in {'blocker','major'}]
-            refuted,check_note={},None
-            # Python settles "this number is in no source" itself: a replay review
-            # (2026-11-15) called a figure from the reported-history table absent,
-            # and the model check upheld it.
-            pools=trace_pools(state['sources'],computed_inputs)
-            # A finding the check refuted earlier on the same text under the same
-            # rule is not paid for again (the check flip-flopped between reviews).
-            earlier_refuted=_carried_refutations(state,iteration,manifest)
-            for index,finding in enumerate(material):
-                rule,excerpt=finding.get('rule'),finding.get('current_excerpt') or ''
-                if rule=='M3':
-                    missing=untraced_figures(excerpt,pools)
-                    if missing==[]:
-                        refuted[index]=('Python traced every figure in the quoted text to the computed output, the reported '
-                                        'tables or a primary source.')
-                elif rule=='B2' and excerpt and not TRADING_TERMS.search(excerpt):
-                    refuted[index]='The quoted text contains none of the trading-layer terms the standard names.'
-                elif rule=='M6' and HOUSE_ATTRIBUTION.search(excerpt):
-                    refuted[index]='The quoted text names the figure as a house, computed or forecast figure.'
-                if index not in refuted and (rule,excerpt) in earlier_refuted:
-                    refuted[index]=earlier_refuted[(rule,excerpt)]
-            pending=[f for index,f in enumerate(material) if index not in refuted]
-            if pending:
-                try:
-                    check=call(f'finding_check_{iteration}',reviewer,FINDING_CHECK+'\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+
-                        '\nFindings:\n'+json.dumps([dict({key:f.get(key) for key in ('severity','rule','issue','current_excerpt','fix','source_refs')},id=check_id)
-                                                    for f,check_id in zip(pending,_check_ids(pending))])+
-                        '\nThe evidence and the valuation are in the blocks above; the draft is at the end.'+
-                        (LATER_EVIDENCE+later if later else '')+_draft_block(visible),tokens=FINDING_CHECK_TOKENS,
-                        prefix=review_prefix)
-                    for index,reason in _refuted_findings(check,pending).items():
-                        refuted[material.index(pending[index])]=reason
-                except core.IncompleteResponse as exc:
-                    # Charged and recorded; every remaining finding stands, as if the check upheld it.
-                    check_note='The check response was incomplete; every finding it was asked about was kept.'
-                    progress(f'Finding check not used: {exc}'.split(', so it')[0])
-            removed={id(material[index]) for index in refuted}
-            kept=[f for f in review['findings'] if id(f) not in removed]
-            if any(f.get('severity') in {'blocker','major'} for f in kept):
-                assessment=[f for f in assessment if f.get('severity') not in {'blocker','major'}]
-            else:
-                assessment=[f for f in assessment if id(f) not in removed]
-            combined=kept+deterministic+assessment
-            effective='revise' if any(f.get('severity') in {'blocker','major'} for f in combined) else 'pass'
-            record={'iteration':iteration,'verdict':effective,'model_verdict':review.get('verdict_as_reviewed',review['verdict']),
-                    'findings':combined,'manifest':manifest,
-                    'diagnostic_scope':DIAGNOSTIC_SCOPE,'review_model':reviewer,'author_model':strong}
-            if material:
-                record['finding_check']={'model':reviewer,'checked':[f['id'] for f in material],
-                                         'refuted':[dict(material[index],check_reason=reason) for index,reason in sorted(refuted.items())]}
-                if check_note:
-                    record['finding_check']['note']=check_note
-            for key in ('central_weakness','gap_explained'):
-                if key in review:
-                    record[key]=review[key]
-            state['review_history']=[r for r in state['review_history'] if r['iteration']!=iteration]+[record]
-            core.save(reviews/f'review-{iteration}.json',record)
-            (reviews/f'review-{iteration}.txt').write_text(raw,encoding='utf-8')
-            state.pop('review_invalidated',None)
-        state['external_notes_reviewed_digest']=state.get('external_notes_digest')
-        major=[f for f in combined if f.get('severity') in {'blocker','major'}]
-        state['quality_status']='reviewed_draft' if not major and result else 'needs_review'
-        report=_write_memo(folder,memo,state['sources'],state['gaps'],plan,result,state)
-        core.save(folder/'source-ledger.json',claim_ledger(report))
-        checkpoint()
-        if not major:
-            record_computed_text(iteration,combined,[])
-            state['complete']=bool(result)
-            if not result:
-                state['quality_status']='missing_valuation'
-            break
-        python_ids={f.get('id') for f in deterministic}|PYTHON_FINDING_IDS
-        answered=_answered_forecast(state,_inputs_fingerprint(plan))
-        reasons=_forecast_findings(combined,memo,python_ids,answered)
-        required=_edit_required(combined,memo,python_ids)
-        stuck=_computed_text_findings(combined,memo,python_ids,answered)
-        record_computed_text(iteration,combined,stuck)
-        if not reasons and not required:
-            # Only computed text no stage can change remains: stop with it open.
-            stop_on_computed_text(iteration,stuck)
-            break
-        if _revisions_used(state)==max_revisions:
+
+        def stop_on_computed_text(iteration,stuck):
             state['complete']=False
             state['quality_status']='unresolved_findings'
-            break
-        call(f'targeted_research_{iteration+1}',easy,
-             f'Investigate {ticker} primary evidence needed to resolve these specific findings. '
-             'Find exact dated source passages; do not repeat unverified assertions. '
-             'Answer in at most about 900 words. Findings:\n'+json.dumps(major),
-             tokens=WEB_RESEARCH_TOKENS,web=True)
-        research_row=next(r for r in reversed(state['ledger'])
-                          if r['stage']==f'targeted_research_{iteration+1}' and r.get('status')=='complete')
-        for annotation in research_row.get('annotations',[]):
-            if annotation.get('content') and not any(s.get('url')==annotation['url'] for s in state['sources']):
-                _register(folder,state['sources'],{'title':annotation['title'] or 'Targeted review evidence',
-                    'url':annotation['url'],'kind':'search_excerpt','source_tier':'search_excerpt_unverified',
-                    'data':{'excerpt':annotation['content'],'review_iteration':iteration+1}})
-        # The cached block stays as written; the new sources follow it uncached.
-        context,later=_evidence_blocks(state)
-        checkpoint()
-        # Review may identify economic or evidentiary defects in the model.
-        # Correct the editable plan first and independently recompute it, rather
-        # than letting prose quietly contradict an unchanged spreadsheet.
-        # The forecast is reopened only for findings a prose edit cannot answer
-        # (see _forecast_findings). Live runs (2026-11-27) paid $1.12-1.34 for a
-        # forecast response that answered "unchanged" for Microsoft and Apple.
-        if reasons:
-            adjudication,decision=forecast_response(iteration,memo,combined)
-            if decision in ('unchanged','text_only'):
-                # Kept for these findings: a later review raising them again does not reopen it.
-                note_round(iteration+1,inputs_fingerprint=_inputs_fingerprint(plan),
-                           answered=[list(_finding_key(f)) for f in combined if f.get('id') in {item[0] for item in reasons}])
-        else:
-            adjudication={'skipped':True,'reason':FORECAST_SKIP_REASON,
-                          'findings':[f.get('id') for f in combined if f.get('severity') in {'blocker','major'}]}
-            decision='skipped'
-            core.save(reviews/f'model-response-{iteration+1}.json',adjudication)
-        note_round(iteration+1,forecast_response=decision,forecast_reasons=[list(item) for item in reasons])
-        if decision in ('corrected','unavailable'):
-            # The plan changed, so the computed sections changed: rewrite the prose.
-            save_pending(iteration,memo,combined,adjudication,'rewrite',record['manifest'])
-            note_round(iteration+1,revision='rewrite',rewrite_reason='the plan changed')
-            finish_revision(iteration,memo,combined,adjudication)
-            continue
-        if not required:
-            # The forecast stands and no finding quotes the prose: an edit call would change nothing.
-            note_round(iteration+1,revision='none',stop_reason='the forecast stands and no blocker or major quotes the prose')
-            stuck=_computed_text_findings(combined,memo,python_ids,_answered_forecast(state,_inputs_fingerprint(plan)))
+            state.pop('pending_revision',None)
+            checkpoint()
+
+        def note_round(number,**fields):
+            rounds=state.setdefault('revision_rounds',[])
+            entry=next((item for item in rounds if item.get('round')==number and item.get('cycle')==state.get('revision_base',0)),None)
+            if entry is None:
+                entry={'round':number,'cycle':state.get('revision_base',0)}
+                rounds.append(entry)
+            entry.update(fields)
+            checkpoint()
+
+        def edit_round(iteration,memo,combined,adjudication,required,manifest):
+            """Answer the findings with exact edits to the prose, with one retry for required findings left unanswered."""
+            number=iteration+1
+            material={f.get('id') for f in combined if isinstance(f,dict) and f.get('severity') in {'blocker','major'}}
+            shown=[{key:f[key] for key in ('id','severity','rule','issue','current_excerpt','fix','source_refs') if f.get(key) is not None}
+                   for f in combined if isinstance(f,dict)]
+            prompt=(EDIT_INSTRUCTIONS+'\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+
+                    ('' if adjudication.get('skipped') else
+                     '\nForecast response to these findings (the valuation below is unchanged):\n'+json.dumps(adjudication))+
+                    '\nFindings:\n'+json.dumps(shown)+
+                    '\nCOMPUTED SUMMARY:\n'+computed_summary(plan,result)+evidence_above()+
+                    '\nComputed exhibits:\n'+valuation_section(plan,result)+
+                    '\nMemo:\n'+memo)
+            try:
+                text=call(f'prose_edits_{number}',strong,prompt,tokens=EDIT_TOKENS,prefix=_evidence_prefix(context))
+            except core.IncompleteResponse as exc:
+                # Charged and recorded; an unusable answer falls back to the rewrite.
+                text=''
+                progress(f'Prose edits not applied: {exc}'.split(', so it')[0])
+            edits,flags=_edit_response(text)
+            # The edit call may reopen the forecast only for a finding that quotes the prose. Text Python
+            # writes reaches the forecast response only when the finding names a forecast input, which
+            # _forecast_findings already routes (live run, 2026-11-27: a method-note finding paid two rounds).
+            quoted={f.get('id') for f in combined if isinstance(f,dict) and _in_prose(f,memo)}
+            flagged=[item for item in flags if item['finding'] in material and item['finding'] in quoted]
+            if flagged and adjudication.get('skipped'):
+                # The author says only a forecast change answers these: reopen the forecast once.
+                note_round(number,forecast_reasons=[[item['finding'],'the edit call says only a forecast change can answer it']
+                                                    for item in flagged])
+                adjudication,decision=forecast_response(iteration,memo,combined)
+                note_round(number,forecast_response=decision)
+                if decision in ('corrected','unavailable'):
+                    core.save(reviews/f'edits-{number}.json',{'iteration':iteration,'round':number,'edits':[],'forecast':flags,
+                              'required':list(required),'unanswered':[],'outcome':'forecast_changed'})
+                    save_pending(iteration,memo,combined,adjudication,'rewrite',manifest)
+                    note_round(number,revision='rewrite',rewrite_reason='the plan changed')
+                    finish_revision(iteration,memo,combined,adjudication)
+                    return
+                # The forecast stands: ask for the edits again with its dispositions in view.
+                save_pending(iteration,memo,combined,adjudication,'edits',manifest,required)
+                return edit_round(iteration,memo,combined,adjudication,required,manifest)
+            computed=(result,plan,_computed_tables(state['sources']))+_rounded_inputs(plan,result)
+            pools=trace_pools(state['sources'],computed)
+            by_id={f.get('id'):f for f in combined if isinstance(f,dict)}
+            def apply(current,proposed):
+                out,records=_apply_finding_edits(current,proposed or [],by_id,pools,_dollar_filer(plan,result),_valued_figures(result))
+                return _label_unverified(out,state['sources']),records
+            edited,records=apply(memo,edits)
+            answered={item['finding'] for item in records if item['applied']}
+            missing=[identifier for identifier in required if identifier not in answered]
+            retry_records=[]
+            if missing:
+                # One retry for just the findings whose edit did not apply, each told why. A
+                # rewrite after two live rounds (GOOGL, KO, 2026-11-27) brought new findings;
+                # an edit that still fails is carried to the next review instead.
+                reasons={identifier:_unapplied_reason(identifier,records,text,edits) for identifier in missing}
+                retry=(EDIT_INSTRUCTIONS+'\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+
+                       '\nThe edits below were not applied. Answer only these findings, and avoid the stated reason.\n'+
+                       'Findings and reasons:\n'+json.dumps([dict({key:by_id[i][key] for key in
+                           ('id','severity','rule','issue','current_excerpt','fix','source_refs') if by_id[i].get(key) is not None},
+                           not_applied=reasons[i]) for i in missing])+
+                       '\nCOMPUTED SUMMARY:\n'+computed_summary(plan,result)+evidence_above()+
+                       '\nComputed exhibits:\n'+valuation_section(plan,result)+
+                       '\nMemo:\n'+edited)
+                try:
+                    retry_text=call(f'prose_edits_{number}_retry',strong,retry,tokens=EDIT_TOKENS,prefix=_evidence_prefix(context))
+                except core.IncompleteResponse as exc:
+                    retry_text=''
+                    progress(f'Prose edit retry not applied: {exc}'.split(', so it')[0])
+                retry_edits,_=_edit_response(retry_text)
+                retry_edits=[edit for edit in retry_edits or [] if isinstance(edit,dict) and edit.get('finding') in missing]
+                edited,retry_records=apply(edited,retry_edits)
+                answered|={item['finding'] for item in retry_records if item['applied']}
+                missing=[identifier for identifier in required if identifier not in answered]
+            after=prereview_checks(_with_summary(edited,plan,result,state['sources'],ticker),state['sources'],computed) if result else []
+            log={'iteration':iteration,'round':number,'edits':records,'forecast':flags,'required':list(required),
+                 'retry':retry_records,'unanswered':missing,'free_checks_after':[issue['id'] for issue in after],
+                 'outcome':'carried' if missing else 'edited'}
+            if missing:
+                log['unanswered_reasons']={i:_unapplied_reason(i,records+retry_records,'x',[]) for i in missing}
+            if not text:
+                log['note']='the edit response was incomplete and was not used'
+            elif edits is None:
+                log['note']='no complete edits object could be parsed from the response'
+            core.save(reviews/f'edits-{number}.json',log)
+            # Without a forecast change there is no rewrite: findings still unanswered go to the
+            # next review as unresolved prose and use up rounds as any other finding does.
+            state['current_memo']=edited
+            state['iteration']=number
+            state.pop('pending_revision',None)
+            every=records+retry_records
+            note_round(number,revision='edits',edits_applied=sum(1 for item in every if item['applied']),
+                       edits_rejected=sum(1 for item in every if not item['applied']),
+                       **({'carried_unanswered':missing} if missing else {}))
+
+        while _revisions_used(state)<=max_revisions:
+            iteration=state['iteration']
+            memo=state['current_memo']
+            pending=state.get('pending_revision')
+            if _pending_revision_matches(pending,state):
+                if _revisions_used(state)>=max_revisions:
+                    raise ValueError(f'Increase max_revisions to at least {_revisions_used(state)+1} to resume the pending prose revision')
+                if pending.get('mode')=='edits':
+                    edit_round(iteration,memo,pending['findings'],pending['model_response'],
+                               pending.get('edit_required') or [],pending.get('review_manifest'))
+                else:
+                    finish_revision(iteration,memo,pending['findings'],pending['model_response'])
+                continue
+            if pending:
+                state.pop('pending_revision',None)
+                checkpoint()
+            # Free checks before the paid review, and one targeted fix call when they
+            # find defects (untraced or unlabelled figures, added convention rows,
+            # length). Edits are exact quote replacements applied by Python.
+            computed_inputs=(result,plan,_computed_tables(state['sources']))+_rounded_inputs(plan,result)
+            issues=prereview_checks(_with_summary(memo,plan,result,state['sources'],ticker),state['sources'],computed_inputs) if result else []
+            fixed=state.setdefault('prereview_fixes',{})
+            # Keyed by the draft's own text: a contract refresh can replace the draft
+            # within one iteration, and the new draft must be checked and fixed.
+            memo_key=hashlib.sha256(memo.encode()).hexdigest()[:16]
+            done=any(memo_key in (record.get('memo_sha256'),record.get('fixed_memo_sha256'))
+                     for record in fixed.values() if isinstance(record,dict))
+            # Length is left to the writing stages: a live fix call (2026-11-14) asked to
+            # cut 1,300 words overran its output limit and was deleting the conclusion's
+            # required rows. The fix call corrects figures, labels and added rows only.
+            fixable=[issue for issue in issues if issue['id']!='length']
+            # The same problems that an earlier fix call in this cycle left in place are
+            # not sent again: edits leave most sentences as they were, so a second call
+            # would be asked to fix exactly what it already declined to change.
+            attempted=_digest(fixable)
+            repeated=bool(fixable) and not done and any(
+                isinstance(record,dict) and record.get('remaining_sha256')==attempted and
+                record.get('cycle',0)==state.get('revision_base',0) for record in fixed.values())
+            if repeated:
+                fixed[f'{iteration}:{memo_key}']={'memo_sha256':memo_key,'fixed_memo_sha256':memo_key,
+                                                 'issues':[issue['id'] for issue in issues],'edits_applied':0,
+                                                 'skipped_call':'the same problems remained after an earlier fix call',
+                                                 'cycle':state.get('revision_base',0),'remaining_sha256':attempted}
+                checkpoint()
+            elif fixable and not done:
+                try:
+                    response=call(f'draft_check_fix_{iteration}',strong,
+                    'Correct only the problems listed below in this memo draft. Return ONLY JSON {"edits":[{"quote":"exact '
+                    'contiguous text copied from the memo","replacement":"corrected text"}]}. Each quote must appear exactly '
+                    'once in the memo; keep each quote to one sentence or less. For an untraced figure, use the exact figure from '
+                    'the computed summary, the COMPUTED FROM REPORTED FILINGS tables, the valuation output or a primary source, '
+                    'or remove the figure. For a figure found only in unverified excerpts, cite the primary source that contains '
+                    'it, label it as unverified context, or remove it. For an unverified company fact (unverified-company-fact): '
+                    +UNVERIFIED_FACT_FIX+' Describe convention rows separately, never as adding up. '
+                    'For an empty or unfinished section, quote its last sentence, or its heading when it has none, and '
+                    'replace it with that text followed by the rest of the section. For a figure repeated across sections, '
+                    'keep it in the section that owns it and refer to it by name elsewhere. The In brief may be quoted and '
+                    'replaced whole. For a style problem, rewrite the sentence to the writing standard below. Change '
+                    'nothing else.\n'+
+                    EVIDENCE_TIER_RULE+'\n'+WRITING_STANDARD+'\nProblems:\n'+json.dumps(fixable)+'\nCOMPUTED SUMMARY:\n'+computed_summary(plan,result)+
+                    evidence_above()+'\nComputed exhibits:\n'+valuation_section(plan,result)+'\nMemo:\n'+memo,tokens=8000,
+                    prefix=_evidence_prefix(context))
+                except core.IncompleteResponse as exc:
+                    # The fix is a free-check convenience; the review still sees the draft
+                    # and the same checks. A charged but unusable answer does not stop the run.
+                    response=''
+                    progress(f'Pre-review fix not applied: {exc}'.split(', so it')[0])
+                # A live fix response (2026-11-14) gave edits, wrote "Wait, I need to
+                # re-read", and gave corrected edits. The last complete block is the
+                # model's answer; each edit is still applied only on an exact match.
+                edits=_last_edits(response) if response else []
+                memo,applied,skipped=_apply_edits(memo,edits,_dollar_filer(plan,result))
+                memo=_label_unverified(memo,state['sources'])
+                if not response:
+                    skipped=['the fix response was incomplete and was not used']
+                elif edits is None:
+                    skipped=['no complete edits object could be parsed from the response']
+                fixed[f'{iteration}:{memo_key}']={'memo_sha256':memo_key,'fixed_memo_sha256':hashlib.sha256(memo.encode()).hexdigest()[:16],
+                                                 'issues':[issue['id'] for issue in issues],'edits_applied':applied,'edits_skipped':skipped[:20]}
+                state['current_memo']=memo
+                checkpoint()
+                issues=prereview_checks(_with_summary(memo,plan,result,state['sources'],ticker),state['sources'],computed_inputs)
+                if response and edits is not None:
+                    # A complete answer that left these problems is not asked again.
+                    fixed[f'{iteration}:{memo_key}'].update(cycle=state.get('revision_base',0),
+                        remaining_sha256=_digest([issue for issue in issues if issue['id']!='length']))
+                    checkpoint()
+            visible=reader_view(memo,state['sources'],plan,result,ticker,state)
+            (revisions/f'memo-{iteration}.md').write_text(visible,encoding='utf-8')
+            # A review can fail after a new draft/model is saved. Keep the reader
+            # download consistent with those artifacts even before review succeeds.
+            state['complete']=False
+            state['quality_status']='needs_review'
+            pending=_write_memo(folder,memo,state['sources'],state['gaps'],plan,result,state)
+            core.save(folder/'source-ledger.json',claim_ledger(pending))
+            checkpoint()
+            manifest={'memo_sha256':hashlib.sha256(visible.encode()).hexdigest(),
+                      'sources_sha256':_digest(state['sources']),'valuation_sha256':_digest(result),
+                      'review_type':'model_peer_review_not_publication_certification'}
+            deterministic=inspect_memo(_inspected_text(memo,state['sources'],plan,result,ticker),state['sources'],result)+[
+                {key:value for key,value in issue.items() if key!='items'}|{'issue':issue['issue']+' Examples: '+
+                 '; '.join(item['figure'] or item['sentence'][:80] for item in issue['items'][:8])} for issue in issues]
+            fresh_notes=(state.get('external_notes','') if state.get('external_notes_digest') !=
+                         state.get('external_notes_reviewed_digest') else '')
+            earlier=state['review_history'][-1] if iteration and state.get('review_history') else None
+            ledger=('\nFindings from the previous review. Verify whether each is resolved in this draft; do not re-raise a '
+                    'resolved one, and raise a new material finding only for a defect present in this draft:\n'+
+                    json.dumps([{key:finding.get(key) for key in ('id','severity','issue')} for finding in earlier.get('findings',[])])
+                    if earlier else '')
+            prompt=('Review this equity memo against its supplied evidence and the Python valuation, using the shared quality '
+                    'standard below, and classify each defect as blocker, major or minor by that standard. A breach of the '
+                    'writing standard is minor (N2), and other style preferences are no finding. Check: (1) every figure in '
+                    'the prose against the computed summary, the computed tables, the valuation output or the cited source, '
+                    'and every comparison with the price by arithmetic; (2) that the prose agrees with the first page, the '
+                    'tables, the method notes and its own other sections: a contradiction is major under M7 whatever its '
+                    'value effect, and the finding quotes the prose side and names what it contradicts; (3) that the memo does not contradict the computed account of which inputs alone reach the '
+                    'price within the ranges tested, given in full by the first-page table "What the price needs" '
+                    '(explaining why our forecast differs from what the price requires contradicts nothing, and the prose '
+                    'need not restate the account); (4) that company facts rest on primary sources and unverified excerpts '
+                    'are labelled context; (5) that the strongest sourced opposing case is answered with evidence; (6) that '
+                    'no trading-layer language appears; (7) that convention rows are never added together; (8) that '
+                    'repurchase, multiple and monitoring statements use the computed diagnostics and their fixed inputs; '
+                    '(9) that no section of the prose is empty or stops mid-sentence (B4). A disclosed forecast assumption '
+                    'is a judgment and is a defect only when primary evidence contradicts it or it is unexplained. Never '
+                    'write a fix that asks the author to compute a value the engine has not computed. '
+                    'Before flagging an omission, check the whole memo. Report every material defect you find and at most '
+                    'three minor ones; there is no target number of findings. '
+                    'Every finding must quote one contiguous passage of the CURRENT draft (between the draft markers) verbatim, without added quotation '
+                    'marks or ellipses; for an omission, quote the heading or sentence where the missing content belongs and '
+                    'name the omission in issue. Earlier notes can be stale; never report an accusation that the current '
+                    'draft already resolves. Keep each issue under 100 words and each fix under 70.\n'+
+                    EVIDENCE_TIER_RULE+'\n'+RUBRIC+ledger+'\n'+REVIEW_SCHEMA+
+                    '\nThe evidence and the valuation are in the blocks above; the draft is at the end.'+
+                    '\nDeterministic diagnostics (not semantic proof):\n'+json.dumps(deterministic)+
+                    '\nNew external notes for this draft only; verify against the CURRENT wording and omit resolved allegations:\n'+fresh_notes+
+                    ('\nArtifact integrity recheck record: '+state['artifact_review_record']+
+                     '. Original state-derived artifacts were reconstructed; deliberate edits require explicit supplied inputs. '
+                     'Reassess this frozen draft and model.' if state.get('artifact_review_record') else '')+
+                    (LATER_EVIDENCE+later if later else '')+_draft_block(visible))
+            prior_review=next((r for r in reversed(state['review_history']) if r['iteration']==iteration),None)
+            reusable=(prior_review and not state.get('review_invalidated') and
+                      prior_review.get('review_model',strong)==reviewer and
+                      prior_review.get('manifest',{}).get('memo_sha256')==manifest['memo_sha256'] and
+                      prior_review.get('manifest',{}).get('valuation_sha256')==manifest['valuation_sha256'])
+            if reusable:
+                # Targeted evidence may have arrived after this frozen review. It
+                # belongs in the correction; the unchanged draft need not be paid
+                # for again after an interrupted model-response or revision step.
+                record=prior_review
+                combined=record['findings']
+            else:
+                review_prefix=_review_prefix(context,valuation_context)
+                raw=call(f'review_{iteration}',reviewer,prompt,tokens=12000,prefix=review_prefix)
+                try:
+                    review_value,normalized=_response_json(raw)
+                    # Live GPT-5.4 reviews (2026-11-14) wrapped quotes in quotation
+                    # marks or joined fragments, and each paid a format repair whose
+                    # result was then anchored to its longest exact span anyway. The
+                    # same anchoring applies to the first response; the reviewer's
+                    # wording stays on record beside the anchored excerpt.
+                    review=parse_review(json.dumps(review_value),memo=visible,anchor_embellished=True)
+                except ValueError as exc:
+                    (reviews/f'review-{iteration}-unparsed.txt').write_text(raw,encoding='utf-8')
+                    # This call repairs presentation only. Repeating the full source
+                    # packet and valuation wastes context and invites a new audit.
+                    repair=('Reformat the recorded review below; do not conduct a new audit, add findings, '
+                            'or discard unresolved substantive findings. Preserve IDs, severities and meaning. '
+                            'For each finding copy ONE short contiguous verbatim excerpt, preferably 50–300 '
+                            'characters, from the CURRENT FROZEN MEMO. Do not join passages, use ellipses, '
+                            'wrap the excerpt in extra quotation marks, or write literal backslash-n text. '
+                            'For an omission quote the adjacent actual wording and describe the omission in issue. '
+                            'Omit only accusations explicitly withdrawn or described as already resolved in '
+                            'the recorded review. Return exactly the schema.\n'+REVIEW_SCHEMA+
+                            '\nFormat error: '+str(exc)+'\nCURRENT FROZEN MEMO:\n'+visible+
+                            '\nRECORDED REVIEW:\n'+raw)
+                    raw=call(f'review_format_{iteration}',reviewer,repair,tokens=12000)
+                    (reviews/f'review-{iteration}-reformatted.txt').write_text(raw,encoding='utf-8')
+                    try:
+                        review_value,normalized=_response_json(raw)
+                        review=parse_review(json.dumps(review_value),memo=visible,anchor_embellished=True)
+                    except ValueError as failed:
+                        # A saved response is replayed on resume. Keeping a review
+                        # that cannot be validated would stop every later attempt
+                        # here, so it is discarded (both raw texts stay on disk and
+                        # the spending stays in the ledger) and the next attempt
+                        # requests a fresh review.
+                        for name in [name for name in state['stages']
+                                     if name.split(':')[0] in (f'review_{iteration}',f'review_format_{iteration}')]:
+                            state['stages'].pop(name)
+                        checkpoint()
+                        raise ValueError(str(failed)+'. The rejected review was discarded; run the same command again '
+                                         'for a fresh review') from None
+                if normalized:
+                    recovery={'stage':f'review_{iteration}','method':'one_explicit_complete_json_fence'}
+                    if recovery not in state.setdefault('response_normalizations',[]):
+                        state['response_normalizations'].append(recovery)
+                known={s['id'] for s in state['sources']}
+                for finding in review['findings']:
+                    if not set(finding['source_refs']).issubset(known):
+                        raise RuntimeError('Reviewer cited a source outside the research snapshot')
+                # A reviewer ID equal to one Python assigns (the assessment finding, a
+                # deterministic check) is renamed so records and the check stay distinct.
+                reserved={'central-weakness-unhandled','review-assessment-missing'}|{f.get('id') for f in deterministic}
+                for finding in review['findings']:
+                    if finding['id'] in reserved:
+                        finding['id']=finding['id']+'-reviewer'
+                # The reviewer's assessment finding is checked with its majors. It is
+                # kept only when no checked reviewer major survives, as before the
+                # check existed; its minor form (assessment missing) is always kept.
+                assessment=assessment_findings({**review,'findings':[]})
+                material=[f for f in review['findings']+assessment if f.get('severity') in {'blocker','major'}]
+                refuted,check_note={},None
+                # Python settles "this number is in no source" itself: a replay review
+                # (2026-11-15) called a figure from the reported-history table absent,
+                # and the model check upheld it.
+                pools=trace_pools(state['sources'],computed_inputs)
+                # A finding the check refuted earlier on the same text under the same
+                # rule is not paid for again (the check flip-flopped between reviews).
+                earlier_refuted=_carried_refutations(state,iteration,manifest)
+                for index,finding in enumerate(material):
+                    rule,excerpt=finding.get('rule'),finding.get('current_excerpt') or ''
+                    if rule=='M3':
+                        missing=untraced_figures(excerpt,pools)
+                        if missing==[]:
+                            refuted[index]=('Python traced every figure in the quoted text to the computed output, the reported '
+                                            'tables or a primary source.')
+                    elif rule=='B2' and excerpt and not TRADING_TERMS.search(excerpt):
+                        refuted[index]='The quoted text contains none of the trading-layer terms the standard names.'
+                    elif rule=='M6' and HOUSE_ATTRIBUTION.search(excerpt):
+                        refuted[index]='The quoted text names the figure as a house, computed or forecast figure.'
+                    if index not in refuted and (rule,excerpt) in earlier_refuted:
+                        refuted[index]=earlier_refuted[(rule,excerpt)]
+                pending=[f for index,f in enumerate(material) if index not in refuted]
+                if pending:
+                    try:
+                        check=call(f'finding_check_{iteration}',reviewer,FINDING_CHECK+'\n'+EVIDENCE_TIER_RULE+'\n'+RUBRIC+
+                            '\nFindings:\n'+json.dumps([dict({key:f.get(key) for key in ('severity','rule','issue','current_excerpt','fix','source_refs')},id=check_id)
+                                                        for f,check_id in zip(pending,_check_ids(pending))])+
+                            '\nThe evidence and the valuation are in the blocks above; the draft is at the end.'+
+                            (LATER_EVIDENCE+later if later else '')+_draft_block(visible),tokens=FINDING_CHECK_TOKENS,
+                            prefix=review_prefix)
+                        for index,reason in _refuted_findings(check,pending).items():
+                            refuted[material.index(pending[index])]=reason
+                    except core.IncompleteResponse as exc:
+                        # Charged and recorded; every remaining finding stands, as if the check upheld it.
+                        check_note='The check response was incomplete; every finding it was asked about was kept.'
+                        progress(f'Finding check not used: {exc}'.split(', so it')[0])
+                removed={id(material[index]) for index in refuted}
+                kept=[f for f in review['findings'] if id(f) not in removed]
+                if any(f.get('severity') in {'blocker','major'} for f in kept):
+                    assessment=[f for f in assessment if f.get('severity') not in {'blocker','major'}]
+                else:
+                    assessment=[f for f in assessment if id(f) not in removed]
+                combined=kept+deterministic+assessment
+                effective='revise' if any(f.get('severity') in {'blocker','major'} for f in combined) else 'pass'
+                record={'iteration':iteration,'verdict':effective,'model_verdict':review.get('verdict_as_reviewed',review['verdict']),
+                        'findings':combined,'manifest':manifest,
+                        'diagnostic_scope':DIAGNOSTIC_SCOPE,'review_model':reviewer,'author_model':strong}
+                if material:
+                    record['finding_check']={'model':reviewer,'checked':[f['id'] for f in material],
+                                             'refuted':[dict(material[index],check_reason=reason) for index,reason in sorted(refuted.items())]}
+                    if check_note:
+                        record['finding_check']['note']=check_note
+                for key in ('central_weakness','gap_explained'):
+                    if key in review:
+                        record[key]=review[key]
+                state['review_history']=[r for r in state['review_history'] if r['iteration']!=iteration]+[record]
+                core.save(reviews/f'review-{iteration}.json',record)
+                (reviews/f'review-{iteration}.txt').write_text(raw,encoding='utf-8')
+                state.pop('review_invalidated',None)
+            state['external_notes_reviewed_digest']=state.get('external_notes_digest')
+            major=[f for f in combined if f.get('severity') in {'blocker','major'}]
+            state['quality_status']='reviewed_draft' if not major and result else 'needs_review'
+            report=_write_memo(folder,memo,state['sources'],state['gaps'],plan,result,state)
+            core.save(folder/'source-ledger.json',claim_ledger(report))
+            checkpoint()
+            if not major:
+                record_computed_text(iteration,combined,[])
+                state['complete']=bool(result)
+                if not result:
+                    state['quality_status']='missing_valuation'
+                break
+            python_ids={f.get('id') for f in deterministic}|PYTHON_FINDING_IDS
+            answered=_answered_forecast(state,_inputs_fingerprint(plan))
+            reasons=_forecast_findings(combined,memo,python_ids,answered)
+            required=_edit_required(combined,memo,python_ids)
+            stuck=_computed_text_findings(combined,memo,python_ids,answered)
             record_computed_text(iteration,combined,stuck)
-            stop_on_computed_text(iteration,stuck)
-            break
-        save_pending(iteration,memo,combined,adjudication,'edits',record['manifest'],required)
-        edit_round(iteration,memo,combined,adjudication,required,record['manifest'])
-    final_report=_write_memo(folder,state['current_memo'],state['sources'],state['gaps'],plan,result,state)
-    core.save(folder/'source-ledger.json',claim_ledger(final_report))
-    checkpoint()
+            if not reasons and not required:
+                # Only computed text no stage can change remains: stop with it open.
+                stop_on_computed_text(iteration,stuck)
+                break
+            if _revisions_used(state)==max_revisions:
+                state['complete']=False
+                state['quality_status']='unresolved_findings'
+                break
+            call(f'targeted_research_{iteration+1}',easy,
+                 f'Investigate {ticker} primary evidence needed to resolve these specific findings. '
+                 'Find exact dated source passages; do not repeat unverified assertions. '
+                 'Answer in at most about 900 words. Findings:\n'+json.dumps(major),
+                 tokens=WEB_RESEARCH_TOKENS,web=True)
+            research_row=next(r for r in reversed(state['ledger'])
+                              if r['stage']==f'targeted_research_{iteration+1}' and r.get('status')=='complete')
+            for annotation in research_row.get('annotations',[]):
+                if annotation.get('content') and not any(s.get('url')==annotation['url'] for s in state['sources']):
+                    _register(folder,state['sources'],{'title':annotation['title'] or 'Targeted review evidence',
+                        'url':annotation['url'],'kind':'search_excerpt','source_tier':'search_excerpt_unverified',
+                        'data':{'excerpt':annotation['content'],'review_iteration':iteration+1}})
+            # The cached block stays as written; the new sources follow it uncached.
+            context,later=_evidence_blocks(state)
+            checkpoint()
+            # Review may identify economic or evidentiary defects in the model.
+            # Correct the editable plan first and independently recompute it, rather
+            # than letting prose quietly contradict an unchanged spreadsheet.
+            # The forecast is reopened only for findings a prose edit cannot answer
+            # (see _forecast_findings). Live runs (2026-11-27) paid $1.12-1.34 for a
+            # forecast response that answered "unchanged" for Microsoft and Apple.
+            if reasons:
+                adjudication,decision=forecast_response(iteration,memo,combined)
+                if decision in ('unchanged','text_only'):
+                    # Kept for these findings: a later review raising them again does not reopen it.
+                    note_round(iteration+1,inputs_fingerprint=_inputs_fingerprint(plan),
+                               answered=[list(_finding_key(f)) for f in combined if f.get('id') in {item[0] for item in reasons}])
+            else:
+                adjudication={'skipped':True,'reason':FORECAST_SKIP_REASON,
+                              'findings':[f.get('id') for f in combined if f.get('severity') in {'blocker','major'}]}
+                decision='skipped'
+                core.save(reviews/f'model-response-{iteration+1}.json',adjudication)
+            note_round(iteration+1,forecast_response=decision,forecast_reasons=[list(item) for item in reasons])
+            if decision in ('corrected','unavailable'):
+                # The plan changed, so the computed sections changed: rewrite the prose.
+                save_pending(iteration,memo,combined,adjudication,'rewrite',record['manifest'])
+                note_round(iteration+1,revision='rewrite',rewrite_reason='the plan changed')
+                finish_revision(iteration,memo,combined,adjudication)
+                continue
+            if not required:
+                # The forecast stands and no finding quotes the prose: an edit call would change nothing.
+                note_round(iteration+1,revision='none',stop_reason='the forecast stands and no blocker or major quotes the prose')
+                stuck=_computed_text_findings(combined,memo,python_ids,_answered_forecast(state,_inputs_fingerprint(plan)))
+                record_computed_text(iteration,combined,stuck)
+                stop_on_computed_text(iteration,stuck)
+                break
+            save_pending(iteration,memo,combined,adjudication,'edits',record['manifest'],required)
+            edit_round(iteration,memo,combined,adjudication,required,record['manifest'])
+        final_report=_write_memo(folder,state['current_memo'],state['sources'],state['gaps'],plan,result,state)
+        core.save(folder/'source-ledger.json',claim_ledger(final_report))
+        checkpoint()
+    if outputs['report']:
+        from . import report_stage
+        memo_done=bool(state.get('complete')) if outputs['memo'] else True
+        memo_status=state.get('quality_status')
+        if result is None:
+            state.setdefault('report',{})['status']='missing_valuation'
+            state['complete']=False
+            state['quality_status']='missing_valuation'
+        else:
+            try:
+                record=report_stage.run({'folder':folder,'state':state,'ticker':ticker,'plan':plan,'result':result,
+                                         'call':call,'checkpoint':checkpoint,'progress':progress,'strong':strong,
+                                         'reviewer':reviewer,'max_revisions':max_revisions,'collector':report_collector,
+                                         'pdf':pdf,'draft':report_draft})
+            except report_stage.ReportStageError as exc:
+                exc.folder=folder
+                checkpoint()
+                raise
+            # Final only when the review passed and no blocking finding of the checks or the review is open (the report
+            # file says the same on page 1 and in its title).
+            reviewed=record.get('status')=='reviewed' and bool(record.get('final'))
+            state['report_final']=reviewed
+            state['complete']=memo_done and reviewed
+            if outputs['memo'] and not memo_done:
+                state['quality_status']=memo_status
+            else:
+                state['quality_status']=('reviewed_draft' if reviewed else 'unresolved_findings'
+                                         if record.get('status') in ('unresolved_findings','computed_text_open') else 'needs_review')
+        checkpoint()
     if state.get('complete'):
         hashes=_delivered_artifact_hashes(folder,state)
         if _bad_archive_paths(folder,state,hashes):
@@ -8584,5 +8750,5 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             raise integrity_error
         state['completed_artifact_hashes']=hashes
         checkpoint()
-    progress(f'{state["quality_status"]}: {folder / "memo.md"}')
+    progress(f'{state["quality_status"]}: {folder / ("report.md" if outputs["report"] else "memo.md")}')
     return folder

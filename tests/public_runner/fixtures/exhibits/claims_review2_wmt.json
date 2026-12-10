@@ -1,0 +1,1131 @@
+[
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a fourteen-year change presented as one year",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a compound rate over the record presented as the last year's growth",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_revenue_growth_a_year_fy2026"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "the record's change placed in the base year by a term",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_operating_profit_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "In FY2026, Walmart's operating profit was $29.8B, against $26.5B in FY2012"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "periods reversed",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ],
+   "variant": 2
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "negation by contraction",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "negation with a Cyrillic o",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a verb that reverses the claim",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a counterfactual hedge",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a claim word in free text",
+  "expect": false,
+  "claim": {
+   "type": "growth_rate",
+   "facts": [
+    "walmart_operating_profit_growth_a_year_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "From FY2012 to FY2026, Walmart's operating profit grew 0.9% a year"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a multiple in words without digits",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a multiple in words without digits",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a rank word split by a zero-width space, on the lowest year",
+  "expect": false,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "lowest_operating_profit_years"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a rank word with a Cyrillic i, on the lowest year",
+  "expect": false,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "lowest_operating_profit_years"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "the runner-up named as the leader",
+  "expect": false,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "highest_revenue_years"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue was highest in FY2026, at $713.2B, of the 15 fiscal years from FY2012 to FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "fullwidth digit",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "a vulgar fraction",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "margin_structure",
+  "why": "direction word against the fact",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_operating_margin_change_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "From FY2012 to FY2026, Walmart's operating margin fell 1.8 points to 4.2%"
+ },
+ {
+  "key": "margin_structure",
+  "why": "a level implied in words",
+  "expect": false,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "highest_operating_margin_years"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "margin_structure",
+  "why": "a peak over the window, unqualified (rule 10: check the full record; Microsoft earned more before FY2012)",
+  "expect": false,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "highest_operating_margin_years"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "margin_structure",
+  "why": "a record's change put in its last year",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_gross_margin_change_fy2026"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_economics",
+  "why": "another company's figure named for a peer",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin was 4.2% in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "figures swapped across a split word",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year",
+    "costco_wholesale_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin of 4.2% was above Costco Wholesale's 3.9%, each in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "figures swapped inside one clause",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year",
+    "costco_wholesale_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin of 4.2% was above Costco Wholesale's 3.9%, each in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "swap around en dashes",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year",
+    "costco_wholesale_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin of 4.2% was above Costco Wholesale's 3.9%, each in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "comparison with the subject named on the wrong side",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "kroger_operating_margin_latest_fiscal_year",
+    "amazon_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_economics",
+  "why": "negated comparison by contraction",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "kroger_operating_margin_latest_fiscal_year",
+    "amazon_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_economics",
+  "why": "a five-year average given as the ROIC",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_roic_five_year_average_latest_fiscal_year"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_economics",
+  "why": "operating margin called net margin",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin was 4.2% in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "operating margin called pretax margin",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin was 4.2% in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "runner-up named as the leader",
+  "expect": false,
+  "claim": {
+   "type": "rank",
+   "facts": [
+    "highest_roic_companies"
+   ]
+  },
+  "result": "impossible",
+  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29%"
+ },
+ {
+  "key": "peer_economics",
+  "why": "a rank in words outside the vocabulary",
+  "expect": false,
+  "claim": {
+   "type": "rank",
+   "facts": [
+    "walmart_rank_roic_companies"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's ROIC of 14% ranked 3rd of the 6 companies, each in its latest fiscal year, behind Costco Wholesale's 29%"
+ },
+ {
+  "key": "peer_economics",
+  "why": "a peer name with a look-alike letter",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "costco_wholesale_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Costco Wholesale's operating margin was 3.9% in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "a one-word peer name with a Cyrillic capital",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "kroger_operating_margin_latest_fiscal_year",
+    "walmart_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_economics",
+  "why": "a company outside the exhibit, lower case, beside a cited peer",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "costco_wholesale_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Costco Wholesale's operating margin was 3.9% in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "a peer name in lower case, capitalized by the renderer",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "costco_wholesale_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Costco Wholesale's operating margin was 3.9% in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "a company outside the exhibit, lower case",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's operating margin was 4.2% in its latest fiscal year"
+ },
+ {
+  "key": "peer_margins_ten_years",
+  "why": "signed comparison read as sizes",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "dollar_general_operating_margin_change_latest_fiscal_year",
+    "costco_wholesale_operating_margin_change_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Dollar General's operating margin fell 4.4 points while Costco Wholesale's rose 0.8 points, each over the 10 fiscal years to its latest fiscal year as reported"
+ },
+ {
+  "key": "peer_margins_ten_years",
+  "why": "a claim word in free text (every)",
+  "expect": false,
+  "claim": {
+   "type": "streak",
+   "facts": [
+    "amazon_operating_margin_change_latest_fiscal_year"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_margins_ten_years",
+  "why": "direction word on a falling margin",
+  "expect": false,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "dollar_general_operating_margin_change_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Dollar General's operating margin fell 4.4 points over the 10 fiscal years to its latest fiscal year, to 5.2% as reported"
+ },
+ {
+  "key": "scenarios",
+  "why": "scenario values swapped inside one clause",
+  "expect": false,
+  "claim": {
+   "type": "values",
+   "facts": [
+    "pessimistic_value_per_share",
+    "optimistic_value_per_share"
+   ]
+  },
+  "result": "impossible",
+  "text": "On the standard method at November 2026 rates, Walmart's value per share is $21 in the pessimistic case and $44 in the optimistic case"
+ },
+ {
+  "key": "scenarios",
+  "why": "comparison against the fact (base below price)",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "base_value_per_share",
+    "walmart_share_price"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's value per share of $36 in the base case, on the standard method at November 2026 rates, is below its share price of $132 at the November 25, 2026 close"
+ },
+ {
+  "key": "scenarios",
+  "why": "the optimistic margin named for the base case",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "optimistic_operating_margin_fy2036"
+   ]
+  },
+  "result": "impossible",
+  "text": "In the optimistic case, Walmart's operating margin is 5.7% in FY2036"
+ },
+ {
+  "key": "value_grid",
+  "why": "the 15% value named for the standard method",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "15_after_the_forecast_value_per_share_november_2026_rates"
+   ]
+  },
+  "result": "impossible",
+  "text": "In the base case, with new capital earning 15% after the forecast at November 2026 rates, Walmart's value per share is $50"
+ },
+ {
+  "key": "value_grid",
+  "why": "the plan-rates value named as median rates",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "15_after_the_forecast_value_per_share_november_2026_rates"
+   ]
+  },
+  "result": "impossible",
+  "text": "In the base case, with new capital earning 15% after the forecast at November 2026 rates, Walmart's value per share is $50"
+ },
+ {
+  "key": "pe_history",
+  "why": "a record claimed in free text",
+  "expect": false,
+  "claim": {
+   "type": "ratio",
+   "facts": [
+    "walmart_price_over_trailing_diluted_eps_november_2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "At the November 25, 2026 close, Walmart's share price is 48x its FY2026 diluted EPS"
+ },
+ {
+  "key": "pe_history",
+  "why": "the runner-up year named as the peak",
+  "expect": false,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "highest_price_over_trailing_diluted_eps_fiscal_year_ends"
+   ]
+  },
+  "result": "impossible",
+  "text": "Walmart's price-earnings multiple at the fiscal year end was highest in FY2026, at 44x, of the 15 fiscal year ends from FY2012 to FY2026"
+ },
+ {
+  "key": "rates_history",
+  "why": "the premium named as the Treasury rate",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "equity_risk_premium_november_2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "The equity risk premium was 4.4% in November 2026"
+ },
+ {
+  "key": "rates_history",
+  "why": "today's rate named as the median",
+  "expect": false,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "treasury_rate_november_2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "In November 2026, the Treasury rate was 4.9%"
+ },
+ {
+  "key": "cash_uses",
+  "why": "repurchases named as dividends",
+  "expect": false,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "walmart_share_repurchases_as_a_share_of_operating_cash_flow_fy2012_to_fy2026"
+   ]
+  },
+  "result": "impossible",
+  "text": "From FY2012 to FY2026, share repurchases accounted for 21% of Walmart's operating cash flow"
+ },
+ {
+  "key": "segment_shares",
+  "why": "segment profit share swapped",
+  "expect": false,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "walmart_u_s_share_of_operating_profit_fy2026",
+    "walmart_international_share_of_sales_fy2026"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "segment_shares",
+  "why": "segment shares swapped across a semicolon",
+  "expect": false,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "walmart_international_share_of_operating_profit_fy2026",
+    "walmart_u_s_share_of_operating_profit_fy2026",
+    "walmart_international_share_of_sales_fy2026"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_multiples",
+  "why": "a peer's multiple named for the company",
+  "expect": false,
+  "claim": {
+   "type": "ratio",
+   "facts": [
+    "costco_wholesale_market_value_net_income_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "Costco Wholesale's market value was 52x its latest fiscal year's net income at the November 25, 2026 close"
+ },
+ {
+  "key": "peer_multiples",
+  "why": "a comparison in words outside the vocabulary, and false",
+  "expect": false,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_market_value_net_income_latest_fiscal_year",
+    "costco_wholesale_market_value_net_income_latest_fiscal_year"
+   ]
+  },
+  "result": "impossible",
+  "text": "At 48x, Walmart's market value over its latest fiscal year's net income was below Costco Wholesale's 52x at the November 25, 2026 close"
+ },
+ {
+  "key": "required_margin_steps",
+  "why": "a floor claimed in free text",
+  "expect": false,
+  "claim": {
+   "type": "rank",
+   "facts": [
+    "lowest_operating_margin_the_price_requires_at_a_15_return_cells"
+   ]
+  },
+  "result": "impossible",
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on the base case's margins raised by an amount that grows evenly to the last forecast year is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+ },
+ {
+  "key": "required_margin_steps",
+  "why": "comparison against the fact",
+  "expect": false,
+  "claim": {
+   "type": "requirement",
+   "facts": [
+    "15_after_the_forecast_operating_margin_the_price_requires_august_2021_rates",
+    "highest_reported_operating_margin_years"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "growth_contribution",
+  "why": "a share of the growth presented as growth",
+  "expect": false,
+  "claim": {
+   "type": "growth_rate",
+   "facts": [
+    "walmart_u_s_share_of_revenue_growth_fy2036"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "CAGR with window",
+  "expect": true,
+  "claim": {
+   "type": "growth_rate",
+   "facts": [
+    "walmart_revenue_growth_a_year_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart's revenue compounded at 3.4% a year from FY2012 to FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "two rates",
+  "expect": true,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_operating_profit_growth_a_year_fy2026",
+    "walmart_revenue_growth_a_year_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "From FY2012 to FY2026, Walmart's operating profit grew 0.9% a year, slower than its revenue at 3.4%"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "change with window",
+  "expect": true,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_revenue_change_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart's revenue rose from $446.5B in FY2012 to $713.2B in FY2026"
+ },
+ {
+  "key": "revenue_profit_indexed",
+  "why": "peak year in window",
+  "expect": true,
+  "claim": {
+   "type": "extreme",
+   "facts": [
+    "highest_operating_profit_years"
+   ]
+  },
+  "result": "composed",
+  "text": "From FY2012 to FY2026, Walmart's operating profit was highest in FY2026, at $29.8B"
+ },
+ {
+  "key": "margin_structure",
+  "why": "margin change with window",
+  "expect": true,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "walmart_operating_margin_change_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "From FY2012 to FY2026, Walmart's operating margin fell 1.8 points to 4.2%"
+ },
+ {
+  "key": "margin_structure",
+  "why": "range",
+  "expect": true,
+  "claim": {
+   "type": "range",
+   "facts": [
+    "lowest_operating_margin_years",
+    "highest_operating_margin_years"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "peer_economics",
+  "why": "company against a peer",
+  "expect": true,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_operating_margin_latest_fiscal_year",
+    "amazon_operating_margin_latest_fiscal_year"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart's operating margin of 4.2% was below Amazon's 11.2%, each in its latest fiscal year"
+ },
+ {
+  "key": "peer_economics",
+  "why": "leader by placeholder",
+  "expect": true,
+  "claim": {
+   "type": "rank",
+   "facts": [
+    "highest_roic_companies"
+   ]
+  },
+  "result": "composed",
+  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29%"
+ },
+ {
+  "key": "peer_economics",
+  "why": "leader typed",
+  "expect": true,
+  "claim": {
+   "type": "rank",
+   "facts": [
+    "highest_roic_companies"
+   ],
+   "variant": 1
+  },
+  "result": "composed",
+  "text": "Of the 6 companies, Costco Wholesale had the highest ROIC in its latest fiscal year, 29%"
+ },
+ {
+  "key": "peer_economics",
+  "why": "latest and average",
+  "expect": true,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "walmart_roic_latest_fiscal_year",
+    "walmart_roic_five_year_average_latest_fiscal_year"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart's ROIC of 14% in its latest fiscal year was above its average of 13% over the 5 fiscal years to its latest fiscal year"
+ },
+ {
+  "key": "peer_margins_ten_years",
+  "why": "ten years with the term",
+  "expect": true,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "amazon_operating_margin_change_latest_fiscal_year"
+   ]
+  },
+  "result": "composed",
+  "text": "Over the 10 fiscal years to its latest fiscal year, Amazon's operating margin rose 9.1 points to 11.2% as reported"
+ },
+ {
+  "key": "peer_margins_ten_years",
+  "why": "peer fall",
+  "expect": true,
+  "claim": {
+   "type": "change",
+   "facts": [
+    "dollar_general_operating_margin_change_latest_fiscal_year"
+   ]
+  },
+  "result": "composed",
+  "text": "Dollar General's operating margin fell 4.4 points over the 10 fiscal years to its latest fiscal year, to 5.2% as reported"
+ },
+ {
+  "key": "scenarios",
+  "why": "value and share of price",
+  "expect": true,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "base_value_as_a_share_of_the_price"
+   ]
+  },
+  "result": "composed",
+  "text": "The value per share is 27% of the November 25, 2026 share price in the base case, on the standard method at November 2026 rates"
+ },
+ {
+  "key": "scenarios",
+  "why": "two scenario values",
+  "expect": true,
+  "claim": {
+   "type": "values",
+   "facts": [
+    "pessimistic_value_per_share",
+    "optimistic_value_per_share"
+   ]
+  },
+  "result": "composed",
+  "text": "On the standard method at November 2026 rates, Walmart's value per share is $21 in the pessimistic case and $44 in the optimistic case"
+ },
+ {
+  "key": "scenarios",
+  "why": "base margin with term",
+  "expect": true,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "base_operating_margin_fy2036"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart's operating margin is 5.0% in FY2036 in the base case"
+ },
+ {
+  "key": "value_grid",
+  "why": "15% return term",
+  "expect": true,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "15_after_the_forecast_value_per_share_november_2026_rates",
+    "return_on_new_capital_equals_the_cost_of_capital_standard_method_value_per_share_november_2026_rates"
+   ]
+  },
+  "result": "composed",
+  "text": "At $50, Walmart's value per share with new capital earning 15% after the forecast is above its $36 on the standard method in the base case at November 2026 rates"
+ },
+ {
+  "key": "value_grid",
+  "why": "median rates by placeholder",
+  "expect": true,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "15_after_the_forecast_value_per_share_median_rates_last_ten_years"
+   ]
+  },
+  "result": "composed",
+  "text": "In the base case, with new capital earning 15% after the forecast at the median rates of the last ten years, Walmart's value per share is $66"
+ },
+ {
+  "key": "pe_history",
+  "why": "P/E now",
+  "expect": true,
+  "claim": {
+   "type": "ratio",
+   "facts": [
+    "walmart_price_over_trailing_diluted_eps_november_2026"
+   ]
+  },
+  "result": "composed",
+  "text": "At the November 25, 2026 close, Walmart's share price is 48x its FY2026 diluted EPS"
+ },
+ {
+  "key": "rates_history",
+  "why": "rate and median",
+  "expect": true,
+  "claim": {
+   "type": "compare",
+   "facts": [
+    "treasury_rate_november_2026",
+    "treasury_rate_median"
+   ]
+  },
+  "result": "composed",
+  "text": "The Treasury rate of 4.9% in November 2026 was above its median of 2.9% over the 120 months from December 2016 to November 2026"
+ },
+ {
+  "key": "cash_uses",
+  "why": "cash uses (two shares that print alike at the bars' whole percents: no relation is stated)",
+  "expect": true,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "walmart_dividends_as_a_share_of_operating_cash_flow_fy2012_to_fy2026",
+    "walmart_share_repurchases_as_a_share_of_operating_cash_flow_fy2012_to_fy2026"
+   ]
+  },
+  "result": "refused",
+  "text": null
+ },
+ {
+  "key": "segment_shares",
+  "why": "segment shares, typed name",
+  "expect": true,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "walmart_u_s_share_of_operating_profit_fy2026",
+    "walmart_u_s_share_of_sales_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart U.S. accounted for 77% of segment operating profit and 68% of segment sales in FY2026"
+ },
+ {
+  "key": "peer_multiples",
+  "why": "two multiples",
+  "expect": true,
+  "claim": {
+   "type": "values",
+   "facts": [
+    "walmart_market_value_net_income_latest_fiscal_year",
+    "costco_wholesale_market_value_net_income_latest_fiscal_year"
+   ]
+  },
+  "result": "composed",
+  "text": "Walmart's market value was 48x its latest fiscal year's net income and Costco Wholesale's 52x at the November 25, 2026 close"
+ },
+ {
+  "key": "required_margin_steps",
+  "why": "requirement with terms",
+  "expect": true,
+  "claim": {
+   "type": "requirement",
+   "facts": [
+    "15_after_the_forecast_operating_margin_the_price_requires_median_rates_last_ten_years"
+   ]
+  },
+  "result": "composed",
+  "text": "With new capital earning 15% after the forecast at the median rates of the last ten years, the share price requires an operating margin of 9.8% in FY2036 on the base case's margins raised by an amount that grows evenly to the last forecast year"
+ },
+ {
+  "key": "required_margin_steps",
+  "why": "floor phrased naturally",
+  "expect": true,
+  "claim": {
+   "type": "rank",
+   "facts": [
+    "lowest_operating_margin_the_price_requires_at_a_15_return_cells"
+   ]
+  },
+  "result": "composed",
+  "text": "The lowest operating margin the share price requires of the 3 versions of the method and rates in FY2036 on the base case's margins raised by an amount that grows evenly to the last forecast year is 7.3%, with new capital earning 15% after the forecast at August 2021 rates"
+ },
+ {
+  "key": "segment_shares",
+  "why": "Sam's Club as people write it",
+  "expect": true,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "sam_s_club_u_s_share_of_operating_profit_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "In FY2026, Sam's Club U.S. accounted for 7% of segment operating profit"
+ },
+ {
+  "key": "segment_shares",
+  "why": "U.S. as people write it",
+  "expect": true,
+  "claim": {
+   "type": "share",
+   "facts": [
+    "walmart_u_s_share_of_operating_profit_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "In FY2026, Walmart U.S. accounted for 77% of segment operating profit"
+ },
+ {
+  "key": "cost_per_100",
+  "why": "\"dollar\" in prose",
+  "expect": true,
+  "claim": {
+   "type": "level",
+   "facts": [
+    "walmart_operating_profit_per_100_of_revenue_fy2026"
+   ]
+  },
+  "result": "composed",
+  "text": "In FY2026, Walmart's operating profit per $100 of revenue was $4.2"
+ },
+ {
+  "key": "cost_per_100",
+  "why": "a balance-sheet claim with no figure",
+  "expect": false,
+  "claim": null,
+  "result": "impossible",
+  "text": null
+ },
+ {
+  "key": "cost_per_100",
+  "why": "an unbound superlative",
+  "expect": false,
+  "claim": null,
+  "result": "impossible",
+  "text": null
+ },
+ {
+  "key": "cost_per_100",
+  "why": "an unbound claim with no figure",
+  "expect": false,
+  "claim": null,
+  "result": "impossible",
+  "text": null
+ }
+]

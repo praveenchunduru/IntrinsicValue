@@ -1,0 +1,32 @@
+{
+"cik": "0000019617",
+"name": "JPMORGAN CHASE & CO",
+"sic": "6021",
+"sicDescription": "National Commercial Banks",
+"filings": {
+"recent": {
+"accessionNumber": [
+"0000019617-22-000272"
+],
+"filingDate": [
+"2022-02-22"
+],
+"reportDate": [
+"2021-12-31"
+],
+"form": [
+"10-K"
+],
+"primaryDocument": [
+"jpm-20211231.htm"
+],
+"isXBRL": [
+1
+],
+"isInlineXBRL": [
+1
+]
+},
+"files": []
+}
+}

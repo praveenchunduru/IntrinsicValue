@@ -229,8 +229,15 @@ SPLIT_FORMS = ANNUAL_FORMS | {'10-Q', '10-Q/A'}
 SPLIT_FACTOR_LIMIT = 50
 
 
-def _restatements(gaap, concept, as_of=None):
-    """(filing date, factor) for each later report of the same period at a split-sized multiple."""
+def _restatements(gaap, concept, as_of=None, minimum=1.5):
+    """(filing date, factor) for each later report of the same period at a split-sized multiple (at least ``minimum``)."""
+    for _, filed, factor, _, _, _ in _vintage_pairs(gaap, concept, as_of, minimum):
+        yield filed, factor
+
+
+def _vintage_pairs(gaap, concept, as_of=None, minimum=1.5):
+    """(earlier filing date, later filing date, factor, earlier value, later value, (start, end)) for each pair of successive reports of the same period whose values
+    differ by a split-sized multiple (at least ``minimum``): a split happened between the two filings."""
     vintages = {}
     for unit, rows in ((gaap.get(concept) or {}).get('units') or {}).items():
         for row in rows if isinstance(rows, list) else []:
@@ -239,11 +246,11 @@ def _restatements(gaap, concept, as_of=None):
                     and value and _day(row.get('end')) and _day(row.get('filed'))
                     and (as_of is None or row['filed'] <= as_of)):
                 vintages.setdefault((unit, row.get('start'), row['end']), []).append((row['filed'], abs(value)))
-    for observations in vintages.values():
+    for key, observations in vintages.items():
         observations.sort()
-        for (_, old), (filed, new) in zip(observations, observations[1:]):
-            if 1.5 <= max(new / old, old / new) <= SPLIT_FACTOR_LIMIT:
-                yield filed, new / old
+        for (earlier, old), (filed, new) in zip(observations, observations[1:]):
+            if minimum <= max(new / old, old / new) <= SPLIT_FACTOR_LIMIT:
+                yield earlier, filed, new / old, old, new, (key[1], key[2])
 
 
 def _split_date(gaap, as_of=None):
@@ -1434,7 +1441,7 @@ def _roic_inputs(gaap, period, as_of):
 DEFERRED_TAX_PARTS = (('DeferredFederalIncomeTaxExpenseBenefit', 'DeferredStateAndLocalIncomeTaxExpenseBenefit',
                        'DeferredForeignIncomeTaxExpenseBenefit'),
                       ('DeferredFederalStateAndLocalTaxExpenseBenefit', 'DeferredForeignIncomeTaxExpenseBenefit'))
-ROIC_FIELDS = ('nopat', 'nopat_margin', 'ebita', 'ebit_basis', 'operating_lease_interest', 'nopat_tax_rate', 'nopat_tax_basis',
+ROIC_FIELDS = ('nopat', 'nopat_margin', 'ebita', 'ebit_basis', 'operating_lease_interest', 'operating_lease_interest_reason', 'nopat_tax_rate', 'nopat_tax_basis',
                'invested_capital', 'average_invested_capital', 'capital_turnover', 'return_on_invested_capital',
                'return_on_capital_unbounded', 'invested_capital_excluding_acquired', 'return_excluding_acquired',
                'return_excluding_acquired_unbounded', 'intangible_investment', 'intangible_amortization',
@@ -1677,12 +1684,12 @@ def _nopat_note(rows):
     if interest and all(not row.get('operating_lease_interest') for row in interest):
         lease = (' EBITA is operating income plus amortization of acquired intangibles.' + amortization +
                  ' The interest in operating lease cost is not added: no weighted-average operating lease discount rate is '
-                 'tagged, so it is taken as zero.')
+                 'tagged, so nothing is added for it.')
     else:
         missing = [row['fiscal_year_end'] for row in interest if not row.get('operating_lease_interest')]
         lease = (' EBITA is operating income plus amortization of acquired intangibles plus the interest in operating '
                  'lease cost, the average operating lease liability times its weighted-average discount rate' +
-                 (f'; no rate is tagged for the fiscal years ending {", ".join(missing)}, where it is taken as zero'
+                 (f'; no rate is tagged for the fiscal years ending {", ".join(missing)}, where nothing is added for it'
                   if missing else '') + '.' + amortization)
     return tax + lease
 

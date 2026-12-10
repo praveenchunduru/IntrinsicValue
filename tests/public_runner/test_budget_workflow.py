@@ -17,6 +17,32 @@ from unittest.mock import patch
 from investmentideas import core, pipeline
 
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+_SCOPE = []
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+    import offline_scope
+    _SCOPE.extend(offline_scope.patches())
+    for _patch in _SCOPE:
+        _patch.start()
+
+
+def tearDownModule():
+    for _patch in _SCOPE:
+        _patch.stop()
+    _SCOPE.clear()
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 EXAMPLE = Path(__file__).resolve().parents[2]/'examples'/'AAPL-2026-11-06-revised'
 EASY, STRONG = core.MODELS['balanced']
 REVIEWER = core.REVIEWERS['balanced']
@@ -156,6 +182,9 @@ class BudgetWorkflowTests(unittest.TestCase):
             self.assertEqual(state['ledger'],[])
             self.assertEqual(state['quality_status'],'budget_paused')
             self.assertGreater(preflight['known_context_reservation_floor_usd'],2)
+            self.assertEqual(next(row['max_completion_tokens'] for row in preflight['stages']
+                                  if row['stage'] == 'valuation_plan'), pipeline.FORECAST_TOKENS)
+            self.assertEqual(pipeline.FORECAST_TOKENS, 18000)
             self.assertIn('not a completion guarantee',preflight['basis'])
             self.assertIn('--budget 20',str(stopped.exception))
 

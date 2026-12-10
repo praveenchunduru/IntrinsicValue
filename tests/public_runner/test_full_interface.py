@@ -18,6 +18,32 @@ from investmentideas import preflight, web
 from investmentideas.sec_http import SECContactRequired, user_agent
 
 
+# These tests describe the memo path; runs here write the memo only. The report stage, the default
+# since 2026-11-29, has its own tests (test_report_stage.py).
+_MEMO_ONLY = None
+_SCOPE = []
+
+
+def setUpModule():
+    global _MEMO_ONLY
+    from unittest import mock as _mock
+    from investmentideas import pipeline as _pipeline
+    _MEMO_ONLY = _mock.patch.dict(_pipeline.DEFAULT_OUTPUTS, {'memo': True, 'report': False})
+    _MEMO_ONLY.start()
+    import offline_scope
+    _SCOPE.extend(offline_scope.patches())
+    for _patch in _SCOPE:
+        _patch.start()
+
+
+def tearDownModule():
+    for _patch in _SCOPE:
+        _patch.stop()
+    _SCOPE.clear()
+    if _MEMO_ONLY is not None:
+        _MEMO_ONLY.stop()
+
+
 @contextlib.contextmanager
 def local_server(directory, contact='fixture-contact@example.org'):
     # Changed 2026-11-27: the browser refuses a run with no SEC contact, and checks the
