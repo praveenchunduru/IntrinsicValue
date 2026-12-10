@@ -10,25 +10,32 @@ and make mistakes. Do your own work before you invest.
 
 ## Get started
 
-Needs Python 3.9 or newer (the Mac's own `python3` works) and an
-[OpenRouter API key](https://openrouter.ai/settings/keys).
+Needs Python 3.9 or newer. On Windows, use `py` in place of `python3`.
 
 ```bash
 git clone https://github.com/praveenchunduru/IntrinsicValue.git
 cd IntrinsicValue
-python3 -m intrinsicvalue --setup
-python3 -m intrinsicvalue MSFT
+python3 -m intrinsicvalue
 ```
 
-`--setup` asks once for your key and your email (the SEC asks for a contact before it
-serves filings) and saves them in `.env`. Prefer a form? Run `python3 -m intrinsicvalue`
-with no ticker and your browser opens it. On Windows, use `py` in place of `python3`.
+The command opens a local form. Enter a ticker and an email for SEC filings, then
+answer two questions for each paid request.
+
+1. **Which OpenRouter key should pay?** Sign in, add credits, then select **Create API Key**.
+   Name the key, optionally give it a spending limit in OpenRouter, and paste the copied key
+   into the form. The app holds it in memory for the session. [Credits](https://openrouter.ai/settings/credits) · [API keys](https://openrouter.ai/settings/keys)
+2. **Do you authorize up to $10 for this request?** Check the approval box and click **Start research**.
+   The cap covers this run, including charges already recorded if you resume it.
+
+From a terminal, run `python3 -m intrinsicvalue MSFT --memo --sec-contact you@example.com`.
+It prompts for a key and asks you to approve the cap. An explicit `--budget 10` supplies
+that approval for commands run from scripts.
 
 - **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.
-- **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. `--memo` also writes the earlier, shorter memo for comparison.
+- **Output:** keep the window open until the run ends. Full research in the browser produces the memo, Excel model and full report. On the command line, add `--memo` to include the shorter memo alongside the report.
 - **Past runs:** `--list` shows each run's date, value, cost and report.
 - **Rerun:** an unfinished run of the same ticker resumes within 24 hours and does not pay twice. `--dry-run` checks inputs for free.
-- **Spend:** `--budget` sets the ceiling for a run. The default is $20.
+- **Spend:** The standard full run asks for up to $10. The run can stop before completion if its remaining allowance cannot cover the next step.
 - **Revalue:** edit `assumptions.json` and recompute offline at no cost with `--revalue`.
 - **Update:** `git pull`. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 

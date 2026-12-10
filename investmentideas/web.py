@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 
+from . import preflight
 from .core import run
 from .sec_http import sec_contact_scope
 
@@ -43,7 +44,7 @@ DOWNLOADS = {
     'reported-inputs.json': 'application/json',
     'budget-preflight.json': 'application/json',
 }
-BROWSER_BUDGET_MAX = 20
+BROWSER_BUDGET_MAX = preflight.FULL_RUN_ALLOWANCE
 REQUEST_TIMEOUT_SECONDS = 15
 MAX_BODY = 150000
 
@@ -56,6 +57,7 @@ input,select,textarea,button{box-sizing:border-box;width:100%;font:inherit;paddi
 button{margin-top:18px;background:var(--accent);color:var(--accent-ink);font-weight:700;cursor:pointer;border:0}button:disabled{opacity:.5;cursor:default}
 #stop{background:transparent;color:var(--ink);border:1px solid var(--line);margin-top:10px}
 small{display:block;color:var(--muted);font-size:14px;margin-top:3px}
+a{color:var(--accent)}.authorize{display:flex;align-items:baseline;gap:10px}.authorize input{width:auto;margin:0}
 #downloads{display:flex;flex-wrap:wrap;gap:8px}#downloads button{width:auto;margin-top:6px;padding:7px 12px;font-size:14px}
 #summary{border-left:3px solid var(--accent);padding-left:12px;color:var(--ink)}details{margin:18px 0}summary{cursor:pointer;color:var(--muted)}
 code{font-size:14px;overflow-wrap:anywhere;background:var(--panel);padding:2px 5px;border-radius:4px}
@@ -66,20 +68,24 @@ code{font-size:14px;overflow-wrap:anywhere;background:var(--panel);padding:2px 5
 <p>Values a company from its SEC filings and writes a research report with its Excel model, using your OpenRouter key. Valuation research only; it is not investment advice.</p>
 <form id="form" novalidate>
 <label for="ticker">Ticker</label><input id="ticker" required maxlength="15" placeholder="MSFT" autocapitalize="characters" autocomplete="off">
-<label for="key">OpenRouter key</label><input id="key" type="password" autocomplete="off" placeholder="__KEY_PLACEHOLDER__">
+<label for="key">Which OpenRouter API key should pay for this request?</label><input id="key" type="password" autocomplete="off" placeholder="__KEY_PLACEHOLDER__">
 <small>__KEY_HELP__</small>
+<small>New to OpenRouter? Sign in and <a href="__CREDITS_PAGE__" target="_blank" rel="noopener noreferrer">add credits</a>.
+Then open <a href="__KEYS_PAGE__" target="_blank" rel="noopener noreferrer">API Keys</a>, choose <strong>Create API Key</strong>, and copy the key into this field. OpenRouter also lets you set a limit on the key.</small>
 <label for="sec-contact">Your email (the SEC asks for one)</label><input id="sec-contact" type="email" autocomplete="email" placeholder="__CONTACT_PLACEHOLDER__" __CONTACT_REQUIRED__>
 <small>__CONTACT_HELP__</small>
-<label for="mode">Depth</label><select id="mode"><option value="full" __FULL_SELECTED__>Full research: report, Excel model, valuation and independent review</option><option value="quick" __QUICK_SELECTED__>Quick overview: four model calls, no valuation</option></select>
+<label for="mode">Depth</label><select id="mode"><option value="full" __FULL_SELECTED__>Full research (memo, report and Excel model)</option><option value="quick" __QUICK_SELECTED__>Quick overview (four model calls, no valuation)</option></select>
 <details><summary>More options</summary>
 <label for="profile">Models</label><select id="profile"><option value="balanced">Balanced: Claude Opus writes, GPT reviews</option><option value="economy">Economy: open-weight models, cheaper</option></select>
 <label for="samples">Forecasts</label><select id="samples"><option value="">Default (three for Balanced, one for Economy)</option><option value="1">One</option><option value="3">Three, combined input by input</option><option value="5">Five, combined input by input</option></select>
 <small>Full research only. Each extra forecast costs about $0.30 with Balanced.</small>
-<label for="budget">Spending limit (US dollars, $1 to $20)</label><input id="budget" type="number" min="1" max="20" step="0.01" value="__DEFAULT_BUDGET__" required>
-<small>A ceiling, not a price. The run stops before it would go over. Defaults: $20 full, $2 quick. Set a limit on your OpenRouter key too.</small>
+<label for="budget">Spending limit (USD)</label><input id="budget" type="number" min="1" max="__FULL_ALLOWANCE__" step="0.01" value="__DEFAULT_BUDGET__" data-full="__FULL_ALLOWANCE__" data-quick="__QUICK_ALLOWANCE__" required>
 <label for="evidence">Additional evidence (optional)</label><textarea id="evidence" rows="5" maxlength="100000" placeholder="A filing excerpt or dated notes, with source links and units"></textarea>
 </details>
-<button id="start" type="submit">Run full research (up to $20)</button>
+<label class="authorize"><input id="authorize" type="checkbox" required>
+<span>I authorize up to $<span id="authorized-amount">__DEFAULT_BUDGET__</span> in OpenRouter charges for this request.</span></label>
+<small>The cap includes charges and reservations from earlier attempts if this is a resumed run.</small>
+<button id="start" type="submit">Start research</button>
 <button id="stop" type="button" hidden>Stop after the current step</button></form>
 <p id="status" role="status" aria-live="polite">Ready.</p>
 <p id="files" hidden></p>
@@ -92,16 +98,22 @@ let csrf='';try{const h=new URLSearchParams(location.hash.slice(1)).get('token')
 let polling,failures=0,running=false;
 const $=id=>document.getElementById(id);
 const form=$('form'),start=$('start'),stopButton=$('stop'),memo=$('memo'),keyInput=$('key'),secContact=$('sec-contact'),summary=$('summary'),downloads=$('downloads'),revalue=$('revalue'),files=$('files');
-const ticker=$('ticker'),mode=$('mode'),profile=$('profile'),budget=$('budget'),evidence=$('evidence'),samples=$('samples');
+const ticker=$('ticker'),mode=$('mode'),profile=$('profile'),budget=$('budget'),evidence=$('evidence'),samples=$('samples'),authorize=$('authorize');
 let budgetEdited=false;budget.addEventListener('input',()=>{budgetEdited=true;});
-function label(){start.textContent=mode.value==='quick'?'Run quick overview (up to $'+Number(budget.value||2).toFixed(0)+')':'Run full research (up to $'+Number(budget.value||20).toFixed(0)+')';}
-mode.addEventListener('change',()=>{if(!budgetEdited)budget.value=mode.value==='quick'?'2.00':'20.00';label();});budget.addEventListener('input',label);label();
+function showAllowance(){$('authorized-amount').textContent=Number(budget.value).toFixed(2);}
+mode.addEventListener('change',()=>{if(!budgetEdited)budget.value=budget.dataset[mode.value];showAllowance();});
+budget.addEventListener('input',showAllowance);
+form.addEventListener('input',(e)=>{if(e.target!==authorize)authorize.checked=false;});
 function statusText(text){$('status').textContent=text;}
-function busy(on){running=on;start.disabled=on;stopButton.hidden=!on;stopButton.disabled=false;}
+function busy(on){running=on;start.disabled=on||!csrf;authorize.disabled=on;stopButton.hidden=!on;stopButton.disabled=false;}
 function clearResult(){memo.hidden=true;memo.removeAttribute('srcdoc');summary.hidden=true;revalue.hidden=true;files.hidden=true;downloads.replaceChildren();}
 if(!csrf){statusText('Open the address printed in the terminal that started IntrinsicValue (it ends with #token=...).');start.disabled=true;}
-form.addEventListener('submit',async(e)=>{e.preventDefault();clearTimeout(polling);clearResult();busy(true);statusText('Checking your inputs...');
-const payload={key:keyInput.value,sec_contact:secContact.value,ticker:ticker.value,mode:mode.value,profile:profile.value,budget:Number(budget.value),evidence:evidence.value,plan_samples:samples.value?Number(samples.value):null};
+form.addEventListener('submit',async(e)=>{e.preventDefault();if(running||!csrf)return;
+if(!budget.validity.valid){statusText('Enter a spending limit from $1 to $'+budget.max+' in More options.');return;}
+if(!authorize.checked){statusText('Approve the spending cap for this request before starting.');authorize.focus();return;}
+const allowance=Number(budget.value);authorize.checked=false;
+const payload={key:keyInput.value,sec_contact:secContact.value,ticker:ticker.value,mode:mode.value,profile:profile.value,budget:allowance,authorized_budget:allowance,evidence:evidence.value,plan_samples:samples.value?Number(samples.value):null};
+clearTimeout(polling);clearResult();busy(true);statusText('Checking your inputs...');
 try{const response=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json','X-Research-Token':csrf},body:JSON.stringify(payload)});
 const result=await response.json();if(!response.ok)throw Error(result.error||'The request was refused.');
 keyInput.value='';secContact.value='';if(result.key_held){keyInput.placeholder='Saved for this session: leave blank to use it';}if(result.contact_held){secContact.placeholder='Saved for this session: leave blank to use it';secContact.required=false;}
@@ -276,7 +288,7 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
     ``server.token`` is the session token; ``key_check`` replaces the free OpenRouter
     key check (tests pass a stand-in so no network is used).
     """
-    from . import explain, preflight
+    from . import explain
     from .progress import Reporter, RunStopped
     from . import runs as saved_runs
     if default_mode not in {'full', 'quick'}:
@@ -344,8 +356,7 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
         def page(self):
             key_note = ('A key is already set for this session (from .env, the environment or an earlier run). '
                         'Leave this blank to use it.' if key_held() else
-                        'Sent only to OpenRouter and kept in memory until you close the terminal. '
-                        f'Create one at {preflight.KEYS_PAGE}.')
+                        'The key is sent to OpenRouter and held in memory for this session.')
             contact_note = ('An email is already set for this session. Leave this blank to use it.' if contact_held() else
                             'Sent only to sec.gov, which asks every automated visitor for a contact. Kept in memory only.')
             values = {'__KEY_PLACEHOLDER__': 'Saved for this session: leave blank to use it' if key_held() else 'sk-or-...',
@@ -355,7 +366,9 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
                       '__CONTACT_HELP__': html_escape.escape(contact_note),
                       '__FULL_SELECTED__': 'selected' if default_mode == 'full' else '',
                       '__QUICK_SELECTED__': 'selected' if default_mode == 'quick' else '',
-                      '__DEFAULT_BUDGET__': '20.00' if default_mode == 'full' else '2.00'}
+                      '__CREDITS_PAGE__': preflight.CREDITS_PAGE, '__KEYS_PAGE__': preflight.KEYS_PAGE,
+                      '__FULL_ALLOWANCE__': str(BROWSER_BUDGET_MAX), '__QUICK_ALLOWANCE__': str(preflight.QUICK_RUN_ALLOWANCE),
+                      '__DEFAULT_BUDGET__': f'{(BROWSER_BUDGET_MAX if default_mode == "full" else preflight.QUICK_RUN_ALLOWANCE):.2f}'}
             page = PAGE
             for name, value in values.items():
                 page = page.replace(name, value)
@@ -458,12 +471,14 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
                 profile = data.get('profile', 'balanced')
                 if profile not in MODELS:
                     raise preflight.PreflightError('Choose the Balanced or Economy models.', 'profile')
-                budget = data.get('budget', 20 if mode == 'full' else 2)
-                if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) \
-                        or not 1 <= budget <= BROWSER_BUDGET_MAX:
-                    raise preflight.PreflightError('The spending limit must be between $1 and $20 in the browser. '
+                budget = data.get('budget', BROWSER_BUDGET_MAX if mode == 'full' else preflight.QUICK_RUN_ALLOWANCE)
+                if type(budget) not in (int, float) or not 1 <= budget <= BROWSER_BUDGET_MAX:
+                    raise preflight.PreflightError(f'The spending limit must be between $1 and ${BROWSER_BUDGET_MAX} in the browser. '
                                                    'For more, use the command line with --budget.', 'budget')
                 budget = float(budget)
+                authorized_budget = data.get('authorized_budget')
+                if type(authorized_budget) not in (int, float) or authorized_budget != budget:
+                    raise preflight.PreflightError('Approve the spending cap for this request before starting.', 'authorize')
                 evidence = data.get('evidence', '')
                 if evidence is None:
                     evidence = ''
@@ -558,7 +573,7 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
                     extra = {}
                     if mode == 'full':
                         from .pipeline import run as runner
-                        extra['plan_samples'] = plan_samples
+                        extra.update(plan_samples=plan_samples, memo=True)
                     else:
                         runner = run
                     with sec_contact_scope(contact or configured_contact):

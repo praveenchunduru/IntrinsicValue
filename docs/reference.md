@@ -15,36 +15,30 @@ first `git` opens Apple's "install Command Line Tools" window; accept it once. T
 ```bash
 git clone https://github.com/praveenchunduru/IntrinsicValue.git
 cd IntrinsicValue
-python3 -m intrinsicvalue --setup
-python3 -m intrinsicvalue MSFT
+python3 -m intrinsicvalue
 ```
 
 Without Git, use **Code → Download ZIP** on the repository page, unpack it, and run the
 same commands from the extracted folder. `python3 -m investmentideas` is the same program
 under its package name.
 
-`--setup` asks for your [OpenRouter key](https://openrouter.ai/settings/keys) and your
-email and saves them in a `.env` file in the folder you run from, readable only by you.
-The SEC asks every automated visitor for a contact email before it serves filings; it is
-not another paid key, and it is sent only to sec.gov. The command line and the browser
-form both read `.env` when they start. Only `OPENROUTER_API_KEY` and `SEC_CONTACT_EMAIL`
-are read from it, a value exported in your shell takes priority, and a run never writes
-to it. [`.env.example`](../.env.example) shows the two lines if you prefer to write the
-file by hand. In PowerShell you can instead set `$env:OPENROUTER_API_KEY="sk-or-..."` and
-`$env:SEC_CONTACT_EMAIL="you@example.com"` for one session.
+Sign in to OpenRouter and add credits. Open the API keys page, choose **Create API Key**,
+name the key, optionally set its credit limit, then copy it into IntrinsicValue.
+The SEC also requires a contact email for filings. [OpenRouter credits](https://openrouter.ai/settings/credits) · [API keys](https://openrouter.ai/settings/keys)
 
-Before any work a run checks, in order: the ticker is in the SEC company list bundled
-with the program (a company name gets ticker suggestions), an SEC email is set, a key is
-set, and OpenRouter accepts the key (one free call). Each failure stops at once with
-what to do next. A dedicated key with a provider credit limit is recommended.
+Before paid research, the app checks the ticker and email, asks which key to use and
+requires a spending authorization. It checks the key with one free OpenRouter request.
+The terminal accepts a key through a hidden prompt or the `OPENROUTER_API_KEY` environment
+variable. Use `--sec-contact` or `SEC_CONTACT_EMAIL` for the SEC contact. The CLI and
+browser still accept existing settings from `.env`. [Environment file example](../.env.example)
 
 **Browser form.** Run `python3 -m intrinsicvalue` with no ticker. It prints an address
 ending in `#token=...` and opens it in your browser on macOS, Windows and Linux desktops
 (`--no-browser` to skip). Keep that terminal window open while a run is going. The form
-holds the key and email in the program's memory for the session, never in the browser,
-research files or logs, so a second ticker needs no re-pasting. It shows progress, the
-rendered memo and downloads, and has a Stop button that ends the run after the current
-step. The server listens on 127.0.0.1 only and is for one local user.
+holds the key and email in the program's memory for the session. Approve the spending
+cap for every request, including when you reuse the key. Full research produces a short
+memo, report, and Excel model. The form shows progress and downloads, and the Stop
+button ends the run after the current step. The server listens on 127.0.0.1 only.
 
 **Update.** `git pull` in the folder (or download the ZIP again and keep your
 `research-output` folder). [CHANGELOG.md](../CHANGELOG.md) lists what changed, and
@@ -64,13 +58,11 @@ intrinsicvalue --help
 ## Commands
 
 ```bash
-# Once: save your OpenRouter key and your email (for SEC access) in .env in this folder.
-python3 -m intrinsicvalue --setup
-
 # Full research: Claude Haiku research, Claude Opus forecasts and report, GPT-6.2 Sol review
-python3 -m intrinsicvalue AAPL
+python3 -m intrinsicvalue AAPL --sec-contact you@example.com
 
-# The same, with the earlier memo beside the report (or the memo alone)
+# The same, with the earlier memo beside the report (or the memo alone).
+# In scripts, pass --budget explicitly and set OPENROUTER_API_KEY and SEC_CONTACT_EMAIL.
 python3 -m intrinsicvalue AAPL --memo
 python3 -m intrinsicvalue AAPL --memo-only
 
@@ -224,7 +216,7 @@ So the report adds about $2.60 to a run before any edit, and about $6.35 with th
 `--max-revisions 3` allows. These are estimates from the report's length, not invoices; the
 first paid run will measure them. The budget pre-flight prices the report's stages as
 reservations (uncached input at the cache-write price, the full output limit of 56,000 tokens for
-the writer), within the default $20. The cached prefix lasts an hour, so a run that pauses longer
+the writer), within the approved allowance. The cached prefix lasts an hour, so a run that pauses longer
 pays the write again.
 
 ## Editable, auditable output
@@ -409,7 +401,7 @@ included, cost $3.94 to $5.47 (Walmart through three rounds $3.94, Alphabet $4.7
 Coca-Cola $5.47), and a fourth Walmart round cost $0.32. Review-only replays cost $0.41
 to $2.23. Extra forecast samples cost about $0.30 each because the evidence is cached.
 The first three runs that day, with one forecast and a full rewrite in revision, cost
-$4.50 to $5.40. The default allowance is $20: a ceiling, because each call
+$4.50 to $5.40. These runs used a $20 allowance because each call
 reserves its prompt bytes at the model's highest price tier before it is sent, and a
 GPT-6.2 Sol review alone reserves about $2.50.
 Prices change. A four-call AAPL economy overview reported **$0.00757138** but had
@@ -418,10 +410,10 @@ or a promised full-run price. Full-memo cost depends on evidence and revisions.
 
 Local budgets use conservative input-byte and maximum-output estimates before each
 request. They are **not provider-enforced total spending caps**. Limit a dedicated
-OpenRouter key too. Full research defaults to a **$20 total planning allowance** in
-the CLI and local app; quick research retains $2. This is not a promised charge or
-guaranteed completion. An explicit allowance is never raised automatically; prior
-charges and uncertain reservations still count when resuming the same settings.
+OpenRouter key too. The local form and terminal prompt ask you to authorize **up to $10**
+for full research or $2 for a quick overview. The local form accepts at most $10.
+Specify `--budget` to authorize a different amount in the CLI. Prior charges and
+uncertain reservations count toward the cap when you resume the same settings.
 
 Free evidence collection precedes primary-input and budget preflights. An insufficient
 initial allowance stops before paid research and saves `budget-preflight.json` with

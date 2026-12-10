@@ -50,7 +50,7 @@ class FakeResponse(io.BytesIO):
         self.close()
 
 
-def run_cli(argv, environ=None, runner=None, key_check=None):
+def run_cli(argv, environ=None, runner=None, key_check=None, interactive=False):
     """Run main() in-process; returns (exit code, stdout, stderr)."""
     full = types.ModuleType('investmentideas.pipeline')
     full.run = runner or Mock(return_value=Path('/nonexistent/run'))
@@ -60,6 +60,7 @@ def run_cli(argv, environ=None, runner=None, key_check=None):
     with patch.dict(sys.modules, {'investmentideas.pipeline': full}), \
             patch.dict(os.environ, environ or {}, clear=True), \
             patch.object(preflight, 'check_key', key_check or Mock(return_value={})), \
+            patch.object(sys, 'stdin', Mock(isatty=Mock(return_value=interactive))), \
             patch.object(sys, 'argv', ['intrinsicvalue', *argv]), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
@@ -169,10 +170,36 @@ class CommandLine(unittest.TestCase):
 
     def test_a_rejected_key_stops_before_collection(self):
         check = Mock(side_effect=preflight.PreflightError('That key was rejected by OpenRouter.'))
-        code, out, err, runner = run_cli(['MSFT'], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL}, key_check=check)
+        code, out, err, runner = run_cli(['MSFT', '--budget', '10'], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL}, key_check=check)
         self.assertEqual(code, 1)
         self.assertIn('rejected by OpenRouter', err)
         runner.assert_not_called()
+
+    def test_terminal_without_a_budget_requires_authorization_before_the_key_check(self):
+        check = Mock(return_value={})
+        for interactive in (False, True):
+            with self.subTest(interactive=interactive), patch('builtins.input', return_value='') as answer:
+                code, _, err, runner = run_cli(
+                    ['MSFT'], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL}, key_check=check, interactive=interactive)
+                self.assertEqual(code, 1)
+                self.assertIn('authorization was declined' if interactive else '--budget 10', err)
+                runner.assert_not_called()
+                if interactive:
+                    answer.assert_called_once_with('Authorize up to $10 for this MSFT request? [y/N] ')
+                else:
+                    answer.assert_not_called()
+        check.assert_not_called()
+
+    def test_terminal_prompts_for_an_unsaved_key_and_passes_the_approved_cap(self):
+        with patch('getpass.getpass', return_value=KEY) as prompt, patch('builtins.input', return_value='yes'):
+            code, out, err, runner = run_cli(['MSFT'], {'SEC_CONTACT_EMAIL': EMAIL}, interactive=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn(preflight.KEYS_PAGE, out)
+        self.assertIn(preflight.CREDITS_PAGE, out)
+        self.assertNotIn(KEY, out + err)
+        prompt.assert_called_once_with('OpenRouter API key to charge (hidden): ')
+        self.assertEqual(runner.call_args.args, ('MSFT', KEY))
+        self.assertEqual(runner.call_args.kwargs['budget'], 10)
 
     def test_dry_run_needs_no_key_and_reports_a_finished_check(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -190,7 +217,7 @@ class CommandLine(unittest.TestCase):
         self.assertIn('Nothing was charged', out)
 
     def test_ctrl_c_prints_one_line_and_no_traceback(self):
-        code, out, err, _ = run_cli(['MSFT'], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
+        code, out, err, _ = run_cli(['MSFT', '--budget', '10'], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
                                     runner=Mock(side_effect=KeyboardInterrupt))
         self.assertEqual(code, 130)
         self.assertIn('Finished steps are saved; run the same command again to resume', err)
@@ -270,7 +297,7 @@ class CommandLine(unittest.TestCase):
                 'bear': {'per_share_value': 200.0}, 'base': {'per_share_value': 300.0}, 'bull': {'per_share_value': 380.0}}}))
             (folder / 'cost-summary.json').write_text(json.dumps({'totals': {'total_charged_or_reserved_usd': 4.5,
                                                                              'known_usage_cost_usd': 4.2, 'retained_estimates_usd': 0.3}}))
-            code, out, err, _ = run_cli(['MSFT', '--output', temp], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
+            code, out, err, _ = run_cli(['MSFT', '--budget', '10', '--output', temp], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
                                         runner=Mock(return_value=folder))
             self.assertTrue((folder / 'memo.html').is_file())
         self.assertEqual(code, 0, err)
@@ -293,7 +320,7 @@ class CommandLine(unittest.TestCase):
             (folder / 'state.json').write_text(json.dumps({'version': 'full-2', 'ticker': 'MSFT', 'ledger': []}))
             error = RuntimeError('HTTP 401 from openrouter.ai; check API key validity')
             error.folder = folder
-            code, out, err, _ = run_cli(['MSFT', '--output', temp], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
+            code, out, err, _ = run_cli(['MSFT', '--budget', '10', '--output', temp], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
                                         runner=Mock(side_effect=error))
             text = memo.read_text()
         self.assertEqual(code, 1)
@@ -573,7 +600,7 @@ def finished(request):
 
 
 class BrowserForm(unittest.TestCase):
-    GOOD = {'key': KEY, 'sec_contact': EMAIL, 'ticker': 'AAPL', 'mode': 'quick', 'budget': 2}
+    GOOD = {'key': KEY, 'sec_contact': EMAIL, 'ticker': 'AAPL', 'mode': 'quick', 'budget': 2, 'authorized_budget': 2}
 
     def test_page_holds_no_token_and_says_intrinsicvalue(self):
         with tempfile.TemporaryDirectory() as temp, browser(temp) as (request, server, _):
@@ -581,13 +608,16 @@ class BrowserForm(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertNotIn(server.token.encode(), page)
             self.assertIn(b'<title>IntrinsicValue</title>', page)
-            self.assertIn(b'max="20"', page)
+            self.assertIn(b'max="10"', page)
+            self.assertIn(b'<input id="authorize" type="checkbox" required>', page)
+            self.assertIn(preflight.KEYS_PAGE.encode(), page)
+            self.assertIn(preflight.CREDITS_PAGE.encode(), page)
             self.assertIn(b'More options', page)
             self.assertEqual(request('/status', token=False)[0], 403)
 
     def test_specific_errors(self):
-        cases = ((dict(self.GOOD, budget=30), 'between $1 and $20'), (dict(self.GOOD, budget=True), 'between $1 and $20'),
-                 (dict(self.GOOD, budget='5'), 'between $1 and $20'), (dict(self.GOOD, ticker='Microsoft'), 'Did you mean MSFT'),
+        cases = ((dict(self.GOOD, budget=30), 'between $1 and $10'), (dict(self.GOOD, budget=True), 'between $1 and $10'),
+                 (dict(self.GOOD, budget='5'), 'between $1 and $10'), (dict(self.GOOD, ticker='Microsoft'), 'Did you mean MSFT'),
                  (dict(self.GOOD, sec_contact='not-an-email'), 'does not look right'),
                  (dict(self.GOOD, key='sk-or-a b'), 'spaces or line breaks'), (dict(self.GOOD, plan_samples=2.0), 'whole number'))
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True), browser(temp) as (request, _, _p):
@@ -608,6 +638,19 @@ class BrowserForm(unittest.TestCase):
             code, body = request('/run', 'POST', self.GOOD)
             self.assertEqual(code, 400)
             self.assertIn('rejected by OpenRouter', json.loads(body)['error'])
+            quick.assert_not_called()
+
+    def test_every_request_needs_a_matching_allowance_before_key_validation(self):
+        check = Mock()
+        with tempfile.TemporaryDirectory() as temp, patch.object(web, 'run') as quick, \
+                browser(temp, key_check=check) as (request, _, _):
+            missing = {name: value for name, value in self.GOOD.items() if name != 'authorized_budget'}
+            for data in (missing, dict(self.GOOD, authorized_budget=1),
+                         dict(self.GOOD, budget=1, authorized_budget=True)):
+                code, body = request('/run', 'POST', data)
+                self.assertEqual(code, 400)
+                self.assertEqual(json.loads(body)['field'], 'authorize')
+            check.assert_not_called()
             quick.assert_not_called()
 
     def test_hostile_requests_get_answers(self):
@@ -669,6 +712,8 @@ class BrowserForm(unittest.TestCase):
                 code, page = request('/', token=False)
                 self.assertIn(b'Saved for this session', page)
                 self.assertNotIn(KEY.encode(), page)
+                self.assertEqual(request('/run', 'POST', dict(self.GOOD, key='', sec_contact='', authorized_budget=None))[0], 400)
+                self.assertEqual(quick.call_count, 1)
                 self.assertEqual(request('/run', 'POST', dict(self.GOOD, key='', sec_contact=''))[0], 202)
                 finished(request)
                 self.assertEqual(quick.call_args.args[1], KEY)

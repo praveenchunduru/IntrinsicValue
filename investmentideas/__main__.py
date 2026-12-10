@@ -22,7 +22,7 @@ from .sec_http import sec_contact_scope
 
 EXAMPLES = '''examples:
   {prog} --setup                save your OpenRouter key and email once
-  {prog} MSFT                   value Microsoft and write a memo
+  {prog} MSFT --memo            value Microsoft and write the report, Excel model and memo
   {prog} MSFT --dry-run         collect evidence and check inputs, free, no key needed
   {prog}                        open the browser form instead
   {prog} --list                 list past runs
@@ -85,8 +85,8 @@ def build_parser(prog=None):
     parser.add_argument('--profile', choices=MODELS, default='balanced', metavar='{balanced,economy}',
                         help='Models to use: balanced (Claude Opus writes, GPT reviews; the default) or economy (open-weight models, cheaper)')
     parser.add_argument('--budget', type=float,
-                        help='Most the run may spend, in US dollars, counting earlier attempts (default 20; 2 with --quick). '
-                             'The run stops before a call would go over it')
+                        help='Authorize this spending ceiling in US dollars, counting earlier attempts. '
+                             'Without it, the terminal asks to authorize $10 ($2 with --quick)')
     parser.add_argument('--sec-contact', metavar='EMAIL',
                         help='Your email for SEC access, for this run only (or save it with --setup)')
     parser.add_argument('--output', default='research-output', metavar='FOLDER',
@@ -327,12 +327,10 @@ def main(prog=None):
             warn(f'Revalue stopped: {exc}')
             sys.exit(1)
         return
-    if args.budget is None:
-        args.budget = 2.0 if args.quick else 20.0  # pipeline.DEFAULT_BUDGET: a ceiling, not the expected bill
     if args.ticker is not None and not args.ticker.strip():
         parser.error('the ticker is empty. Name one, for example MSFT, or leave it out to open the browser form')
     try:
-        if not math.isfinite(args.budget) or not 0 < args.budget <= 100:
+        if args.budget is not None and (not math.isfinite(args.budget) or not 0 < args.budget <= 100):
             raise ValueError('The budget must be more than $0 and at most $100')
         # A `.env` file in the working folder supplies the key and the SEC contact once,
         # for the browser form and the command line alike. Exported values win.
@@ -394,7 +392,7 @@ def _inputs(args):
 
 
 def preflight_checks(args, environ=None, key_check=None):
-    """Ticker, SEC email, key and a free key check, in that order. Returns (ticker, key)."""
+    """Check inputs and get spending authorization before contacting OpenRouter. Returns (ticker, key)."""
     from . import preflight
     environ = os.environ if environ is None else environ
     supplied = bool(args.snapshot or args.sources)
@@ -405,9 +403,35 @@ def preflight_checks(args, environ=None, key_check=None):
         ticker = preflight.check_ticker(args.ticker)
     if not args.snapshot:
         preflight.check_contact(args.sec_contact, environ)
+    default_allowance = preflight.QUICK_RUN_ALLOWANCE if args.quick else preflight.FULL_RUN_ALLOWANCE
     if args.dry_run:
+        if args.budget is None:
+            args.budget = default_allowance
         return ticker, ''
-    key = preflight.check_key_format(environ.get('OPENROUTER_API_KEY', ''))
+    key = environ.get('OPENROUTER_API_KEY', '')
+    interactive = sys.stdin.isatty()
+    if not key.strip() and interactive:
+        import getpass
+        import warnings
+
+        say(f'Sign in to OpenRouter and add credits at {preflight.CREDITS_PAGE}. '
+            f'Then choose Create API Key at {preflight.KEYS_PAGE} and copy the key.')
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', getpass.GetPassWarning)
+            try:
+                key = getpass.getpass('OpenRouter API key to charge (hidden): ')
+            except getpass.GetPassWarning:
+                raise preflight.PreflightError(
+                    'This terminal cannot hide key entry. Set OPENROUTER_API_KEY or use the browser form.') from None
+    key = preflight.check_key_format(key)
+    if args.budget is None:
+        if not interactive:
+            raise preflight.PreflightError(
+                f'Authorize a spending cap for {ticker} by adding --budget {default_allowance} to this command.')
+        answer = input(f'Authorize up to ${default_allowance} for this {ticker} request? [y/N] ')
+        if answer.strip().lower() not in {'y', 'yes'}:
+            raise preflight.PreflightError('Spending authorization was declined. Nothing was charged.')
+        args.budget = default_allowance
     info = (key_check or preflight.check_key)(key)
     remaining = info.get('limit_remaining') if isinstance(info, dict) else None
     note = f' It has ${remaining:,.2f} of its spending limit left.' if remaining is not None else ''
@@ -432,7 +456,7 @@ def _research(args):
     except (ValueError, OSError) as exc:
         warn(f'Stopped before starting: {exc}')
         sys.exit(1)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         warn('\nStopped. Nothing was started or charged.')
         sys.exit(130)
     if args.dry_run:

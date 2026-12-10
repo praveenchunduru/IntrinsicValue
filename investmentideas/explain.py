@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-KEYS_PAGE = 'https://openrouter.ai/settings/keys'
+from .preflight import FULL_RUN_ALLOWANCE, KEYS_PAGE
 
 
 def redact(text, *secrets):
@@ -47,8 +47,10 @@ def plain(message, *, browser=False, ticker=None):
     match = re.match(r'Budget would be exceeded before (\S+): \$([0-9.]+) used/reserved, \$([0-9.]+) reserved for next call', text)
     if match:
         spent, need = float(match.group(2)), float(match.group(3))
-        how = ('raise the spending allowance in the form and start again with the same ticker'
-               if browser else f'run the same command again with a larger --budget')
+        if browser and spent + need <= FULL_RUN_ALLOWANCE:
+            how = 'approve a higher spending allowance in the form and start again with the same ticker'
+        else:
+            how = f'run {command} with a larger explicit --budget'
         return (f'The next step could cost up to ${need:.2f}, which would take the run past its allowance '
                 f'(${spent:.2f} already spent or held). To continue, {how}; finished steps are reused.')
     if text.startswith('Initial budget preflight stopped'):
@@ -56,9 +58,13 @@ def plain(message, *, browser=False, ticker=None):
         suggested = re.search(r'--budget ([0-9.]+)', text)
         need = f' at least ${floor.group(1)}' if floor else ' more'
         if browser:
-            advice = (f'Set the spending allowance to ${float(suggested.group(1)):.0f} and start again'
-                      if suggested and float(suggested.group(1)) <= 20 else
-                      'The browser allows at most $20; choose the Economy profile or Quick overview, or run it from a terminal with a larger --budget')
+            if suggested and float(suggested.group(1)) <= FULL_RUN_ALLOWANCE:
+                advice = f'Set the spending allowance to ${float(suggested.group(1)):.0f} and approve it for the next attempt'
+            elif floor and float(floor.group(1).replace(',', '')) <= FULL_RUN_ALLOWANCE:
+                advice = f'Approve the ${FULL_RUN_ALLOWANCE} allowance for the next attempt'
+            else:
+                advice = (f'The browser allows up to ${FULL_RUN_ALLOWANCE}. Try the Economy profile or Quick overview, '
+                          'or choose a larger allowance with --budget in a terminal')
         else:
             advice = (f'Run again with --budget {suggested.group(1)} (a ceiling; the run can cost less)'
                       if suggested else 'Choose --profile economy or --quick')

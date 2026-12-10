@@ -22,6 +22,9 @@ from .sec_http import _contact, open_http, user_agent
 # https://openrouter.ai/docs/api-reference/limits with a deliberately fake key.
 KEY_URL = 'https://openrouter.ai/api/v1/key'
 KEYS_PAGE = 'https://openrouter.ai/settings/keys'
+CREDITS_PAGE = 'https://openrouter.ai/settings/credits'
+FULL_RUN_ALLOWANCE = 10
+QUICK_RUN_ALLOWANCE = 2
 SETUP_HINT = 'Run python3 -m intrinsicvalue --setup to save your key and email once.'
 
 

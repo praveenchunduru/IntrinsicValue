@@ -86,6 +86,7 @@ class CommandLineTests(unittest.TestCase):
                     patch.object(cli,'run',return_value=Path('/tmp/quick-result')) as quick, \
                     patch.dict(os.environ,{'OPENROUTER_API_KEY':'synthetic-key','SEC_CONTACT_EMAIL':'fixture@example.org'}), \
                     patch.object(preflight,'check_key',return_value={}), \
+                    patch.object(sys.stdin,'isatty',return_value=True), patch('builtins.input',return_value='y'), \
                     patch.object(sys,'argv',['investmentideas']+arguments), contextlib.redirect_stdout(io.StringIO()):
                 full.run.reset_mock()
                 cli.main()
@@ -93,7 +94,7 @@ class CommandLineTests(unittest.TestCase):
                 other = quick if expected == 'full' else full.run
                 self.assertEqual(selected.call_args.args, ('AAPL','synthetic-key'))
                 self.assertEqual(selected.call_args.kwargs['profile'],'balanced')
-                self.assertEqual(selected.call_args.kwargs['budget'],20 if expected=='full' else 2)
+                self.assertEqual(selected.call_args.kwargs['budget'],10 if expected=='full' else 2)
                 other.assert_not_called()
 
     def test_sec_contact_is_scoped_to_cli_run_without_becoming_runner_input(self):
@@ -107,7 +108,7 @@ class CommandLineTests(unittest.TestCase):
         full.run=Mock(side_effect=scoped)
         with patch.dict(sys.modules,{'investmentideas.pipeline':full}),patch.dict(os.environ,{'OPENROUTER_API_KEY':'synthetic-key'},clear=True), \
                 patch.object(preflight,'check_key',return_value={}), \
-                patch.object(sys,'argv',['investmentideas','AAPL','--sec-contact',email]), \
+                patch.object(sys,'argv',['investmentideas','AAPL','--sec-contact',email,'--budget','10']), \
                 contextlib.redirect_stdout(io.StringIO()) as stdout:
             cli.main()
             self.assertNotIn(email,stdout.getvalue())
@@ -159,12 +160,13 @@ class BrowserFlowTests(unittest.TestCase):
             with patch.dict(sys.modules,{'investmentideas.pipeline':full}),patch.dict(os.environ,{},clear=True), \
                     local_server(temp) as (request,token):
                 headers={'X-Research-Token':token,'Content-Type':'application/json'}
-                body=json.dumps({'key':'synthetic','ticker':'AAPL','sec_contact':email})
+                body=json.dumps({'key':'synthetic','ticker':'AAPL','sec_contact':email,'authorized_budget':10})
                 self.assertEqual(request('/run','POST',body,headers)[0],202)
                 result=wait_for_result(request,token)
                 self.assertEqual(result['memo'],'Synthetic memo')
                 self.assertNotIn(email,json.dumps(result))
-                self.assertEqual(full.run.call_args.kwargs['budget'],20)
+                self.assertEqual(full.run.call_args.kwargs['budget'],10)
+                self.assertTrue(full.run.call_args.kwargs['memo'])
                 self.assertTrue(all(email not in p.read_text() for p in folder.iterdir()))
             with self.assertRaises(SECContactRequired):
                 user_agent('https://data.sec.gov/fixture')
@@ -181,7 +183,7 @@ class BrowserFlowTests(unittest.TestCase):
             full.run=Mock(side_effect=stopped)
             with patch.dict(sys.modules,{'investmentideas.pipeline':full}),local_server(temp) as (request,token):
                 headers={'X-Research-Token':token,'Content-Type':'application/json'}
-                self.assertEqual(request('/run','POST',json.dumps({'key':'synthetic','ticker':'AAPL','budget':2}),headers)[0],202)
+                self.assertEqual(request('/run','POST',json.dumps({'key':'synthetic','ticker':'AAPL','budget':2,'authorized_budget':2}),headers)[0],202)
                 result=wait_for_result(request,token)
                 self.assertEqual(result['cost_usd'],0)
                 self.assertEqual(result['quality_status'],'budget_paused')
@@ -201,7 +203,7 @@ class BrowserFlowTests(unittest.TestCase):
             full.run=Mock(return_value=folder)
             with patch.dict(sys.modules,{'investmentideas.pipeline':full}),local_server(temp) as (request,token):
                 headers={'X-Research-Token':token,'Content-Type':'application/json'}
-                self.assertEqual(request('/run','POST',json.dumps({'key':'synthetic','ticker':'AAPL'}),headers)[0],202)
+                self.assertEqual(request('/run','POST',json.dumps({'key':'synthetic','ticker':'AAPL','authorized_budget':10}),headers)[0],202)
                 self.assertEqual(wait_for_result(request,token)['quality_status'],'reviewed_draft')
                 baseline_state=(folder/'state.json').read_bytes()
                 for name in ('memo.md','valuation.json'):
@@ -250,7 +252,7 @@ class BrowserFlowTests(unittest.TestCase):
             full.run=Mock(return_value=folder)
             with patch.dict(sys.modules,{'investmentideas.pipeline':full}), local_server(temp) as (request, token):
                 headers={'X-Research-Token':token,'Content-Type':'application/json'}
-                status,_,_=request('/run','POST',json.dumps({'key':'test-key-never-saved','ticker':'AAPL'}),headers)
+                status,_,_=request('/run','POST',json.dumps({'key':'test-key-never-saved','ticker':'AAPL','authorized_budget':10}),headers)
                 self.assertEqual(status,202)
                 result=wait_for_result(request,token)
                 self.assertEqual(result['cost_usd'],.018)
@@ -276,11 +278,11 @@ class BrowserFlowTests(unittest.TestCase):
             folder=Path(temp); (folder/'memo.md').write_text('Quick memo')
             with patch.object(web,'run',return_value=folder) as quick, local_server(temp) as (request,token):
                 headers={'X-Research-Token':token,'Content-Type':'application/json'}
-                for budget in [.99,20.01,float('nan')]:
+                for budget in [.99,10.01,float('nan')]:
                     body=json.dumps({'key':'synthetic-key','ticker':'AAPL','budget':budget})
                     self.assertEqual(request('/run','POST',body,headers)[0],400)
                 quick.assert_not_called()
-                body=json.dumps({'key':'synthetic-key','ticker':'AAPL','mode':'quick','budget':1})
+                body=json.dumps({'key':'synthetic-key','ticker':'AAPL','mode':'quick','budget':1,'authorized_budget':1})
                 self.assertEqual(request('/run','POST',body,headers)[0],202)
                 self.assertEqual(wait_for_result(request,token)['memo'],'Quick memo')
                 quick.assert_called_once()
