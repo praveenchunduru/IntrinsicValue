@@ -1104,10 +1104,12 @@ table,.wide table{font-size:11.5px}th,.wide th{font-size:11px;hyphens:auto;-webk
 @media print{
 @page{size:letter;margin:14mm 16mm 16mm;@bottom-center{content:counter(page);font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:8pt;color:#6b6c6c}}
 body{font-size:10.4pt;line-height:1.48;font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0,"dlig" 0}
+/* Use metric-compatible faces for the section headings and their contents entries. */
+h2,.toc{font-family:Arial,"Liberation Sans",Helvetica,sans-serif}
 main{max-width:162mm;margin:0 auto;padding:0}
 .mast{font-size:7.4pt;margin-bottom:12pt;padding-bottom:6pt}
-h1{font-size:20pt}
-h2{font-size:13pt;margin-top:20pt;padding-top:13pt;break-after:avoid;break-inside:avoid}
+h1{font-size:20pt;letter-spacing:normal}
+h2{font-size:13pt;letter-spacing:normal;margin-top:20pt;padding-top:13pt;break-after:avoid;break-inside:avoid}
 h3{font-size:10.8pt;margin:13pt 0 5pt;break-after:avoid;break-inside:avoid}
 p{margin-bottom:8pt;orphans:3;widows:3}
 li{margin-bottom:4.5pt;break-inside:avoid}
@@ -1131,7 +1133,7 @@ td:first-child,th:first-child{padding-left:0}td:last-child,th:last-child{padding
 .meta{font-size:8.8pt}
 .chart svg{max-height:max(58mm,var(--pmin,0mm))}.chart.tall svg{max-height:max(84mm,var(--pmin,0mm))}
 .chart svg.ph,.chart .ph-tbl{display:none!important}.chart svg.dk{display:block!important}
-.mini{gap:8pt 10pt;grid-template-columns:repeat(var(--mini-cols-print,var(--mini-cols,3)),1fr)}.mini .mt{font-size:7.6pt}.mini svg{max-height:none}
+.mini{gap:8pt 10pt;grid-template-columns:repeat(var(--mini-cols-print,var(--mini-cols,3)),1fr)}.mini .mt{font-size:7.6pt;font-variant-ligatures:none;font-feature-settings:inherit}.mini svg{max-height:none}
 .sr-only{display:none}
 a{text-decoration:none}
 footer{font-size:8pt}
@@ -2109,6 +2111,9 @@ def plan_layout(blocks, page_h=None, threshold=GAP_THRESHOLD, max_shrink=MAX_SHR
             gap_before = max(blocks[pv]['mb'], blocks[i]['mt']) if pv is not None else 0.0
             over = blocks[i]['h'] + gap_before - gi + 2 - (blocks[i]['svg'] - st['shrink'][i] if i in st['shrink'] else 0.0) \
                 - (_compact_px(blocks[i]) * len(blocks[i].get('rows') or []) if i in st['compact'] else 0.0)
+            if _is_table(blocks[i]) and MEDIUM_TABLE_ROWS <= len(blocks[i]['rows']) <= LONG_TABLE_ROWS:
+                # Keep a little room for print fragmentation before choosing a compact, unsplit table.
+                over += 8.0
             saved = 0.0
             for q in tables:
                 if saved >= over:
@@ -2395,6 +2400,8 @@ def print_copy(page, plan, pages=None):
     rules = ['[data-pb="%d"]{float:left;width:100%%}' % i for i in plan['floats']]
     rules += ['[data-pb="%d"]{clear:both}' % i for i in plan['clears']]
     rules += ['[data-pb="%d"]>svg{max-height:%.1fpx!important}' % (i, px) for i, px in sorted(plan['shrink'].items())]
+    rules += ['[data-pb="%d"].exhibit{margin:8pt 0}[data-pb="%d"].chart>svg{margin-top:2px}'
+              '[data-pb="%d"].exhibit>.ex-src{margin-top:3px}' % (i, i, i) for i in plan.get('tight_frames', ())]
     rules += ['[data-pb="%d"] td,[data-pb="%d"] tbody th{padding-top:%s!important;padding-bottom:%s!important}' % (
         i, i, *(('1.5pt', '1.5pt') if re.match(r'^<figure class="[^"]*\bappx\b', lines[i])
                 else (('2.5pt', '2.5pt') if 'class="table wide"' in lines[i] or re.search(r'\bwide\b', lines[i].split('>', 1)[0]) else ('3pt', '3pt'))))
@@ -2516,9 +2523,9 @@ def _padded(blocks, pads, order):
 
 def _tighten_near_blanks(blocks, plan, page, read, tried, max_miss=NEAR_MISS, max_shrink=MAX_SHRINK):
     """When the printed PDF has a page more than NEAR_BLANK empty mid-section and an exhibit opens the next page:
-    if that exhibit missed the gap by at most `max_miss` of a page, compact its table rows (and tables on that page) or
-    shrink its chart (and charts on that page) toward `max_shrink`; else if it is a table of at least MEDIUM_TABLE_ROWS
-    rows whose header and first FLOW_MIN_ROWS rows fit in the gap, let it flow across the page. None when nothing changes."""
+    if that exhibit missed the gap by at most `max_miss` of a page, compact table rows or shrink charts. When a chart
+    would still miss, try tighter spacing around the exhibits involved. If a table of at least MEDIUM_TABLE_ROWS rows
+    cannot fit whole but its header and first FLOW_MIN_ROWS rows fit, let it flow. None when nothing changes."""
     near = [(p, g) for p, g in (read.get('empty') or []) if g > NEAR_BLANK]
     if not near:
         return None
@@ -2535,6 +2542,7 @@ def _tighten_near_blanks(blocks, plan, page, read, tried, max_miss=NEAR_MISS, ma
     page_h = _page_size()[1]
     new_shrink = dict(plan.get('shrink') or {})
     new_compact = set(plan.get('compact') or [])
+    tight_frames = set(plan.get('tight_frames') or [])
     new_flow = set(plan.get('flow') or [])
     shrunk_list = list(plan.get('shrunk') or [])
     flowed_list = list(plan.get('flowed') or [])
@@ -2594,8 +2602,14 @@ def _tighten_near_blanks(blocks, plan, page, read, tried, max_miss=NEAR_MISS, ma
                         if allowed[q] > 0:
                             cand_shrink[q] = cand_shrink.get(q, blocks[q]['svg']) - scale * allowed[q]
                             saved += scale * allowed[q]
-            if saved > 0.5 and (saved >= raw_miss + 2.0 or (raw_miss == 0.0 and saved >= 6.0)):
+            frames = set()
+            if blocks[i].get('svg') and saved < need:
+                # The chart may already be close to its 7 pt floor. Try reducing the
+                # whitespace around the affected charts and judge the retry by its PDF.
+                frames = ({i} | set(on_prev)) - tight_frames
+            if frames or (saved > 0.5 and (saved >= raw_miss + 2.0 or (raw_miss == 0.0 and saved >= 6.0))):
                 new_compact, new_shrink = cand_compact, cand_shrink
+                tight_frames.update(frames)
                 tried.add((p, i, 'tighten'))
                 shrunk_list.append({'exhibit': blocks[i].get('id') or i, 'gap_px': round(gap_px, 1)})
                 changed = True
@@ -2615,7 +2629,8 @@ def _tighten_near_blanks(blocks, plan, page, read, tried, max_miss=NEAR_MISS, ma
     keep_next = sorted(_lead_into_flow(blocks, keeps, plan['order'], new_flow))
     sim = simulate(blocks, page_h, new_shrink, set(plan.get('floats') or ()), set(plan.get('clears') or ()), plan['order'],
                    new_compact, new_flow, keeps, keep_next)
-    return dict(plan, shrink=new_shrink, compact=sorted(new_compact), flow=sorted(new_flow), keeps=keeps, keep_next=keep_next,
+    return dict(plan, shrink=new_shrink, compact=sorted(new_compact), tight_frames=sorted(tight_frames),
+                flow=sorted(new_flow), keeps=keeps, keep_next=keep_next,
                 shrunk=shrunk_list, flowed=flowed_list, page_of={int(k): v for k, v in sim['page_of'].items()},
                 y_of={int(k): round(v, 1) for k, v in sim['y_of'].items()},
                 after={'pages': sim['pages'], 'gaps': [round(x, 1) for x in sim['gaps']]})
