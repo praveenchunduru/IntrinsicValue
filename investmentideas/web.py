@@ -519,14 +519,15 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
                         state['message'] = text
             reporter.out = lambda text: update(text)
 
-            def finish(folder, message, memo_text=None):
+            def finish(folder, message, memo_text=None, *, refresh_preview=True):
                 result, extra = {}, {}
                 if folder is not None:
-                    try:
-                        from .memo_html import write_beside
-                        write_beside(folder)
-                    except (OSError, ValueError):
-                        pass
+                    if refresh_preview:
+                        try:
+                            from .memo_html import write_beside
+                            write_beside(folder)
+                        except (OSError, ValueError):
+                            pass
                     result = _result_metadata(folder, full=mode == 'full')
                     extra = _describe(folder, result)
                     html = _memo_html(folder)
@@ -579,12 +580,15 @@ def create_server(port=8765, directory='research-output', default_mode='full', *
                     try:
                         folder = located(exc)
                         if folder is not None:
-                            saved_runs.replace_stale_memo(folder, started, reason,
-                                                          'Fix the cause and start the same ticker again; finished steps are reused.')
+                            saved_runs.write_stopped_preview(folder, started, reason,
+                                                             'Fix the cause and start the same ticker again. '
+                                                             'Finished steps are reused.')
+                    except RuntimeError:
+                        folder = None
                     except (OSError, ValueError, TypeError):
                         pass
                     try:
-                        finish(folder, 'Stopped: ' + reason)
+                        finish(folder, 'Stopped: ' + reason, refresh_preview=False)
                     except BaseException:  # noqa: BLE001
                         with lock:
                             state.update(done=True, message='Stopped: ' + reason)

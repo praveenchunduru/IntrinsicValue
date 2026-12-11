@@ -474,10 +474,17 @@ def _research(args):
         if folder is None:
             warn(f'Stopped: {stopped}')
             sys.exit(1)
-        runs.replace_stale_memo(folder, started, stopped, 'Fix the cause above and run the same command again; '
-                                'finished steps are reused.')
     html_path = None
-    if (Path(folder) / 'memo.md').is_file():
+    if stopped:
+        try:
+            html_path = runs.write_stopped_preview(folder, started, stopped, 'Fix the cause above and run the same '
+                                                   'command again. Finished steps are reused.')
+        except RuntimeError:
+            warn(f'Stopped: {stopped}')
+            sys.exit(1)
+        except OSError as exc:
+            warn(f'The stop notice could not be written: {exc.strerror or exc}')
+    elif (Path(folder) / 'memo.md').is_file():
         try:
             html_path = memo_html.write_beside(folder)
         except OSError as exc:
