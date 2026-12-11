@@ -1,6 +1,7 @@
 """An invitation-only web runner for one anonymously archived memo."""
 
 import base64
+from contextlib import ExitStack
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -9,15 +10,16 @@ import os
 from pathlib import Path
 import re
 import secrets
-from tempfile import mkdtemp
 from threading import Lock, Thread
 from time import monotonic, sleep
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from investmentideas import core, pipeline, preflight
 from investmentideas.costs import cost_summary
+from investmentideas.runs import find_run_folder
 from investmentideas.sec_http import sec_contact_scope
-from tools.public_memos import ArchiveError, ArchiveUnavailable, BRANCH, REPOSITORY, publish_completed_memo
+from tools.public_memos import (ArchiveError, ArchiveUnavailable, BRANCH, REPOSITORY, check_archive_access,
+                               publish_completed_memo, reviewed_bundle)
 
 
 PAGE = """<!doctype html>
@@ -30,7 +32,7 @@ body{margin:10vh auto;padding:0 1.2rem;max-width:32rem;font:1rem/1.6 system-ui,s
 h1{font-size:2rem;line-height:1.2}label,button{display:block}input,button{font:inherit}
 input[type=text],button{width:100%;box-sizing:border-box;padding:.65rem;border:1px solid #55746b;border-radius:.35rem}
 button{background:#163f32;color:white;margin-top:1.4rem;cursor:pointer}button:disabled{opacity:.55}
-.approval{margin-top:1rem}a{color:#174a3a}
+.approval{margin-top:1rem}a{color:#174a3a}[hidden]{display:none}
 </style>
 <h1>Request a research memo</h1>
 <p>OpenRouter bills your account. The reviewed memo, report and Excel model go into the
@@ -44,9 +46,11 @@ I authorize up to $__BUDGET__ in OpenRouter charges and agree to public posting 
 </form>
 <p id="status" role="status"></p>
 <a id="memo" hidden>View the archived research on GitHub</a>
+<button id="archive" type="button" hidden>Retry GitHub archive</button>
 <details id="costs" hidden><summary id="cost-total"></summary><ul id="cost-stages"></ul></details>
 <script>
 const form=document.querySelector('form'),button=form.querySelector('button'),status=document.querySelector('#status');
+const archive=document.querySelector('#archive');
 const ticker=document.querySelector('#ticker');
 const suggested=new URLSearchParams(location.search).get('ticker');
 if(suggested && /^[A-Za-z0-9][A-Za-z0-9.-]{0,14}$/.test(suggested))ticker.value=suggested.toUpperCase();
@@ -58,6 +62,7 @@ async function poll(){
   const reply=await fetch('/status',{headers});const data=await reply.json();
   status.textContent=data.message;
   button.disabled=!['ready','pending'].includes(data.status);
+  archive.hidden=data.status!=='archive_pending';
   if(data.url){const link=document.querySelector('#memo');link.href=data.url;link.hidden=false;}
   if(data.costs){
     const usd=value=>'$'+value.toFixed(2);
@@ -72,9 +77,15 @@ async function poll(){
     document.querySelector('#cost-stages').replaceChildren(...items);
     document.querySelector('#costs').hidden=false;
   }
-  if(data.status==='pending'||data.status==='running')setTimeout(refresh,3000);
+  if(['pending','running','archiving'].includes(data.status))setTimeout(refresh,3000);
 }
 function refresh(){poll().catch(()=>{status.textContent='Waiting for the worker. Reload to check again.';});}
+archive.addEventListener('click',async()=>{
+  archive.disabled=true;
+  try{await fetch('/archive',{method:'POST',headers});await poll();}
+  catch{status.textContent='Could not reach the archive worker. Try again.';}
+  finally{archive.disabled=false;}
+});
 form.addEventListener('submit',async event=>{
   event.preventDefault();button.disabled=true;
   try{
@@ -105,8 +116,8 @@ def _research(ticker, key, budget, directory):
 
 def create_server(*, address, origin, invitation, budget, directory, sec_contact, app_token,
                   exchange=_exchange, key_check=preflight.check_key, research=_research,
-                  publish=publish_completed_memo):
-    """Keep the authorization and provider key in memory. One invitation starts one job."""
+                  publish=publish_completed_memo, archive_check=check_archive_access):
+    """Persist the invitation's job status while holding provider credentials only in memory."""
     parsed = urlsplit(origin)
     if parsed.scheme != 'https' or not parsed.netloc or origin != 'https://' + parsed.netloc or parsed.username:
         raise ValueError('Set the worker origin to its HTTPS origin.')
@@ -114,63 +125,152 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         raise ValueError('Use a randomly generated private invitation.')
     if not math.isfinite(budget) or not 1 <= budget <= 100 or budget != round(budget, 2):
         raise ValueError('Set a budget from $1 to $100 in dollars and cents.')
-    if not sec_contact or not re.fullmatch(r'ghs_[A-Za-z0-9_]+', app_token):
+    if not sec_contact or (not callable(app_token) and not re.fullmatch(r'ghs_[A-Za-z0-9_]+', app_token or '')):
         raise ValueError('Set the service SEC contact and repository archive credential.')
     preflight.check_contact(sec_contact, {})
     directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    invitation_dir = directory / ('invitation-' + hashlib.sha256(invitation.encode()).hexdigest())
+    invitation_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    receipt = invitation_dir / 'job.json'
+    job_dir = invitation_dir / 'research'
     lock = Lock()
     state = {'status': 'ready', 'message': 'Enter a stock ticker to get started.'}
     pending = {}
+    worker = None
+    closing = False
+
+    def token():
+        try:
+            value = app_token() if callable(app_token) else app_token
+        except OSError:
+            raise ArchiveUnavailable('The GitHub archive credential is unavailable.') from None
+        if not isinstance(value, str) or not re.fullmatch(r'ghs_[A-Za-z0-9_]+', value):
+            raise ArchiveUnavailable('The GitHub archive credential is unavailable.')
+        return value
+
+    def update_job(status, message, **values):
+        updated = dict(state, status=status, message=message, **values)
+        core.save(receipt, updated)
+        state.update(updated)
 
     def finish(status, message, **values):
         with lock:
-            state.update(status=status, message=message, **values)
+            update_job(status, message, **values)
 
-    def remember_costs(folder):
+    def locate(ticker, folder=None):
+        if folder is None:
+            folder = job_dir if (job_dir / 'state.json').is_file() else find_run_folder(job_dir, ticker, 0)
+        if folder is not None:
+            resolved = Path(folder).resolve()
+            if resolved.is_relative_to(job_dir.resolve()):
+                return resolved
+
+    def remember_costs(ticker, folder=None):
+        folder = locate(ticker, folder)
         if folder is None:
             return
         try:
-            path = Path(folder) / 'usage.json'
+            path = folder / 'usage.json'
             with path.open('rb') as stream:
                 ledger = json.loads(stream.read(5_000_000))
             summary = cost_summary(ledger)
         except (OSError, TypeError, ValueError):
             return
-        with lock:
-            state['costs'] = {'totals': summary['totals'], 'by_stage': summary['by_stage'],
-                              'by_model': summary['by_model']}
+        state['costs'] = {'totals': summary['totals'], 'by_stage': summary['by_stage'], 'by_model': summary['by_model']}
+
+    def restore():
+        if not receipt.exists():
+            if job_dir.exists() or any(directory.glob('memo-*')):
+                raise ValueError('This output directory already holds a job without an invitation receipt.')
+            return
+        try:
+            saved = json.loads(receipt.read_text(encoding='utf-8'))
+            if (saved['status'] not in ('running', 'archiving', 'archive_pending', 'complete', 'stopped')
+                    or not re.fullmatch(r'[A-Z0-9][A-Z0-9-]{0,14}', saved['ticker'])):
+                raise ValueError
+            if saved['status'] in ('archiving', 'archive_pending') and not all(
+                    isinstance(saved.get(name), str) and saved[name] for name in ('folder', 'archive_path')):
+                raise ValueError
+        except (KeyError, OSError, TypeError, ValueError):
+            raise ValueError('The saved invitation receipt is unreadable. Preserve its run directory.') from None
+        state.update(saved)
+        remember_costs(saved['ticker'])
+        if state['status'] == 'running':
+            update_job('stopped', 'The worker restarted during research. Saved work and any charges are kept.')
+        elif state['status'] == 'archiving':
+            update_job('archive_pending', 'The reviewed research is saved. Retry the GitHub archive.')
+
+    def archive(ticker, folder, expected, private_values):
+        try:
+            if folder is None:
+                raise ArchiveError('The saved reviewed files could not be found.')
+            for attempt in range(2):
+                try:
+                    credential = token()
+                    path, _ = reviewed_bundle(folder, ticker, private_values=(*private_values, credential))
+                    if path != expected:
+                        raise ArchiveError('The saved package differs from the one prepared for publication.')
+                    path = publish(folder, ticker, credential, private_values=private_values)
+                    if path != expected:
+                        raise ArchiveUnavailable('GitHub did not confirm the expected archive path.')
+                    finish('complete', 'Your research is ready and archived.',
+                           url=f'https://github.com/{REPOSITORY}/tree/{BRANCH}/{path}')
+                    return
+                except ArchiveUnavailable:
+                    if attempt == 0:
+                        sleep(2)
+            finish('archive_pending', 'The reviewed research is saved. Retry the GitHub archive.')
+        except ArchiveError as exc:
+            finish('stopped', str(exc))
+
+    def start_worker(target, *args):
+        nonlocal worker
+        thread = Thread(target=target, args=args)
+        thread.start()
+        worker = thread
 
     def work(ticker, code, verifier):
+        folder = None
+        charged_request = False
         try:
+            archive_check(token())
             key = exchange(code, verifier)
             remaining = key_check(key).get('limit_remaining')
-            if remaining is None or not 0 < remaining <= budget:
+            if (not isinstance(remaining, (int, float)) or isinstance(remaining, bool)
+                    or not 0 < remaining <= budget):
                 finish('stopped', 'OpenRouter did not confirm a spending limit for this request.')
                 return
+            job_dir.mkdir(mode=0o700)
+            charged_request = True
             with sec_contact_scope(sec_contact):
-                folder = research(ticker, key, remaining, mkdtemp(prefix='memo-', dir=directory))
-            remember_costs(folder)
-            try:
-                path = publish(folder, ticker, app_token, private_values=(key, sec_contact, invitation))
-            except ArchiveUnavailable:
-                finish('running', 'Research generated. Retrying the GitHub archive.')
-                sleep(2)
-                path = publish(folder, ticker, app_token, private_values=(key, sec_contact, invitation))
-            url = f'https://github.com/{REPOSITORY}/tree/{BRANCH}/{path}'
-            finish('complete', 'Your research is ready and archived.', url=url)
+                folder = locate(ticker, research(ticker, key, remaining, job_dir))
+            with lock:
+                remember_costs(ticker, folder)
+            if folder is None:
+                raise ArchiveError('The saved reviewed files could not be found.')
+            private_values = (key, sec_contact, invitation)
+            path, _ = reviewed_bundle(folder, ticker, private_values=private_values)
+            finish('archiving', 'Research reviewed. Publishing the archive.', archive_path=path,
+                   folder=str(folder.relative_to(job_dir.resolve())))
+            archive(ticker, folder, path, private_values)
+        except ArchiveUnavailable:
+            finish('stopped', 'The GitHub archive is unavailable. No model calls were made.')
         except ArchiveError as exc:
             finish('stopped', str(exc))
         except core.BudgetExceeded as exc:
-            remember_costs(getattr(exc, 'folder', None))
+            with lock:
+                remember_costs(ticker, getattr(exc, 'folder', None))
             initial = re.search(r'allowance is below the \$([\d,.]+) known-context', str(exc))
             if initial:
                 finish('stopped', f'This memo needs at least ${initial.group(1)} of allowance to start. Nothing was charged.')
             else:
                 finish('stopped', 'The next step exceeds the approved allowance. Finished work is saved.')
-        except (OSError, TypeError, ValueError, RuntimeError) as exc:
-            remember_costs(getattr(exc, 'folder', None))
-            finish('stopped', 'The run stopped. OpenRouter records any calls that were made.')
+        except (AttributeError, OSError, TypeError, ValueError, RuntimeError, KeyError, IndexError) as exc:
+            with lock:
+                remember_costs(ticker, getattr(exc, 'folder', None))
+            message = ('The run stopped. OpenRouter records any calls that were made.' if charged_request else
+                       'The request stopped before any model calls.')
+            finish('stopped', message)
 
     class Handler(BaseHTTPRequestHandler):
         # Never log callback codes, form fields or authorizing headers.
@@ -206,7 +306,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                 return self.respond(200, PAGE.replace('__BUDGET__', f'{budget:.2f}'), html=True)
             if url.path == '/status' and self.authorized():
                 with lock:
-                    snapshot = dict(state)
+                    snapshot = {name: state[name] for name in ('status', 'message', 'url', 'costs') if name in state}
                 return self.respond(200, snapshot)
             if url.path.startswith('/oauth/'):
                 nonce = url.path.removeprefix('/oauth/')
@@ -215,7 +315,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                 except ValueError:
                     return self.respond(400, {'message': 'Invalid OpenRouter callback.'})
                 with lock:
-                    if (state['status'] != 'pending' or not pending
+                    if (closing or state['status'] != 'pending' or not pending
                             or not secrets.compare_digest(nonce.encode(), pending['nonce'].encode())
                             or monotonic() > pending['expires']):
                         return self.respond(403, {'message': 'This authorization link has expired.'})
@@ -224,15 +324,27 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                     if not code or len(code) > 4096:
                         state.update(status='ready', message='OpenRouter authorization did not complete.')
                         return self.respond(303, location='/')
-                    state.update(status='running', message='Preparing the memo. You can close this tab and return.')
-                Thread(target=work, args=(ticker, code, verifier), daemon=True).start()
+                    try:
+                        update_job('running', 'Preparing the memo. You can close this tab and return.', ticker=ticker)
+                    except OSError:
+                        state.update(status='ready', message='The worker could not save this authorization.')
+                        return self.respond(503, {'message': 'The worker could not save this authorization.'})
+                    start_worker(work, ticker, code, verifier)
                 return self.respond(303, location='/')
             return self.respond(403, {'message': 'Open your private invitation link.'})
 
         def do_POST(self):
-            if (self.path != '/start' or not self.authorized()
+            if (self.path not in ('/start', '/archive') or not self.authorized()
                     or self.headers.get('Origin') != origin):
                 return self.respond(403, {'message': 'Open your private invitation link.'})
+            if self.path == '/archive':
+                with lock:
+                    if closing or state['status'] != 'archive_pending':
+                        return self.respond(409, {'message': 'There is no finished package waiting for publication.'})
+                    folder = locate(state['ticker'], job_dir / state['folder'])
+                    update_job('archiving', 'Publishing the saved research package.')
+                    start_worker(archive, state['ticker'], folder, state['archive_path'], (sec_contact, invitation))
+                return self.respond(202, {'message': 'Publishing the saved research package.'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
                 if not 0 < size <= 1024:
@@ -248,7 +360,14 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             except preflight.PreflightError as exc:
                 return self.respond(400, {'message': str(exc)})
             with lock:
-                if state['status'] in ('running', 'complete', 'stopped'):
+                if closing or state['status'] not in ('ready', 'pending'):
+                    return self.respond(409, {'message': 'This invitation already started a request.'})
+            try:
+                archive_check(token())
+            except ArchiveError:
+                return self.respond(503, {'message': 'The GitHub archive is unavailable. No model calls were made.'})
+            with lock:
+                if closing or state['status'] not in ('ready', 'pending'):
                     return self.respond(409, {'message': 'This invitation already started a request.'})
                 nonce, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
                 pending.update(nonce=nonce, verifier=verifier, ticker=ticker, expires=monotonic() + 600)
@@ -259,15 +378,39 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                                'code_challenge': challenge, 'code_challenge_method': 'S256'})
             return self.respond(200, {'url': 'https://openrouter.ai/auth?' + query})
 
-    return ThreadingHTTPServer(address, Handler)
+    class WorkerServer(ThreadingHTTPServer):
+        def __init__(self):
+            self.ownership = ExitStack()
+            try:
+                self.ownership.enter_context(pipeline._lock(invitation_dir))
+                restore()
+                super().__init__(address, Handler)
+            except BaseException:
+                self.ownership.close()
+                raise
+
+        def server_close(self):
+            nonlocal closing
+            with lock:
+                closing = True
+            try:
+                super().server_close()
+                if worker is not None:
+                    worker.join()
+            finally:
+                self.ownership.close()
+
+    return WorkerServer()
 
 
 if __name__ == '__main__':
+    token_file = os.environ.get('MEMO_ARCHIVE_TOKEN_FILE')
     with create_server(
         address=(os.environ.get('MEMO_BIND', '127.0.0.1'), int(os.environ.get('PORT', '3000'))),
         origin=os.environ['MEMO_ORIGIN'], invitation=os.environ['MEMO_INVITATION'],
         budget=float(os.environ.get('MEMO_BUDGET', '10')),
         directory=os.environ.get('MEMO_OUTPUT', 'research-output/public-web'),
-        sec_contact=os.environ['SEC_CONTACT_EMAIL'], app_token=os.environ['MEMO_ARCHIVE_TOKEN'],
+        sec_contact=os.environ['SEC_CONTACT_EMAIL'],
+        app_token=(lambda: Path(token_file).read_text(encoding='utf-8').strip()) if token_file else os.environ['MEMO_ARCHIVE_TOKEN'],
     ) as server:
         server.serve_forever()

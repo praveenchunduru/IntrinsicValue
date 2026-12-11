@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import re
 from urllib.error import HTTPError
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
@@ -20,8 +20,10 @@ REQUIRED = ('memo.md', 'report.md', 'report.html', 'model.xlsx')
 OPTIONAL = ('report.pdf',)
 SENSITIVE_TEXT = re.compile(
     r'(?i)\b[\w.+%-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:sk-or-|gh[pousr]_|github_pat_)[\w-]+'
-    r'|file:/|/(?:Users|home|workspace|tmp)/|[a-z]:\\Users\\'
+    r'|file:/|[a-z]:\\Users\\'
 )
+LOCAL_PATH = re.compile(r'/(?:Users|home|workspace|tmp)/', re.I)
+HTTP_LINK = re.compile(r"https?://[^\s<>\"'()[\]{}\\]+", re.I)
 
 
 class ArchiveError(ValueError):
@@ -43,10 +45,26 @@ def _read_artifact(folder, name, limit):
     return data
 
 
+def _without_public_path(match):
+    url = match.group()
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    host = parts.hostname or ''
+    if (not re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}', host, re.I)
+            or host.endswith(('.local', '.localhost')) or parts.username is not None):
+        return url
+    # A path segment in a public citation is fine. Its query and fragment can
+    # still carry text copied from the local machine.
+    return f' {parts.query} {parts.fragment} '
+
+
 def _check_text(text, private_values):
     decoded = unquote(unescape(text))
     folded = decoded.casefold()
-    if SENSITIVE_TEXT.search(decoded) or any(value in folded for value in private_values):
+    if (SENSITIVE_TEXT.search(decoded) or any(value in folded for value in private_values)
+            or LOCAL_PATH.search(HTTP_LINK.sub(_without_public_path, decoded))):
         raise ArchiveError('The research package contains contact, credential or local-path text '
                            'and needs a privacy review.')
 
@@ -125,11 +143,9 @@ def _blob_sha(content):
     return hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest()
 
 
-def publish_completed_memo(folder, ticker, app_token, *, private_values=(), opener=urlopen):
-    """Publish the complete package atomically, with no requester metadata."""
+def _github_api(app_token, opener):
     if not re.fullmatch(r'ghs_[A-Za-z0-9_]+', app_token or ''):
         raise ArchiveError('The archive requires a repository publishing credential.')
-    path, bundle = reviewed_bundle(folder, ticker, private_values=(*private_values, app_token))
     url = f'https://api.github.com/repos/{REPOSITORY}'
     headers = {
         'Accept': 'application/vnd.github+json',
@@ -143,6 +159,27 @@ def publish_completed_memo(folder, ticker, app_token, *, private_values=(), open
         with opener(Request(url + route, data=data, headers=headers, method=method), timeout=30) as response:
             return json.loads(response.read(2_000_000))
 
+    return api
+
+
+def check_archive_access(app_token, *, opener=urlopen):
+    """Check target availability and Contents write access without updating a ref."""
+    api = _github_api(app_token, opener)
+    probe = b'IntrinsicValue archive access check\n'
+    try:
+        target = api(f'/git/ref/heads/{BRANCH}')['object']['sha']
+        saved = api('/git/blobs', {'content': base64.b64encode(probe).decode('ascii'), 'encoding': 'base64'}, 'POST')
+        if target and saved.get('sha') == _blob_sha(probe):
+            return
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        pass
+    raise ArchiveUnavailable('The GitHub archive did not confirm Contents write access.')
+
+
+def publish_completed_memo(folder, ticker, app_token, *, private_values=(), opener=urlopen):
+    """Publish the complete package atomically, with no requester metadata."""
+    api = _github_api(app_token, opener)
+    path, bundle = reviewed_bundle(folder, ticker, private_values=(*private_values, app_token))
     expected = {name: _blob_sha(content) for name, content in bundle.items()}
     try:
         parent = api(f'/git/ref/heads/{BRANCH}')['object']['sha']

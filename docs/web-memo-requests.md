@@ -26,8 +26,9 @@ charges by stage, with retained estimates shown separately.
 A run with open blocking findings stays out of the archive. The worker checks the
 files against their reviewed hashes and withholds publication if it finds contact,
 credential, or local-path text. If GitHub is unavailable, the finished files remain
-on the worker for an archive retry. Identical packages for the same ticker and day
-use one archive path.
+on the worker. Open the invitation and use **Retry GitHub archive** to publish
+them. This rechecks the saved package and makes zero model calls. Identical
+packages for the same ticker and day use one archive path.
 
 ## Running a private pilot
 
@@ -40,8 +41,9 @@ Set these values in the worker's private environment.
 | `MEMO_INVITATION` | A random URL-safe secret of at least 32 characters. Share only `<origin>/#<invitation>` with the tester |
 | `MEMO_BUDGET` | The displayed maximum in dollars per request. Defaults to $10 |
 | `SEC_CONTACT_EMAIL` | The service operator's contact for the SEC |
-| `MEMO_ARCHIVE_TOKEN` | A fresh installation credential scoped to Contents write access to this repository |
-| `MEMO_OUTPUT` | The private directory for run files, ideally on persistent storage |
+| `MEMO_ARCHIVE_TOKEN_FILE` | Private file containing the current GitHub installation token with Contents write access. The worker rereads it when checking or publishing to the archive |
+| `MEMO_ARCHIVE_TOKEN` | An installation token supplied directly for a short pilot. The file setting takes precedence |
+| `MEMO_OUTPUT` | The private directory for run files and invitation receipts. Use persistent storage and keep the same directory across restarts |
 | `PORT`, `MEMO_BIND` | Listener settings. The defaults are port 3000 and loopback |
 
 The OpenRouter key issued for the request is used in memory. Before making paid
@@ -50,9 +52,12 @@ If Balanced needs more allowance to start, the page gives the starting amount
 and the run stops without charges.
 Give the worker time to finish a full review even if the requester closes the tab.
 Use a proxy configuration that suppresses callback query strings and request
-headers in logs. The repository's rules for `main` must permit archive commits.
-The archive credential needs to stay valid until publication.
+headers in logs. The worker checks the archive branch and Contents write access
+before accepting a request. The repository's rules for `main` must permit the
+final archive commit. Keep the installation token current until publication.
 
-The pilot takes one paid request per invitation. To retry a GitHub publication,
-call `tools.public_memos.publish_completed_memo` on the saved run with a fresh
-archive credential. This uses the saved package and makes zero model calls.
+The pilot takes one paid request per invitation. The worker saves the invitation
+receipt before model work starts. After a restart, the invitation still shows
+the completed archive, a package awaiting publication, or an interrupted run
+with its saved charges and reservations. Interrupted research remains stopped
+on that invitation.
