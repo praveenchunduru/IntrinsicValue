@@ -26,6 +26,11 @@ is missing. [Claude Code Review workflow](https://code.claude.com/docs/en/code-r
 | A report or workbook failed review | A completed generation can still have a workbook check or independent-review finding open. | Assert that blocking findings keep the output in draft and that the workbook checks run on the generated model. [Report stage](../tests/public_runner/test_report_stage.py) |
 | Hosted consent and anonymous publication | The pilot still has open findings for spend reservation, restart recovery, archive access, spend display and source URLs. | Close each finding with a regression before a paid web pilot. Drive one approved request through the deployed intake and confirm all reviewed files reach GitHub without requester attribution. [Hosted pilot review](https://github.com/praveenchunduru/IntrinsicValue/pull/7#pullrequestreview-6291256257) |
 
+The long-report page-fill test on local Chrome for Testing 158.0.8127.107 found
+pages 12 and 34 had 20.3% and 26.5% unused space mid-section. The same test failed
+with the same measurements on the clean `1228e09` baseline. Keep the existing
+20% check while diagnosing the renderer and font combination.
+
 ## What to verify live
 
 Replay changes to code and state offline first. Before a paid trial, open the
