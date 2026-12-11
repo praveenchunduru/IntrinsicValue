@@ -459,6 +459,10 @@ def _research(args):
         raw = explain.redact(str(exc), key, args.sec_contact or '')
         if args.dry_run and raw.startswith('Set OPENROUTER_API_KEY'):
             folder = Path(getattr(exc, 'folder', None) or runs.find_run_folder(args.output, ticker, started) or args.output)
+            try:
+                runs.refresh_dry_run_notice(folder, ticker)
+            except (OSError, RuntimeError) as notice_error:
+                warn(f'Could not refresh the saved run notice: {notice_error}')
             say('Dry run finished: evidence was collected and the inputs passed their checks. Nothing was charged.')
             say(f'Files: {folder.resolve()}')
             say('To write the memo, save your key with python3 -m intrinsicvalue --setup and run the same command '

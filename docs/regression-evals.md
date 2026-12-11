@@ -1,0 +1,49 @@
+# Regression evaluations
+
+Treat a live failure as an evaluation case once it can be reproduced. Record the
+code revision, entry point, saved run state, expected outcome, and observed
+outcome. For a runner launched elsewhere, record the module path it actually
+loaded as well as the Git revision. Use the smallest representative filing
+facts or saved outputs as fixtures. Leave credentials and requester metadata
+outside the fixture.
+
+Review the diff and its surrounding code, verify each finding with a fixture or
+observed run, and rank confirmed findings on the PR. Use a reviewer separate from
+the author for spending, confidentiality and publication changes. For a fixed
+regression, check that its fixture fails on the affected version and passes
+after the fix. Keep a companion case that still stops when a required safeguard
+is missing. [Claude Code Review workflow](https://code.claude.com/docs/en/code-review#how-reviews-work)
+
+## Cases and evidence
+
+| Incident | Cause or boundary | Evaluation |
+| --- | --- | --- |
+| Broadcom stopped before paid work | The combined-debt tag held gross principal. The disclosed costs bridged it to carrying debt exactly. | Replay the reported values and verify that incomplete or conflicting bridges still stop. [Issuer shapes](../tests/public_runner/test_live_issuer_shapes.py) · [Broadcom fix](https://github.com/praveenchunduru/IntrinsicValue/pull/8) |
+| A Broadcom retry passed while its saved preview still showed the stop | The CLI returned after successful dry-run checks before refreshing the earlier failure notice. | Run a failing input check and a successful retry in the same folder. Check exit status, reported inputs, saved HTML, run listing and zero model requests together. [Dry-run retry](../tests/public_runner/test_budget_workflow.py) |
+| The full Microsoft browser run stopped at a $10 allowance | The known-context reservation for Balanced exceeded the configured allowance. | Check the over-budget path before model calls. Record the selected profile, starting allowance and actual billed usage separately. [Budget checks](../tests/public_runner/test_budget_workflow.py) |
+| An interrupted model request left uncertain spend | A request can incur a charge before a response reaches the runner. | Retain the reservation and confirm the resumed run counts it toward the same allowance. [Budget and resume checks](../tests/public_runner/test_budget_workflow.py) |
+| Chrome PDFs lost headings or showed ligatures and bad page breaks | The print output depended on renderer and font behavior under CI. | Inspect the generated PDF text, links, page numbers and table flow with Chrome. Recalculate workbook fixtures separately in LibreOffice. [Print checks](../tests/public_runner/test_report_print.py) · [CI jobs](../.github/workflows/public-runner.yml) |
+| A report or workbook failed review | A completed generation can still have a workbook check or independent-review finding open. | Assert that blocking findings keep the output in draft and that the workbook checks run on the generated model. [Report stage](../tests/public_runner/test_report_stage.py) |
+| Hosted consent and anonymous publication | The pilot still has open findings for spend reservation, restart recovery, archive access, spend display and source URLs. | Close each finding with a regression before a paid web pilot. Drive one approved request through the deployed intake and confirm all reviewed files reach GitHub without requester attribution. [Hosted pilot review](https://github.com/praveenchunduru/IntrinsicValue/pull/7#pullrequestreview-6291256257) |
+
+The long-report page-fill test on local Chrome for Testing 158.0.8127.107 found
+pages 12 and 34 had 20.3% and 26.5% unused space mid-section. The same test failed
+with the same measurements on the clean `1228e09` baseline. Keep the existing
+20% check while diagnosing the renderer and font combination.
+
+## What to verify live
+
+Replay changes to code and state offline first. Before a paid trial, open the
+intended web entry point as the requester and confirm it is reachable. Confirm
+the deployed revision and the spending allowance shown before approval.
+
+Use one fresh Balanced run with three forecasts and independent review for the
+first paid baseline. Record completion state, reviewed outputs, open findings,
+model calls and provider-reported charges by stage. Track unsettled reservations
+separately. The cost target is under $10 per completed run. Compare changes on
+the same ticker and dated inputs, with the same review requirements, before
+attributing savings or quality differences to a change.
+
+Offline tests verify the software with mocked model calls. A successful dry run
+verifies the free input checks. The paid run and review record supply the
+evidence for live completion, research quality and cost.

@@ -346,6 +346,21 @@ class Listing(unittest.TestCase):
             self.assertIn('Start one with', runs.format_list(runs.list_runs(temp), temp))
 
 
+    def test_dry_run_notice_preserves_review_bound_memo_and_html(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            memo = folder / 'memo.md'
+            preview = folder / 'memo.html'
+            memo.write_text('# MSFT: workflow update in progress\n\nReviewed artifact contents.\n')
+            preview.write_text('<p>Existing reviewed preview</p>')
+            (folder / 'state.json').write_text(json.dumps({
+                'completed_artifact_hashes': {'memo.md': 'saved-digest'},
+            }))
+            before = (memo.read_bytes(), preview.read_bytes())
+            runs.refresh_dry_run_notice(folder, 'MSFT')
+            self.assertEqual((memo.read_bytes(), preview.read_bytes()), before)
+
+
 class RevalueTable(unittest.TestCase):
     def test_table_shows_cases_and_change(self):
         results = {'currency': 'USD', 'market_price': 131.94, 'scenarios': {
