@@ -156,6 +156,38 @@ class ReportedIdentityTests(unittest.TestCase):
 class ReconciliationTests(unittest.TestCase):
     ALPHABET = {'CommercialPaper': 0, 'LongTermDebt': 49085, 'LongTermDebtCurrent': 1996,
                 'LongTermDebtNoncurrent': 46547, 'DebtInstrumentCarryingAmount': 49085, **LEASES}
+    BROADCOM = {'DebtLongtermAndShorttermCombinedAmount': 67120, 'DebtInstrumentCarryingAmount': 67120,
+                'DebtInstrumentUnamortizedDiscountPremiumAndDebtIssuanceCostsNet': [(1984, {}), (-1984, LATER_10Q)],
+                'DebtCurrent': 3152, 'LongTermDebtCurrent': 3152, 'LongTermDebtNoncurrent': 61984,
+                'LongTermDebtAndCapitalLeaseObligationsCurrent': 3152,
+                'LongTermDebtAndCapitalLeaseObligations': 61984}
+
+    def test_gross_principal_tagged_as_combined_financial_debt_reconciles_exactly(self):
+        result = report(self.BROADCOM)
+        bridge = result['net_debt_bridge']
+        self.assertTrue(result['coverage']['complete'])
+        self.assertEqual(result['coverage']['fields']['net_debt'], 'pinned')
+        self.assertEqual(bridge['debt'], 65136)
+        reconciliation = bridge['financial_debt_reconciliation']
+        self.assertEqual((reconciliation['gross_principal'], reconciliation['unamortized_discount_and_issuance_costs'],
+                          reconciliation['carrying_amount']), (67120, 1984, 65136))
+        self.assertNotIn(PRINCIPAL_POLICY, result['notes'])
+
+    def test_combined_gross_principal_requires_an_exact_independent_carrying_bridge(self):
+        unamortized = 'DebtInstrumentUnamortizedDiscountPremiumAndDebtIssuanceCostsNet'
+        cases = {
+            'no reported costs': {name: value for name, value in self.BROADCOM.items() if name != unamortized},
+            'inexact costs': {**self.BROADCOM, unamortized: 1950},
+            'the total does not match gross principal': {**self.BROADCOM, 'DebtInstrumentCarryingAmount': 67000},
+            'only a lease-inclusive carrying candidate': {
+                name: value for name, value in self.BROADCOM.items() if name != 'LongTermDebtNoncurrent'},
+            'distinct short-term borrowings': {**self.BROADCOM, 'DebtCurrent': 4152, 'ShortTermBorrowings': 1000},
+        }
+        for scenario, balance in cases.items():
+            with self.subTest(scenario=scenario):
+                result = report(balance)
+                self.assertEqual(result['coverage']['status'], 'conflicted')
+                self.assertFalse(result['net_debt_bridge'])
 
     def test_gross_principal_tagged_as_long_term_debt_reconciles_exactly_to_carrying_parts(self):
         # Alphabet reports the unamortized amount with either sign across filings.
