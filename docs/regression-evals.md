@@ -20,6 +20,7 @@ is missing. [Claude Code Review workflow](https://code.claude.com/docs/en/code-r
 | --- | --- | --- |
 | Broadcom stopped before paid work | The combined-debt tag held gross principal. The disclosed costs bridged it to carrying debt exactly. | Replay the reported values and verify that incomplete or conflicting bridges still stop. [Issuer shapes](../tests/public_runner/test_live_issuer_shapes.py) · [Broadcom fix](https://github.com/praveenchunduru/IntrinsicValue/pull/8) |
 | A Broadcom retry passed while its saved preview still showed the stop | The CLI returned after successful dry-run checks before refreshing the earlier failure notice. | Run a failing input check and a successful retry in the same folder. Check exit status, reported inputs, saved HTML, run listing and zero model requests together. [Dry-run retry](../tests/public_runner/test_budget_workflow.py) |
+| Broadcom reached paid forecasting with ten eligible fiscal years | Collection succeeded, and only the workbook builder checked its 15-year minimum. Adding predecessors gave 16 years and triggered the existing merger-successor rule. | Run the full pipeline on a fresh request and a saved run. Check that short history and unsupported scope both stop before the router, and that the saved valuation and charges survive. Verify that 15 years passes the history gate. [Report preflight checks](../tests/public_runner/test_report_stage.py) |
 | The full Microsoft browser run stopped at a $10 allowance | The known-context reservation for Balanced exceeded the configured allowance. | Check the over-budget path before model calls. Record the selected profile, starting allowance and actual billed usage separately. [Budget checks](../tests/public_runner/test_budget_workflow.py) |
 | An interrupted model request left uncertain spend | A request can incur a charge before a response reaches the runner. | Retain the reservation and confirm the resumed run counts it toward the same allowance. [Budget and resume checks](../tests/public_runner/test_budget_workflow.py) |
 | Microsoft stopped twice during paid collection on November 27 | Reasoning used most of the output allowance on two calls. | Verify provider settings and distinguish a truncated response from a valid response in the mocked client. [Reasoning and truncation checks](../tests/public_runner/test_crit_merge.py) · [Run history](audit-status.md#live-runs-on-the-change-set-2026-11-27) |
@@ -53,6 +54,24 @@ errors. [Offline end-to-end check](../tests/public_runner/test_offline_e2e.py)
 On `e734a60`, the Coca-Cola replay produced a 19-page PDF and a workbook that
 recalculated in LibreOffice with its master check at `OK` and zero formula
 errors. The draft checks found 25 minor items and zero major or blocking items.
+
+## What to verify offline
+
+Replay the full entry point as well as the component that failed. The report
+stage replay starts with a saved valuation. The pipeline tests start earlier and
+exercise whether a request reaches paid stages at all. Check both a fresh
+request and a copy of an interrupted run for changes to inputs, spending,
+saved state or publication. Keep the network fixtures at the SEC, market-data
+and provider boundaries where possible so the real parser, scope rule and
+workbook checks see the same inputs together.
+
+Cover representative filing shapes and use dated fixtures across revisions.
+When a new issuer exposes a gap, keep a narrow fixture for the underlying shape
+and an end-to-end case when the failure crossed stages. Include a supported case
+and a case that should stop. For report delivery, check the reviewed result,
+HTML, PDF and workbook independently. Paid tests are reserved for questions
+such as actual provider behavior, billing and the quality of freshly generated
+research.
 
 ## What to verify live
 
