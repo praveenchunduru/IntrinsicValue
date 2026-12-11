@@ -1100,9 +1100,9 @@ cache price. Sources from targeted research follow it uncached. The review and i
 finding check cache evidence and valuation, and the draft comes last, uncached, so a
 second review pays no new cache write for a changed draft. GPT-5.6 and GPT-6 caching is
 explicit, and each run keeps one provider through a session id. A plan sample after the
-first is reserved at the cache-read price once the ledger shows the prefix cached; a
-cache miss is recorded and every later reservation counts the actual charge. Floats in
-model-facing JSON are shown to six significant figures; saved files keep full
+first is estimated at the cache-read price once the ledger shows the prefix cached.
+The runner holds enough to cover a cache miss and counts the reported charge once
+it arrives. Floats in model-facing JSON are shown to six significant figures; saved files keep full
 precision, and the rounded figures join the figure trace. A plan repair that returns
 the rejected plan unchanged ends the loop, and repair reasons are saved with the run.
 
@@ -1178,7 +1178,8 @@ its usual stages (targeted research, the edit call, the fix call, the review and
 check) and the stages it adds only when needed: the edit retry when an edit fails, the
 forecast response when a finding concerns the forecast, and a rewrite when the forecast
 inputs change. `budget-preflight.json` records a usual-path and a worst-case
-reservation floor. Both are reservations, and neither predicts the bill.
+reservation floor. It also lists the extra hold for a possible cache miss on each
+repeated plan sample. Actual calls use their full context and provider-reported costs.
 
 `state.json.prompt_context_metrics` records `full_json_utf8_bytes` and
 `presentation_utf8_bytes` for the valuation context. The deterministic presentation

@@ -227,7 +227,9 @@ reservations (uncached input at the cache-write price, the full output limit of 
 the writer), within the default $20. The cached prefix lasts an hour, so a run that pauses longer
 pays the write again.
 
-The initial forecast estimate uses the cache-read price for repeated samples.
+The initial forecast estimate uses the cache-write price for the first sample's
+evidence prefix and the cache-read price for repeated samples. It lists the extra
+hold for a possible cache miss in `budget-preflight.json`.
 Before sending each sample, the runner also holds enough of the allowance to
 cover a cache miss at the catalog's write price. The ledger records the extra
 hold as `cache_miss_hold_usd` and replaces the total hold with OpenRouter's

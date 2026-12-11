@@ -63,7 +63,7 @@ class FakeRouter:
     forecasts_only=False
     def __init__(self,key,budget,ledger,checkpoint):
         self.budget,self.ledger,self.checkpoint=budget,ledger,checkpoint
-    def estimate(self,model,prompt,max_tokens=6000,web=False):
+    def estimate(self,model,prompt,max_tokens=6000,*,web=False,prefix='',cached=False):
         return .01
     def validate_models(self,models):
         pass

@@ -2240,17 +2240,21 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
     a finding concerns the forecast or an edit fails (forecast response, rewrite).
     """
     context = _evidence_context(state['sources'])
-    def priced(stage, model, prompt, tokens, web=False, cached_prefix=None):
+    def priced(stage, model, prompt, tokens, web=False, *, prefix='', cached=False):
         # Reasoning tokens are reserved on top of the output limit, as the router does.
         catalog=getattr(router,'catalog',{}) or {}
         if core.reasoning_request(catalog.get(model),model,core.reasoning_budget(stage)) is not None:
             tokens+=core.reasoning_budget(stage)
-        # A later plan sample resends a prefix the first one wrote: its prefix is priced at the cache-read price.
-        extra={'prefix':cached_prefix,'cached':True} if cached_prefix else {}
-        return {'stage':stage, 'model':model, 'known_prompt_utf8_bytes':len(prompt.encode()+(cached_prefix or '').encode()),
-                'max_completion_tokens':tokens, 'web_search':web,
-                **({'prefix_reserved_at':'cache_read'} if cached_prefix else {}),
-                'reservation_floor_usd':router.estimate(model,prompt,tokens,web=web,**extra)}
+        # Show the extra hold for a cache miss separately from the cached estimate.
+        extra = {'prefix': prefix, 'cached': cached} if prefix else {}
+        row = {'stage': stage, 'model': model, 'known_prompt_utf8_bytes': len(prompt.encode()) + len(prefix.encode()),
+               'max_completion_tokens': tokens, 'web_search': web,
+               **({'prefix_reserved_at': 'cache_read'} if cached else {}),
+               'reservation_floor_usd': router.estimate(model, prompt, tokens, web=web, **extra)}
+        if cached:
+            write_hold = router.estimate(model, prompt, tokens, web=web, prefix=prefix)
+            row['cache_miss_hold_usd'] = max(0.0, write_hold - row['reservation_floor_usd'])
+        return row
     stages = []
     def add(*args, **kwargs):
         stages.append(priced(*args, **kwargs))
@@ -2264,12 +2268,10 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
     if not supplied_model or (outputs['memo'] and not supplied_memo):
         add('evidence_synthesis',easy,'Build a dated evidence table.\nEvidence:\n'+context,EVIDENCE_SYNTHESIS_TOKENS)
     if not supplied_model:
-        add('valuation_plan',strong,'Build an investment valuation plan.\n'+
-            FORECAST_SCHEMA+UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE+'\nEvidence:\n'+context,FORECAST_TOKENS)
-        # Later samples resend the evidence prefix the first one writes: reserved at the cache-read price.
-        for sample in range(2,plan_samples+1):
-            add(_plan_stage_name(sample),strong,'Build an investment valuation plan.\n'+FORECAST_SCHEMA+
-                UNDERWRITING_GUIDANCE+PLAN_SOURCE_RULE,FORECAST_TOKENS,cached_prefix=_evidence_prefix(context))
+        plan_prompt = 'Build an investment valuation plan.\n' + FORECAST_SCHEMA + UNDERWRITING_GUIDANCE + PLAN_SOURCE_RULE
+        evidence_prefix = _evidence_prefix(context)
+        for sample in range(1, plan_samples + 1):
+            add(_plan_stage_name(sample), strong, plan_prompt, FORECAST_TOKENS, prefix=evidence_prefix, cached=sample > 1)
     valuation = ''
     if state.get('valuation') is not None and state.get('plan'):
         valuation = _model_valuation_context(state['plan'],state['valuation'])
@@ -2319,9 +2321,9 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
             'basis':'Uncached UTF-8 byte reservations at maximum catalog price tiers and configured output limits. '
                     'Only currently known context is included. Future search results, synthesis, forecasts, '
                     'computed valuation and memo text can increase reservations; this floor is not a completion guarantee or predicted bill.'+
-                    (' A later plan sample is reserved at the cache-read price; if the provider misses the cache it is '
-                     'billed at the cache-write price, the ledger records the shortfall, and every later reservation '
-                     'counts the actual charge.' if plan_samples>1 else ''),
+                    (' Later plan estimates assume a cache read. Before sending a sample, the runner holds enough to '
+                     'cover a cache write. The ledger replaces the hold with the reported charge when available.'
+                     if plan_samples>1 else ''),
             'budget_usd':router.budget, 'known_context_reservation_floor_usd':floor,
             'suggested_total_allowance_usd':suggested if suggested<=100 else None,
             'max_revisions':max_revisions, 'passed':router.budget>=floor, 'stages':stages,
