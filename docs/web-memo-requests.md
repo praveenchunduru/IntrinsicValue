@@ -8,7 +8,7 @@ results to the local output folder.
 
 Open your private invitation in a browser. Enter a stock ticker and approve the
 displayed OpenRouter limit and public posting. OpenRouter handles sign-in and bills
-your OpenRouter account. The form asks for the ticker and your approval. The worker
+your OpenRouter account. Keep the one-day key expiry shown on OpenRouter. The worker
 uses the service's own contact address for SEC filings.
 
 An external agent can open the same invitation with a ticker prefilled. Use
@@ -47,7 +47,8 @@ Set these values in the worker's private environment.
 | `PORT`, `MEMO_BIND` | Listener settings. The defaults are port 3000 and loopback |
 
 The OpenRouter key issued for the request is used in memory. Before making paid
-calls, the worker verifies the key has a spending limit within the approved amount.
+calls, the worker verifies that OpenRouter reports a spending limit within the
+approved amount and a key expiry within one day. [OpenRouter authorization settings](https://openrouter.ai/docs/guides/overview/auth/oauth#authorization-url-parameters)
 If Balanced needs more allowance to start, the page gives the starting amount
 and the run stops without charges.
 Give the worker time to finish a full review even if the requester closes the tab.

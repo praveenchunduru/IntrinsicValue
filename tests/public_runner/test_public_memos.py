@@ -1,5 +1,6 @@
 import base64
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http.client import HTTPConnection
 import io
@@ -24,6 +25,11 @@ INVITATION = 'test_private_invitation_' + 'x' * 32
 APP_TOKEN = 'ghs_fixtureapp'
 KEY = 'sk-or-fixture-key'
 CONTACT = 'service@example.org'
+
+
+def short_lived_key():
+    expires = datetime.now(timezone.utc) + timedelta(days=1)
+    return {'limit_remaining': 10, 'expires_at': expires.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
 
 
 def finished_run(folder, *, body=BODY, complete=True, workbook_creator='IntrinsicValue', pdf=True):
@@ -223,7 +229,7 @@ class HostedFlowTests(unittest.TestCase):
             return public_memos.publish_completed_memo(*args, opener=github, **kwargs)
 
         with tempfile.TemporaryDirectory() as temp, web_worker(
-            temp, exchange=exchange, key_check=Mock(return_value={'limit_remaining': 10}),
+            temp, exchange=exchange, key_check=Mock(return_value=short_lived_key()),
             research=research, publish=publish,
             archive_check=lambda token: public_memos.check_archive_access(token, opener=github),
         ) as request:
@@ -246,6 +252,7 @@ class HostedFlowTests(unittest.TestCase):
             self.assertEqual(auth.netloc, 'openrouter.ai')
             parameters = parse_qs(auth.query)
             self.assertEqual(parameters['limit'], ['10'])
+            self.assertEqual(parameters['expiration'], ['1-day'])
             self.assertEqual(parameters['code_challenge_method'], ['S256'])
             callback = urlsplit(parameters['callback_url'][0]).path + '?code=one-time-code'
             research.assert_not_called()
@@ -269,6 +276,23 @@ class HostedFlowTests(unittest.TestCase):
             digest = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
             self.assertEqual(parameters['code_challenge'], [digest])
 
+    def test_openrouter_must_confirm_a_short_expiry_before_paid_research(self):
+        now = datetime.now(timezone.utc)
+        expiries = (None, 'invalid', now.replace(tzinfo=None).isoformat(),
+                    (now - timedelta(seconds=1)).isoformat(), (now + timedelta(days=7)).isoformat())
+        for expiry in expiries:
+            with self.subTest(expiry=expiry), tempfile.TemporaryDirectory() as directory:
+                research, publish = Mock(), Mock()
+                with web_worker(directory, exchange=Mock(return_value=KEY), research=research, publish=publish,
+                                key_check=Mock(return_value={'limit_remaining': 10, 'expires_at': expiry})) as request:
+                    self.authorize(request)
+                    result = self.result(request)
+                    self.assertEqual(result['status'], 'stopped')
+                    self.assertIn('expires within one day', result['message'])
+                    self.assertNotIn('costs', result)
+                research.assert_not_called()
+                publish.assert_not_called()
+
     def test_read_only_archive_stops_before_openrouter_authorization(self):
         github = FakeGitHub(writable=False)
         exchange, research = Mock(), Mock()
@@ -289,7 +313,7 @@ class HostedFlowTests(unittest.TestCase):
 
         research = Mock(side_effect=fail)
         exchange = Mock(return_value=KEY)
-        settings = dict(exchange=exchange, key_check=Mock(return_value={'limit_remaining': 10}), research=research)
+        settings = dict(exchange=exchange, key_check=Mock(return_value=short_lived_key()), research=research)
         with tempfile.TemporaryDirectory() as directory:
             with web_worker(directory, **settings) as request:
                 self.authorize(request)
@@ -311,7 +335,7 @@ class HostedFlowTests(unittest.TestCase):
         research = Mock(side_effect=lambda ticker, key, cap, directory: finished_run(Path(directory)))
         exchange = Mock(return_value=KEY)
         unavailable = Mock(side_effect=public_memos.ArchiveUnavailable('Archive is down'))
-        settings = dict(exchange=exchange, key_check=Mock(return_value={'limit_remaining': 10}), research=research)
+        settings = dict(exchange=exchange, key_check=Mock(return_value=short_lived_key()), research=research)
         github = FakeGitHub()
         publisher = Mock(side_effect=lambda *a, **k: public_memos.publish_completed_memo(*a, opener=github, **k))
         with tempfile.TemporaryDirectory() as directory, patch.object(hosted_memo, 'sleep'):
