@@ -1554,11 +1554,11 @@ class ReportHistoryPreflightTests(unittest.TestCase):
             def history(self, cik, as_of=None, dossier=None):
                 return R.history_with_predecessors(cik, collect, dossier, lambda: predecessors)
 
-        collector = Collector({'dossier': {'cik': 1730168}})
+        collector = Collector({'dossier': {'cik': 99}})
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
                 pipeline.core, 'Router', side_effect=RuntimeError('model router reached')) as router:
             def run(key):
-                return pipeline.run('AVGO', key, directory=tmp, report=True, memo=False,
+                return pipeline.run('MSFT', key, directory=tmp, report=True, memo=False,
                                     report_collector=collector, pdf=False)
 
             with self.assertRaisesRegex(R.ReportStageError, '10 fiscal years; the workbook needs fifteen') as dry:
@@ -1971,12 +1971,91 @@ class PredecessorTests(unittest.TestCase):
         value = R.history_with_predecessors(2115436, collect, {'predecessor': {'cik': 34088}}, lambda: [])
         self.assertEqual(seen, [(34088,)])                         # a succession the dossier followed
         seen.clear()
-        value = R.history_with_predecessors(1730168, collect, None, lambda: [1649338])
-        self.assertEqual(seen, [(), (1649338,)])                   # the SEC record's 8-K12B registrant
+        value = R.history_with_predecessors(1730168, collect)
+        self.assertEqual(seen, [(1649338, 1441634)])              # the reviewed Broadcom and Avago chain
+        seen.clear()
+        value = R.history_with_predecessors(98, collect, None, lambda: [97])
+        self.assertEqual(seen, [(), (97,)])                       # the SEC record's 8-K12B registrant
         seen.clear()
         value = R.history_with_predecessors(99, collect, None, lambda: [])
         self.assertEqual(seen, [()])
         self.assertIn('13 fiscal years of the 16', value['gaps'][-1]['reason'])   # the shortfall is stated
+
+
+class BroadcomContinuityTests(unittest.TestCase):
+    def setUp(self):
+        from investmentideas import history
+        self.history = history
+        self.facts = json.loads((FIX.parent / 'broadcom-continuity.json').read_text(encoding='utf-8'))
+        self.predecessors = [(cik, self.facts[str(cik)]) for cik in (1649338, 1441634)]
+
+    def reconcile(self, predecessors=None, as_of='2026-12-10'):
+        return self.history._reporting_continuity(1730168, self.facts['1730168'],
+                                                  self.predecessors if predecessors is None else predecessors, as_of)
+
+    def test_declared_transitions_reconcile_the_same_period_in_both_filings(self):
+        edges = self.reconcile()
+        self.assertEqual(len(edges), 2)
+        latest, older = edges
+        self.assertEqual(latest['comparison_end'], '2017-10-29')
+        self.assertEqual(latest['overlap']['revenue'], {'before': 17_636_000_000, 'after': 17_636_000_000})
+        self.assertEqual(older['comparison_end'], '2015-11-01')
+        self.assertEqual(older['overlap']['assets'], {'before': 10_592_000_000, 'after': 10_515_000_000})
+        self.assertEqual(older['overlap']['liabilities'], {'before': 5_878_000_000, 'after': 5_801_000_000})
+        self.assertEqual(older['overlap']['shares'], {'before': 276_259_120, 'after': 276_259_120})
+        self.assertEqual(older['balance_reduction_usd'], 77_000_000)
+        text = self.history.reporting_continuity_note({'reporting_continuity': edges})
+        self.assertIn('Years before FY2016 show Avago', text)
+        self.assertIn('Growth across that year includes the acquisition', text)
+        self.assertIn('retained Broadcom Limited', text)
+
+    def test_incomplete_or_changed_comparatives_do_not_open_scope(self):
+        self.assertEqual(self.reconcile(self.predecessors[:1]), [])
+        self.assertEqual(self.reconcile(as_of='2018-12-20'), [])
+        rows = self.facts['1730168']['facts']['us-gaap']['CommonStockSharesOutstanding']['units']['shares']
+        rows[0]['val'] += 1
+        self.assertEqual(self.reconcile(), [])
+        signals = {'predecessors': [1649338, 1441634]}
+        self.assertEqual(self.history.scope_shape({}, '2026-12-10', signals)[0], 'merger_successor')
+        signals['continuity_verified_cik'] = 1730168
+        self.assertIsNone(self.history.scope_shape({}, '2026-12-10', signals))
+        other = dict(signals, predecessors=[1649338, 17])
+        self.assertEqual(self.history.scope_shape({}, '2026-12-10', other)[0], 'merger_successor')
+        change = dict(signals, entity_change=(2017, 'older', 'newer'))
+        self.assertEqual(self.history.scope_shape({}, '2026-12-10', change)[0], 'merger_successor')
+        self.assertEqual(self.history.scope_shape({}, '2026-12-10', dict(signals, shell_covers=['2025-10-01']))[0],
+                         'spac_born')
+
+    def test_previously_saved_scope_stop_recollects_the_reviewed_history(self):
+        years = [{'fiscal_year': year} for year in range(2010, 2026)]
+        original = {'cik': 1730168, 'fiscal_years': years,
+                    'filer_scope': {'supported': False, 'category': 'merger_successor'}}
+        refreshed = dict(original, reporting_continuity_checked=True, reporting_continuity=self.reconcile(),
+                         filer_scope={'supported': True, 'category': 'operating'})
+        collector = R.SavedCollector({'dossier': {'cik': 1730168}, 'history': refreshed})
+        state = {'ticker': 'AVGO', 'outputs': {'report': True},
+                 'report': {'status': 'out_of_scope', 'inputs': {'history': {'status': 'ok'}}}}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            R._save(folder / R.INPUTS / 'history.json', original)
+            R.collect_before_plan(folder, state, 'AVGO', collector=collector)
+            self.assertEqual(R._load_input(folder, state, 'history'), refreshed)
+
+    def test_fy2016_eps_uses_the_numerator_from_the_same_filing(self):
+        accession = '0001730168-18-000084'
+
+        def line(value, source=accession):
+            return {'values': {'2016': value}, 'sources': {'2016': {'accession': source}}}
+
+        lines = {'diluted_eps': line(-4.86), 'diluted_shares': line(383_000_000),
+                 'net_income': line(-1_739_000_000), 'net_income_to_common': line(-1_739_000_000),
+                 'diluted_eps_numerator': line(-1_861_000_000)}
+        calendar = [{'fiscal_year': 2016}]
+        self.history._check_eps_identity(lines, calendar, [])
+        self.assertEqual(lines['diluted_shares']['sources']['2016']['eps_check']['numerator_line'], 'diluted_eps_numerator')
+        lines['diluted_eps_numerator'] = line(-1_861_000_000, '0001649338-16-000151')
+        self.history._check_eps_identity(lines, calendar, [])
+        self.assertEqual(lines['diluted_shares']['sources']['2016']['eps_check']['status'], 'failed')
 
 
 class WebAndRerenderTests(unittest.TestCase):

@@ -1356,6 +1356,21 @@ class EvaluatorTest(unittest.TestCase):
         self.assertEqual(got['A3'], 'n.a.')
 
 
+class AggregateForecastTests(unittest.TestCase):
+    def test_aggregate_forecast_keeps_its_research_and_development_path(self):
+        from types import SimpleNamespace
+        from investmentideas import workbook_model as model
+        definitions = {name: {'growth_rates': [.05] * 10, 'ebit_margins': [.20] * 10, 'rnd_share_path': [.17] * 10}
+                       for name, _ in model.SCENARIOS}
+        builder = SimpleNamespace(run=SimpleNamespace(operating=None, plan={}, definitions=definitions))
+        sheet = mock.Mock()
+        sheet.k = {f'{label}{i}': offset + i for label, offset in (('g', 10), ('m', 20), ('d', 30)) for i in range(3)}
+        model.build_operating(builder, sheet)
+        for row in (30, 31, 32):
+            sheet.v.assert_any_call('G', row, .17, W.F_PCT)
+            sheet.v.assert_any_call('P', row, .17, W.F_PCT)
+
+
 class HistoryLeaseRateLineTest(unittest.TestCase):
     """history.py reads roic.py's operating-lease rate (a pure ratio), so Historicals can rebuild lease interest."""
 

@@ -579,7 +579,9 @@ def build_checks(b):
     if getattr(b, 'segment_oi_ties', False):
         test('Segments tie to reported operating income', '$m', H.link('seg_gap_sum', 'S'), I.link('none'), 'tol_m', F_M, 'Every year whose segment note reconciles')
     if 'eps_gap_max' in H.k:
-        test('Earnings per share equal net income over diluted shares', '$', H.link('eps_gap_max', 'S'), I.link('none'), 'tol_ps', F_PS,
+        label = ('Earnings per share equal the earnings numerator over diluted shares' if 'eps_numerator' in H.k else
+                 'Earnings per share equal net income over diluted shares')
+        test(label, '$', H.link('eps_gap_max', 'S'), I.link('none'), 'tol_ps', F_PS,
              'Largest gap of fifteen years, within a cent of rounding')
     test('Each year end falls a year after the one before', 'count', H.link('fy_seq_n', 'S'), H.link('fy_seq_of', 'S'), 'tol_c', F_CNT,
          'Years passing against years tested')

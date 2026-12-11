@@ -13,6 +13,9 @@ report, and a report with an open blocking finding says "Not final" on page 1.
   - SPAC-born registrants, merger successors and Up-C structures.
 - The refusal reads the company's own filings and figures. A filing the pipeline cannot read can let one of those
   shapes through.
+- A reviewed predecessor chain can qualify when the issuer's filings establish accounting continuity and the shared
+  annual figures reconcile. The workbook and report label any acquisition that changes comparability. The merger-scope
+  checks still apply when an additional reporting-entity change is detected.
 
 ## Financial history
 
