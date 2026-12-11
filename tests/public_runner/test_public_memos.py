@@ -358,13 +358,22 @@ class HostedFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             digest = hashlib.sha256(INVITATION.encode()).hexdigest()
             invite = Path(directory) / ('invitation-' + digest)
-            finished_run(invite / 'research' / 'MSFT' / 'full-fixture', complete=False)
+            folder = finished_run(invite / 'research' / 'MSFT' / 'full-fixture', complete=False)
+            usage_path = folder / 'usage.json'
+            ledger = json.loads(usage_path.read_text())
+            run_path = folder / 'state.json'
+            run = json.loads(run_path.read_text())
+            run_path.write_text(json.dumps(dict(run, ledger=ledger)))
+            # The worker stopped after saving the run and before refreshing the usage export.
+            usage_path.write_text(json.dumps(ledger[:1]))
             (invite / 'job.json').write_text(json.dumps({'status': 'running', 'ticker': 'MSFT', 'message': 'Preparing'}))
             with web_worker(directory, exchange=exchange, research=research) as request:
                 state = self.result(request)
                 self.assertEqual(state['status'], 'stopped')
                 self.assertIn('restarted during research', state['message'])
                 self.assertEqual(state['costs']['totals']['request_count'], 2)
+                self.assertEqual(state['costs']['totals']['known_usage_cost_usd'], .42)
+                self.assertEqual(state['costs']['totals']['retained_estimates_usd'], .25)
                 code, _, _ = request('/start', method='POST', authorized=True, payload={'ticker': 'MSFT', 'approved': True})
                 self.assertEqual(code, 409)
             exchange.assert_not_called()
