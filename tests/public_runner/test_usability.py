@@ -273,12 +273,16 @@ class CommandLine(unittest.TestCase):
             folder = Path(temp) / 'MSFT' / 'full-x'
             folder.mkdir(parents=True)
             (folder / 'memo.md').write_text('# MSFT\n\n| a | b |\n|---|---|\n| 1 | 2 |\n')
+            ledger = [{'stage': 'full_draft', 'status': 'complete', 'charged_or_reserved_usd': 4.2,
+                       'usage': {'cost': 4.2}},
+                      {'stage': 'review_0', 'status': 'pending', 'charged_or_reserved_usd': .3}]
             (folder / 'state.json').write_text(json.dumps({'version': 'full-2', 'ticker': 'MSFT', 'complete': False,
-                                                           'quality_status': 'unresolved_findings', 'ledger': []}))
+                                                           'quality_status': 'unresolved_findings', 'ledger': ledger}))
             (folder / 'valuation.json').write_text(json.dumps({'currency': 'USD', 'market_price': 400.0, 'scenarios': {
                 'bear': {'per_share_value': 200.0}, 'base': {'per_share_value': 300.0}, 'bull': {'per_share_value': 380.0}}}))
-            (folder / 'cost-summary.json').write_text(json.dumps({'totals': {'total_charged_or_reserved_usd': 4.5,
-                                                                             'known_usage_cost_usd': 4.2, 'retained_estimates_usd': 0.3}}))
+            (folder / 'usage.json').write_text(json.dumps(ledger[:1]))
+            (folder / 'cost-summary.json').write_text(json.dumps({'totals': {'total_charged_or_reserved_usd': 4.2,
+                                                                             'known_usage_cost_usd': 4.2, 'retained_estimates_usd': 0}}))
             code, out, err, _ = run_cli(['MSFT', '--output', temp], {'OPENROUTER_API_KEY': KEY, 'SEC_CONTACT_EMAIL': EMAIL},
                                         runner=Mock(return_value=folder))
             self.assertTrue((folder / 'memo.html').is_file())
@@ -322,6 +326,14 @@ class CommandLine(unittest.TestCase):
 
 
 class Listing(unittest.TestCase):
+    def test_an_old_run_without_a_ledger_uses_its_saved_cost_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / 'state.json').write_text('{"ticker": "MSFT"}')
+            (folder / 'cost-summary.json').write_text(json.dumps({'totals': {'total_charged_or_reserved_usd': 4.5,
+                                                                             'known_usage_cost_usd': 4.2, 'retained_estimates_usd': .3}}))
+            self.assertEqual(runs.cost_of(folder), {'total': 4.5, 'known': 4.2, 'held': .3})
+
     def test_list_shows_runs_newest_first(self):
         with tempfile.TemporaryDirectory() as temp:
             for ticker, status, base in (('KO', 'reviewed_draft', 41.45), ('WMT', 'needs_review', 35.7)):

@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from investmentideas import core, pipeline, preflight
 from investmentideas.costs import cost_summary
-from investmentideas.runs import find_run_folder
+from investmentideas.runs import find_run_folder, saved_ledger
 from investmentideas.sec_http import sec_contact_scope
 from tools.public_memos import (ArchiveError, ArchiveUnavailable, BRANCH, REPOSITORY, check_archive_access,
                                publish_completed_memo, reviewed_bundle)
@@ -184,11 +184,8 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         if folder is None:
             return
         try:
-            path = folder / 'usage.json'
-            with path.open('rb') as stream:
-                ledger = json.loads(stream.read(5_000_000))
-            summary = cost_summary(ledger)
-        except (OSError, TypeError, ValueError):
+            summary = cost_summary(saved_ledger(folder))
+        except ValueError:
             return
         state['costs'] = {'totals': summary['totals'], 'by_stage': summary['by_stage'], 'by_model': summary['by_model']}
 

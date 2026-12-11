@@ -31,7 +31,7 @@ def _read_json(path, limit=25_000_000):
         if path.stat().st_size > limit:
             return None
         return json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -49,18 +49,21 @@ def per_share(value, currency='USD'):
     return (f'${value:,.2f}' if currency in (None, 'USD') else f'{currency} {value:,.2f}')
 
 
-def cost_of(folder):
+def saved_ledger(folder, *, state=None):
+    """Read the checkpointed ledger first, before its separately written export."""
+    folder = Path(folder)
+    if state is None:
+        state = _read_json(folder / 'state.json')
+    ledger = state.get('ledger') if isinstance(state, dict) else None
+    if isinstance(ledger, list):
+        return ledger
+    return _read_json(folder / 'usage.json', 5_000_000)
+
+
+def cost_of(folder, *, state=None):
     """{'total', 'known', 'held'} in dollars from the run's cost files, or None."""
     folder = Path(folder)
-    summary = _read_json(folder / 'cost-summary.json', 5_000_000)
-    totals = summary.get('totals') if isinstance(summary, dict) else None
-    if isinstance(totals, dict) and _number(totals.get('total_charged_or_reserved_usd')) is not None:
-        return {'total': totals['total_charged_or_reserved_usd'], 'known': _number(totals.get('known_usage_cost_usd')) or 0.0,
-                'held': _number(totals.get('retained_estimates_usd')) or 0.0}
-    ledger = _read_json(folder / 'usage.json', 5_000_000)
-    if not isinstance(ledger, list):
-        state = _read_json(folder / 'state.json')
-        ledger = state.get('ledger') if isinstance(state, dict) else None
+    ledger = saved_ledger(folder, state=state)
     if isinstance(ledger, list):
         rows = [row for row in ledger if isinstance(row, dict)]
         charges = [_number(row.get('charged_or_reserved_usd')) for row in rows]
@@ -69,6 +72,11 @@ def cost_of(folder):
                         for row in rows if row.get('status') in ('complete', 'received', 'incomplete'))
             total = sum(charges)
             return {'total': total, 'known': min(known, total), 'held': max(total - known, 0.0)}
+    summary = _read_json(folder / 'cost-summary.json', 5_000_000)
+    totals = summary.get('totals') if isinstance(summary, dict) else None
+    if isinstance(totals, dict) and _number(totals.get('total_charged_or_reserved_usd')) is not None:
+        return {'total': totals['total_charged_or_reserved_usd'], 'known': _number(totals.get('known_usage_cost_usd')) or 0.0,
+                'held': _number(totals.get('retained_estimates_usd')) or 0.0}
     return None
 
 
@@ -142,7 +150,7 @@ def summarize(folder):
     return {'folder': folder, 'ticker': state.get('ticker') or folder.parent.name, 'full': full,
             'status': code or 'in_progress', 'label': label, 'detail': detail,
             'complete': bool(state.get('complete')), 'started': when, 'updated': updated,
-            'cost': cost_of(folder), **headline(folder),
+            'cost': cost_of(folder, state=state), **headline(folder),
             'memo': memo if memo.is_file() else None, 'html': html if html.is_file() else None,
             **_report_files(folder), **_report_status(state)}
 
