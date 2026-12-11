@@ -937,6 +937,69 @@ SCOPE_CATEGORIES = ('operating', 'foreign', 'no_us_gaap_facts', 'partnership_or_
 SCOPE_TRUST_SHARE = .50          # a blank-check company's trust account is most of its assets
 SCOPE_RESTATED_ASSETS = .10      # a balance sheet restated by a tenth of its total is another entity's
 SCOPE_WINDOW_YEARS = 16
+
+# The successor 10-Ks explicitly identify the accounting predecessors. Each
+# transition also has to reconcile on its shared annual period before use.
+_REVIEWED_TRANSITIONS = {1730168: (
+    {'predecessor': 1649338, 'successor': 1730168, 'effective': '2018-04-04',
+     'before': '0001649338-17-000158', 'after': '0001730168-18-000084',
+     'document': 'avgo-11042018x10k.htm', 'start': '2016-10-31', 'end': '2017-10-29', 'balance_reduction': 0,
+     'note': "The April 2018 redomiciliation retained Broadcom Limited's historical accounting basis."},
+    {'predecessor': 1441634, 'successor': 1649338, 'effective': '2016-02-01',
+     'before': '0001441634-15-000089', 'after': '0001649338-16-000151',
+     'document': 'avgo-10302016x10k.htm', 'start': '2014-11-03', 'end': '2015-11-01', 'balance_reduction': 77_000_000,
+     'note': 'Years before FY2016 show Avago. FY2016 includes the acquired Broadcom business from February 1. '
+             'Growth across that year includes the acquisition.'},
+)}
+
+
+def reviewed_predecessor_ciks(cik):
+    """The candidate chain in successor-to-predecessor order. Collection still has to reconcile it."""
+    return tuple(transition['predecessor'] for transition in _REVIEWED_TRANSITIONS.get(cik, ()))
+
+
+def reporting_continuity_note(history):
+    """The comparability disclosures for a reconciled historical series, oldest first."""
+    edges = (history or {}).get('reporting_continuity') or []
+    return ' '.join(edge['note'] for edge in reversed(edges))
+
+
+def _overlap_fact(payload, concepts, unit, accession, start, end, as_of):
+    gaap = ((payload.get('facts') or {}).get('us-gaap') or {})
+    values = {row['val'] for concept in concepts for kind, row in _rows(gaap, concept, as_of=as_of)
+              if kind == unit and row['accn'] == accession and row.get('start') == start and row['end'] == end}
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _reporting_continuity(cik, payload, predecessors, as_of):
+    """An exact SEC filing bridge for each reviewed transition, or an empty result."""
+    transitions = _REVIEWED_TRANSITIONS.get(cik, ())
+    if not transitions or tuple(other for other, _ in predecessors) != reviewed_predecessor_ciks(cik):
+        return []
+    records = {cik: payload, **dict(predecessors)}
+    reconciled = []
+    for edge in transitions:
+        values = {}
+        for name, concepts, unit, start in (
+            ('revenue', ('SalesRevenueNet', 'Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax'), 'USD', edge['start']),
+            ('assets', ('Assets',), 'USD', None),
+            ('liabilities', ('Liabilities',), 'USD', None),
+            ('equity', ('StockholdersEquity',), 'USD', None),
+            ('shares', ('CommonStockSharesOutstanding',), 'shares', None),
+        ):
+            prior = _overlap_fact(records[edge['predecessor']], concepts, unit, edge['before'], start, edge['end'], as_of)
+            after = _overlap_fact(records[edge['successor']], concepts, unit, edge['after'], start, edge['end'], as_of)
+            reduction = edge['balance_reduction'] if name in ('assets', 'liabilities') else 0
+            if prior is None or after is None or prior - after != reduction:
+                return []
+            values[name] = {'before': prior, 'after': after}
+        accession = edge['after'].replace('-', '')
+        reconciled.append({'predecessor_cik': edge['predecessor'], 'successor_cik': edge['successor'],
+                           'effective_date': edge['effective'], 'comparison_end': edge['end'],
+                           'predecessor_accession': edge['before'], 'successor_accession': edge['after'],
+                           'balance_reduction_usd': edge['balance_reduction'], 'overlap': values, 'note': edge['note'],
+                           'url': f"https://www.sec.gov/Archives/edgar/data/{edge['successor']}/{accession}/{edge['document']}"})
+    return reconciled
 SCOPE_TRUST_CONCEPT = re.compile(r'^AssetsHeldInTrust(?:Noncurrent|Current)?$|TrustAccount')
 SCOPE_PREMIUMS = PREMIUM_CONCEPTS + ('HealthCareOrganizationPremiumRevenue', 'PremiumsEarnedNetAccidentAndHealth',
                                      'SupplementaryInsuranceInformationPremiumRevenue', 'PremiumsWrittenNet')
@@ -1074,8 +1137,10 @@ def scope_shape(gaap, as_of, shapes):
     if signals['share_recast']:
         found.append(f'share counts were restated by a factor of {signals["share_recast"][0][1]:g} from {signals["share_recast"][0][0]}, '
                      'which is no stock split\'s ratio (an exchange ratio)')
-    if shapes.get('predecessors'):
-        found.append('its history reaches back through ' + ', '.join(f'CIK {item}' for item in shapes['predecessors'][:3]) +
+    predecessors = shapes.get('predecessors') or []
+    verified = reviewed_predecessor_ciks(shapes.get('continuity_verified_cik'))
+    if predecessors and (tuple(predecessors) != verified or shapes.get('entity_change')):
+        found.append('its history reaches back through ' + ', '.join(f'CIK {item}' for item in predecessors[:3]) +
                      ', a registrant it succeeded')
     if found and shapes.get('entity_change'):
         found.append(f'the balance sheet of {shapes["entity_change"][1]} presents dates of fiscal {shapes["entity_change"][0]} and before '
@@ -3672,6 +3737,7 @@ ANNUAL_LINES = (
         concept for parts in evidence_tables.DEFERRED_TAX_PARTS for concept in parts)), 'deferred_tax'),
     ('net_income_including_noncontrolling', 'duration', 'money', ('ProfitLoss',), 'first'),
     ('net_income', 'duration', 'money', NET_INCOME + NET_INCOME_FALLBACK, 'net_income'),
+    ('diluted_eps_numerator', 'duration', 'money', ('NetIncomeLossAvailableToCommonStockholdersDiluted',), 'first'),
     ('preferred_dividends', 'duration', 'money', PREFERRED_DIVIDENDS, 'first'),
     # A loss-making filer reports one weighted count, basic and diluted (Alnylam: WeightedAverageNumberOfShareOutstanding
     # BasicAndDiluted, 100,590,000 for 2018).
@@ -6930,33 +6996,42 @@ def _apply_jev_annual_checks(lines, calendar, faces, gaps):
 def _check_eps_identity(lines, calendar, gaps):
     """Diluted EPS times diluted shares against net income: a check independent of each figure's own source.
 
-    The three come from different lines of the income statement. Where the product is net income to common or the
-    parent's net income (the diluted numerator adds back convertible preferred dividends) within 2% or a cent a share,
-    the year passes (``eps_check`` 'passed'). Where only a share count a thousand or a million times larger passes,
+    Use the disclosed diluted numerator from the same filing when available. Otherwise compare net income to common
+    and the parent's net income (the diluted numerator can add back convertible preferred dividends). Where the
+    product agrees within the EPS tolerance, the year passes. Where only a share count a thousand or a million times larger passes,
     the share count is tagged out of scale (McDonald's 751.8 diluted shares for 2021, in millions) and is a stated gap.
     Any other failure is stated on both figures (``eps_check`` 'failed')."""
     for entry in calendar:
         year = str(entry['fiscal_year'])
         eps = lines['diluted_eps']['values'].get(year)
         shares = lines['diluted_shares']['values'].get(year)
-        targets = [value for value in (lines['net_income_to_common']['values'].get(year), lines['net_income']['values'].get(year))
-                   if value is not None]
+        targets = [(name, lines[name]['values'][year]) for name in ('net_income_to_common', 'net_income')
+                   if lines[name]['values'].get(year) is not None]
+        disclosed = lines.get('diluted_eps_numerator') or {}
+        numerator = (disclosed.get('values') or {}).get(year)
+        accession = ((disclosed.get('sources') or {}).get(year) or {}).get('accession')
+        if numerator is not None and accession and all(
+                (lines[name]['sources'].get(year) or {}).get('accession') == accession
+                for name in ('diluted_eps', 'diluted_shares')):
+            targets = [('diluted_eps_numerator', numerator)]
         if eps is None or not shares or not targets:
             continue
 
         def passes(count):
             implied = float(eps) * float(count)
             return any(abs(implied - float(value)) <= max(EPS_IDENTITY_SHARE * abs(float(value)), .006 * float(count))
-                       for value in targets)
+                       for _, value in targets)
         check = {'diluted_eps': _plain(Decimal(str(eps))), 'diluted_shares': _plain(Decimal(str(shares))),
-                 'implied_net_income': round(float(eps) * float(shares)), 'net_income_to_common': targets[0]}
+                 'implied_net_income': round(float(eps) * float(shares)),
+                 'net_income_to_common': lines['net_income_to_common']['values'].get(year, targets[0][1])}
         if passes(shares):
-            lines['diluted_shares']['sources'][year]['eps_check'] = dict(check, status='passed')
+            name, _ = min(targets, key=lambda target: abs(float(eps) * float(shares) - float(target[1])))
+            lines['diluted_shares']['sources'][year]['eps_check'] = dict(check, status='passed', numerator_line=name)
             continue
         scale = next((factor for factor in (1000, 1000000) if passes(float(shares) * factor)), None)
         if scale:
             reason = (f'Diluted EPS {eps} times the tagged diluted share count {_plain(Decimal(str(shares))):,} is '
-                      f'{float(eps) * float(shares):,.0f}, against net income to common of {targets[0]:,}: the count is tagged '
+                      f'{float(eps) * float(shares):,.0f}, against the earnings numerator of {targets[0][1]:,}: the count is tagged '
                       f'{scale:,} times too small (a figure in {"thousands" if scale == 1000 else "millions"} without its scale), '
                       'so it is not carried.')
             _drop(lines['diluted_shares'], year, reason)
@@ -8379,9 +8454,15 @@ def collect_history(cik, *, cache_dir, companyfacts=None, years=DEFAULT_YEARS, a
         # Version 1's scope, from what the company files and reports. report_stage.scope_gate refuses a filer whose
         # 'supported' is False, and stops on None, before any paid call (collect_before_plan and pipeline._run).
         submissions = retriever.json(f'{SUBMISSIONS}/CIK{cik:010d}.json', mutable=True)
+        shapes = filing_shapes(read_faces, result['annual'], calendar, predecessor_ciks)
+        if reviewed_predecessor_ciks(cik):
+            result['reporting_continuity_checked'] = True
+        continuity = _reporting_continuity(cik, payload, predecessors, as_of)
+        if continuity:
+            result['reporting_continuity'] = continuity
+            shapes['continuity_verified_cik'] = cik
         result['filer_scope'] = scope_from_submissions(gaap, submissions, as_of=as_of, business_text=business_text,
-                                                       jev_client=jev_client,
-                                                       shapes=filing_shapes(read_faces, result['annual'], calendar, predecessor_ciks))
+                                                       jev_client=jev_client, shapes=shapes)
     except (HistoryUnavailable, ValueError, TypeError) as error:
         result['filer_scope'] = {'supported': None, 'category': None, 'reasons': [f'Scope not read: {error}'], 'evidence': {}}
     if statements:
