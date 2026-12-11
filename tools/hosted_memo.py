@@ -2,6 +2,7 @@
 
 import base64
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -42,6 +43,7 @@ public archive without your name, account details or the source of the request.<
 <input type="text" id="ticker" placeholder="MSFT" maxlength="15" autocapitalize="characters" required>
 <label class="approval"><input type="checkbox" required id="approve">
 I authorize up to $__BUDGET__ in OpenRouter charges and agree to public posting of the research.</label>
+<p>Use the one-day key expiry shown on OpenRouter.</p>
 <button type="submit" disabled>Continue to OpenRouter</button>
 </form>
 <p id="status" role="status"></p>
@@ -108,6 +110,18 @@ def _exchange(code, verifier):
         'code': code, 'code_verifier': verifier, 'code_challenge_method': 'S256',
     }, timeout=30)
     return preflight.check_key_format(result.get('key'))
+
+
+def _has_short_expiry(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        expires = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    now = datetime.now(timezone.utc)
+    # Allow for a small clock difference between the worker and OpenRouter.
+    return expires.tzinfo is not None and now < expires <= now + timedelta(days=1, minutes=1)
 
 
 def _research(ticker, key, budget, directory):
@@ -235,10 +249,14 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         try:
             archive_check(token())
             key = exchange(code, verifier)
-            remaining = key_check(key).get('limit_remaining')
+            limits = key_check(key)
+            remaining = limits.get('limit_remaining')
             if (not isinstance(remaining, (int, float)) or isinstance(remaining, bool)
                     or not 0 < remaining <= budget):
                 finish('stopped', 'OpenRouter did not confirm a spending limit for this request.')
+                return
+            if not _has_short_expiry(limits.get('expires_at')):
+                finish('stopped', 'OpenRouter did not confirm a key that expires within one day. No model calls were made.')
                 return
             job_dir.mkdir(mode=0o700)
             charged_request = True
@@ -374,7 +392,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                 state.update(status='pending', message='Waiting for OpenRouter authorization.')
             digest = hashlib.sha256(verifier.encode()).digest()
             challenge = base64.urlsafe_b64encode(digest).decode().rstrip('=')
-            query = urlencode({'callback_url': f'{origin}/oauth/{nonce}', 'limit': budget,
+            query = urlencode({'callback_url': f'{origin}/oauth/{nonce}', 'limit': budget, 'expiration': '1-day',
                                'code_challenge': challenge, 'code_challenge_method': 'S256'})
             return self.respond(200, {'url': 'https://openrouter.ai/auth?' + query})
 

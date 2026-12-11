@@ -138,6 +138,13 @@ class KeyCheck(unittest.TestCase):
         self.assertEqual(preflight.check_key(KEY, opener=lambda r, timeout: FakeResponse(body)), {'limit_remaining': 12.5})
         self.assertEqual(preflight.check_key(KEY, opener=lambda r, timeout: FakeResponse(b'{"data":{"limit_remaining":null}}')), {})
 
+    def test_key_check_returns_only_the_remaining_limit_and_expiration(self):
+        expires_at = '2026-12-11T20:10:05.123Z'
+        payload = {'data': {'limit_remaining': 8, 'expires_at': expires_at, 'label': 'private account label',
+                            'creator_user_id': 'private account ID'}}
+        result = preflight.check_key(KEY, opener=lambda r, timeout: FakeResponse(json.dumps(payload).encode()))
+        self.assertEqual(result, {'limit_remaining': 8, 'expires_at': expires_at})
+
     def test_other_statuses_and_certificates(self):
         for code, words in ((402, 'no credit'), (429, 'limiting'), (500, 'did not answer')):
             def opener(request, timeout, code=code):

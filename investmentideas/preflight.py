@@ -138,10 +138,10 @@ def check_key_format(key, *, browser=False):
 
 
 def check_key(key, *, opener=open_http, timeout=20):
-    """One free call that confirms OpenRouter accepts ``key``; returns its remaining limit, if any.
+    """One free call that confirms OpenRouter accepts ``key`` and reads its limits.
 
-    Nothing is reserved or charged. The response body is read only for the key's
-    remaining spending limit; no provider text is shown to the user.
+    Nothing is reserved or charged. Return the remaining spending limit and
+    expiration when available.
     """
     key = check_key_format(key)
     request = Request(KEY_URL, headers={'Authorization': 'Bearer ' + key, 'Accept': 'application/json',
@@ -166,11 +166,15 @@ def check_key(key, *, opener=open_http, timeout=20):
     try:
         data = json.loads(body).get('data') or {}
         remaining = data.get('limit_remaining')
+        expires_at = data.get('expires_at')
     except (ValueError, AttributeError):
         return {}
+    limits = {}
     if isinstance(remaining, (int, float)) and not isinstance(remaining, bool) and remaining >= 0:
-        return {'limit_remaining': float(remaining)}
-    return {}
+        limits['limit_remaining'] = float(remaining)
+    if isinstance(expires_at, str):
+        limits['expires_at'] = expires_at
+    return limits
 
 
 def is_certificate_error(exc):
