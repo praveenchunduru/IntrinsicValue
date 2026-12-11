@@ -384,7 +384,7 @@ class Router:
             self.estimate(model,'',0)
 
     def estimate(self, model, prompt, max_tokens=3500, *, web=False, prefix='', cached=False):
-        """Return the unchanged uncached reservation without adding a charge.
+        """Price the prompt at catalog rates without adding a charge.
 
         A partial prompt gives only a planning floor. Actual calls always price
         their complete prompt again, including all generated intermediate data.
@@ -434,24 +434,28 @@ class Router:
         if reasoning is not None:
             # Reasoning tokens are billed as output and count against the limit.
             max_tokens += reasoning_budget(stage)
-        # ``reserve_cached``: a repeated request (a later plan sample) whose prefix this
-        # session's ledger shows already cached is reserved at the cache-read price.
+        # Recent cache activity supports a cache-read estimate. The provider can still
+        # miss its cache, so the amount held against the allowance also covers a write.
         cached = bool(reserve_cached and self.prefix_cached(model, prefix))
         reserve = self.estimate(model, prompt, max_tokens, web=web, prefix=prefix or '', cached=cached)
+        held = reserve
+        if cached:
+            held = max(held, self.estimate(model, prompt, max_tokens, web=web, prefix=prefix))
         catalog_model = self.catalog[model]
         pin, pout = _text_price_caps(catalog_model['pricing'])
-        # The allowance check counts what earlier calls actually charged, including the
-        # overshoot of a cache-read reservation the provider billed at the write price.
+        # Count earlier charges and the amounts still held for uncertain requests.
         spent = sum(row['charged_or_reserved_usd'] for row in self.ledger)
-        if spent + reserve > self.budget:
-            raise BudgetExceeded(f'Budget would be exceeded before {stage}: ${spent:.4f} used/reserved, ${reserve:.4f} reserved for next call. '
+        if spent + held > self.budget:
+            raise BudgetExceeded(f'Budget would be exceeded before {stage}: ${spent:.4f} used/reserved, ${held:.4f} reserved for next call. '
                                  'Increase the total allowance and resume the same settings; prior charges and uncertain reservations still count')
-        row = {'stage': stage, 'model': model, 'reserved_usd': reserve, 'charged_or_reserved_usd': reserve,
+        # Keep the base estimate alongside the total charged against the allowance.
+        row = {'stage': stage, 'model': model, 'reserved_usd': reserve, 'charged_or_reserved_usd': held,
                'status': 'pending', 'web_search': web}
         if reasoning is not None:
             row['reasoning'] = dict(reasoning)
         if cached:
             row['reserved_at_cache_read'] = True
+            row['cache_miss_hold_usd'] = held - reserve
         self.ledger.append(row)
         self.checkpoint()  # Persist reservation before any potentially billed request.
         if prefix and cache_markers_supported(model):
@@ -462,7 +466,7 @@ class Router:
             content = prompt
             row['cached_prefix_utf8_bytes'] = len(prefix.encode())
             # Equal digests across stages show the provider was sent identical cached bytes;
-            # prefix_cached() reads the same field to reserve a repeated request at the read price.
+            # prefix_cached() reads the same field to estimate a repeated request at the read price.
             row['cached_prefix_sha256'] = prefix_digest(prefix)
             if isinstance(getattr(self, 'session', None), str):
                 row['session'] = self.session
@@ -532,12 +536,11 @@ class Router:
         row.update(status='received', usage=usage)
         if cost is not None:
             row['charged_or_reserved_usd'] = cost
-            if cost > reserve:
-                # A request reserved at the cache-read price that missed the cache is billed
-                # at the write price: the ledger keeps the shortfall and the actual charge.
-                row['reservation_overshoot_usd'] = cost - reserve
-                if cached:
-                    row['cache_read_reservation_missed'] = True
+            if cached and cost > reserve:
+                row['cache_read_reservation_missed'] = True
+            if cost > held:
+                # Telemetry above the conservative hold still governs actual spend.
+                row['reservation_overshoot_usd'] = cost - held
                 if spent + cost > self.budget:
                     row['allowance_exceeded_usd'] = spent + cost - self.budget
         choices = result.get('choices')
