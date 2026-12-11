@@ -38,8 +38,12 @@ is missing. [Claude Code Review workflow](https://code.claude.com/docs/en/code-r
 
 The long-report page-fill test on local Chrome for Testing 158.0.8127.107 found
 pages 12 and 34 had 20.3% and 26.5% unused space mid-section. The same test failed
-with the same measurements on the clean `1228e09` baseline. Keep the existing
-20% check while diagnosing the renderer and font combination.
+with the same measurements on the clean `1228e09` baseline. The PDF printer now
+tries letting at most one paragraph or list fill space ahead of each exhibit
+when several blocks floated ahead and the measured PDF still has mid-section
+gaps. It compares the actual PDFs within the existing print limit. The same test
+checks the 20% threshold. A separate fault-injection test checks that a Chrome
+failure during a retry preserves a usable earlier PDF.
 
 The Coca-Cola offline replay uses saved filing and valuation inputs and a
 deterministic writer and reviewer. It exercises the report, workbook and PDF
