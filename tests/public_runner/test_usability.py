@@ -469,6 +469,9 @@ class MemoHtml(unittest.TestCase):
 
 
 class RouterRefusals(unittest.TestCase):
+    MODEL = 'anthropic/test-model'
+    CATALOG = {'data': [{'id': MODEL, 'pricing': {'prompt': '0.000001', 'completion': '0.000002'}}]}
+
     def test_a_refused_call_releases_its_reservation(self):
         catalog = {'data': [{'id': 'm/x', 'pricing': {'prompt': '0.000001', 'completion': '0.000002'}}]}
         for status in (400, 401, 402, 403, 500):
@@ -485,8 +488,92 @@ class RouterRefusals(unittest.TestCase):
                 charged = ledger[0]['charged_or_reserved_usd']
                 self.assertEqual(charged == 0, status != 500)
 
+    def test_a_malformed_completion_reports_a_retryable_stage_and_keeps_its_cost(self):
+        for response in ([], {'choices': [], 'usage': {'cost': .12}},
+                         {'choices': [None], 'usage': {'cost': .12}},
+                         {'choices': [{'message': None}], 'usage': {'cost': 0}},
+                         {'choices': [{'message': {'content': 'text'}, 'finish_reason': ['provider detail']}]}):
+            with self.subTest(response=response), patch.object(core, 'request_json', side_effect=[self.CATALOG, response]):
+                ledger = []
+                router = core.Router('synthetic-key', 5, ledger)
+                with self.assertRaisesRegex(core.IncompleteResponse, 'research.*retry this stage') as error:
+                    router.complete('research', self.MODEL, 'prompt')
+                self.assertNotIn('provider detail', str(error.exception))
+                self.assertEqual(ledger[0]['status'], 'incomplete')
+                expected = response.get('usage', {}).get('cost') if isinstance(response, dict) else None
+                self.assertEqual(ledger[0]['charged_or_reserved_usd'], ledger[0]['reserved_usd'] if expected is None else expected)
+
+    def test_supplemental_annotations_and_cache_telemetry_do_not_break_good_text(self):
+        response = {'choices': [{'finish_reason': 'stop', 'message': {'content': 'usable research', 'annotations': [
+            {'url_citation': None}, {'url_citation': {'url': 'https://example.org/filing', 'title': 'Filing'}}]}}],
+            'usage': {'cost': .01, 'prompt_tokens_details': {'cache_write_tokens': 'unknown', 'cached_tokens': 20}}}
+        with patch.object(core, 'request_json', side_effect=[self.CATALOG, response]):
+            router = core.Router('synthetic-key', 5, [])
+            self.assertEqual(router.complete('research', self.MODEL, 'prompt', web=True, prefix='source'), 'usable research')
+        row = router.ledger[0]
+        self.assertEqual(row['usage']['prompt_tokens_details'], {'cached_tokens': 20})
+        self.assertEqual([item['title'] for item in row['annotations']], ['Filing'])
+        self.assertTrue(router.prefix_cached(self.MODEL, 'source'))
+        # Earlier versions left unchecked types in saved telemetry.
+        for details in ('unknown', {'cache_write_tokens': 'unknown'}):
+            row['usage']['prompt_tokens_details'] = details
+            self.assertFalse(router.prefix_cached(self.MODEL, 'source'))
+
+    def test_an_unusable_catalog_has_a_clear_error_before_any_reservation(self):
+        for response in (None, {}, {'data': [None, {'id': 7}]}):
+            ledger = []
+            with self.subTest(response=response), patch.object(core, 'request_json', return_value=response):
+                with self.assertRaisesRegex(RuntimeError, 'OpenRouter model catalog'):
+                    core.Router('synthetic-key', 5, ledger)
+                self.assertEqual(ledger, [])
+
 
 class QuickCollection(unittest.TestCase):
+    def test_an_active_quick_run_rejects_a_second_attempt_before_the_router(self):
+        from investmentideas import pipeline
+        source = {'id': 'S1', 'kind': 'financial_timeseries', 'title': 'Synthetic filing', 'data': {}}
+        with tempfile.TemporaryDirectory() as directory, patch.object(core, 'collect', return_value=([source], [])), \
+                patch.object(core, 'Router', side_effect=RuntimeError('model router reached')) as router:
+            with self.assertRaisesRegex(RuntimeError, 'model router reached'):
+                core.run('AAPL', 'synthetic-key', directory=directory)
+            folder = next(Path(directory).glob('AAPL/*/state.json')).parent
+            before = (folder / 'state.json').read_bytes()
+            router.reset_mock()
+            with pipeline._lock(folder), self.assertRaisesRegex(RuntimeError, 'research run is already active'):
+                core.run('AAPL', 'synthetic-key', directory=directory)
+            router.assert_not_called()
+            self.assertEqual((folder / 'state.json').read_bytes(), before)
+
+    def test_a_malformed_response_retries_only_the_failed_stage_on_resume(self):
+        models = core.MODELS['economy']
+        catalog = {'data': [{'id': model, 'pricing': {'prompt': '0.000001', 'completion': '0.000002'}} for model in models]}
+        source = {'id': 'S1', 'kind': 'financial_timeseries', 'title': 'Synthetic filing', 'data': {}}
+        requests = []
+
+        def transport(url, *, payload=None, **kwargs):
+            if url.endswith('/models'):
+                return catalog
+            requests.append(payload['messages'][1]['content'].split()[0])
+            if len(requests) == 2:
+                return {'choices': [], 'usage': {'cost': .12}}
+            return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'Synthetic research [S1].'}}],
+                    'usage': {'cost': .01}}
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(core, 'collect', return_value=([source], [])), \
+                patch.object(core, 'request_json', side_effect=transport):
+            with self.assertRaisesRegex(core.IncompleteResponse, 'draft.*retry this stage'):
+                core.run('AAPL', 'synthetic-key', directory=directory)
+            saved = next(Path(directory).glob('AAPL/*/state.json'))
+            before = json.loads(saved.read_text())
+            self.assertEqual(list(before['stages']), ['extract'])
+            self.assertEqual(before['ledger'][-1]['charged_or_reserved_usd'], .12)
+            folder = core.run('AAPL', 'synthetic-key', directory=directory)
+            self.assertEqual(folder, saved.parent)
+            self.assertEqual(requests, ['Extract', 'Write', 'Write', 'Critique', 'Produce'])
+            after = json.loads(saved.read_text())
+            self.assertEqual(after['ledger'][:2], before['ledger'])
+            self.assertTrue(after['complete'])
+
     def test_an_empty_collection_is_not_cached(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(core, 'collect', return_value=([], ['SEC contact email required'])) as collect:
             for _ in range(2):
