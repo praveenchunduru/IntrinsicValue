@@ -620,7 +620,7 @@ class StoredRunTests(unittest.TestCase):
 class CacheMissTests(unittest.TestCase):
     MODEL = 'anthropic/claude-opus-5.5'
 
-    def router(self, cost):
+    def router(self, cost, budget=3.0):
         catalog = {'data': [{'id': self.MODEL, 'pricing': {'prompt': '0.000004', 'completion': '0.00002',
                                                            'input_cache_write': '0.000008', 'input_cache_read': '0.0000004'},
                              'supported_parameters': ['max_tokens']}]}
@@ -629,28 +629,57 @@ class CacheMissTests(unittest.TestCase):
                             'prompt_tokens_details': {'cached_tokens': 0, 'cache_write_tokens': 30000}}}
         transport = lambda url, **kwargs: catalog if url.endswith('/models') else answer
         with unittest.mock.patch.object(core, 'request_json', side_effect=transport):
-            router = core.Router('synthetic-key', 2.8, [])
+            router = core.Router('synthetic-key', budget, [])
         router.session = 's'
         return router, transport
 
-    def test_a_cache_read_reservation_that_misses_records_the_overshoot(self):
-        router, transport = self.router(cost=1.25)
-        prefix = 'evidence ' * 20000
+    def record_cached_prefix(self, router, prefix, spent):
         router.ledger.append({'stage': 'valuation_plan', 'model': self.MODEL, 'status': 'complete', 'session': 's',
                               'cached_prefix_sha256': core.prefix_digest(prefix), 'completed_at': time.time(),
-                              'reserved_usd': 1.5, 'charged_or_reserved_usd': 1.5,
+                              'reserved_usd': spent, 'charged_or_reserved_usd': spent,
                               'usage': {'prompt_tokens_details': {'cache_write_tokens': 30000}}})
+
+    def test_a_possible_cache_miss_cannot_exceed_the_allowance(self):
+        router, transport = self.router(cost=1.25, budget=10)
+        prefix = 'evidence ' * 20000
+        self.record_cached_prefix(router, prefix, spent=9)
+        with unittest.mock.patch.object(core, 'request_json', side_effect=transport) as request, \
+                self.assertRaisesRegex(core.BudgetExceeded, 'before valuation_plan_s2'):
+            router.complete('valuation_plan_s2', self.MODEL, 'Plan.', max_tokens=100, prefix=prefix, reserve_cached=True)
+        request.assert_not_called()
+        self.assertEqual(len(router.ledger), 1)
+        self.assertEqual(router.ledger[0]['charged_or_reserved_usd'], 9)
+
+    def test_a_cache_miss_uses_the_headroom_held_before_transport(self):
+        router, transport = self.router(cost=1.25)
+        prefix = 'evidence ' * 20000
+        self.record_cached_prefix(router, prefix, spent=1.5)
+        saved = []
+        router.checkpoint = lambda: saved.append(dict(router.ledger[-1]))
         with unittest.mock.patch.object(core, 'request_json', side_effect=transport):
             router.complete('valuation_plan_s2', self.MODEL, 'Plan.', max_tokens=100, prefix=prefix, reserve_cached=True)
         row = router.ledger[-1]
         self.assertTrue(row['reserved_at_cache_read'])
         self.assertTrue(row['cache_read_reservation_missed'])
-        self.assertAlmostEqual(row['reservation_overshoot_usd'], 1.25 - row['reserved_usd'])
+        pending = saved[0]
+        self.assertEqual(pending['status'], 'pending')
+        self.assertAlmostEqual(pending['charged_or_reserved_usd'], pending['reserved_usd'] + pending['cache_miss_hold_usd'])
+        self.assertGreaterEqual(pending['charged_or_reserved_usd'], 1.25)
+        self.assertNotIn('reservation_overshoot_usd', row)
         self.assertEqual(row['charged_or_reserved_usd'], 1.25)
         # The next check counts the actual charges: 1.5 + 1.25 leaves less than the next reservation.
         with unittest.mock.patch.object(core, 'request_json', side_effect=transport), \
                 self.assertRaises(core.BudgetExceeded):
             router.complete('valuation_plan_s3', self.MODEL, 'Plan.', max_tokens=100, prefix=prefix, reserve_cached=True)
+
+    def test_cache_miss_headroom_stays_held_if_the_charge_is_uncertain(self):
+        router, transport = self.router(cost=None)
+        prefix = 'evidence ' * 20000
+        self.record_cached_prefix(router, prefix, spent=1.5)
+        with unittest.mock.patch.object(core, 'request_json', side_effect=transport):
+            router.complete('valuation_plan_s2', self.MODEL, 'Plan.', max_tokens=100, prefix=prefix, reserve_cached=True)
+        row = router.ledger[-1]
+        self.assertAlmostEqual(row['charged_or_reserved_usd'], row['reserved_usd'] + row['cache_miss_hold_usd'])
 
     def test_the_preflight_says_a_miss_costs_the_write_price(self):
         self.assertIn('billed at the cache-write price', inspect.getsource(pipeline._initial_budget_preflight))

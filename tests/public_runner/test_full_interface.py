@@ -141,6 +141,49 @@ class CommandLineTests(unittest.TestCase):
         serve.assert_called_once_with(8877,'research-output',default_mode='quick')
 
 
+class ActiveRunTests(unittest.TestCase):
+    def setUp(self):
+        from investmentideas import core
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.directory = root.name
+        source = {'id': 'S1', 'kind': 'financial_timeseries', 'title': 'Synthetic source', 'data': {}}
+        with patch.object(core, 'collect', return_value=([source], [])), \
+                patch.object(core, 'Router', side_effect=RuntimeError('fixture stopped before router')):
+            with self.assertRaisesRegex(RuntimeError, 'fixture stopped before router'):
+                core.run('AAPL', 'synthetic-key', profile='balanced', directory=self.directory)
+        self.folder = next(Path(self.directory).glob('AAPL/*/state.json')).parent
+        self.before = (self.folder / 'state.json').read_bytes()
+
+    def assert_active_files_untouched(self):
+        self.assertEqual((self.folder / 'state.json').read_bytes(), self.before)
+        self.assertFalse((self.folder / 'memo.md').exists())
+        self.assertFalse((self.folder / 'memo.html').exists())
+
+    def test_cli_lock_rejection_leaves_the_active_run_preview_alone(self):
+        from investmentideas import pipeline
+        err = io.StringIO()
+        with pipeline._lock(self.folder), patch.object(cli, 'preflight_checks', return_value=('AAPL', 'synthetic-key')), \
+                patch.object(sys, 'argv', ['intrinsicvalue', 'AAPL', '--quick', '--output', self.directory]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as stopped:
+                cli.main()
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertIn('research run is already active', err.getvalue())
+        self.assert_active_files_untouched()
+
+    def test_browser_lock_rejection_leaves_the_active_run_preview_alone(self):
+        from investmentideas import pipeline
+        with pipeline._lock(self.folder), local_server(self.directory) as (request, token):
+            headers = {'X-Research-Token': token, 'Content-Type': 'application/json'}
+            body = json.dumps({'key': 'synthetic-key', 'ticker': 'AAPL', 'mode': 'quick', 'profile': 'balanced'})
+            self.assertEqual(request('/run', 'POST', body, headers)[0], 202)
+            result = wait_for_result(request, token)
+            self.assertIn('research run is already active', result['message'])
+            self.assertFalse(result.get('downloads'))
+        self.assert_active_files_untouched()
+
+
 class BrowserFlowTests(unittest.TestCase):
     def test_sec_contact_reaches_worker_scope_and_never_status_or_artifacts(self):
         full=types.ModuleType('investmentideas.pipeline')
@@ -171,7 +214,9 @@ class BrowserFlowTests(unittest.TestCase):
 
     def test_preflight_stop_exposes_zero_spend_and_downloadable_plan(self):
         from investmentideas.core import BudgetExceeded
+        from investmentideas.pipeline import _lock
         full=types.ModuleType('investmentideas.pipeline')
+        full._lock = _lock
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp)/'paused';folder.mkdir()
             (folder/'state.json').write_text(json.dumps({'ledger':[],'iteration':0,'quality_status':'budget_paused'}))
@@ -186,6 +231,7 @@ class BrowserFlowTests(unittest.TestCase):
                 self.assertEqual(result['cost_usd'],0)
                 self.assertEqual(result['quality_status'],'budget_paused')
                 self.assertIn('budget-preflight.json',result['downloads'])
+                self.assertIn('memo.html', result['downloads'])
                 # Changed 2026-11-27: the page names the form field, not the command-line flag.
                 self.assertIn('spending allowance to $10',result['message'])
                 self.assertEqual(request('/download/budget-preflight.json',headers={'X-Research-Token':token})[0],200)

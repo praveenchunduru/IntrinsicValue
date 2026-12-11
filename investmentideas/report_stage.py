@@ -211,8 +211,9 @@ def history_with_predecessors(cik, collect, dossier=None, succession=None):
     company succeeded (``succession()``). A history still short after that says so in its gaps: the shortfall is stated,
     and the workbook is built only if the years it needs are there.
     """
+    from .history import reviewed_predecessor_ciks
     cik = int(cik)
-    named = list(KNOWN_PREDECESSORS.get(cik, ()))
+    named = list(reviewed_predecessor_ciks(cik) or KNOWN_PREDECESSORS.get(cik, ()))
     held = (dossier or {}).get('predecessor') or {}
     if held.get('cik') and int(held['cik']) not in named and int(held['cik']) != cik:
         named.append(int(held['cik']))
@@ -285,6 +286,19 @@ def _collect_one(folder, state, name, function, progress):
 def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, progress=lambda m: None):
     """The dossier without peers and the history: free, before any paid stage."""
     collector = collector or Collector(folder)
+    record = _record(state)
+    if record.get('status') == 'history_incomplete':
+        record['inputs'].pop('history', None)
+        record['status'] = 'collecting'
+    elif record.get('status') == 'out_of_scope':
+        from .history import reviewed_predecessor_ciks
+        saved_history = _load_input(folder, state, 'history') or {}
+        scope = saved_history.get('filer_scope') or {}
+        if (scope.get('category') == 'merger_successor' and reviewed_predecessor_ciks(saved_history.get('cik'))
+                and not saved_history.get('reporting_continuity_checked')):
+            # The saved report stopped before the reviewed chain could be checked.
+            record['inputs'].pop('history', None)
+            record['status'] = 'collecting'
     dossier = _collect_one(folder, state, 'dossier', lambda: collector.dossier(ticker, ()), progress)
     cik = (dossier or {}).get('cik')
     if cik is None:
@@ -378,7 +392,7 @@ def collect_scope(folder, state, ticker, *, collector=None, as_of=None, progress
 
 
 def scope_gate(folder, state, *, required=True):
-    """Stop before any paid call when the filer is outside version 1 or its scope could not be read.
+    """Check filer scope and the report's minimum history before any paid call.
 
     Every kind of run needs a reading, so ``required`` no longer relaxes the gate (it is kept for callers that pass it).
     The reading is the saved history's (``report-inputs/history.json``), or, for a memo-only run, the one
@@ -396,7 +410,19 @@ def scope_gate(folder, state, *, required=True):
             problem += f' The collection failed: {entry["reason"]}.'
     if problem:
         _record(state)['status'] = 'out_of_scope'
-        raise ReportStageError(f'The run stops before any paid call: {problem} Nothing paid has run.')
+        spend = 'No new model requests were made.' if state.get('ledger') else 'Nothing paid has run.'
+        raise ReportStageError(f'This attempt stops before any paid call: {problem} {spend}')
+    if (state.get('outputs') or {}).get('report'):
+        from .workbook import WorkbookError
+        from .workbook_data import Years
+        try:
+            Years(history or {})
+        except WorkbookError as error:
+            record = _record(state)
+            record['status'] = 'history_incomplete'
+            record.pop('collected_before_plan', None)
+            raise ReportStageError(f'The report stopped before any new model request: {error}. '
+                                   'A retry collects the history again.') from None
     return state
 
 
@@ -1226,7 +1252,12 @@ def financial_appendix(keys, values, inputs):
     master = _cell(values, 'Checks', status, 'I') if isinstance(status, int) else None
     if master is not None:
         note += f' The model\'s Checks sheet reads {master}.'
-    return {'title': 'Financial appendix', 'intro': 'Drawn from the recalculated workbook ([[excel]]).', 'tables': tables,
+    from .history import reporting_continuity_note
+    intro = 'Drawn from the recalculated workbook ([[excel]]).'
+    continuity = reporting_continuity_note(inputs.records.get('history'))
+    if continuity:
+        intro += ' ' + continuity
+    return {'title': 'Financial appendix', 'intro': intro, 'tables': tables,
             'note': note}
 
 
@@ -1272,6 +1303,10 @@ def source_list(cited, sources, dossier, inputs=None, placed=()):
         years = history.get('fiscal_years') or []
         span = f', fiscal years {years[0].get("fiscal_year")} to {years[-1].get("fiscal_year")}' if years else ''
         put('company', f'{name}, SEC company facts (XBRL) behind the fifteen-year record{span}', history['companyfacts_url'])
+    for transition in history.get('reporting_continuity') or []:
+        put('company', f'SEC annual report describing the accounting transition on {transition["effective_date"]}', transition['url'])
+        put('company', f'SEC annual report for the accounting predecessor (CIK {transition["predecessor_cik"]})',
+            _edgar_index(transition['predecessor_cik'], transition['predecessor_accession']))
     for d in (dossier or {}).get('documents', []):
         if d.get('ticker') == subject:
             put('company', *doc_item(d))
@@ -1901,6 +1936,10 @@ def run(ctx):
         checkpoint()
         raise ReportStageError('The report cannot be written without its dossier (rule 1), and the dossier holds no text. '
                                'The writer was not called. Run the same command again to collect it.')
+    from .history import reporting_continuity_note
+    continuity = reporting_continuity_note(inputs.records.get('history'))
+    if continuity:
+        reading += '\n\nHistorical comparability: ' + continuity
     gaps = [f'{name}: {entry.get("reason")}' for name, entry in record['inputs'].items() if entry.get('status') != 'ok']
     gaps += [' '.join(str(part) for part in (g.get('ticker'), g.get('role'), g.get('section')) if part) + ': ' + str(g.get('reason'))
              if isinstance(g, dict) else str(g) for g in (dossier or {}).get('gaps', [])[:10] if g]

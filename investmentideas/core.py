@@ -47,7 +47,7 @@ class ReasoningExhausted(RuntimeError):
 
 
 class IncompleteResponse(RuntimeError):
-    """A charged response ended without a complete answer (length, filter, provider error, empty)."""
+    """A provider completion ended without a usable answer."""
 
 
 class LengthLimited(IncompleteResponse):
@@ -354,6 +354,15 @@ class BudgetExceeded(ValueError):
     """A local spending allowance rejected a request before transport."""
 
 
+def _valid_reported_number(value, *, integer=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0 and (not integer or value == int(value))
+    except OverflowError:
+        return False
+
+
 class Router:
     def __init__(self, key, budget, ledger, checkpoint=lambda: None):
         if not key or not key.strip():
@@ -362,7 +371,12 @@ class Router:
             raise ValueError('Budget must be greater than zero and at most $100')
         self.key, self.budget, self.ledger = key.strip(), budget, ledger
         self.checkpoint = checkpoint
-        self.catalog = {m['id']: m for m in request_json(BASE + '/models')['data']}
+        catalog = request_json(BASE + '/models')
+        models = catalog.get('data') if isinstance(catalog, dict) else None
+        self.catalog = {item['id']: item for item in models if isinstance(item, dict) and
+                        isinstance(item.get('id'), str) and item['id']} if isinstance(models, list) else {}
+        if not self.catalog:
+            raise RuntimeError('The OpenRouter model catalog was unreadable. Retry when the provider is available')
 
     def validate_models(self, models):
         """Validate every selected model before any paid stage starts."""
@@ -370,7 +384,7 @@ class Router:
             self.estimate(model,'',0)
 
     def estimate(self, model, prompt, max_tokens=3500, *, web=False, prefix='', cached=False):
-        """Return the unchanged uncached reservation without adding a charge.
+        """Price the prompt at catalog rates without adding a charge.
 
         A partial prompt gives only a planning floor. Actual calls always price
         their complete prompt again, including all generated intermediate data.
@@ -403,8 +417,11 @@ class Router:
             return False
         digest, session, now = prefix_digest(prefix), getattr(self, 'session', None), time.time()
         for row in self.ledger:
-            details = (row.get('usage') or {}).get('prompt_tokens_details') or {}
-            touched = (details.get('cache_write_tokens') or 0) > 0 or (details.get('cached_tokens') or 0) > 0
+            usage = row.get('usage')
+            details = usage.get('prompt_tokens_details') if isinstance(usage, dict) else None
+            touched = isinstance(details, dict) and any(
+                _valid_reported_number(details.get(field), integer=True) and details[field] > 0
+                for field in ('cache_write_tokens', 'cached_tokens'))
             stamp = row.get('completed_at')
             if (row.get('model') == model and row.get('cached_prefix_sha256') == digest and row.get('status') == 'complete'
                     and row.get('session') == session and touched and isinstance(stamp, (int, float))
@@ -417,24 +434,28 @@ class Router:
         if reasoning is not None:
             # Reasoning tokens are billed as output and count against the limit.
             max_tokens += reasoning_budget(stage)
-        # ``reserve_cached``: a repeated request (a later plan sample) whose prefix this
-        # session's ledger shows already cached is reserved at the cache-read price.
+        # Recent cache activity supports a cache-read estimate. The provider can still
+        # miss its cache, so the amount held against the allowance also covers a write.
         cached = bool(reserve_cached and self.prefix_cached(model, prefix))
         reserve = self.estimate(model, prompt, max_tokens, web=web, prefix=prefix or '', cached=cached)
+        held = reserve
+        if cached:
+            held = max(held, self.estimate(model, prompt, max_tokens, web=web, prefix=prefix))
         catalog_model = self.catalog[model]
         pin, pout = _text_price_caps(catalog_model['pricing'])
-        # The allowance check counts what earlier calls actually charged, including the
-        # overshoot of a cache-read reservation the provider billed at the write price.
+        # Count earlier charges and the amounts still held for uncertain requests.
         spent = sum(row['charged_or_reserved_usd'] for row in self.ledger)
-        if spent + reserve > self.budget:
-            raise BudgetExceeded(f'Budget would be exceeded before {stage}: ${spent:.4f} used/reserved, ${reserve:.4f} reserved for next call. '
+        if spent + held > self.budget:
+            raise BudgetExceeded(f'Budget would be exceeded before {stage}: ${spent:.4f} used/reserved, ${held:.4f} reserved for next call. '
                                  'Increase the total allowance and resume the same settings; prior charges and uncertain reservations still count')
-        row = {'stage': stage, 'model': model, 'reserved_usd': reserve, 'charged_or_reserved_usd': reserve,
+        # Keep the base estimate alongside the total charged against the allowance.
+        row = {'stage': stage, 'model': model, 'reserved_usd': reserve, 'charged_or_reserved_usd': held,
                'status': 'pending', 'web_search': web}
         if reasoning is not None:
             row['reasoning'] = dict(reasoning)
         if cached:
             row['reserved_at_cache_read'] = True
+            row['cache_miss_hold_usd'] = held - reserve
         self.ledger.append(row)
         self.checkpoint()  # Persist reservation before any potentially billed request.
         if prefix and cache_markers_supported(model):
@@ -445,7 +466,7 @@ class Router:
             content = prompt
             row['cached_prefix_utf8_bytes'] = len(prefix.encode())
             # Equal digests across stages show the provider was sent identical cached bytes;
-            # prefix_cached() reads the same field to reserve a repeated request at the read price.
+            # prefix_cached() reads the same field to estimate a repeated request at the read price.
             row['cached_prefix_sha256'] = prefix_digest(prefix)
             if isinstance(getattr(self, 'session', None), str):
                 row['session'] = self.session
@@ -497,62 +518,63 @@ class Router:
                 row['released_reason'] = 'request refused before generation; not billable'
                 self.checkpoint()
             raise
+        result = result if isinstance(result, dict) else {}
         usage = result.get('usage', {})
         usage = dict(usage) if isinstance(usage,dict) else {}
         # Malformed telemetry cannot release an uncertain reservation or poison
         # its checkpoint. Keep valid numeric telemetry and retain the reserve
         # when a finite nonnegative charge was not actually reported.
-        def valid_number(value, *, integer=False):
-            if isinstance(value,bool) or not isinstance(value,(int,float)):
-                return False
-            try:
-                return math.isfinite(value) and value>=0 and (not integer or value==int(value))
-            except OverflowError:
-                return False
         for field in ('cost','prompt_tokens','completion_tokens'):
-            if field in usage and not valid_number(usage[field],integer=field!='cost'):
+            if field in usage and not _valid_reported_number(usage[field], integer=field != 'cost'):
                 usage.pop(field)
-        details=usage.get('prompt_tokens_details')
-        if isinstance(details,dict):
-            details=dict(details)
-            if 'cached_tokens' in details and not valid_number(details['cached_tokens'],integer=True):
-                details.pop('cached_tokens')
-            usage['prompt_tokens_details']=details
+        details = usage.pop('prompt_tokens_details', None)
+        if isinstance(details, dict):
+            usage['prompt_tokens_details'] = {
+                field: value for field, value in details.items()
+                if field not in ('cached_tokens', 'cache_write_tokens') or _valid_reported_number(value, integer=True)}
         cost = usage.get('cost')
         row.update(status='received', usage=usage)
-        if valid_number(cost):
+        if cost is not None:
             row['charged_or_reserved_usd'] = cost
-            if cost > reserve:
-                # A request reserved at the cache-read price that missed the cache is billed
-                # at the write price: the ledger keeps the shortfall and the actual charge.
-                row['reservation_overshoot_usd'] = cost - reserve
-                if cached:
-                    row['cache_read_reservation_missed'] = True
+            if cached and cost > reserve:
+                row['cache_read_reservation_missed'] = True
+            if cost > held:
+                # Telemetry above the conservative hold still governs actual spend.
+                row['reservation_overshoot_usd'] = cost - held
                 if spent + cost > self.budget:
                     row['allowance_exceeded_usd'] = spent + cost - self.budget
-        choice = result['choices'][0]
-        message = choice.get('message', {})
+        choices = result.get('choices')
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        message = choice.get('message') if isinstance(choice, dict) else None
+        malformed = not isinstance(message, dict)
+        message = {} if malformed else message
         content = message.get('content')
-        row['finish_reason'] = choice.get('finish_reason')
-        row['actual_model'] = result.get('model', model)
+        finish_reason = None if malformed else choice.get('finish_reason')
+        finish_reason = finish_reason if isinstance(finish_reason, str) else None
+        row['finish_reason'] = finish_reason
+        actual_model = result.get('model')
+        row['actual_model'] = actual_model if isinstance(actual_model, str) and actual_model else model
         if web:
             annotations = []
-            for item in message.get('annotations', [])[:20]:
-                citation = item.get('url_citation', {}) if isinstance(item, dict) else {}
-                url = citation.get('url')
+            candidates = message.get('annotations')
+            for item in candidates[:20] if isinstance(candidates, list) else ():
+                citation = item.get('url_citation') if isinstance(item, dict) else None
+                url = citation.get('url') if isinstance(citation, dict) else None
                 if isinstance(url, str) and url.startswith(('https://','http://')):
                     annotations.append({'url':url[:3000], 'title':str(citation.get('title',''))[:500],
                                         'content':str(citation.get('content',''))[:16000]})
             row['annotations'] = annotations
-        if choice.get('finish_reason') != 'stop' or not isinstance(content, str) or not content.strip():
+        if finish_reason != 'stop' or not isinstance(content, str) or not content.strip():
             row['status']='incomplete'
-            if reasoning is not None and choice.get('finish_reason') == 'length' and not (content or '').strip():
+            if reasoning is not None and finish_reason == 'length' and not (isinstance(content, str) and content.strip()):
                 raise ReasoningExhausted(f'The {stage} response from {model} spent its whole output limit reasoning')
             if isinstance(content,str):
                 row['partial_response']=content[:80000]
             reason = {'length': 'reached its output limit', 'error': 'failed at the provider',
-                      'content_filter': 'was filtered by the provider'}.get(choice.get('finish_reason'), 'was empty or refused')
-            error = LengthLimited if choice.get('finish_reason') == 'length' else IncompleteResponse
+                      'content_filter': 'was filtered by the provider'}.get(finish_reason, 'was empty or refused')
+            if malformed:
+                reason = 'had an invalid completion format'
+            error = LengthLimited if finish_reason == 'length' else IncompleteResponse
             raise error(f'The {stage} response from {model} {reason}, so it was not used. '
                         'Run the same command again to retry this stage; completed stages are reused. '
                         'If it repeats, choose another model')
@@ -587,7 +609,7 @@ def sec_contact_available():
 
 
 def _load_state(path):
-    """A quick run's saved state; an unreadable file is moved aside and the run starts clean."""
+    """Load a quick run's state and preserve the old ledger if the file is unreadable."""
     if not path.exists():
         return {'ledger': [], 'stages': {}}
     try:
@@ -626,6 +648,12 @@ def run(ticker, key, *, profile='economy', budget=2.0, directory='research-outpu
     identity = hashlib.sha256(json.dumps([ticker, profile, easy, strong, evidence, SYSTEM, time.strftime("%Y-%m-%d", time.gmtime()), 7]).encode()).hexdigest()[:16]
     folder = Path(directory) / ticker / identity
     folder.mkdir(parents=True, exist_ok=True)
+    from .pipeline import _lock
+    with _lock(folder):
+        return _run_quick(folder, ticker, key, budget, evidence, easy, strong, progress)
+
+
+def _run_quick(folder, ticker, key, budget, evidence, easy, strong, progress):
     state_path = folder / 'state.json'
     state = _load_state(state_path)
     contact = sec_contact_available()

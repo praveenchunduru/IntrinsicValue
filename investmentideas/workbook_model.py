@@ -291,11 +291,7 @@ def build_operating(b, s):
             for c, g, m in zip(YC, d['growth_rates'], d['ebit_margins']):
                 s.v(c, k['g%d' % j], g, F_PCT)
                 s.v(c, k['m%d' % j], m, F_PCT)
-            s.v('E', k['d%d' % j], 0.0, F_PCT)
-            for c in YC:
-                s.v(c, k['d%d' % j], '=$E$%d' % k['d%d' % j], F_PCT)
-            put_src(s, k['d%d' % j], 'HA')
-        s.note(k['d0'], 'The run has no R&D line, so nothing is added back')
+            rnd_typed(s, run, sk, j)
         b.components = None
         return
     model = plan['operating_model']

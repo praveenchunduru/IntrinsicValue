@@ -73,6 +73,11 @@ reported amounts and is recorded in the bridge:
   sets aside principal observations when one date carries both: Uber's 10-K tagged
   `LongTermDebt` at $10,600 million of principal and later 10-Q comparatives at the
   $10,521 million carrying amount.
+- A `DebtLongtermAndShorttermCombinedAmount` equal to that gross principal is also set
+  aside when subtracting the reported costs exactly reconciles to a complete carrying
+  debt bridge excluding finance leases. Broadcom's FY2025 note reports $67,120 million
+  of principal and $1,984 million of costs, reconciling to $65,136 million of carrying
+  debt. This exact check leaves the percentage fallback for long-term debt in place.
 - A whole-debt total equal to the reported long-term subtotal, alongside separately
   reported positive short-term borrowings, is excluded as narrower than its taxonomy
   scope. The components are used, which is the larger figure.

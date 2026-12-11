@@ -87,6 +87,7 @@ class Years(object):
 
 
 def build_history(b):
+    from .history import reporting_continuity_note
     h = b.history
     years = Years(h)
     b.years = years
@@ -135,7 +136,7 @@ def build_history(b):
             s.put('%s6' % c, entry['fiscal_year'], fmt=F_FYA, bold=True)
         else:
             s.put('%s6' % c, '=YEAR(%s%d)' % (c, r), fmt=F_FYA, bold=True)
-    hist_row('rev', 'Revenue', '$m', 'revenue', required=True, cls='pos')
+    hist_row('rev', 'Revenue', '$m', 'revenue', required=True, cls='pos', note=reporting_continuity_note(h) or None)
     hist_row('cost', 'Cost of revenue', '$m', 'cost_of_revenue', sign=-1, cls='neg')
     k = s.k
     r = s.series('gp', 'Gross profit', '$m', None, HC, lambda c, i: '=SUM(%s%d:%s%d)' % (c, k['rev'], c, k['cost']), F_M,
@@ -251,6 +252,7 @@ def build_history(b):
                  lambda c, i: ('=%s%d/%s%d' % (c, k['eps_rep'], c, k['split'])) if years.fy[i] not in eps_missing else
                  '=IF(COUNT(%s%d)>0,%s%d/%s%d,"n.a.")' % (c, k['eps_rep'], c, k['eps_rep'], c, k['split']), F_PS)
         b.eps_years = [fy for fy in years.fy if fy not in missing and fy not in eps_missing]
+        b.eps_numerator_years = eps_numerator_inputs(s, h, years, sh_data, b.eps_years)
     s.series('growth', 'Revenue growth', '%', None, HC[1:], lambda c, i: '=%s%d/%s%d-1' % (c, k['rev'], HC[i], k['rev']),
              F_PCT, italic=True)
     s.series('gm', 'Gross margin', '%', None, HC, lambda c, i: '=%s%d/%s%d' % (c, k['gp'], c, k['rev']), F_PCT, italic=True)
@@ -299,6 +301,30 @@ def build_history(b):
     history_tests(b, s, years, signs)
     s.error_count()
     return s
+
+
+def eps_numerator_inputs(s, history, years, share_data, eps_years):
+    """Put a separately reconciled earnings numerator beside EPS where it differs from parent income."""
+    parent, _ = _values(history, 'net_income')
+    consolidated, _ = _values(history, 'net_income_including_noncontrolling')
+    common, _ = _values(history, 'net_income_to_common')
+    diluted, _ = _values(history, 'diluted_eps_numerator')
+    numerators = {'net_income_to_common': common, 'diluted_eps_numerator': diluted}
+    sources = share_data.get('sources') or {}
+    values = {}
+    for year in eps_years:
+        basis = (sources.get(str(year), {}).get('eps_check') or {}).get('numerator_line')
+        value = numerators.get(basis, parent).get(year)
+        if value is not None and value != parent.get(year):
+            values[year] = value
+    if values:
+        row = s.row('eps_numerator', 'Reconciled earnings numerator for diluted EPS', '$m', 'HS',
+                    "Shown where the filing's EPS calculation uses a different measure of earnings from the parent's net income")
+        for year, value in values.items():
+            column = years.col[year]
+            cell = f'={column}{s.k["ni_all"]}' if 'ni_all' in s.k and value == consolidated.get(year) else mm(value)
+            s.v(column, row, cell, F_M)
+    return set(values)
 
 
 def returns_block(b, s, years, signs):
@@ -1027,8 +1053,9 @@ def history_tests(b, s, years, signs):
     if 'eps' in k:
         both = set(getattr(b, 'eps_years', years.fy))
         cols = [c for fy, c in zip(years.fy, HC) if fy in both]
-        s.series('eps_calc', 'Net income over diluted shares', '$', None, cols,
-                 lambda c, i: '=%s%d/%s%d' % (c, k['ni'], c, k['sh']), F_PS,
+        adjusted = {years.col[fy] for fy in getattr(b, 'eps_numerator_years', ())}
+        s.series('eps_calc', 'Earnings numerator over diluted shares' if adjusted else 'Net income over diluted shares',
+                 '$', None, cols, lambda c, i: '=%s%d/%s%d' % (c, k['eps_numerator' if c in adjusted else 'ni'], c, k['sh']), F_PS,
                  note=None if len(cols) == len(HC) else 'Years with both a share count and earnings per share')
         s.series('eps_gap', 'Reported less calculated earnings per share', '$', None, cols,
                  lambda c, i: '=%s%d-%s%d' % (c, k['eps'], c, k['eps_calc']), F_PS)

@@ -1,5 +1,8 @@
 # Audit and repair status
 
+See the [regression evaluations](regression-evals.md) for the incident-to-test
+record and the checks for a live run.
+
 ## Current state (2026-11-28)
 
 - **Review status.** Five memos passed independent review on 2026-11-27 under the
