@@ -1040,10 +1040,11 @@ def _gross_term_observations(facts, anchor, currency, reconciliation, carrying):
         'set_aside_facts': [_public_fact(item) for item in excluded]}
 
 
-def _debt_selection(items, leases, conflicts, *, assume_identified_short_term=False):
+def _debt_selection(items, leases, conflicts, *, assume_identified_short_term=False, require_excluding_leases=False):
     """Compare complete disjoint alternatives at identical scopes before selection.
 
     Returns ``(components, leases_included, short_term_basis)`` or ``None``.
+    A principal reconciliation can require a carrying bridge that excludes leases.
     Short-term financing is established, in order, by a reported or reviewed
     category total, by reported current debt that equals current long-term
     debt, or (only when the caller has verified the absence scan) by the
@@ -1175,13 +1176,39 @@ def _debt_selection(items, leases, conflicts, *, assume_identified_short_term=Fa
             conflicts.append(
                 'Combined debt and finance leases conflict with separately reported debt plus finance leases: ' +
                 ' vs '.join(by_total.values()))
-    if len(conflicts) != before or not candidates:
+    if len(conflicts) != before or not candidates or (require_excluding_leases and not exclusive):
         return None
     # Preserve separate finance-lease treatment when a complete separate bridge
     # exists; otherwise an inclusive debt subtotal carries leases exactly once.
-    wanted = not lease_total
+    wanted = not (lease_total or require_excluding_leases)
     index = next((index for index, candidate in enumerate(candidates) if candidate[1] == wanted), 0)
     return (*candidates[index], bases[index])
+
+
+def _reconcile_gross_financial_debt(items, reconciliation, leases):
+    """Set aside a whole-debt tag explicitly reconciled from principal to carrying debt."""
+    total = items['financial_debt']
+    gross = reconciliation['gross_long_term_debt']
+    unamortized = reconciliation['unamortized_discount_and_issuance_costs']
+    if (not (total and gross and unamortized) or total.get('classification_evidence')
+            or total['value'] != gross['value'] or not 0 < unamortized['value'] < gross['value']):
+        return items, None
+
+    adjusted = dict(items, financial_debt=None)
+    # Require a complete, consistent carrying bridge of the same scope with
+    # no assumptions about missing short-term financing or finance leases.
+    carrying = _debt_selection(adjusted, leases, [], require_excluding_leases=True)
+    if not carrying or _amount(carrying[0]) != gross['value'] - unamortized['value']:
+        return items, None
+
+    return adjusted, {
+        'basis': 'The reported combined financial-debt tag is gross principal. Gross less reported unamortized '
+                 'discount and issuance costs exactly equals separately reported carrying financial debt.',
+        'gross_principal': _json_number(gross['value']),
+        'unamortized_discount_and_issuance_costs': _json_number(unamortized['value']),
+        'carrying_amount': _json_number(_amount(carrying[0])),
+        'source_facts': [fact for item in (total, gross, unamortized, *carrying[0].values()) for fact in item['facts']],
+    }
 
 
 def _day(value):
@@ -1883,6 +1910,8 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
         debt_items, excluded_totals = _set_aside_narrow_totals(debt_items, lease)
         debt_items, lease_inclusive_reconciliation = _set_aside_term_debt_carrying_leases(debt_items, lease)
         debt_items, short_line_reconciliation = _short_term_line_is_current_debt(debt_items, lease)
+        debt_items, financial_debt_reconciliation = _reconcile_gross_financial_debt(
+            debt_items, reconciliation_items, lease)
         # The absence assumptions need an entity-wide record that attests it
         # looked for every modelled financing concept on this exact date.
         scan_attested = anchor.isoformat() in scanned_dates
@@ -1937,6 +1966,8 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                 **({'scanned_concepts': sorted(FINANCING_ABSENCE_SCAN)} if assumed else {})}
             if term_reconciliation and not any(name in debt for name in ('term_debt', 'financial_debt', 'total_debt_and_finance_leases')):
                 bridge['long_term_debt_reconciliation'] = term_reconciliation
+            if financial_debt_reconciliation:
+                bridge['financial_debt_reconciliation'] = financial_debt_reconciliation
             if excluded_totals:
                 bridge['excluded_scope_inconsistent_totals'] = excluded_totals
             if lease_inclusive_reconciliation:
