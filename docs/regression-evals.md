@@ -22,6 +22,9 @@ is missing. [Claude Code Review workflow](https://code.claude.com/docs/en/code-r
 | A Broadcom retry passed while its saved preview still showed the stop | The CLI returned after successful dry-run checks before refreshing the earlier failure notice. | Run a failing input check and a successful retry in the same folder. Check exit status, reported inputs, saved HTML, run listing and zero model requests together. [Dry-run retry](../tests/public_runner/test_budget_workflow.py) |
 | The full Microsoft browser run stopped at a $10 allowance | The known-context reservation for Balanced exceeded the configured allowance. | Check the over-budget path before model calls. Record the selected profile, starting allowance and actual billed usage separately. [Budget checks](../tests/public_runner/test_budget_workflow.py) |
 | An interrupted model request left uncertain spend | A request can incur a charge before a response reaches the runner. | Retain the reservation and confirm the resumed run counts it toward the same allowance. [Budget and resume checks](../tests/public_runner/test_budget_workflow.py) |
+| Microsoft stopped twice during paid collection on November 27 | Reasoning used most of the output allowance on two calls. | Verify provider settings and distinguish a truncated response from a valid response in the mocked client. [Reasoning and truncation checks](../tests/public_runner/test_crit_merge.py) · [Run history](audit-status.md#live-runs-on-the-change-set-2026-11-27) |
+| Apple revisions ran up cost without clearing review findings on November 14 | The writer received thin filing evidence, used unverified excerpts for company facts and recomputed reported figures. | Flag excerpt-only claims and trace numbers to the workbook or a cited source. Replay the same draft and evidence when checking review changes. [Source checks](../tests/public_runner/test_stab_unverified.py) · [Figure checks](../tests/public_runner/test_report_stage.py) · [Replay history](audit-status.md#first-shot-changes-and-replays) |
+| Microsoft and Apple drafts called computed figures reported on November 27 | The problem started in code-written text passed to the writer. | Check an incorrect label and a matching correct example at the point where the report uses the text. [Computed-figure checks](../tests/public_runner/test_stab_unverified.py) · [Run history](audit-status.md#live-runs-on-the-change-set-2026-11-27) |
 | Chrome PDFs lost headings or showed ligatures and bad page breaks | The print output depended on renderer and font behavior under CI. | Inspect the generated PDF text, links, page numbers and table flow with Chrome. Recalculate workbook fixtures separately in LibreOffice. [Print checks](../tests/public_runner/test_report_print.py) · [CI jobs](../.github/workflows/public-runner.yml) |
 | A report or workbook failed review | A completed generation can still have a workbook check or independent-review finding open. | Assert that blocking findings keep the output in draft and that the workbook checks run on the generated model. [Report stage](../tests/public_runner/test_report_stage.py) |
 | Hosted consent and anonymous publication | The pilot still has open findings for spend reservation, restart recovery, archive access, spend display and source URLs. | Close each finding with a regression before a paid web pilot. Drive one approved request through the deployed intake and confirm all reviewed files reach GitHub without requester attribution. [Hosted pilot review](https://github.com/praveenchunduru/IntrinsicValue/pull/7#pullrequestreview-6291256257) |
@@ -30,6 +33,26 @@ The long-report page-fill test on local Chrome for Testing 158.0.8127.107 found
 pages 12 and 34 had 20.3% and 26.5% unused space mid-section. The same test failed
 with the same measurements on the clean `1228e09` baseline. Keep the existing
 20% check while diagnosing the renderer and font combination.
+
+The Coca-Cola offline replay uses saved filing and valuation inputs and a
+deterministic writer and reviewer. It exercises the report, workbook and PDF
+together. [Replay harness](../tools/offline_e2e.py)
+
+```sh
+eval_output=$(mktemp -d)
+python tools/offline_e2e.py --out "$eval_output" --company KO --fixtures tests/public_runner/fixtures/report
+```
+
+Inspect the report status, free check findings, PDF page counts, workbook master
+check and formula errors in `$eval_output/summary.json`. The placeholder prose
+is exempt from the length check. The replay provides an artifact baseline for
+offline changes. The portable CI check requires a reviewed offline report,
+traceable figures, and a workbook with its master check at `OK` and no formula
+errors. [Offline end-to-end check](../tests/public_runner/test_offline_e2e.py)
+
+On `e734a60`, the Coca-Cola replay produced a 19-page PDF and a workbook that
+recalculated in LibreOffice with its master check at `OK` and zero formula
+errors. The draft checks found 25 minor items and zero major or blocking items.
 
 ## What to verify live
 
@@ -43,6 +66,13 @@ model calls and provider-reported charges by stage. Track unsettled reservations
 separately. The cost target is under $10 per completed run. Compare changes on
 the same ticker and dated inputs, with the same review requirements, before
 attributing savings or quality differences to a change.
+
+Sample the material claims against the cited source or workbook, including the
+period, units and whether the figure was reported, computed or forecast. Record
+first-draft and final findings by severity. Require the reviewer to point to the
+claim and supporting evidence. The November 14 replays produced different
+findings on the same draft. Verify disputed material findings against the frozen
+evidence before using verdict counts to judge a change.
 
 Offline tests verify the software with mocked model calls. A successful dry run
 verifies the free input checks. The paid run and review record supply the
