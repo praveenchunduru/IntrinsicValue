@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest.mock import patch
 
 from investmentideas import report_charts as rc
 from investmentideas import report_html as rh
@@ -368,6 +369,28 @@ class PrinterTests(unittest.TestCase):
         last = log.read_text().splitlines()[-1]
         self.assertNotIn('host-resolver-rules', last)
         self.assertNotIn('--dump-dom', last)
+
+    def test_a_failed_numbering_retry_keeps_the_earlier_unnumbered_pdf(self):
+        exe = self.dir / 'fake-chrome'
+        exe.write_text(FAKE_CHROME.format(python=sys.executable, log=str(self.dir / 'calls.log')), encoding='utf-8')
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        first_page = {'contents': ['section'], 'sections': {'section': 1}, 'pages': 1, 'gaps': [0.1],
+                      'empty': [], 'emptiest': None}
+        run_chrome = rh._run_chrome
+
+        def fail_second_print(command, timeout):
+            if any(arg.startswith('--print-to-pdf=') and arg.endswith('print-1.pdf') for arg in command):
+                raise OSError('simulated Chrome startup failure')
+            return run_chrome(command, timeout)
+
+        with patch.object(rh, '_run_chrome', side_effect=fail_second_print) as chrome, patch.object(rh, 'read_print', return_value=first_page):
+            result = rh.print_pdf(self.html, self.dir / 'out.pdf', chrome=str(exe), layout=False)
+
+        self.assertEqual(chrome.call_count, 2)
+        self.assertTrue(result.ok, result.note)
+        self.assertIn('kept an earlier PDF', result.note)
+        self.assertFalse(result.printed['numbered'])
+        self.assertTrue(Path(result.pdf).read_bytes().startswith(b'%PDF-1.4\n%fake'))
 
     def test_real_chrome_when_present(self):
         exe = rh.find_chrome()

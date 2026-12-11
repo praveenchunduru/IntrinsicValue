@@ -2656,9 +2656,10 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=Fals
     printed again until the numbers it carries are the pages it prints (at most MAX_PRINTS
     prints; the numbers sit where they cannot move anything). If the PDF shows a page more than
     a fifth empty mid-section and an exhibit or heading printed later than planned, the layout
-    pass plans again from that break and the better print, measured, is kept. Where the pages
-    cannot be read or do not settle, the contents list has no page numbers; it never carries
-    predicted ones. result.printed holds what the kept PDF shows (see read_print) and 'prints'.
+    pass plans again from that break. If multi-paragraph floats still leave mid-section gaps,
+    try a layout that floats at most one paragraph or list per exhibit. The better measured
+    print is kept. Where the pages cannot be read or do not settle, the contents list omits
+    page numbers. result.printed holds what the kept PDF shows (see read_print) and 'prints'.
     """
     html_path = Path(html_path).resolve()
     pdf_path = Path(pdf_path) if pdf_path else html_path.with_suffix('.pdf')
@@ -2704,15 +2705,24 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=Fals
                     return None, 'PDF skipped: Chrome wrote something that is not a PDF'
             return out, None
 
+        def score_attempt(attempt):
+            read = attempt['read']
+            return (read is None, _print_score(read) if read is not None else (), not attempt['settled'], attempt['k'])
+
         has_toc = bool(re.search(r'<nav\b[^>]*class="toc"', page))
         attempts, replanned, refused, tried_tighten = [], None, set(), set()
+        tried_shorter_floats = False
         cur_plan, cur_pages = plan, (planned_pages(page, plan) if plan is not None else None) or None
         final = None
         for k in range(MAX_PRINTS + 1):
             html = render(cur_plan, cur_pages)
             out, err = chrome_print(html, k)
             if err:
-                return PrintResult(ok=False, pdf=None, note=err)
+                usable = [a for a in attempts if a['settled'] or not a['pages']]
+                if not usable:
+                    return PrintResult(ok=False, pdf=None, note=err)
+                final = min(usable, key=score_attempt)
+                break
             read = read_print(out, html)
             want = None
             if read is not None and has_toc and read['contents'] and all(sid in read['sections'] for sid in read['contents']):
@@ -2754,8 +2764,17 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=Fals
                     cur_plan = tight
                     cur_pages = want or cur_pages
                     continue
-            scored = [a for a in attempts if a['read'] is not None] or attempts
-            best = min(scored, key=lambda a: (_print_score(a['read']) if a['read'] else (0,), not a['settled'], a['k']))
+                if (read['empty'] and not tried_shorter_floats
+                        and any(move['blocks_ahead'] > 1 for move in cur_plan['moves'])):
+                    # Several paragraphs can fill the current page yet leave too little usable text for the next.
+                    # Keep this alternative only if the resulting PDF scores better within the same print limit.
+                    tried_shorter_floats = True
+                    shorter = plan_layout(blocks, max_moves=1)
+                    shorter['forced'] = list(cur_plan['forced'])
+                    cur_plan = shorter
+                    cur_pages = planned_pages(page, cur_plan) or None
+                    continue
+            best = min(attempts, key=score_attempt)
             if best['settled']:
                 final = best
                 break
@@ -2805,6 +2824,8 @@ def print_pdf(html_path, pdf_path=None, *, chrome=None, offline=True, fonts=Fals
             note += '; contents page numbers read from the PDF (%d print%s)' % (len(attempts), '' if len(attempts) == 1 else 's')
         else:
             note += '; contents page numbers left out: %s' % ('the PDF could not be read back' if read is None else 'the printed pages did not settle')
+    if err:
+        note += '; kept an earlier PDF after a print retry failed'
     runs = [{'score': _print_score(a['read']) if a['read'] else None, 'replanned': a['plan'] is not first_plan, 'settled': a['settled']} for a in attempts]
     printed = dict(read or {}, prints=len(attempts), numbered=bool(final['pages']), attempts=runs, kept=attempts.index(final))
     if read is None:
