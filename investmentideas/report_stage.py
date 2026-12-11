@@ -285,6 +285,10 @@ def _collect_one(folder, state, name, function, progress):
 def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, progress=lambda m: None):
     """The dossier without peers and the history: free, before any paid stage."""
     collector = collector or Collector(folder)
+    record = _record(state)
+    if record.get('status') == 'history_incomplete':
+        record['inputs'].pop('history', None)
+        record['status'] = 'collecting'
     dossier = _collect_one(folder, state, 'dossier', lambda: collector.dossier(ticker, ()), progress)
     cik = (dossier or {}).get('cik')
     if cik is None:
@@ -378,7 +382,7 @@ def collect_scope(folder, state, ticker, *, collector=None, as_of=None, progress
 
 
 def scope_gate(folder, state, *, required=True):
-    """Stop before any paid call when the filer is outside version 1 or its scope could not be read.
+    """Check filer scope and the report's minimum history before any paid call.
 
     Every kind of run needs a reading, so ``required`` no longer relaxes the gate (it is kept for callers that pass it).
     The reading is the saved history's (``report-inputs/history.json``), or, for a memo-only run, the one
@@ -396,7 +400,19 @@ def scope_gate(folder, state, *, required=True):
             problem += f' The collection failed: {entry["reason"]}.'
     if problem:
         _record(state)['status'] = 'out_of_scope'
-        raise ReportStageError(f'The run stops before any paid call: {problem} Nothing paid has run.')
+        spend = 'No new model requests were made.' if state.get('ledger') else 'Nothing paid has run.'
+        raise ReportStageError(f'This attempt stops before any paid call: {problem} {spend}')
+    if (state.get('outputs') or {}).get('report'):
+        from .workbook import WorkbookError
+        from .workbook_data import Years
+        try:
+            Years(history or {})
+        except WorkbookError as error:
+            record = _record(state)
+            record['status'] = 'history_incomplete'
+            record.pop('collected_before_plan', None)
+            raise ReportStageError(f'The report stopped before any new model request: {error}. '
+                                   'A retry collects the history again.') from None
     return state
 
 

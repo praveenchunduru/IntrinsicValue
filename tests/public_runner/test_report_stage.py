@@ -1529,6 +1529,84 @@ class PipelineWiringTests(unittest.TestCase):
             test.tearDown()
 
 
+class ReportHistoryPreflightTests(unittest.TestCase):
+    def setUp(self):
+        from tests.public_runner import test_full_pipeline as T
+        pipeline_fixture = T.FullPipelineTests('test_resume_does_not_repay_completed_research_or_model_plan')
+        pipeline_fixture.setUp()
+        self.addCleanup(pipeline_fixture.tearDown)
+
+    def test_short_history_stops_fresh_and_legacy_runs_before_model_work(self):
+        from investmentideas.history import scope_shape
+
+        history_reads = []
+        predecessors = []
+
+        def collect(ciks):
+            history_reads.append(ciks)
+            shape = scope_shape({}, '2025-12-15', {'predecessors': list(ciks)})
+            scope = ({'supported': False, 'category': shape[0], 'reasons': [shape[1]]} if shape else
+                     {'supported': True, 'category': 'operating'})
+            return {'fiscal_years': [{'fiscal_year': year} for year in range(2010 if ciks else 2016, 2026)],
+                    'filer_scope': scope}
+
+        class Collector(R.SavedCollector):
+            def history(self, cik, as_of=None, dossier=None):
+                return R.history_with_predecessors(cik, collect, dossier, lambda: predecessors)
+
+        collector = Collector({'dossier': {'cik': 1730168}})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                pipeline.core, 'Router', side_effect=RuntimeError('model router reached')) as router:
+            def run(key):
+                return pipeline.run('AVGO', key, directory=tmp, report=True, memo=False,
+                                    report_collector=collector, pdf=False)
+
+            with self.assertRaisesRegex(R.ReportStageError, '10 fiscal years; the workbook needs fifteen') as dry:
+                run('')
+            folder = dry.exception.folder
+            state_path = folder / 'state.json'
+            state = R._read(state_path)
+            self.assertEqual(state['report']['status'], 'history_incomplete')
+            self.assertEqual(state['ledger'], [])
+
+            # A run saved by the old code recorded a successful collection even with ten years.
+            state['report'].update(status='model_not_built', collected_before_plan=True)
+            state['ledger'] = [{'stage': 'valuation_plan', 'status': 'complete', 'charged_or_reserved_usd': 2.14}]
+            state['plan'] = {'valuation_date': '2025-12-15'}
+            state['valuation'] = {'scenarios': {'base': {'per_share_value': 211.51}}}
+            R._save(state_path, state)
+            R._save(folder / 'valuation.json', state['valuation'])
+            with self.assertRaisesRegex(R.ReportStageError, '10 fiscal years; the workbook needs fifteen') as resumed:
+                run('synthetic-key')
+            self.assertEqual(resumed.exception.folder, folder)
+            self.assertEqual(history_reads, [()])
+
+            # Refreshing the short record may find six more years, with a different scope result.
+            predecessors.extend([1649338, 1441634])
+            with self.assertRaisesRegex(R.ReportStageError, 'category is merger successor') as extended:
+                run('synthetic-key')
+            self.assertEqual(extended.exception.folder, folder)
+            self.assertIn('No new model requests were made.', str(extended.exception))
+            self.assertEqual(history_reads, [(), (), (1649338, 1441634)])
+            self.assertEqual(len(R._read(folder / R.INPUTS / 'history.json')['fiscal_years']), 16)
+            saved = R._read(state_path)
+            self.assertEqual(saved['report']['status'], 'out_of_scope')
+            self.assertEqual(saved['ledger'], state['ledger'])
+            self.assertEqual(saved['valuation'], state['valuation'])
+            self.assertEqual(R._read(folder / 'valuation.json'), state['valuation'])
+            router.assert_not_called()
+
+    def test_fifteen_year_history_passes_the_free_workbook_gate(self):
+        history = load_history()
+        history['fiscal_years'] = history['fiscal_years'][-15:]
+        collector = R.SavedCollector({'dossier': load('dossier'), 'history': history})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                pipeline.core, 'Router', side_effect=RuntimeError('model router reached')) as router:
+            with self.assertRaisesRegex(RuntimeError, 'model router reached'):
+                pipeline.run('KO', '', directory=tmp, report=True, memo=False, report_collector=collector, pdf=False)
+            router.assert_called_once()
+
+
 class ScopeGateTests(unittest.TestCase):
     """Version 1 covers US domestic 10-K operating companies. A filer the history's scope reading marks out of scope (a REIT,
     a foreign filer, a utility), or whose scope could not be read, stops before any paid call: at the stage's collection and
