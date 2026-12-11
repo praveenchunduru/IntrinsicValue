@@ -1,6 +1,6 @@
 """Saved runs as a person sees them: a plain status, the headline values, the cost and the memo.
 
-Everything here reads files a run already wrote. Nothing is fetched and no model is called.
+These operations use saved run files. Nothing is fetched and no model is called.
 """
 from __future__ import annotations
 
@@ -269,6 +269,36 @@ def replace_stale_memo(folder, started, reason, next_step):
     memo.write_text(f'# {ticker}: run stopped\n\nThis run stopped on {stamp} before a memo was written.\n\n'
                     f'Reason: {reason}\n\nNext step: {next_step}\n', encoding='utf-8')
     return True
+
+
+def refresh_dry_run_notice(folder, ticker):
+    """Replace a prior generated stop notice after the input checks pass."""
+    folder = Path(folder)
+    memo = folder / 'memo.md'
+    if not memo.is_file() or memo.is_symlink():
+        return
+    from .core import save
+    from .memo_html import write_beside
+    from .pipeline import _lock
+
+    with _lock(folder):
+        state = _read_json(folder / 'state.json')
+        if (not isinstance(state, dict) or state.get('complete') or state.get('current_memo')
+                or state.get('completed_artifact_hashes') or state.get('coverage_preflight_failed')
+                or (state.get('report') or {}).get('draft')):
+            return
+        headings = ('financial input coverage incomplete', 'run stopped', 'workflow update in progress',
+                    'evidence update in progress', 'supplied evidence recovered', 'inputs checked')
+        with memo.open(encoding='utf-8', errors='replace') as source:
+            title = source.readline(256).rstrip()
+        if title in {f'# {ticker}: {heading}' for heading in headings}:
+            memo.write_text(f'# {ticker}: inputs checked\n\n'
+                            'The evidence was collected and the inputs passed their checks. '
+                            'This dry run made no paid requests and wrote no research memo.\n', encoding='utf-8')
+            write_beside(folder)
+            if state.get('quality_status') == 'missing_valuation' and not state.get('stages'):
+                state['quality_status'] = 'in_progress'
+                save(folder / 'state.json', state)
 
 
 RESUME_WINDOW_SECONDS = 24 * 3600

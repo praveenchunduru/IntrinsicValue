@@ -7,14 +7,19 @@ diagnostics, reservations, checkpoints and resume behavior are exercised.
 """
 import contextlib
 import copy
+import io
 import json
 import math
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from investmentideas import core, pipeline
+from investmentideas import __main__ as cli
+from investmentideas import runs as saved_runs
 
 
 # These tests describe the memo path; runs here write the memo only. The report stage, the default
@@ -304,6 +309,30 @@ class BudgetWorkflowTests(unittest.TestCase):
             self.assertGreater(len(after['sources']),len(before['sources']))
             self.assertNotIn('coverage_preflight_failed',after)
             self.assertEqual(after['collection_history'][0]['reason'],'Retry free collection after incomplete primary inputs')
+
+    def test_dry_retry_replaces_the_old_coverage_stop_in_the_saved_preview(self):
+        fixture = FullContractTransport()
+        primary = next(source for source in fixture.sources if source['id'] == 'S4')
+        classification = primary['data'].pop('reported_input_classifications')
+        with tempfile.TemporaryDirectory() as directory, fixture.installed(), \
+                patch.dict(os.environ, {'SEC_CONTACT_EMAIL': 'fixture@example.org'}, clear=True), \
+                patch.object(sys, 'argv', ['intrinsicvalue', 'AAPL', '--dry-run', '--output', directory]), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as stopped:
+                cli.main()
+            self.assertEqual(stopped.exception.code, 1)
+            folder = next(Path(directory).glob('AAPL/full-*'))
+            preview = folder / 'memo.html'
+            self.assertIn('financial input coverage incomplete', preview.read_text())
+
+            primary['data']['reported_input_classifications'] = classification
+            cli.main()
+            self.assertIn('Dry run finished', out.getvalue())
+            self.assertIn('inputs checked', preview.read_text())
+            self.assertNotIn('financial input coverage incomplete', preview.read_text())
+            self.assertEqual(saved_runs.summarize(folder)['label'], 'Evidence collected, no memo yet')
+            self.assertEqual(json.loads((folder / 'usage.json').read_text()), [])
+            self.assertEqual(fixture.requests, [])
 
     def test_market_only_failed_collection_can_retry_with_primary_access(self):
         fixture=FullContractTransport()
