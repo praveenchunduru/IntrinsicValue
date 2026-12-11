@@ -18,9 +18,10 @@ REPOSITORY = 'praveenchunduru/IntrinsicValue'
 BRANCH = 'main'
 REQUIRED = ('memo.md', 'report.md', 'report.html', 'model.xlsx')
 OPTIONAL = ('report.pdf',)
+OPENROUTER_KEY_PATTERN = re.compile(r'sk-or-v1-[0-9a-f]{64}', re.I)
 SENSITIVE_TEXT = re.compile(
     r'(?i)\b[\w.+%-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:sk-or-|gh[pousr]_|github_pat_)[\w-]+'
-    r'|file:/|[a-z]:\\Users\\'
+    rf'|{OPENROUTER_KEY_PATTERN.pattern}|file:/|[a-z]:\\Users\\'
 )
 LOCAL_PATH = re.compile(r'/(?:Users|home|workspace|tmp)/', re.I)
 HTTP_LINK = re.compile(r"https?://[^\s<>\"'()[\]{}\\]+", re.I)

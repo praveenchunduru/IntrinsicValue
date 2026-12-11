@@ -23,7 +23,7 @@ BODY = b'# MSFT\n\nReviewed against the public filings.\n'
 ORIGIN = 'https://memo.example.org'
 INVITATION = 'test_private_invitation_' + 'x' * 32
 APP_TOKEN = 'ghs_fixtureapp'
-KEY = 'sk-or-fixture-key'
+KEY = 'sk-or-v1-' + 'ab' * 32
 CONTACT = 'service@example.org'
 
 
@@ -59,6 +59,17 @@ def finished_run(folder, *, body=BODY, complete=True, workbook_creator='Intrinsi
             for name in paths
         },
     }))
+    return folder
+
+
+def interrupted_job(directory, *, recoverable=True, **package):
+    digest = hashlib.sha256(INVITATION.encode()).hexdigest()
+    invite = Path(directory) / ('invitation-' + digest)
+    folder = finished_run(invite / 'research' / 'MSFT' / 'full-fixture', **package)
+    receipt = {'status': 'running', 'ticker': 'MSFT', 'message': 'Preparing'}
+    if recoverable:
+        receipt['can_recover_archive'] = True
+    (invite / 'job.json').write_text(json.dumps(receipt))
     return folder
 
 
@@ -155,12 +166,13 @@ class ArchiveTests(unittest.TestCase):
             (edited / 'memo.md').write_bytes(BODY + b'Changed after review.')
             contact = finished_run(root / 'contact', body=BODY + CONTACT.encode())
             secret = finished_run(root / 'secret', body=BODY + KEY.encode())
+            embedded_key = finished_run(root / 'embedded-key', body=BODY + ('prefix' + KEY + 'suffix').encode())
             attributed = finished_run(root / 'attributed', workbook_creator='Requester Agent')
             local_path = finished_run(root / 'local-path', body=BODY + b'File location /home/research/source.pdf')
             private_query = finished_run(root / 'private-query',
                                          body=BODY + b'https://example.org/report?file=%2Fhome%2Fresearch%2Fsource.pdf')
             opener = Mock()
-            for folder in (incomplete, edited, contact, secret, attributed, local_path, private_query):
+            for folder in (incomplete, edited, contact, secret, embedded_key, attributed, local_path, private_query):
                 with self.subTest(folder=folder.name), self.assertRaises(public_memos.ArchiveError):
                     public_memos.publish_completed_memo(folder, 'MSFT', APP_TOKEN, opener=opener)
             opener.assert_not_called()
@@ -275,6 +287,9 @@ class HostedFlowTests(unittest.TestCase):
             verifier = exchange.call_args.args[1]
             digest = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
             self.assertEqual(parameters['code_challenge'], [digest])
+            receipt, = Path(temp).glob('invitation-*/job.json')
+            self.assertTrue(json.loads(receipt.read_text())['can_recover_archive'])
+            self.assertNotIn(KEY, receipt.read_text())
 
     def test_openrouter_must_confirm_a_short_expiry_before_paid_research(self):
         now = datetime.now(timezone.utc)
@@ -356,9 +371,7 @@ class HostedFlowTests(unittest.TestCase):
     def test_restart_during_research_keeps_the_consumed_invitation_and_ledger(self):
         exchange, research = Mock(), Mock()
         with tempfile.TemporaryDirectory() as directory:
-            digest = hashlib.sha256(INVITATION.encode()).hexdigest()
-            invite = Path(directory) / ('invitation-' + digest)
-            folder = finished_run(invite / 'research' / 'MSFT' / 'full-fixture', complete=False)
+            folder = interrupted_job(directory, complete=False)
             usage_path = folder / 'usage.json'
             ledger = json.loads(usage_path.read_text())
             run_path = folder / 'state.json'
@@ -366,7 +379,6 @@ class HostedFlowTests(unittest.TestCase):
             run_path.write_text(json.dumps(dict(run, ledger=ledger)))
             # The worker stopped after saving the run and before refreshing the usage export.
             usage_path.write_text(json.dumps(ledger[:1]))
-            (invite / 'job.json').write_text(json.dumps({'status': 'running', 'ticker': 'MSFT', 'message': 'Preparing'}))
             with web_worker(directory, exchange=exchange, research=research) as request:
                 state = self.result(request)
                 self.assertEqual(state['status'], 'stopped')
@@ -378,6 +390,40 @@ class HostedFlowTests(unittest.TestCase):
                 self.assertEqual(code, 409)
             exchange.assert_not_called()
             research.assert_not_called()
+
+    def test_restart_after_review_can_publish_without_running_research_again(self):
+        exchange, research, github = Mock(), Mock(), FakeGitHub()
+        publisher = Mock(side_effect=lambda *a, **k: public_memos.publish_completed_memo(*a, opener=github, **k))
+        with tempfile.TemporaryDirectory() as directory:
+            folder = interrupted_job(directory)
+            with web_worker(directory, exchange=exchange, research=research, publish=publisher) as request:
+                state = self.result(request)
+                self.assertEqual(state['status'], 'archive_pending')
+                self.assertEqual(state['costs']['totals']['request_count'], 2)
+                publisher.assert_not_called()
+                self.assertEqual(request('/archive', method='POST', authorized=True)[0], 202)
+                self.assertEqual(self.result(request)['status'], 'complete')
+            with web_worker(directory, exchange=exchange, research=research, publish=publisher) as request:
+                self.assertEqual(self.result(request)['status'], 'complete')
+                self.assertEqual(request('/archive', method='POST', authorized=True)[0], 409)
+            self.assertEqual(github.public_files, {name: (folder / name).read_bytes()
+                                                  for name in public_memos.REQUIRED + public_memos.OPTIONAL})
+            publisher.assert_called_once()
+        exchange.assert_not_called()
+        research.assert_not_called()
+
+    def test_restart_withholds_changed_private_or_unverified_packages(self):
+        for kind in ('changed', 'private', 'unverified credential format'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                publish = Mock()
+                body = BODY + ('prefix' + KEY + 'suffix').encode() if kind == 'private' else BODY
+                folder = interrupted_job(directory, recoverable=kind != 'unverified credential format', body=body)
+                if kind == 'changed':
+                    (folder / 'memo.md').write_bytes(BODY + b'Changed after review.')
+                with web_worker(directory, publish=publish) as request:
+                    self.assertEqual(self.result(request)['status'], 'stopped')
+                    self.assertEqual(request('/archive', method='POST', authorized=True)[0], 409)
+                publish.assert_not_called()
 
     def test_unwritable_invitation_receipt_stops_before_key_exchange(self):
         exchange, research = Mock(), Mock()

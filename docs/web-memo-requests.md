@@ -60,5 +60,6 @@ final archive commit. Keep the installation token current until publication.
 The pilot takes one paid request per invitation. The worker saves the invitation
 receipt before model work starts. After a restart, the invitation still shows
 the completed archive, a package awaiting publication, or an interrupted run
-with its saved charges and reservations. Interrupted research remains stopped
-on that invitation.
+with its saved charges and reservations. If review finished before publication
+started, the worker can offer an archive retry after verifying the saved
+package. Interrupted research remains stopped on that invitation.

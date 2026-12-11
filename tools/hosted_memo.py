@@ -19,8 +19,8 @@ from investmentideas import core, pipeline, preflight
 from investmentideas.costs import cost_summary
 from investmentideas.runs import find_run_folder, saved_ledger
 from investmentideas.sec_http import sec_contact_scope
-from tools.public_memos import (ArchiveError, ArchiveUnavailable, BRANCH, REPOSITORY, check_archive_access,
-                               publish_completed_memo, reviewed_bundle)
+from tools.public_memos import (ArchiveError, ArchiveUnavailable, BRANCH, OPENROUTER_KEY_PATTERN, REPOSITORY,
+                               check_archive_access, publish_completed_memo, reviewed_bundle)
 
 
 PAGE = """<!doctype html>
@@ -189,6 +189,16 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             return
         state['costs'] = {'totals': summary['totals'], 'by_stage': summary['by_stage'], 'by_model': summary['by_model']}
 
+    def recover_archive(ticker):
+        folder = locate(ticker)
+        if folder is None:
+            return None
+        try:
+            path, _ = reviewed_bundle(folder, ticker, private_values=(sec_contact, invitation))
+        except (ArchiveError, OSError, RecursionError):
+            return None
+        return {'archive_path': path, 'folder': str(folder.relative_to(job_dir.resolve()))}
+
     def restore():
         if not receipt.exists():
             if job_dir.exists() or any(directory.glob('memo-*')):
@@ -207,7 +217,11 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         state.update(saved)
         remember_costs(saved['ticker'])
         if state['status'] == 'running':
-            update_job('stopped', 'The worker restarted during research. Saved work and any charges are kept.')
+            archive_files = recover_archive(saved['ticker']) if saved.get('can_recover_archive') is True else None
+            if archive_files is None:
+                update_job('stopped', 'The worker restarted during research. Saved work and any charges are kept.')
+            else:
+                update_job('archive_pending', 'The reviewed research is saved. Retry the GitHub archive.', **archive_files)
         elif state['status'] == 'archiving':
             update_job('archive_pending', 'The reviewed research is saved. Retry the GitHub archive.')
 
@@ -255,6 +269,10 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             if not _has_short_expiry(limits.get('expires_at')):
                 finish('stopped', 'OpenRouter did not confirm a key that expires within one day. No model calls were made.')
                 return
+            if OPENROUTER_KEY_PATTERN.fullmatch(key):
+                # The archive can detect this key format after the in-memory key is lost in a restart.
+                with lock:
+                    update_job('running', state['message'], can_recover_archive=True)
             job_dir.mkdir(mode=0o700)
             charged_request = True
             with sec_contact_scope(sec_contact):
