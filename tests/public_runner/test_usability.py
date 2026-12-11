@@ -52,9 +52,11 @@ class FakeResponse(io.BytesIO):
 
 def run_cli(argv, environ=None, runner=None, key_check=None):
     """Run main() in-process; returns (exit code, stdout, stderr)."""
+    from investmentideas.pipeline import _lock
     full = types.ModuleType('investmentideas.pipeline')
     full.run = runner or Mock(return_value=Path('/nonexistent/run'))
     full.attach_diagnostics = lambda plan, result: result
+    full._lock = _lock
     out, err = io.StringIO(), io.StringIO()
     code = 0
     with patch.dict(sys.modules, {'investmentideas.pipeline': full}), \

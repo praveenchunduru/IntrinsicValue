@@ -249,26 +249,35 @@ def find_run_folder(directory, ticker, since):
     return best[1] if best else None
 
 
-def replace_stale_memo(folder, started, reason, next_step):
+def write_stopped_preview(folder, started, reason, next_step):
+    """Write a failed attempt's preview only while holding its run-folder lock."""
+    from .memo_html import write_beside
+    from .pipeline import _lock
+
+    folder = Path(folder)
+    with _lock(folder):
+        _replace_stale_memo(folder, started, reason, next_step)
+        return write_beside(folder)
+
+
+def _replace_stale_memo(folder, started, reason, next_step):
     """Make sure a stopped run's memo.md describes this stop, not an earlier attempt.
 
     A memo written during this attempt, or one bound to a completed review, is left alone.
     """
-    folder = Path(folder)
     memo = folder / 'memo.md'
     state = _read_json(folder / 'state.json') or {}
     if state.get('complete') or state.get('completed_artifact_hashes'):
-        return False
+        return
     try:
         if memo.is_file() and memo.stat().st_mtime >= started - 1:
-            return False
+            return
     except OSError:
-        return False
+        return
     ticker = state.get('ticker') or folder.parent.name
     stamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
     memo.write_text(f'# {ticker}: run stopped\n\nThis run stopped on {stamp} before a memo was written.\n\n'
                     f'Reason: {reason}\n\nNext step: {next_step}\n', encoding='utf-8')
-    return True
 
 
 def refresh_dry_run_notice(folder, ticker):
