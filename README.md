@@ -24,6 +24,11 @@ python3 -m intrinsicvalue MSFT
 serves filings) and saves them in `.env`. Prefer a form? Run `python3 -m intrinsicvalue`
 with no ticker and your browser opens it. On Windows, use `py` in place of `python3`.
 
+The local runner saves research on your computer. The invitation-only hosted worker
+archives completed memos, reports, and Excel models without requester attribution
+when configured.
+[Web requests and the public archive](docs/web-memo-requests.md)
+
 - **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.
 - **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. `--memo` also writes the earlier, shorter memo for comparison.
 - **Past runs:** `--list` shows each run's date, value, cost and report.
