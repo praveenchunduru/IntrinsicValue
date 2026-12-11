@@ -681,8 +681,27 @@ class CacheMissTests(unittest.TestCase):
         row = router.ledger[-1]
         self.assertAlmostEqual(row['charged_or_reserved_usd'], row['reserved_usd'] + row['cache_miss_hold_usd'])
 
-    def test_the_preflight_says_a_miss_costs_the_write_price(self):
-        self.assertIn('billed at the cache-write price', inspect.getsource(pipeline._initial_budget_preflight))
+    def test_the_preflight_lists_the_extra_hold_for_a_cache_miss(self):
+        router, _ = self.router(cost=None, budget=20)
+        state = {'iteration': 0, 'web_research_complete': True, 'sources': [
+            {'id': 'S1', 'title': 'Synthetic filing', 'kind': 'sec_filing', 'data': {'excerpt': 'Reported earnings'}},
+        ]}
+        prefix = pipeline._evidence_prefix(pipeline._evidence_context(state['sources']))
+        extra = router.estimate(self.MODEL, '', 0, prefix=prefix) - router.estimate(
+            self.MODEL, '', 0, prefix=prefix, cached=True)
+        preflight = pipeline._initial_budget_preflight(
+            router, state, ticker='AAPL', easy=self.MODEL, strong=self.MODEL, reviewer=self.MODEL,
+            plan_samples=3, outputs={'memo': False, 'report': False})
+        first = next(row for row in preflight['stages'] if row['stage'] == 'valuation_plan')
+        repeated = [row for row in preflight['stages'] if row['stage'].startswith('valuation_plan_s')]
+        self.assertEqual(len(repeated), 2)
+        self.assertGreater(extra, 0)
+        for row in repeated:
+            self.assertAlmostEqual(row['cache_miss_hold_usd'], extra)
+            self.assertAlmostEqual(first['reservation_floor_usd'], row['reservation_floor_usd'] + extra)
+        self.assertAlmostEqual(preflight['known_context_reservation_floor_usd'],
+                               sum(row['reservation_floor_usd'] for row in preflight['stages']))
+        self.assertEqual(router.ledger, [])
 
 
 class ResumedPlanTests(unittest.TestCase):
