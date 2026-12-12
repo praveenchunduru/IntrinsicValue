@@ -1907,6 +1907,36 @@ def _calibration_comparisons(plan, actuals, base, baseline):
     return output
 
 
+def fiscal_value_date(plan):
+    """Distinguish the date of the DCF from the date of the market inputs.
+
+    The whole-year fallback discounts to the end of the reported year, even
+    though the discount rate and market quote are observed later.
+    """
+    dates = plan.get('input_dates') or {}
+    if not isinstance(dates, dict) or plan.get('valuation_timing'):
+        return None
+    revenue, debt = dates.get('revenue'), dates.get('net_debt')
+    anchor = revenue.get('end_date') if isinstance(revenue, dict) else None
+    if not anchor or not isinstance(debt, dict) or anchor != debt.get('instant'):
+        return None
+    try:
+        if date.fromisoformat(anchor) < date.fromisoformat(plan.get('valuation_date')):
+            return anchor
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def fiscal_value_notice(plan, format_date=str):
+    anchor = fiscal_value_date(plan)
+    if anchor:
+        return (f"The DCF is valued at fiscal year-end {format_date(anchor)}. The market inputs are dated "
+                f"{format_date(plan['valuation_date'])}. The comparison spans different dates without adjusting for "
+                "intervening cash flows and changes in debt.")
+    return ''
+
+
 def evaluate(plan):
     """Recompute all scenarios, bridge enterprise to equity, and return results."""
     canonical_plan=copy.deepcopy(plan)
@@ -1953,6 +1983,10 @@ def evaluate(plan):
                                         'and value per share divides by outstanding shares plus the reported dilutive increment.')
     if 'valuation_date' in plan:
         result['valuation_date'] = plan['valuation_date']
+        if fiscal_value_date(plan):
+            result['effective_valuation_date'] = fiscal_value_date(plan)
+            result['valuation_date_notice'] = fiscal_value_notice(plan)
+            result['disclosures'].append(result['valuation_date_notice'])
     returns = forecast_return_on_capital(plan.get('invested_capital_reference'), scenarios)
     if returns:
         result['forecast_return_on_capital'] = returns

@@ -1,9 +1,10 @@
 name: Portable OpenRouter runner
 on:
-  push:
-    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tests/public_runner/**', 'tools/hosted_memo.py', 'tools/public_memos.py', 'pyproject.toml', '.github/workflows/public-runner.yml']
+  workflow_dispatch:
   pull_request:
-    paths: ['investmentideas/**', 'intrinsicvalue/**', 'tests/public_runner/**', 'tools/hosted_memo.py', 'tools/public_memos.py', 'pyproject.toml', '.github/workflows/public-runner.yml']
+  push:
+    branches: [main]
+    paths-ignore: ['documents/memos/**']
 permissions:
   contents: read
 jobs:
@@ -19,7 +20,16 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install .
-      - run: python -m unittest discover -s tests/public_runner -v
+      - name: Run tests and require Chrome coverage on Python 3.12
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests/public_runner -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          if [[ "${{ matrix.python }}" == "3.12" ]]; then
+            grep -F 'test_text_layer_and_links (test_report_print.LongPrintTests.test_text_layer_and_links) ... ok' "$RUNNER_TEMP/tests.log"
+            grep -F 'test_pages_are_numbered_and_the_contents_list_says_where (test_report_print.LongPrintTests.test_pages_are_numbered_and_the_contents_list_says_where) ... ok' "$RUNNER_TEMP/tests.log"
+            grep -F 'test_no_page_over_a_third_empty_mid_section_on_the_five_long_reports (test_report_print.CatalogLongPrintTests.test_no_page_over_a_third_empty_mid_section_on_the_five_long_reports) ... ok' "$RUNNER_TEMP/tests.log"
+          fi
       - run: investmentideas --help
       - run: intrinsicvalue --version
       - run: python -m intrinsicvalue --help
@@ -52,3 +62,24 @@ jobs:
       - run: python -m unittest tests.public_runner.test_workbook -v
         env:
           INVESTMENTIDEAS_WORKBOOK_SOFFICE: all
+
+  release-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc fonts-liberation
+      - run: google-chrome --version && libreoffice --version
+      - run: python -m tests.public_runner.release_replay -v
+  readiness:
+    if: always()
+    needs: [test, test-python-3-9, workbook-libreoffice, release-replay]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every validation job
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'

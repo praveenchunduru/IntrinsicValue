@@ -62,4 +62,15 @@ receipt before model work starts. After a restart, the invitation still shows
 the completed archive, a package awaiting publication, or an interrupted run
 with its saved charges and reservations. If review finished before publication
 started, the worker can offer an archive retry after verifying the saved
-package. Interrupted research remains stopped on that invitation.
+package. An interrupted request stays stopped until you explicitly approve a resume.
+When the worker can verify the saved run and its spending record, reopen the
+invitation, check the ticker and remaining amount, and choose **Resume**.
+OpenRouter will ask you to authorize a new temporary key. Its limit is the
+unused part of the original allowance, rounded down to cents. Previous charges
+and unresolved reservations still count. A new start on that invitation is
+refused. If the completed files only need publishing, use **Retry GitHub
+archive** instead. That needs no new model authorization.
+
+During research, the invitation reads reported charges and pending holds from
+the latest checkpoint. If the worker stops, a restart preserves those records.
+Keep the private output directory and original spending limit across restarts.

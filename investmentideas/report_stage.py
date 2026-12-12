@@ -33,6 +33,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -962,7 +963,10 @@ def meta_line(inputs, state):
     if end:
         fiscal = f' Fiscal years end in {exhibits.MONTHS[int(end[5:7]) - 1]}.'
     price = inputs.price
-    return (f'*{inputs.name} ({inputs.ticker or state.get("ticker")}). Valued {exhibits.long_date(inputs.v.raw("valuation_date"))}. '
+    from .valuation import fiscal_value_notice
+    notice = fiscal_value_notice(state.get('plan') or {}, exhibits.long_date)
+    dated = notice or f'Valued {exhibits.long_date(inputs.v.raw("valuation_date"))}.'
+    return (f'*{inputs.name} ({inputs.ticker or state.get("ticker")}). {dated} '
             f'Share price {_fmt_money(price, 2)} at the {exhibits.long_date(inputs.price_date)} close.{fiscal} '
             f'Model: [[excel]].*')
 
@@ -1783,6 +1787,13 @@ def render(material, draft, *, pdf=True, fonts=False, progress=lambda m: None, s
     markdown, info, evidence, report, page, appendix, sources, tiles_row = _write_copy(
         material, draft, status=status, open_ids=open_ids, debate_second=bool(debate_second))
     printed, body_pages, placement, result = None, None, {}, None
+    if not pdf and (folder / 'report.pdf').is_file():
+        # Preserve a prior print, but never bind it to new HTML or offer it
+        # as the reviewed output of a run that did not print.
+        revisions = folder / 'revisions'
+        revisions.mkdir(exist_ok=True)
+        previous = Path(tempfile.mkdtemp(prefix='previous-print-', dir=revisions))
+        (folder / 'report.pdf').replace(previous / 'report.pdf')
     if pdf:
         result, printed, body_pages, placement = _print(material, report, page, draft, info, progress, fonts=fonts)
         spilled = placement and (placement.get('debate', 1) != 1 or placement.get('disclosure', 1) != 1)
@@ -1880,7 +1891,7 @@ def valuation_text(plan, result):
     """
     from .prompt_context import rounded
     result = result or {}
-    brief = {'valuation_date': result.get('valuation_date'), 'currency': result.get('currency'),
+    brief = {'valuation_date': result.get('effective_valuation_date', result.get('valuation_date')), 'currency': result.get('currency'),
              'market_price': result.get('market_price'),
              'scenarios': {name: {field: scenario.get(field) for field in BRIEF_SCENARIO_FIELDS if field in scenario}
                            for name, scenario in (result.get('scenarios') or {}).items()},
@@ -1896,6 +1907,8 @@ def valuation_text(plan, result):
              'monitoring': result.get('monitoring'),
              'forecast_continuity': result.get('forecast_continuity'),
              'scenario_rationales': (plan or {}).get('scenario_rationales')}
+    if result.get('valuation_date_notice'):
+        brief['valuation_date_notice'] = result['valuation_date_notice']
     return json.dumps(rounded(brief), separators=(',', ':'), default=str)[:60000]
 
 
@@ -1965,7 +1978,7 @@ def run(ctx):
     valued = _sha({'plan': ctx['plan'], 'result': ctx['result']})
     if record.get('draft') and record.get('valuation_sha256') not in (None, valued) and not ctx.get('draft'):
         # The valuation changed since the draft was written: its figures are stale, so it is drafted again.
-        for field in ('draft', 'reviews', 'fixed', 'status'):
+        for field in ('draft', 'reviews', 'fixed', 'fix_attempts', 'status'):
             record.pop(field, None)
     record['valuation_sha256'] = valued
     if not record.get('draft'):
@@ -2009,12 +2022,13 @@ def run(ctx):
         # The same problems an earlier fix call left in place are not sent again: it declined to change them.
         repeated = attempted in (record.get('fix_attempts') or [])
         if fixable and iteration not in fixed and not repeated:
-            fixed.append(iteration)
-            record.setdefault('fix_attempts', []).append(attempted)
             response = call(f'report_fix_{iteration}', ctx['strong'], W.FIX_INSTRUCTIONS + '\n' + W.TITLE_RULES +
                             '\nProblems:\n' + json.dumps(fixable)[:60000] + '\nBody:\n' + draft['body'],
                             tokens=W.FIX_TOKENS, prefix=prefix)
             edits, tables = W.parse_edits(response)
+            if edits is None:
+                ctx.get('invalidate', lambda name: None)(f'report_fix_{iteration}')
+                raise ReportStageError('The report correction was unreadable. Resume to retry only the failed step.')
             merged = W.merge_tables(draft.get('evidence_tables') or [], tables)         # the response's tables join the draft whatever its edits do
             records_after = evidence_records(inputs, merged)
             pool = trace_material(material, records_after)
@@ -2022,6 +2036,8 @@ def run(ctx):
                                           guard=edit_guard(material, dict(draft, evidence_tables=merged), records_after, pool))
             record['draft'] = dict(draft, body=body, evidence_tables=merged)
             _save(folder / 'reviews' / f'report-fix-{iteration}.json', {'checks': [c['id'] for c in fixable], 'edits': applied})
+            fixed.append(iteration)
+            record.setdefault('fix_attempts', []).append(attempted)
             checkpoint()
             checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='review')
             draft = record['draft']
@@ -2037,7 +2053,7 @@ def run(ctx):
         material_findings = [f for f in prose if f['severity'] in ('blocker', 'major')]
         record_entry = {'iteration': iteration, 'verdict': 'revise' if material_findings or any(
             f['severity'] in ('blocker', 'major') for f in computed) else 'pass',
-            'findings': prose, 'computed_text_findings': computed, 'checks': [c['id'] for c in checks],
+            'findings': prose, 'computed_text_findings': computed, 'refuted': review.get('refuted', []), 'checks': [c['id'] for c in checks],
             'review_model': ctx['reviewer'], 'author_model': ctx['strong']}
         record['reviews'] = [r for r in record['reviews'] if r['iteration'] != iteration] + [record_entry]
         _save(folder / 'reviews' / f'report-review-{iteration}.json', record_entry)
@@ -2057,6 +2073,9 @@ def run(ctx):
                         'current_excerpt', 'fix', 'source_refs')} for f in prose])[:80000] + '\nBody:\n' + draft['body'],
                         tokens=W.EDIT_TOKENS, prefix=prefix)
         edits, tables = W.parse_edits(response)
+        if edits is None:
+            ctx.get('invalidate', lambda name: None)(f'report_edits_{iteration + 1}')
+            raise ReportStageError('The report edits were unreadable. Resume to retry the failed edit.')
         merged = W.merge_tables(draft.get('evidence_tables') or [], tables)
         records_after = evidence_records(inputs, merged)
         pool = trace_material(material, records_after)
@@ -2075,14 +2094,14 @@ def run(ctx):
     final = record['status'] == 'reviewed' and not open_ids
     record['final'] = final
     record['open_findings'] = sorted(dict.fromkeys(str(x) for x in open_ids))
-    checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress,
+    checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress,
                                    status='final' if final else 'not_final', open_ids=record['open_findings'])
     still = [c['id'] for c in checks if c['severity'] in ('blocker', 'major')]
     if final and still:
         # The final copy's own layout broke a check (a page now prints differently): it is not final after all.
         final, record['final'] = False, False
         record['open_findings'] = sorted(dict.fromkeys(still))
-        checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status='not_final',
+        checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='not_final',
                                        open_ids=record['open_findings'], debate_second=info.get('debate_second'))
     record['checks'] = [{'id': c['id'], 'severity': c['severity'], 'count': len(c.get('items') or [])} for c in checks]
     record['outputs'] = {name: (folder / name).is_file() for name in OUTPUT_FILES}
@@ -2119,9 +2138,17 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
                           'Reformat the recorded review below exactly into the schema; do not conduct a new review. '
                           'Each finding quotes one contiguous passage of the report.\n' + W.REVIEW_SCHEMA +
                           '\nFormat error: ' + str(error) + '\nREPORT:\n' + visible + '\nRECORDED REVIEW:\n' + raw, tokens=12000)
-        value = quality.parse_json(_json_block(raw))
-        parsed = quality.parse_review(json.dumps(value), memo=visible, anchor_embellished=True,
-                                      rule_severity=W.REPORT_RULE_SEVERITY, source_pattern=re.compile(r'[SD][1-9][0-9]*\Z'))
+        try:
+            value = quality.parse_json(_json_block(raw))
+            parsed = quality.parse_review(json.dumps(value), memo=visible, anchor_embellished=True,
+                                          rule_severity=W.REPORT_RULE_SEVERITY, source_pattern=re.compile(r'[SD][1-9][0-9]*\Z'))
+        except ValueError:
+            # A paid malformed review and its failed repair must not poison
+            # the next attempt. Preserve the draft, valid answers and costs.
+            record['status'] = 'review_format_failed'
+            for stage in (f'report_review_{iteration}', f'report_review_format_{iteration}'):
+                ctx.get('invalidate', lambda name: None)(stage)
+            raise ReportStageError('The report review could not be parsed twice. Resume to retry review.') from None
     findings = parsed['findings']
     for finding in findings:
         if finding['id'] in {d['id'] for d in deterministic}:
@@ -2134,9 +2161,7 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
                                 json.dumps([{k: f.get(k) for k in ('id', 'severity', 'rule', 'issue', 'current_excerpt', 'fix')}
                                             for f in material]) + '\nReport:\n<<<REPORT\n' + visible + '\nREPORT>>>\n',
                                 tokens=4000, prefix=review_prefix)
-            for item in (quality.parse_json(_json_block(check)) or {}).get('checks', []):
-                if isinstance(item, dict) and item.get('upheld') is False and isinstance(item.get('reason'), str):
-                    refuted[item.get('id')] = item['reason'][:300]
+            refuted = quality.checked_dismissals(quality.parse_json(_json_block(check)), material)
         except Exception as error:  # noqa: BLE001 - an unusable check keeps every finding, as if upheld
             record.setdefault('notes', []).append(f'finding check {iteration} not used: {type(error).__name__}')
     kept = [f for f in findings if f['id'] not in refuted]
@@ -2157,7 +2182,7 @@ def _json_block(text):
 
 
 # ---------------------------------------------------------------- free rebuild
-def rerender(folder, out_dir=None, *, pdf=True, model=True, progress=lambda m: None):
+def rerender(folder, out_dir=None, *, pdf=True, model=True, fonts=False, progress=lambda m: None):
     """Rebuild the report, the model and the PDF of a saved run from its saved inputs and draft; no model is called.
 
     ``out_dir`` (default: the run folder) receives the outputs: the run's valuation files, report inputs, state and,
@@ -2195,12 +2220,12 @@ def rerender(folder, out_dir=None, *, pdf=True, model=True, progress=lambda m: N
         keys, values = _read(target / 'model.xlsx.keys.json'), read_workbook(target / 'model.xlsx')
     material = Material(target, state, inputs, catalog, keys, values)
     status = 'final' if record.get('final') else 'not_final' if record.get('status') else 'review'
-    checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status=status,
+    checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status=status,
                                    open_ids=record.get('open_findings') or ())
     still = sorted(dict.fromkeys(c['id'] for c in checks if c['severity'] in ('blocker', 'major')))
     if still and status == 'final':
         # The rebuilt copy (another code version, or now printed) has a blocking finding the run did not: it says so.
-        checks, info, printed = render(material, record['draft'], pdf=pdf, progress=progress, status='not_final',
+        checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='not_final',
                                        open_ids=still, debate_second=info.get('debate_second'))
         status = 'not_final'
     return {'checks': checks, 'status': status, 'final': status == 'final', 'open_findings': still,

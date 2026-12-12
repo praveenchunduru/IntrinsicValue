@@ -36,6 +36,7 @@ when configured.
 
 - **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.
 - **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. `--memo` also writes the earlier, shorter memo for comparison.
+- For automation, use `--require-final`. An unfinished review then returns exit code 2. Check the valuation date notice before comparing a fiscal year-end value with a later market quote.
 - **Past runs:** `--list` shows each run's date, value, cost and report.
 - **Rerun:** an unfinished run resumes automatically within 24 hours. For an older run, use the [`--resume` name](docs/reference.md#editable-auditable-output) shown by `--list` in the original workspace. `--dry-run` checks inputs for free.
 - **Spend:** `--budget` sets the ceiling for a run. The default is $20.

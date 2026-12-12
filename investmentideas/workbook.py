@@ -466,8 +466,9 @@ class Builder(object):
                              (item.get('retrieved_at') or '')[:10] or None, 'The saved run\'s source %s' % sid)
         files = self.input_files
         rows['HA'] = ('HA', 'IntrinsicValue run %s: the plan and the engine\'s output' % run.name, 'IntrinsicValue',
-                      os.path.join(run.folder_ref, 'assumptions.json') + ' and valuation.json', run.val.get('valuation_date'),
-                      run.val.get('valuation_date'), 'House forecasts, the engine\'s figures and the solved inputs')
+                      os.path.join(run.folder_ref, 'assumptions.json') + ' and valuation.json',
+                      run.val.get('effective_valuation_date', run.val.get('valuation_date')),
+                      run.val.get('valuation_date'), run.val.get('valuation_date_notice') or 'House forecasts, the engine\'s figures and the solved inputs')
         rows['HS'] = ('HS', 'Reported history: SEC company facts, sixteen fiscal years, as history.collect_history reads them',
                       'SEC, EDGAR', '%s (from %s)' % (files.get('history') or 'history.json', (self.history or {}).get('companyfacts_url', '')),
                       _latest_filed(self.history), ((self.history or {}).get('generated_at') or '')[:10] or None,

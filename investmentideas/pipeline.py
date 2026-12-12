@@ -2169,7 +2169,7 @@ def _refresh_workflow_contract(folder,state):
         state.pop('current_memo',None)
     if previous and any(name in changed for name in ('system','forecast','implementation','report')) and state.get('report'):
         # The report is drafted from the plan and its own prompts: either changing means a new draft and review.
-        for field in ('draft','reviews','fixed','status'):
+        for field in ('draft','reviews','fixed','fix_attempts','status'):
             state['report'].pop(field,None)
         state['report']['iteration']=0
     if not state.get('plan'):
@@ -4184,6 +4184,8 @@ def computed_summary(plan, result, brief=None, sources=()):
     price=result.get('market_price')
     index=_index_ratio(result)
     lead=['## Summary']
+    if result.get('valuation_date_notice'):
+        lead.extend(['',result['valuation_date_notice'],''])
     values={name:(scenarios.get(name) or {}).get('per_share_value') for name in ('bear','base','bull')}
     shown=values['base'] if headline else result.get('weighted_per_share_value')
     def value(amount):
@@ -7748,6 +7750,19 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     if _revisions_used(state) > max_revisions:
         raise ValueError('Increase max_revisions to review the supplemented research snapshot')
     reported=canonical_reported_inputs(state['sources'],as_of=(forecast_plan or state.get('plan',{})).get('valuation_date'))
+    # Surface a stale annual anchor during the free check, before any model
+    # request. The actual valuation records its basis using the pinned date.
+    dates = reported.get('input_dates') or {}
+    annual_end = (dates.get('revenue') or {}).get('end_date')
+    if annual_end and annual_end == (dates.get('net_debt') or {}).get('instant'):
+        day = (forecast_plan or state.get('plan', {})).get('valuation_date') or datetime.now(timezone.utc).date().isoformat()
+        try:
+            _valuation_timing({'valuation_timing': {'convention': 'stub_v1', 'anchor_date': annual_end},
+                               'valuation_date': day})
+        except ValueError:
+            if isinstance(day, str) and annual_end < day:
+                progress(f'The last annual balance sheet is dated {annual_end}. The DCF uses fiscal year-end '
+                         'values. The market quote and the DCF have different dates.')
     core.save(folder/'reported-inputs.json',reported)
     coverage=reported['coverage']
     # Banks and insurers are refused before any paid stage: the operating-company FCFF
@@ -7858,11 +7873,19 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         if state.get('quality_status')=='budget_paused':
             state['quality_status']='in_progress'
         checkpoint()
+    report_keys = {}
+    def invalidate_report_answer(stage):
+        for key in report_keys.get(stage, ()):
+            state['stages'].pop(key, None)
+        checkpoint()
+
     def call(name,model,prompt,tokens=6000,web=False,prefix=None,reserve_cached=False):
         thinking=core.reasoning_budget(name)
         cache=name+':'+_digest([prompt,model,tokens,web,core.SYSTEM]+([thinking] if thinking else [])+
                                (['prefix',_digest(prefix)] if prefix else []))[:12]
         legacy=name+':'+_digest([prompt,model,tokens,web])[:12]
+        if name.startswith('report_'):
+            report_keys[name] = (cache, legacy)
         # The old digest omitted SYSTEM. It is reusable only when the saved
         # contract proves that its system instructions are still identical.
         system_unchanged=state.get('legacy_stage_system_sha256')==_digest(core.SYSTEM)
@@ -7901,13 +7924,20 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     # Searches broaden coverage beyond the issuer's own account. Each call has
     # an explicit plugin fee/context reservation; there is no external API key.
     if not state.get('web_research_complete'):
+        # The as-of day is part of every paid prompt. Even a partial legacy
+        # search has a run marker, so midnight cannot invalidate completed lanes.
+        if not state.get('research_day'):
+            started = marker.get('started_at')
+            state['research_day'] = (datetime.fromisoformat(started.replace('Z','+00:00')).astimezone(timezone.utc).date().isoformat()
+                                     if started else datetime.now(timezone.utc).date().isoformat())
+        research_day = state['research_day']
         for lane,question in [
             ('business','latest annual filing and official earnings releases: segments, revenue/margins, nonrecurring gross-profit benefits or refunds, inventory by type, operating working-capital cash movements and procurement commitments. Preserve exact passages, periods, definitions, reported amounts versus approximations, and which forecast driver each material item affects'),
             ('challenge','strongest credible named outside bull and bear economic arguments, original fund letters/research notes or attributable public reporting, dates, disclosed positions and access scope. When available find a valuation on the other side of the saved quote '+str(reported.get('market_price','unavailable'))+' '+str(reported.get('currency',''))+'; preserve its causal demand/supply/price/mix/margin/capital-allocation case as well as any target. Do not reconstruct an inaccessible broker model'),
             ('expectations','current fiscal-year consensus revenue, margins and earnings, exact fiscal/calendar and accounting basis, analyst counts/ranges and observation dates; compare like periods and definitions. Distinguish already-known costs from a genuine house disagreement, and allow the honest conclusion that no differentiated operating view is supported'),
             ('claims','latest proxy incentives, insider transaction types/dates, equity awards, debt/lease/tax/purchase commitments and actual repurchase prices. Match repurchase dollars and shares within the same disclosure/period; distinguish cash-flow payments, share retirements and EPS accretion from value creation. Identify changed operating drivers or claims without deducting ordinary procurement costs twice')]:
             answer=call('web_'+lane,easy,
-                        f'Research {ticker} as of {datetime.now(timezone.utc).date()}: {question}. '
+                        f'Research {ticker} as of {research_day}: {question}. '
                         'Use the web search results. Identify exact source passages, dates and definitions. '
                         'Separate facts from hypotheses; do not invent source contents. '
                         'Answer in at most about 900 words.',tokens=WEB_RESEARCH_TOKENS,web=True)
@@ -8755,7 +8785,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 record=report_stage.run({'folder':folder,'state':state,'ticker':ticker,'plan':plan,'result':result,
                                          'call':call,'checkpoint':checkpoint,'progress':progress,'strong':strong,
                                          'reviewer':reviewer,'max_revisions':max_revisions,'collector':report_collector,
-                                         'pdf':pdf,'draft':report_draft})
+                                         'pdf':pdf,'draft':report_draft,'invalidate':invalidate_report_answer})
             except report_stage.ReportStageError as exc:
                 exc.folder=folder
                 checkpoint()

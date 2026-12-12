@@ -207,6 +207,24 @@ def _longest_exact_span(memo, excerpt):
     return span if len(span) >= MIN_EXCERPT_ANCHOR else None
 
 
+def checked_dismissals(value, material):
+    """Validate an entire second opinion before removing even one finding."""
+    rows = value.get('checks') if isinstance(value, dict) else None
+    expected = {f['id'] for f in material}
+    if not isinstance(rows, list) or len(rows) != len(material) or len(expected) != len(material):
+        raise ValueError('Expected one decision per finding')
+    decisions = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Malformed finding decision')
+        identifier, upheld, reason = row.get('id'), row.get('upheld'), row.get('reason')
+        if (not isinstance(identifier, str) or identifier not in expected or identifier in decisions
+                or not isinstance(upheld, bool) or not isinstance(reason, str) or not reason.strip()):
+            raise ValueError('Invalid, duplicate or unexplained finding decision')
+        decisions[identifier] = None if upheld else reason.strip()[:600]
+    return {key: reason for key, reason in decisions.items() if reason}
+
+
 def parse_review(text, memo=None, *, anchor_embellished=False, rule_severity=None, source_pattern=None):
     """Validate unresolved findings and their logically matching verdict.
 
@@ -782,12 +800,13 @@ def trace_pools(sources, computed=()):
     return sorted(primary | house), sorted(unverified), sorted(house)
 
 
-def _figures(text):
+def _figures(text, *, scaled_amount=False):
     """(display, number, decimals, unit) for each checkable figure: no citations, years, dates or small whole numbers."""
     clean = re.sub(r'\[[^\]]*S\d[^\]]*\]', '', text)
     clean = re.sub(r'\b(?:S&P|Nasdaq|Russell|FTSE|Stoxx|Nikkei|MSCI)\s*\d+\b', '', clean, flags=re.I)
     # A list number opens a line ("1. "). A figure that ends a sentence ("... is $378. The") is a figure.
-    clean = re.sub(r'\b(?:19|20)\d\d(?:-\d\d-\d\d)?\b|\bFY\s?\d+|\bQ[1-4]\b|\b\d+(?:st|nd|rd|th)\b|\(\d\)|(?m:^\s*\d+\.\s)', '', clean)
+    if not scaled_amount:
+        clean = re.sub(r'\b(?:19|20)\d\d(?:-\d\d-\d\d)?\b|\bFY\s?\d+|\bQ[1-4]\b|\b\d+(?:st|nd|rd|th)\b|\(\d\)|(?m:^\s*\d+\.\s)', '', clean)
     for match in _NUMBER.finditer(clean):
         raw = match.group(1).replace('$', '').replace(',', '')
         try:
@@ -797,7 +816,7 @@ def _figures(text):
         decimals = len(raw.split('.')[1]) if '.' in raw else 0
         digits = len(raw.replace('-', '').replace('.', '').lstrip('0'))
         # Whole numbers under three digits match some pool value by chance.
-        if decimals == 0 and digits < 3:
+        if not scaled_amount and decimals == 0 and digits < 3:
             continue
         yield match.group(0).strip(), number, decimals, match.group(2)
 
@@ -959,6 +978,66 @@ UNVERIFIED_FACT_FIX = (
     'an unverified figure, delete the comparison; consensus may stay as attributed context in its own sentence.')
 
 
+def repeated_paragraphs(body):
+    """Flag sustained copying in prose, ignoring tables, headings and labels."""
+    counts = {}
+    for paragraph in re.split(r'\n\s*\n', body):
+        text = paragraph.strip()
+        if not text or text.startswith(('#', '|', '[[', '**Exhibit', 'Source:')):
+            continue
+        words = re.findall(r'\w+', CITATION.sub('', text).casefold())
+        if len(words) >= 30:
+            key = ' '.join(words)
+            counts[key] = counts.get(key, 0) + 1
+    return [f'{count} copies of "{key[:120]}..."' for key, count in counts.items() if count >= 3]
+
+
+# Direct historical statements only. Comparisons, scenarios and derived
+# measures are checked against the broader trace and the independent review.
+_REPORTED_AMOUNT = re.compile(
+    r'\b(revenue|net sales|operating income|net income|gross profit|operating profit)'
+    r'\s+(?:was|were|totaled|amounted to|came to|of)\s+(\$[\d,.]+\s*(?:billion|million|trillion|bn|mm|[bmt])\b)', re.I)
+_METRIC_NAMES = {'net sales': 'revenue', 'operating profit': 'operating_income'}
+
+
+def _unsupported_claim(line, cited, records, pools):
+    if not cited or not cited <= records.keys():
+        return False
+    if re.search(r'\b(?:forecast|model|estimate|projected|scenario|assum\w+|would|could|expect\w+)\b', line, re.I):
+        return False
+    years = set(re.findall(r'(?i)\b(?:FY\s*)?((?:19|20)\d{2})\b', line))
+    annual = len(years) == 1 and not re.search(r'(?i)\b(?:quarter\w*|Q[1-4]|segment|division|month\w*|TTM|YTD)\b', line)
+    for name, display in _REPORTED_AMOUNT.findall(line):
+        metric = _METRIC_NAMES.get(name.lower(), name.lower().replace(' ', '_'))
+        for _, number, decimals, unit in _figures(display, scaled_amount=True):
+            for ref in cited:
+                data = records[ref].get('data')
+                if ref not in pools:
+                    pools[ref] = trace_pools([records[ref]])[0]
+                values = pools[ref]
+                if isinstance(data, dict):
+                    if metric in data:
+                        values = trace_pools([{'data': data[metric]}])[0]
+                    baseline = data.get('historical_baseline')
+                    if annual and isinstance(baseline, dict) and isinstance(baseline.get('rows'), list):
+                        # An unrelated value or another year's total in the
+                        # same SEC record cannot substantiate this annual claim.
+                        dated = [row for row in baseline['rows'] if isinstance(row, dict)
+                                 and str(row.get('fiscal_year_end', ''))[:4] in years and row.get('currency') == 'USD']
+                        if dated and any(row.get(metric) is not None for row in dated):
+                            values = trace_pools([{'data': [row.get(metric) for row in dated]}])[0]
+                if _traced(number, decimals, unit, values):
+                    break
+            else:
+                return True
+    # A cited acquisition needs at least a corresponding transaction in
+    # the evidence. Verify counterparty, timing and terms in review.
+    if re.search(r'\b(?:acquired|bought|took over|merged with|purchased)\s+(?!shares?\b|stock\b)', line, re.I):
+        return not any(re.search(r'\b(?:acquir\w*|acquisition\w*|purchas\w*|bought|merg\w*|takeover|took over)\b',
+                                 str(records[ref].get('data')), re.I) for ref in cited)
+    return False
+
+
 def prereview_checks(memo, sources, computed=()):
     """Deterministic defects in a draft's prose, before any paid review.
 
@@ -971,6 +1050,9 @@ def prereview_checks(memo, sources, computed=()):
     body = re.sub(r'\b(S\d+) unverified\b', r'\1', body)
     tiers = {source.get('id'): source.get('source_tier') for source in sources if isinstance(source, dict)}
     primary_pool, unverified_pool, house_pool = trace_pools(sources, computed)
+    records = {s['id']: s for s in sources if isinstance(s, dict) and s.get('id') and
+               s.get('source_tier') not in UNVERIFIED_SOURCE_TIERS}
+    unsupported, pools = [], {}
     untraced, unlabelled, additive, unlabelled_claims, cite_primary, causes = [], [], [], [], [], []
     tables, directions, frequencies, meta = [], [], [], []
     for raw_line in body.split('\n'):
@@ -981,6 +1063,8 @@ def prereview_checks(memo, sources, computed=()):
         if not line or line.startswith('#'):
             continue
         cited = set(re.findall(r'S\d+', ' '.join(re.findall(r'\[([^\]]*S\d[^\]]*)\]', line))))
+        if _unsupported_claim(line, cited, records, pools):
+            unsupported.append(('', line[:300]))
         if _ADDITIVE.search(line) and _PANEL.search(line):
             additive.append(line[:300])
         if _assigns_gap_cause(line):
@@ -1018,6 +1102,13 @@ def prereview_checks(memo, sources, computed=()):
     def add(identifier, severity, issue, fix, items):
         findings.append({'id': identifier, 'severity': severity, 'issue': issue, 'fix': fix, 'source_refs': [],
                          'items': [{'figure': figure, 'sentence': text} for figure, text in items][:25]})
+    if unsupported:
+        add('citation-mismatch', 'major', 'A reported claim does not match the cited evidence.',
+            'Check the metric and amount in the cited record or remove the claim.', unsupported)
+    repeated = repeated_paragraphs(body)
+    if repeated:
+        add('repeated-prose', 'major', 'The memo repeats substantial passages.',
+            'Replace duplicates with distinct analysis.', [('', item) for item in repeated])
     if company_facts:
         # Minor: the fix call still removes these before the paid review, but a false alarm
         # (2 of about 40 flagged sentences in the saved runs) can never hold up approval alone.
@@ -1030,6 +1121,8 @@ def prereview_checks(memo, sources, computed=()):
             'incremental return, sales-to-capital, a margin, a median, a percentile or net reinvestment) reported '
             '(rule M6).', COMPUTED_REPORTED_FIX, [('', text) for text in called_reported])
     if untraced:
+        # Scenario illustrations, rounded ratios and implied figures also pass
+        # through this pool. Direct historical statements have a separate gate.
         add('number-untraced', 'minor', f'{len(untraced)} figures in the prose match nothing in the computed output, '
             'the reported inputs or any primary source within display rounding.',
             'Replace each with the exact figure from the computed tables or a primary source, or remove it.', untraced)
@@ -2597,6 +2690,10 @@ def report_checks(material):
     own = draft or reading
     evidence_units = [(f'evidence table {key}', field, text, []) for key, field, text in material.get('evidence_text') or []]
     issues = []
+    repeated = repeated_paragraphs(own)
+    if repeated:
+        issues.append(_report_issue('repeated-prose', 'major', 'Substantial passages recur verbatim.',
+                                    'Replace repeated paragraphs with distinct evidence and analysis.', repeated))
     # Bold (rule 12, v0.17): the TL;DR and the key takeaways on page 1, as complete claims; the body is plain prose.
     front = draft.split('\n## ', 1)[0]
     labels = bold_fragments(front)
