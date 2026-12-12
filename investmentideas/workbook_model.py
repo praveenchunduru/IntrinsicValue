@@ -21,7 +21,7 @@ from . import valuation
 from .workbook import (HIST, F_CNT, F_DATE, F_DF, F_FYA, F_FYE, F_M, F_MON, F_PCT, F_PER, F_PS, F_PTS, F_RATE,
                        F_S2C, F_SH, F_TXT, F_X, F_BETA, MED, SCENARIOS, SWITCH_FILL, THIN, TIME_W, STD_W, YC,
                        Sheet, WorkbookError, L, col, day, mm)
-from .workbook_cases import GROWTH_RULES, NAME, RATE_METHODS, RETURN_RULES, RND_RULES, SCN, moved, pct
+from .workbook_cases import GROWTH_RULES, NAME, RATE_METHODS, RETURN_RULES, RND_RULES, SCN, monitoring_label, moved, pct
 from .xlsx import Border, DataValidation
 
 SCN_ROW = {'bear': 0, 'base': 1, 'bull': 2}
@@ -561,7 +561,8 @@ def alternative_paths(b, s):
                 # A path the extras build as a row of Inputs (input_blocks), named by its key.
                 b.path_rows[family][p['key']] = k[p['row']]
                 if family == 'margin':
-                    b.path_rows['rnd'][p['key']] = k['d1']
+                    # A margin-only override keeps the original scenario's R&D share.
+                    b.path_rows['rnd'][p['key']] = b.path_rows['rnd'][p['rnd_scenario']]
     for p in cat['margin_paths']:
         if p['kind'] == 'peak':
             r = s.series('peak_path', p['label'], '%', None, YC, lambda c, i: '=MIN(%s%d,%s)' % (c, k['m1'], s.ref('peak_run')),
@@ -888,7 +889,7 @@ def engine_figures(b, s):
             'computed_diagnostics.uniform_tax.changes[%d].weighted_per_share_value' % j, F_PS)
         fig('e_utr%d' % j, 'That tax rate', '%', row.get('tax_rate'), 'computed_diagnostics.uniform_tax.changes[%d].tax_rate' % j, F_PCT)
     for i, m in enumerate(val.get('monitoring') or []):
-        fig('e_mon%d' % i, 'Monitoring case: %s' % _plain(m['name']), '$', m['conditional_per_share_value'],
+        fig('e_mon%d' % i, 'Monitoring case: %s' % monitoring_label(m, i), '$', m['conditional_per_share_value'],
             'monitoring[%d].conditional_per_share_value' % i, F_PS)
     # A case that shares another's block still has a figure of its own from the engine (review 2, M2).
     for c in b.cases['cases']:

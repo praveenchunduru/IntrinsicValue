@@ -4101,7 +4101,7 @@ def _component_label(name, sources=None):
     return filing_spelling(plain,text) if text else plain
 
 
-def _override_words(overrides, sources=None):
+def _override_words(overrides, sources=None, *, detail=False):
     """What a named case changes, read from its saved overrides: 'Walmart US gross margin 27.6% in every year'.
 
     The case and test names are the plan's identifiers, and one ("slower membership advertising fees")
@@ -4109,19 +4109,23 @@ def _override_words(overrides, sources=None):
     """
     if not isinstance(overrides,dict):
         return ''
+    def path(values,ratio=False):
+        if not detail:
+            return _path_words(values,ratio)
+        return ', '.join(f'Y{i} {_rate_words(v,ratio)}' for i,v in enumerate(values,1) if _finite_number(v))
     parts=[]
     components=((overrides.get('operating_overrides') or {}).get('components') or {})
     for name,fields in components.items():
         for field,values in (fields or {}).items():
             if isinstance(values,list):
                 word='growth' if field=='growth_rates' else OVERRIDE_WORDS.get(field,field.replace('_',' '))
-                parts.append(f'{_component_label(name,sources)} {word} {_path_words(values)}')
+                parts.append(f'{_component_label(name,sources)} {word} {path(values)}')
     for field,value in overrides.items():
         if field=='operating_overrides':
             continue
         word=OVERRIDE_WORDS.get(field,field.replace('_',' '))
         if isinstance(value,list):
-            parts.append(f'{word} {_path_words(value,field=="sales_to_capital")}')
+            parts.append(f'{word} {path(value,field=="sales_to_capital")}')
         elif _finite_number(value):
             parts.append(f'{word} {_rate_words(value,field=="sales_to_capital")} in every year')
         elif isinstance(value,dict) and _finite_number(value.get('year1')) and _finite_number(value.get('target')):
@@ -4135,7 +4139,14 @@ def _override_words(overrides, sources=None):
 def _case_words(result, name, sources=None):
     """A named case described by what it changes, else its name in words."""
     case=((result or {}).get('counterfactuals') or {}).get(name) if name else None
-    words=_override_words((case or {}).get('overrides'),sources) if isinstance(case,dict) else ''
+    overrides=case.get('overrides') if isinstance(case,dict) else None
+    # Compare without rescanning the filings for each candidate's component labels.
+    # Endpoints can coincide even when intermediate cash flows differ.
+    short=_override_words(overrides)
+    detail=bool(short) and any(isinstance(other,dict) and other.get('overrides')!=overrides
+                               and _override_words(other.get('overrides'))==short
+                               for other in (result.get('counterfactuals') or {}).values())
+    words=_override_words(overrides,sources,detail=detail)
     if not words and name:
         comparison=next((row for row in (result or {}).get('calibration_comparisons') or []
                          if isinstance(row,dict) and row.get('name')==name),None)
@@ -5618,13 +5629,13 @@ def _continuity_parts(result, style, history_rows=None):
             parts=[]
             if _finite_number(reinvestment.get('acquisitions')):
                 parts.append(f'the cash on the {acquisitions} line of the annual results')
-            leases=_finite_number(reinvestment.get('finance_lease_additions'))
-            if leases:
-                parts.append('finance-lease additions')
+            leases=_lease_history_note(span_rows,style)
+            if not span_rows and _finite_number(reinvestment.get('finance_lease_additions')):
+                parts.append('finance-lease additions where reported')
             # Only the lines the run has are named (memo audits, 2026-11-28).
             extra.append(f'History net reinvestment is capital expenditure less {depreciation}'+
                          (', plus '+' and '.join(parts) if parts else '')+
-                         ('' if leases else '; the run has no finance-lease additions for these years')+
+                         leases+
                          '. It leaves out working capital, which the forecast\'s net reinvestment includes.')
         elif _finite_number(capital_ratio) or _finite_number(capex_ratio):
             notes.append('Only the '+('change-in-invested-capital' if _finite_number(capital_ratio) else 'net-reinvestment')+
@@ -5650,6 +5661,17 @@ def _continuity_parts(result, style, history_rows=None):
     if extra:
         lines+=['']+[line if line.startswith('- ') else line for line in extra]
     return lines,notes
+
+
+def _lease_history_note(rows,style):
+    if not rows:
+        return ''
+    amounts=[]
+    for row in rows:
+        value=row.get('finance_lease_additions')
+        label=('unavailable' if not _finite_number(value) else 'zero' if value==0 else style.amount(value))
+        amounts.append(f"{label} in FY{str(row.get('fiscal_year_end') or '?')[:4]}")
+    return '. It includes finance-lease additions where reported ('+', '.join(amounts)+')'
 
 
 def _span_rows(history_rows, reinvestment):

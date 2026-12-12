@@ -1219,11 +1219,13 @@ def breakdown_tables(facts, years=3):
     return output
 
 
-def _money(value, scale=1e9):
+def _money(value, scale=1e9, *, preserve_small=False):
     """An amount in billions (prompts), or in the memo table's own scale: one decimal in billions, whole below."""
     if value is None:
         return 'n/a'
     text = f'{float(value) / scale:,.{1 if scale >= 1e9 else 0}f}'
+    if preserve_small and value and not text.strip('-0.,'):
+        return f'{float(value) / scale:.6g}'
     return '0' if scale < 1e9 and not text.strip('-0.,') else text
 
 
@@ -1515,7 +1517,7 @@ def render_baseline(baseline, source_id=None, include_roic=True, scale=1e9):
             'n/a' if eps is None else f'{memo_style.fmt(eps,memo_style.C2)}', _pct(row.get('diluted_eps_growth')),
             shares, _shares(row.get('net_share_change'), signed=True),
             _shares(row.get('shares_repurchased')), outside(row, 'acquisitions', _money(row.get('acquisitions'), scale)),
-            _money(row.get('finance_lease_additions'), scale)]))
+            _money(row.get('finance_lease_additions'), scale, preserve_small=True)]))
     notes = _basis_notes(rows, source_id, baseline.get('supplement_source'))
     if notes:
         lines.append('Basis notes:')

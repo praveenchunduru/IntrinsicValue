@@ -625,18 +625,18 @@ def workbook_extras(catalog, valuation, assumptions):
             extras['rate_variants'].append(variants[key])
         return key, label
 
-    def held_path(level):
-        key = 'iv_held_%d' % round(level * 1e6)
+    def held_path(level, scenario):
+        key = 'iv_held_%d_%s' % (round(level * 1e6), scenario)
         if key not in held_rows:
-            held_rows[key] = {'key': 'mp_' + key, 'label': f'EBIT margin held at {100 * level:.2f}%', 'unit': '%',
+            held_rows[key] = {'key': 'mp_' + key, 'label': f'EBIT margin held at {100 * level:.2f}% ({scenario} R&D)', 'unit': '%',
                               'source': 'HA', 'values': {c: level for c in 'GHIJKLMNOP'}}
-            extras['paths'].append({'family': 'margin', 'key': key, 'label': f'Margin held at {100 * level:.2f}%',
+            extras['paths'].append({'family': 'margin', 'key': key, 'label': f'Margin held at {100 * level:.2f}% ({scenario} R&D)', 'rnd_scenario': scenario,
                                     'row': 'mp_' + key})
         return key
 
-    def scenario_path(name):
+    def scenario_path(name, scenario):
         """A margin path that is another scenario's operating margins, year by year (the catalog's "margins_from")."""
-        key = f'iv_margins_{name}'
+        key = f'iv_margins_{name}_{scenario}'
         if key not in held_rows:
             planned = (((assumptions or {}).get('scenarios') or {}).get(name) or {}).get('ebit_margins')
             flows = ((valuation.get('scenarios') or {}).get(name) or {}).get('cashflows') or []
@@ -645,9 +645,9 @@ def workbook_extras(catalog, valuation, assumptions):
             if len(margins) < 10 or not all(isinstance(m, (int, float)) for m in margins[:10]):
                 return None
             word = {'bear': 'pessimistic', 'base': 'base', 'bull': 'optimistic'}.get(name, name)
-            held_rows[key] = {'key': 'mp_' + key, 'label': f'EBIT margin of the {word} case, year by year', 'unit': '%',
+            held_rows[key] = {'key': 'mp_' + key, 'label': f'EBIT margin of the {word} case, year by year ({scenario} R&D)', 'unit': '%',
                               'source': 'HA', 'values': dict(zip('GHIJKLMNOP', margins[:10]))}
-            extras['paths'].append({'family': 'margin', 'key': key, 'label': f'Margins of the {word} case', 'row': 'mp_' + key})
+            extras['paths'].append({'family': 'margin', 'key': key, 'label': f'Margins of the {word} case ({scenario} R&D)', 'rnd_scenario': scenario, 'row': 'mp_' + key})
         return key
 
     def case_for(spec, value=None, solved_margin=None):
@@ -656,7 +656,7 @@ def workbook_extras(catalog, valuation, assumptions):
         if fields['scenario'] != 'base':
             words.append({'bear': 'pessimistic', 'bull': 'optimistic'}[fields['scenario']] + ' scenario')
         if spec.get('margins_from') and spec.get('margins_from') != fields['scenario']:
-            path = scenario_path(spec['margins_from'])
+            path = scenario_path(spec['margins_from'], fields['scenario'])
             if path is None:
                 notes.append(f'a case on the {spec["margins_from"]} margins: not recalculated (no margin path)')
                 return None
@@ -672,7 +672,7 @@ def workbook_extras(catalog, valuation, assumptions):
                          exhibits.MONTHS else label)
         margins = spec.get('margins') or {}
         if 'held' in margins:
-            fields['margin'] = held_path(_param(margins['held']))
+            fields['margin'] = held_path(_param(margins['held']), fields['scenario'])
             words.append(f'margin held at {100 * _param(margins["held"]):.1f}%')
         elif margins:
             added = _param(margins.get('added'))

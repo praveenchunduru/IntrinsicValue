@@ -173,7 +173,8 @@ def catalog(b):
         if 'sales_to_capital' in over:
             path('s2c', 'cf:' + name, label, kind='counterfactual', name=name, spec=over['sales_to_capital'])
     for item in b.extras.get('paths') or []:
-        path(item['family'], item['key'], item['label'], kind='row', row=item['row'])
+        path(item['family'], item['key'], item['label'], kind='row', row=item['row'],
+             rnd_scenario=item.get('rnd_scenario', 'base'))
     peak = (plan.get('cost_path_reference') or {}).get('max_operating_margin')
     if _number(peak):
         path('margin', 'peak', 'Base, capped at the reported peak', kind='peak', peak=peak)
@@ -538,6 +539,16 @@ def plain(name):
                         (' capex ', ' capital spending ')):
         text = (' ' + text + ' ').replace(word, fixed).strip()
     return text[:1].upper() + text[1:]
+
+
+def monitoring_label(row, index):
+    """Display a neutral name in both sheets without altering the case or its inputs."""
+    from .workbook import BANNED
+    for key in ('name', 'counterfactual', 'calibration_comparison'):
+        label = plain(row.get(key) or '')
+        if label and not BANNED.search(label):
+            return label
+    return 'Scenario %d' % (index + 1)
 
 
 def row_label(row, name):

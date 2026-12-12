@@ -175,6 +175,8 @@ class IntegrityTests(unittest.TestCase):
         from investmentideas.report_trace import Pool
         pool = Pool('Broadcom', 2025)
         notice = valuation.fiscal_value_notice(a, stage.exhibits.long_date)
+        self.assertIn('The model is dated December 12, 2026', notice)
+        self.assertNotIn('market inputs are dated', notice)
         self.assertFalse(quality._code_text_issues({'code_texts': [('meta line', notice)]}, pool))
         self.assertNotIn('Valued December 12', line)
         self.assertIn('2025-11-02', pipeline.computed_summary(a, result))
@@ -251,3 +253,52 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(request(callback)[0], 403)
             self.assertEqual(helper.result(request)['status'], 'stopped')
             self.assertEqual(calls, [('MSFT', 10, None), ('MSFT', 10, name)])
+
+
+class WorkbookReplayTests(unittest.TestCase):
+    def test_monitoring_labels_leave_investment_language_filter_in_force(self):
+        from investmentideas.workbook import BANNED
+        from investmentideas.workbook_cases import monitoring_label
+        row = {'name': 'ramp_upside_check', 'counterfactual': 'slower_growth'}
+        self.assertTrue(BANNED.search('Ramp upside check'))
+        self.assertEqual(monitoring_label(row, 1), 'Slower growth')
+        self.assertEqual(row['name'], 'ramp_upside_check')
+        row['counterfactual'] = 'downside'
+        self.assertEqual(monitoring_label(row, 1), 'Scenario 2')
+        row['name'] = 'chip_revenue'
+        self.assertEqual(monitoring_label(row, 1), 'Chip revenue')
+
+    def test_margin_swaps_keep_the_original_scenarios_research_spending(self):
+        cases = Mock()
+        cases.evaluate.return_value = {'scenarios': {s: {'per_share_value': 123} for s in ('bear', 'bull')}}
+        catalog = Mock()
+        catalog.context.cases = cases
+        specs = [{'scenario': s, **change} for s in ('bear', 'bull')
+                 for change in ({'margins_from': 'base'}, {'margins': {'held': .25}})]
+        with patch.object(stage, '_case_specs', return_value=(specs, [])):
+            extras, notes = stage.workbook_extras(catalog, {}, {'scenarios': {'base': {'ebit_margins': [.3]*10}}})
+        self.assertEqual(notes, [])
+        rows = {p['key']: p for p in extras['paths']}
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(len({row['label'] for row in extras['input_blocks'][0]['rows']}), 4)
+        for case in extras['cases']:
+            self.assertEqual(rows[case['margin']]['rnd_scenario'], case['scenario'])
+
+    def test_matching_path_endpoints_do_not_hide_different_interim_growth(self):
+        def case(path):
+            return {'overrides': {'operating_overrides': {'components': {'chips': {'growth_rates': path}}}}}
+        result = {'counterfactuals': {'fast': case([.5, .94, .55, .12, .05]), 'slow': case([.5, .85, 0, 0, .05])}}
+        self.assertIn('Y3 55%', pipeline._case_words(result, 'fast'))
+        self.assertIn('Y3 0%', pipeline._case_words(result, 'slow'))
+        del result['counterfactuals']['slow']
+        self.assertIn('moving to', pipeline._case_words(result, 'fast'))
+
+    def test_small_lease_additions_are_distinct_from_zero_and_absence(self):
+        from investmentideas import evidence_tables, memo_style
+        rows = [{'fiscal_year_end': f'{year}-11-01', 'finance_lease_additions': v}
+                for year, v in enumerate([0, 49e6, None], 2023)]
+        note = pipeline._lease_history_note(rows, memo_style.Style('USD'))
+        for label in ('zero in FY2023', '$49.0M in FY2024', 'unavailable in FY2025'):
+            self.assertIn(label, note)
+        self.assertEqual(['0.0', '0.049', 'n/a'], [
+            evidence_tables._money(row['finance_lease_additions'], preserve_small=True) for row in rows])
