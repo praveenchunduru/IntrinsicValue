@@ -10,6 +10,11 @@ and make mistakes. Do your own work before you invest.
 
 ## Get started
 
+Using an AI agent? Ask it to follow the [fresh research instructions](https://github.com/praveenchunduru/IntrinsicValue/blob/main/AGENTS.md#fresh-research-requests)
+for your ticker. These instructions cover getting the latest code, checking inputs
+for free and using your approved spending limit. Keep your OpenRouter key in the
+agent’s secure settings.
+
 Needs Python 3.9 or newer (the Mac's own `python3` works) and an
 [OpenRouter API key](https://openrouter.ai/settings/keys).
 
