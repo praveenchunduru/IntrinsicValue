@@ -287,18 +287,25 @@ def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, pr
     """The dossier without peers and the history: free, before any paid stage."""
     collector = collector or Collector(folder)
     record = _record(state)
-    if record.get('status') == 'history_incomplete':
-        record['inputs'].pop('history', None)
+    # Older jobs marked collection complete even when the workbook then rejected
+    # a short record. The saved status can also be reset by a workflow upgrade.
+    from .history import reviewed_predecessor_ciks
+    saved = _load_input(folder, state, 'history') or {}
+    scope = saved.get('filer_scope')
+    category = scope.get('category') if isinstance(scope, dict) else None
+    legacy = (reviewed_predecessor_ciks(saved.get('cik')) and not saved.get('reporting_continuity_checked')
+              and (category == 'merger_successor' or
+                   (not scope_problem(saved) and len(saved.get('fiscal_years') or []) < HISTORY_YEARS)))
+    refresh = record.get('status') == 'history_incomplete' or legacy
+    if refresh:
+        # Both price series are indexed to the original fiscal calendar.
+        for name in ('history', 'prices', 'index-prices'):
+            record['inputs'].pop(name, None)
+        record.pop('collected_before_plan', None)
         record['status'] = 'collecting'
-    elif record.get('status') == 'out_of_scope':
-        from .history import reviewed_predecessor_ciks
-        saved_history = _load_input(folder, state, 'history') or {}
-        scope = saved_history.get('filer_scope') or {}
-        if (scope.get('category') == 'merger_successor' and reviewed_predecessor_ciks(saved_history.get('cik'))
-                and not saved_history.get('reporting_continuity_checked')):
-            # The saved report stopped before the reviewed chain could be checked.
-            record['inputs'].pop('history', None)
-            record['status'] = 'collecting'
+        progress('Refreshing the saved fiscal history and checking reporting continuity before paid work')
+    elif record.get('collected_before_plan'):
+        return scope_gate(folder, state)
     dossier = _collect_one(folder, state, 'dossier', lambda: collector.dossier(ticker, ()), progress)
     cik = (dossier or {}).get('cik')
     if cik is None:
@@ -313,7 +320,7 @@ def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, pr
             if 'dossier' in inspect.signature(collector.history).parameters:
                 return collector.history(cik, as_of, dossier=dossier)
             return collector.history(cik, as_of)     # a collector of its own (tests, replays) that takes no dossier
-        _collect_one(folder, state, 'history', history, progress)
+        collected = _collect_one(folder, state, 'history', history, progress)
     else:
         _record(state)['inputs']['history'] = {'status': 'failed', 'reason': f'{ticker} has no SEC CIK'}
     # Rule 1: no report is written from financial tables alone, and the workbook needs the history. A run that cannot
@@ -323,10 +330,14 @@ def collect_before_plan(folder, state, ticker, *, collector=None, as_of=None, pr
     if failed:
         _record(state)['status'] = 'collection_failed'
         reasons = '; '.join(f'the {name}: {entry.get("reason")}' for name, entry in failed.items())
+        spend = 'No new model requests were made.' if state.get('ledger') else 'Nothing paid has run.'
         raise ReportStageError(f'The report cannot be written without its dossier and its history, and collection failed '
-                               f'({reasons}). Nothing paid has run. Fix the cause and run the same command again: the run '
+                               f'({reasons}). {spend} Fix the cause and run the same command again: the run '
                                f'resumes and collects again.')
     scope_gate(folder, state, required=True)
+    if refresh and (state.get('outputs') or {}).get('report'):
+        progress(f"Refreshed history passed scope and workbook length checks ({len(collected['fiscal_years'])} fiscal years)")
+    record['collected_before_plan'] = True
     return state
 
 

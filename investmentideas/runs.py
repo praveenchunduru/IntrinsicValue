@@ -207,6 +207,8 @@ def format_list(rows, directory):
         lines.append(f'{_date(row.get("updated")):16}  {row["ticker"][:7]:7} {row["label"][:31]:31} '
                      f'{per_share(row.get("base"), row.get("currency")):>11} {ratio:>11} {cost:>8}  '
                      f'{memo.resolve() if memo else "(no report yet)"}')
+        if row['full'] and not row['complete']:
+            lines.append(f"  Resume with --resume {row['folder'].name}")
     return '\n'.join(lines)
 
 

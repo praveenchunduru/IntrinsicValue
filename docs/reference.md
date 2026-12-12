@@ -244,6 +244,22 @@ the same UTC date, or across midnight UTC for an unfinished run started within t
 24 hours. A later run starts fresh evidence; use `--output fresh-folder` for a new
 same-day snapshot. OS file locks prevent duplicate concurrent full runs.
 
+To continue a specific unfinished run even after 24 hours, use `--list` in the
+original workspace and copy the `full-…` name next to the saved valuation and
+spend. Update to the latest `main` and run from that checkout. For example,
+replace RUN_HASH with the 16 digits and letters shown for that run.
+
+```sh
+python3 -m intrinsicvalue AVGO --resume full-RUN_HASH --memo --budget 20
+```
+
+Keep the original output directory, profile, forecast count, models and evidence
+options. The allowance includes earlier charges and outstanding reservations.
+The saved research reflects its original date. Changes to the research rules
+can require new work and review. A missing, finished or incompatible run stops
+without creating a replacement. Add `--dry-run` for a free input check before
+continuing. Run names are local to the workspace that started the request.
+
 - `memo.html`: the memo as a self-contained page that opens in any browser and prints to PDF.
 - `memo.md`: a computed first page (value, price and the S&P 500 ratio under the same method,
   a three-sentence "In brief" from the writer, scenarios, the exit multiple, what the price

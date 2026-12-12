@@ -7347,11 +7347,11 @@ def _coverage_stop_text(coverage, gate, gaps, snapshot):
 def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='research-output', evidence='',
         easy_model=None, strong_model=None, progress=lambda message: None, max_revisions=DEFAULT_MAX_REVISIONS, review_notes='', extra_sources=None, counterfactuals=None, draft=None, review_model=None,
         source_snapshot=None, forecast_plan=None, plan_samples=None, memo=None, report=None, report_collector=None,
-        report_draft=None, pdf=True):
+        report_draft=None, pdf=True, resume=None):
     """One full run. ``report`` (default DEFAULT_OUTPUTS) writes the long-form research report and its Excel
     model; ``memo`` also writes the older memo for comparison. ``report_collector`` replaces the free
     collection (report_stage.SavedCollector for offline runs), ``report_draft`` supplies the writer's text
-    and ``pdf`` prints the report when Chrome is found."""
+    and ``pdf`` prints the report when Chrome is found. ``resume`` names an existing unfinished run folder."""
     ticker = core.symbol(ticker)
     outputs = _outputs(memo, report)
     if report_draft is not None and (not isinstance(report_draft, str) or not report_draft.strip() or
@@ -7404,12 +7404,15 @@ def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='re
     easy,strong=core.MODELS[profile]
     easy,strong=easy_model or easy,strong_model or strong
     base=Path(directory)/ticker
-    def locate(day):
+    def identity_for(day):
         parts=[VERSION,ticker,profile,easy,strong,evidence,source_snapshot,day.isoformat()]
         if plan_samples!=default_plan_samples(profile):
             # A non-default sample count is its own run; the default keeps existing run folders.
             parts.append(['plan_samples',plan_samples])
-        ident=_digest(parts)[:16]
+        return parts,_digest(parts)[:16]
+
+    def locate(day):
+        parts,ident=identity_for(day)
         found=base/('full-'+ident)
         if not found.exists():
             # Preserve legacy metered history, without moving a possibly active run.
@@ -7429,8 +7432,15 @@ def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='re
                         break
         return parts,ident,found
     today=datetime.now(timezone.utc).date()
-    identity_parts,identity,folder=locate(today)
-    if not folder.exists():
+    if resume is not None:
+        if not isinstance(resume,str) or not re.fullmatch(r'full-[0-9a-f]{16}',resume):
+            raise ValueError('--resume needs the saved run name, full- followed by 16 hexadecimal digits')
+        folder=base/resume
+        if not folder.is_dir() or folder.is_symlink():
+            raise ValueError(f'No saved run at {folder}. Check --output and the ticker. No new run was started.')
+    else:
+        identity_parts,identity,folder=locate(today)
+    if resume is None and not folder.exists():
         # The identity carries the UTC day. An unfinished run from the previous UTC day
         # started within 24 hours is the same research: resume it (see runs.resumable).
         from .runs import resumable
@@ -7438,15 +7448,39 @@ def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='re
         if earlier[2].is_dir() and resumable(earlier[2]):
             identity_parts,identity,folder=earlier
             progress('Resuming the unfinished run from the previous UTC day; finished steps are reused')
-    folder.mkdir(parents=True,exist_ok=True)
+    if resume is None:
+        folder.mkdir(parents=True,exist_ok=True)
     with _lock(folder):
         marker_path=folder/'run-identity.json'
-        try:
-            marker=_saved_json(marker_path,'marker') if marker_path.exists() else {}
-        except ValueError:
-            # The marker only records this folder's identity, which is rewritten below.
-            progress(f'Rewrote {marker_path}: it was not a readable run marker.')
-            marker={}
+        if resume is not None:
+            marker=_saved_json(marker_path,'marker')
+            saved=_saved_json(folder/'state.json','state')
+            try:
+                started=datetime.fromisoformat(marker['started_at'].replace('Z','+00:00'))
+                if started.tzinfo is None:
+                    raise ValueError
+                day=started.astimezone(timezone.utc).date()
+            except (AttributeError,KeyError,TypeError,ValueError,OverflowError):
+                raise ValueError('Cannot verify the start date of the saved run') from None
+            identity_parts,identity=identity_for(day)
+            # A legacy combined run could mark the memo complete before its workbook
+            # failed. Let the normal integrity check reopen that unbound checkpoint.
+            pending_report = (saved.get('complete') is True and not saved.get('completed_artifact_hashes')
+                              and saved.get('outputs') == {'memo': True, 'report': True}
+                              and not saved.get('report_final') and outputs['report']
+                              and not (saved.get('report') or {}).get('final'))
+            if (marker.get('id')!=identity or saved.get('ticker')!=ticker or saved.get('version')!=VERSION
+                    or (saved.get('complete') is not False and not pending_report)):
+                raise ValueError('Resume requires an unfinished run with the same ticker, models, profile and inputs. '
+                                 'No new run was started.')
+            progress(f'Resuming the unfinished run {resume} from {day} UTC with its saved evidence and spending')
+        else:
+            try:
+                marker=_saved_json(marker_path,'marker') if marker_path.exists() else {}
+            except ValueError:
+                # The marker only records this folder's identity, which is rewritten below.
+                progress(f'Rewrote {marker_path}: it was not a readable run marker.')
+                marker={}
         marker['id']=identity
         if not marker_path.exists():
             marker['started_at']=datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -7773,28 +7807,18 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             state.get('plan',{}),state.get('valuation'),state)
         core.save(folder/'source-ledger.json',claim_ledger(pending_report))
         checkpoint()
-    if outputs['report'] and not (state.get('report') or {}).get('collected_before_plan'):
-        # Free and before any paid stage: a collection that cannot run (no SEC contact) costs nothing.
-        from . import report_stage
-        try:
-            report_stage.collect_before_plan(folder,state,ticker,collector=report_collector,
-                                             as_of=_evidence_day(state['sources']),progress=progress)
-        except report_stage.ReportStageError as exc:
-            exc.folder=folder
-            checkpoint()
-            raise
-        state['report']['collected_before_plan']=True
-        checkpoint()
-    # Version 1's scope gate, before the router exists and so before any paid call, on every run and every resume: a REIT,
-    # a foreign filer, a utility or another filer the history's scope reading marks out of scope stops here, and so does a
-    # scope that could not be read. A memo-only run collects no history, so it reads the scope alone first (free: the SEC
-    # company facts and submissions, through the package's own fetchers).
+    # Check scope on every attempt before the router exists. Report collection
+    # also checks cached history and refreshes obsolete predecessor records.
     from . import report_stage
     try:
-        if not outputs['report']:
+        if outputs['report']:
+            report_stage.collect_before_plan(folder,state,ticker,collector=report_collector,
+                                             as_of=_evidence_day(state['sources']),progress=progress)
+            checkpoint()
+        else:
             report_stage.collect_scope(folder,state,ticker,collector=report_collector,
                                        as_of=_evidence_day(state['sources']),progress=progress)
-        report_stage.scope_gate(folder,state)
+            report_stage.scope_gate(folder,state)
     except report_stage.ReportStageError as exc:
         exc.folder=folder
         checkpoint()
@@ -8710,10 +8734,17 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             edit_round(iteration,memo,combined,adjudication,required,record['manifest'])
         final_report=_write_memo(folder,state['current_memo'],state['sources'],state['gaps'],plan,result,state)
         core.save(folder/'source-ledger.json',claim_ledger(final_report))
+        memo_done=bool(state.get('complete'))
+        if outputs['report'] and memo_done:
+            # A reviewed short memo cannot complete the requested package. A
+            # stop or restart during workbook construction must stay resumable.
+            state['complete']=False
+            state['quality_status']='in_progress'
         checkpoint()
+    else:
+        memo_done=True
     if outputs['report']:
         from . import report_stage
-        memo_done=bool(state.get('complete')) if outputs['memo'] else True
         memo_status=state.get('quality_status')
         if result is None:
             state.setdefault('report',{})['status']='missing_valuation'

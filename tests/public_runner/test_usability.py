@@ -616,6 +616,22 @@ class QuickCollection(unittest.TestCase):
 
 
 class ResumeAcrossMidnight(unittest.TestCase):
+    def test_cli_routes_named_resume_to_full_research_only(self):
+        name = 'full-' + 'a' * 16
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err, runner = run_cli(['MSFT', '--output', directory, '--resume', name, '--dry-run'],
+                                              {'SEC_CONTACT_EMAIL': EMAIL},
+                                              runner=Mock(side_effect=ValueError('No saved run')))
+            self.assertEqual(code, 1)
+            self.assertIn('No saved run', err)
+            self.assertEqual(runner.call_args.kwargs['resume'], name)
+            self.assertFalse(list(Path(directory).iterdir()))
+        for argv in ([], ['MSFT', '--quick'], ['--list']):
+            code, _, err, runner = run_cli([*argv, '--resume', name])
+            self.assertEqual(code, 2)
+            self.assertIn('--resume requires', err)
+            runner.assert_not_called()
+
     def test_an_unfinished_run_from_yesterday_is_resumed(self):
         from investmentideas import pipeline
         moment = datetime(2026, 11, 28, 0, 5, tzinfo=timezone.utc)

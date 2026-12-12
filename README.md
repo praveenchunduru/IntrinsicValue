@@ -32,7 +32,7 @@ when configured.
 - **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.
 - **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. `--memo` also writes the earlier, shorter memo for comparison.
 - **Past runs:** `--list` shows each run's date, value, cost and report.
-- **Rerun:** an unfinished run of the same ticker resumes within 24 hours and does not pay twice. `--dry-run` checks inputs for free.
+- **Rerun:** an unfinished run resumes automatically within 24 hours. For an older run, use the [`--resume` name](docs/reference.md#editable-auditable-output) shown by `--list` in the original workspace. `--dry-run` checks inputs for free.
 - **Spend:** `--budget` sets the ceiling for a run. The default is $20.
 - **Revalue:** edit `assumptions.json` and recompute offline at no cost with `--revalue`.
 - **Update:** `git pull`. Changes are listed in [CHANGELOG.md](CHANGELOG.md).

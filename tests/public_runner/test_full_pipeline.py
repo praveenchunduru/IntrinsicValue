@@ -67,7 +67,7 @@ class FakeRouter:
         return .01
     def validate_models(self,models):
         pass
-    def complete(self,stage,model,prompt,max_tokens=6000,web=False, prefix=None):
+    def complete(self,stage,model,prompt,max_tokens=6000,web=False, prefix=None, reserve_cached=False):
         prompt = (prefix or '') + prompt  # Evidence now arrives as a cached prefix.
         self.calls.append(stage)
         self.ledger.append({'stage':stage,'model':model,'status':'pending','charged_or_reserved_usd':.01})
@@ -510,6 +510,79 @@ class FullPipelineTests(unittest.TestCase):
             self.assertIn('F1',json.loads((folder/'reviews'/'model-response-1.json').read_text())['finding_dispositions'])
             self.assertEqual(json.loads((folder/'state.json').read_text())['iteration'],1)
             self.assertIn('targeted_research_1',FakeRouter.calls)
+
+    def test_reviewed_memo_cannot_finish_a_run_whose_workbook_stopped(self):
+        from investmentideas import report_stage as report
+        history = {'cik': 99, 'fiscal_years': [{'fiscal_year': year} for year in range(2010, 2026)],
+                   'filer_scope': {'supported': True, 'category': 'operating'}}
+        collector = report.SavedCollector({'dossier': {'cik': 99}, 'history': history})
+
+        def stop(ctx):
+            ctx['state']['report']['status'] = 'model_not_built'
+            ctx['checkpoint']()
+            raise report.ReportStageError('workbook stopped')
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(report, 'run', side_effect=stop) as stage:
+            def attempt(resume=None):
+                with self.assertRaisesRegex(report.ReportStageError, 'workbook stopped') as stopped:
+                    pipeline.run('AAPL', 'synthetic', directory=directory, resume=resume,
+                                 memo=True, report=True, report_collector=collector)
+                return stopped.exception.folder
+            folder = attempt()
+            state_path = folder / 'state.json'
+            saved = json.loads(state_path.read_text())
+            self.assertFalse(saved['complete'])
+            self.assertNotEqual(saved['quality_status'], 'reviewed_draft')
+            self.assertTrue(saved['current_memo'])
+            self.assertTrue(saved['review_history'])
+            self.assertEqual(attempt(folder.name), folder)
+            # Earlier versions saved complete=True immediately after memo review.
+            saved.update(complete=True, quality_status='reviewed_draft')
+            state_path.write_text(json.dumps(saved))
+            self.assertEqual(attempt(folder.name), folder)
+            self.assertFalse(json.loads(state_path.read_text())['complete'])
+            self.assertEqual(stage.call_count, 3)
+            self.assertEqual(FakeRouter.calls.count('valuation_plan'), 1)
+
+    def test_named_resume_requires_the_same_unfinished_run_and_reuses_paid_steps_after_upgrade(self):
+        from datetime import datetime, timedelta, timezone
+
+        class Earlier(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(timezone.utc) - timedelta(days=3)
+
+        FakeRouter.fail_draft = True
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(pipeline, 'datetime', Earlier), self.assertRaisesRegex(RuntimeError, 'Synthetic interruption'):
+                pipeline.run('AAPL', 'synthetic', directory=directory, plan_samples=3)
+            folder = next(Path(directory).glob('AAPL/full-*'))
+            state_path = folder / 'state.json'
+            before = json.loads(state_path.read_text())
+            before['workflow_contract']['implementation'] = 'earlier-implementation'
+            state_path.write_text(json.dumps(before))
+            FakeRouter.fail_draft = False
+            FakeRouter.calls = []
+
+            def resume(name, **kwargs):
+                return pipeline.run('AAPL', 'synthetic', directory=directory, resume=name, plan_samples=3, **kwargs)
+
+            for name in ('../' + folder.name, 'full-' + '0' * 16):
+                with self.assertRaises(ValueError):
+                    resume(name)
+            with self.assertRaisesRegex(ValueError, 'same ticker'):
+                resume(folder.name, evidence='different inputs')
+            self.assertEqual(json.loads(state_path.read_text()), before)
+            self.assertEqual(FakeRouter.calls, [])
+            self.assertEqual(resume(folder.name), folder)
+            self.assertEqual(FakeRouter.calls, ['full_draft', 'review_0'])
+            after = json.loads(state_path.read_text())
+            self.assertEqual(after['ledger'][:len(before['ledger'])], before['ledger'])
+            self.assertEqual(after['valuation'], before['valuation'])
+            self.assertTrue(after['complete'])
+            with self.assertRaisesRegex(ValueError, 'unfinished'):
+                resume(folder.name)
+            self.assertEqual(list(Path(directory).glob('AAPL/full-*')), [folder])
 
     def test_resume_does_not_repay_completed_research_or_model_plan(self):
         FakeRouter.fail_draft=True
