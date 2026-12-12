@@ -15,7 +15,7 @@ import re
 from .workbook import (HIST, F_CNT, F_DATE, F_M, F_PCT, F_PS, F_RATE, F_SH, F_TXT, F_X, F_BETA, BLACK, BLUE, GREEN,
                        MED, OK_FILL, ERR_FILL, DIF_FILL, SWITCH_FILL, SHEETS, STD_W, THIN, Sheet, WorkbookError, L, col,
                        day, mm, status_format, count_format)
-from .workbook_cases import NAME, SCN
+from .workbook_cases import NAME, SCN, monitoring_label
 from .xlsx import Border, Font, Hyperlink
 
 # ================================================================ Summary
@@ -930,7 +930,7 @@ def engine_tests(b, s, test):
     for i, m in enumerate(b.run.val.get('monitoring') or []):
         key = 'cf_' + m['counterfactual'] if m.get('counterfactual') else None
         if key in blk:
-            t('Monitoring case equals the engine: %s' % m['name'].replace('_', ' '), '$', '=Cases!$E$%d' % blk[key]['vps'], 'e_mon%d' % i, 'tol_ps', F_PS)
+            t('Monitoring case equals the engine: %s' % monitoring_label(m, i), '$', '=Cases!$E$%d' % blk[key]['vps'], 'e_mon%d' % i, 'tol_ps', F_PS)
     if 'scan_med' in Cs.k:
         t('Median value across the months equals the engine\'s', '$', Cs.link('scan_med'), 'e_med', 'tol_ps', F_PS)
         t('Months valued equal the engine\'s', 'count', Cs.link('scan_n'), 'e_months', 'tol_c', F_CNT)
