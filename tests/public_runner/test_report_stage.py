@@ -1596,6 +1596,47 @@ class ReportHistoryPreflightTests(unittest.TestCase):
             self.assertEqual(R._read(folder / 'valuation.json'), state['valuation'])
             router.assert_not_called()
 
+    def test_legacy_verified_history_is_refreshed_on_the_first_resume(self):
+        # The old runner called ten years a successful collection, even after the workbook failed.
+        years = [{'fiscal_year': year} for year in range(2010, 2026)]
+        scope = {'supported': True, 'category': 'operating'}
+        short = {'cik': 1730168, 'fiscal_years': years[-10:], 'filer_scope': scope}
+        rejected = dict(short, fiscal_years=years, filer_scope={'supported': False, 'category': 'merger_successor'})
+        verified = dict(short, fiscal_years=years, reporting_continuity_checked=True)
+        for old in (short, rejected):
+            with self.subTest(years=len(old['fiscal_years'])), tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                    pipeline.core, 'Router', side_effect=RuntimeError('model router reached')) as router:
+                collector = R.SavedCollector({'dossier': {'cik': 1730168}, 'history': verified})
+
+                def run():
+                    return pipeline.run('AVGO', '', directory=tmp, report=True, memo=False,
+                                        report_collector=collector, pdf=False)
+
+                with self.assertRaisesRegex(RuntimeError, 'model router reached') as first:
+                    run()
+                folder = first.exception.folder
+                state = R._read(folder / 'state.json')
+                state['report'].update(status='model_not_built', collected_before_plan=True)
+                state['report']['inputs'].update({'prices': {'status': 'ok'}, 'index-prices': {'status': 'ok'}})
+                state['ledger'] = [{'stage': 'valuation_plan', 'status': 'complete', 'charged_or_reserved_usd': 2.14}]
+                state['plan'] = {'valuation_date': '2025-12-15'}
+                state['valuation'] = {'scenarios': {'base': {'per_share_value': 211.51}}}
+                R._save(folder / 'state.json', state)
+                R._save(folder / R.INPUTS / 'history.json', old)
+                with mock.patch.object(collector, 'history', wraps=collector.history) as read:
+                    for _ in range(2):
+                        with self.assertRaisesRegex(RuntimeError, 'model router reached'):
+                            run()
+                    read.assert_called_once()
+                saved = R._read(folder / 'state.json')
+                self.assertEqual(R._load_input(folder, saved, 'history'), verified)
+                self.assertEqual(saved['ledger'], state['ledger'])
+                self.assertEqual(saved['valuation'], state['valuation'])
+                self.assertEqual(saved['plan'], state['plan'])
+                self.assertNotIn('prices', saved['report']['inputs'])
+                self.assertNotIn('index-prices', saved['report']['inputs'])
+                self.assertEqual(router.call_count, 3)
+
     def test_fifteen_year_history_passes_the_free_workbook_gate(self):
         history = load_history()
         history['fiscal_years'] = history['fiscal_years'][-15:]

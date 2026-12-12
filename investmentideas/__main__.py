@@ -79,6 +79,8 @@ def build_parser(prog=None):
                         help='Ask for your OpenRouter key and email once and save them in .env in this folder')
     parser.add_argument('--dry-run', action='store_true',
                         help='Collect evidence and check inputs only: no key needed, no model calls, nothing charged')
+    parser.add_argument('--resume', metavar='RUN', help='Continue only this unfinished full-… run under the ticker, '
+                        'even after 24 hours. Keep the original settings and --output folder.')
     parser.add_argument('--list', action='store_true', help='List past runs under the output folder, newest first')
     parser.add_argument('--open', action='store_true', help='Open the finished report (or memo) in your browser')
     parser.add_argument('--quick', action='store_true', help='A four-call overview with no valuation model (about $0.50)')
@@ -282,6 +284,8 @@ def _open(path):
 def main(prog=None):
     parser = build_parser(prog)
     args = parser.parse_args()
+    if args.resume is not None and (not args.ticker or args.quick or args.list or args.revalue or args.setup):
+        parser.error('--resume requires a ticker and full research')
     if args.setup:
         if args.ticker or args.revalue or args.list:
             parser.error('--setup is run on its own')
@@ -360,6 +364,8 @@ def _inputs(args):
         sources = _read_json(args.sources, 3_000_000, 'supplemental sources', '--sources') if args.sources else None
         extra = {'max_revisions': 3 if args.max_revisions is None else args.max_revisions, 'review_notes': notes,
                  'extra_sources': sources, 'plan_samples': args.plan_samples}
+        if getattr(args, 'resume', None) is not None:
+            extra['resume'] = args.resume
         if args.snapshot:
             extra['source_snapshot'] = _read_json(args.snapshot, 3_000_000, 'a source snapshot', '--snapshot')
         if args.forecast_plan:
@@ -470,7 +476,8 @@ def _research(args):
             return
         stopped = explain.plain(raw, ticker=ticker)
         found = getattr(exc, 'folder', None)
-        folder = Path(found) if found else runs.find_run_folder(args.output, ticker, started)
+        folder = Path(found) if found else (None if args.resume is not None else
+                                             runs.find_run_folder(args.output, ticker, started))
         if folder is None:
             warn(f'Stopped: {stopped}')
             sys.exit(1)
