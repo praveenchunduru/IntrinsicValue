@@ -62,9 +62,30 @@ receipt before model work starts. After a restart, the invitation still shows
 the completed archive, a package awaiting publication, or an interrupted run
 with its saved charges and reservations. If review finished before publication
 started, the worker can offer an archive retry after verifying the saved
-package. An interrupted request stays stopped until you explicitly approve a resume.
+package.
+
+## Recovery under one spending limit
+
+The invitation server holds the temporary OpenRouter key in memory. Each research
+attempt runs in a separate Python process. The server sends the key through a
+private input pipe. Only the server can publish the reviewed research.
+
+If the research process exits unexpectedly after billed work, the server retries
+once when all recorded calls completed with known costs. It rechecks the provider
+limit and expiry and resumes the same named run. Outstanding holds, ambiguous
+charges and repeated crashes stop automatic recovery. A handled research error
+also pauses the job so the cause can be fixed.
+
+For an eligible paused run, **Continue saved research** reuses the connection for
+up to one hour or until the key expires, whichever comes first. It accepts no
+changes to the ticker or allowance. After installing a tested worker fix, leave
+the invitation server running. The next attempt loads the new worker code.
+Changed research inputs or prompts can invalidate cached work and require review.
+The original cap still applies. An exhausted budget cannot be topped up by retrying.
+
+Restarting the invitation server itself loses the in-memory connection.
 When the worker can verify the saved run and its spending record, reopen the
-invitation, check the ticker and remaining amount, and choose **Resume**.
+invitation, check the ticker and remaining amount, and choose **Reconnect OpenRouter**.
 OpenRouter will ask you to authorize a new temporary key. Its limit is the
 unused part of the original allowance, rounded down to cents. Previous charges
 and unresolved reservations still count. A new start on that invitation is
@@ -74,3 +95,9 @@ archive** instead. That needs no new model authorization.
 During research, the invitation reads reported charges and pending holds from
 the latest checkpoint. If the worker stops, a restart preserves those records.
 Keep the private output directory and original spending limit across restarts.
+
+
+The offline release check runs `python -m unittest tests.public_runner.test_worker_recovery -v`.
+It kills a real child after a simulated paid stage, checks that stage is reused
+under a single exchange, and exercises expiry, duplicate requests, uncertain
+billing and server shutdown. No OpenRouter or publishing secrets are needed in CI.
