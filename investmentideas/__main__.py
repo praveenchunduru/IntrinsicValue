@@ -112,6 +112,8 @@ def build_parser(prog=None):
                           help='Replay a saved source list instead of collecting evidence (up to 3 MB)')
     advanced.add_argument('--forecast-plan', type=Path, metavar='FILE', help='Review your own forecast JSON (up to 150 KB)')
     advanced.add_argument('--draft', type=Path, metavar='FILE', help='Review your edited memo text in the same run (up to 150 KB)')
+    advanced.add_argument('--require-final', action='store_true',
+                          help='Exit with code 2 when research returned but review is unfinished')
     advanced.add_argument('--memo', action='store_true',
                           help='Also write the earlier, shorter memo (memo.md) beside the report, for comparison')
     advanced.add_argument('--memo-only', action='store_true',
@@ -507,6 +509,12 @@ def _research(args):
         _open(html_path)
     if stopped:
         sys.exit(1)
+    if args.require_final and not args.dry_run:
+        summary = runs.summarize(folder)
+        if (not summary['complete'] or (not args.quick and summary['status'] != 'reviewed_draft')
+                or summary.get('report_final') is False or summary.get('report_open')):
+            warn('Research did not pass final review. No publication is authorized.')
+            sys.exit(2)
 
 
 def _next_step(folder):

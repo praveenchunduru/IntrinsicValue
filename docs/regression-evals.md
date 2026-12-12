@@ -111,3 +111,26 @@ evidence before using verdict counts to judge a change.
 Offline tests verify the software with mocked model calls. A successful dry run
 verifies the free input checks. The paid run and review record supply the
 evidence for live completion, research quality and cost.
+
+## Pre-launch failures and release checks
+
+Run `python3 -m unittest tests.public_runner.test_pipeline_integrity -v` for
+the December retry, source, valuation-date, archive and hosted spending cases.
+A failed report repair must remain eligible to run. A malformed review and
+failed reformat must release only unusable cache entries. A conflicting check
+keeps major findings open. A search resumed across UTC midnight uses its
+original date. The original ledger remains authoritative in all cases.
+
+A whole-year DCF may refer to a different date from the quote. For matching
+annual revenue and debt anchors with no interim adjustment, valuation.json
+carries effective_valuation_date and valuation_date_notice alongside the
+market input date. The disclosure does not estimate interim cash flows.
+
+Run `python3 -m tests.public_runner.release_replay -v` with Chrome and
+LibreOffice installed. The invitation, callback, one report revision, PDF,
+workbook recalculation and archive retry run locally. The KO financial inputs
+are saved fixtures, the short memo is a stand-in and the provider and GitHub
+are simulated. No report-length exemption is applied. Other tests exercise
+the three-sample forecast and the short memo's review. Automated figure checks
+cover direct dated claims only where structured evidence allows a comparison.
+An independent review is still required for interpretation and attribution.

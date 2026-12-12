@@ -119,6 +119,13 @@ def reviewed_bundle(folder, ticker, *, private_values=()):
             or state.get('quality_status') != 'reviewed_draft'
             or state.get('artifact_integrity_blocked')):
         raise ArchiveError('The research package did not finish its review.')
+    report = state.get('report')
+    model = report.get('model') if isinstance(report, dict) else None
+    if (not isinstance(model, dict) or state.get('report_final') is not True
+            or report.get('final') is not True or report.get('status') != 'reviewed'
+            or report.get('open_findings') != [] or model.get('status') != 'built'
+            or model.get('master') != 'OK' or model.get('engine') != 'OK' or model.get('failing_checks')):
+        raise ArchiveError('The final report and workbook checks do not agree with the completion record.')
     bound = state.get('completed_artifact_hashes')
     if not isinstance(bound, dict):
         raise ArchiveError('The run has no reviewed artifact hashes.')

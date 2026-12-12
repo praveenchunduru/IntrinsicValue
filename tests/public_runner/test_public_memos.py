@@ -54,6 +54,9 @@ def finished_run(folder, *, body=BODY, complete=True, workbook_creator='Intrinsi
         'ticker': 'MSFT',
         'complete': complete,
         'quality_status': 'reviewed_draft',
+        'report_final': complete,
+        'report': {'status': 'reviewed', 'final': complete, 'open_findings': [],
+                   'model': {'status': 'built', 'master': 'OK', 'engine': 'OK'}},
         'completed_artifact_hashes': {
             name: hashlib.sha256((folder / name).read_bytes()).hexdigest() if (folder / name).exists() else None
             for name in paths

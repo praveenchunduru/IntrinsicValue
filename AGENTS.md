@@ -36,10 +36,11 @@ check fails, stop and explain why. Use the agent's secure environment for
 credentials. Never ask for a key in chat or copy a credentials file into the clone.
 
 With the user’s approval for this new run and `OPENROUTER_API_KEY` available
-privately, continue in the same checkout with the same options. Remove
-`--dry-run` and pass the approved amount as `--budget`. Use Balanced with three
+privately, continue in the same checkout with the same options. Replace
+`--dry-run` with `--require-final` and pass the approved amount as `--budget`. Use Balanced with three
 forecasts and independent review by default. Keep the output directory available
-for the user and any retry. Report the revision, review outcome, files produced,
+for the user and any retry. Exit code 2 can indicate open review findings.
+Check the effective DCF date against the quote date before describing a value as current. Report the revision, review outcome, files produced,
 and actual charges and holds.
 
 A retry or a request to finish an existing job uses its original directory and
