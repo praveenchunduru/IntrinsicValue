@@ -214,7 +214,13 @@ def publish_completed_memo(folder, ticker, app_token, *, private_values=(), open
                                         'tree': tree, 'parents': [parent]}, 'POST')['sha']
         updated = api(f'/git/refs/heads/{BRANCH}', {'sha': new_commit, 'force': False}, 'PATCH')
         if updated['object']['sha'] == new_commit:
-            return path
+            # Verify exactly the reviewed bytes at the immutable commit. A
+            # transient read failure is safely retried by the existing-path
+            # check above without creating a duplicate or repeating research.
+            published = api(f'/contents/{path}?ref={new_commit}')
+            if isinstance(published, list) and {item['name']: item['sha'] for item in published} == expected:
+                return path
+            raise ArchiveUnavailable('GitHub did not confirm every reviewed file.')
     except ArchiveError:
         raise
     except (AttributeError, KeyError, OSError, TypeError, ValueError):

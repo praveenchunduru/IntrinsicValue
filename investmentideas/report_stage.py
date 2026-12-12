@@ -964,7 +964,7 @@ def meta_line(inputs, state):
         fiscal = f' Fiscal years end in {exhibits.MONTHS[int(end[5:7]) - 1]}.'
     price = inputs.price
     from .valuation import fiscal_value_notice
-    notice = fiscal_value_notice(state.get('plan') or {})
+    notice = fiscal_value_notice(state.get('plan') or {}, exhibits.long_date)
     dated = notice or f'Valued {exhibits.long_date(inputs.v.raw("valuation_date"))}.'
     return (f'*{inputs.name} ({inputs.ticker or state.get("ticker")}). {dated} '
             f'Share price {_fmt_money(price, 2)} at the {exhibits.long_date(inputs.price_date)} close.{fiscal} '

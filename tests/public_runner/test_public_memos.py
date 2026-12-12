@@ -141,12 +141,29 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(set(github.public_files), {'memo.md', 'report.md', 'report.html', 'report.pdf', 'model.xlsx'})
         self.assertEqual(github.public_files['memo.md'], BODY)
         self.assertTrue(all(x['path'].startswith(path + '/') for x in github.entries))
-        self.assertEqual(github.requests[-1], ('PATCH', '/git/refs/heads/main', {'sha': 'new-head', 'force': False}))
+        self.assertEqual(github.requests[-1], ('GET', f'/contents/{path}', {}))
+        self.assertEqual(github.requests[-2], ('PATCH', '/git/refs/heads/main', {'sha': 'new-head', 'force': False}))
         commits = [payload for verb, route, payload in github.requests if verb == 'POST' and route == '/git/commits']
         self.assertEqual(commits, [{'message': 'Archive MSFT research', 'tree': 'new-tree', 'parents': ['current-head']}])
         with ZipFile(io.BytesIO(github.public_files['model.xlsx'])) as model:
             self.assertIn(b'<dc:creator>IntrinsicValue</dc:creator>', model.read('docProps/core.xml'))
         self.assertNotIn(APP_TOKEN, json.dumps(github.requests))
+
+    def test_missing_post_commit_receipt_retries_without_another_write(self):
+        github = FakeGitHub()
+
+        def missing(request, timeout):
+            if request.get_method() == 'GET' and '?ref=new-head' in request.full_url:
+                return io.BytesIO(b'[]')
+            return github(request, timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = finished_run(Path(tmp))
+            with self.assertRaises(public_memos.ArchiveUnavailable):
+                public_memos.publish_completed_memo(folder, 'MSFT', APP_TOKEN, opener=missing)
+            github.requests.clear()
+            public_memos.publish_completed_memo(folder, 'MSFT', APP_TOKEN, opener=github)
+            self.assertTrue(all(method == 'GET' for method, _, _ in github.requests))
 
     def test_retry_never_exposes_a_partial_package_or_creates_a_duplicate(self):
         github = FakeGitHub(conflict=True)

@@ -800,12 +800,13 @@ def trace_pools(sources, computed=()):
     return sorted(primary | house), sorted(unverified), sorted(house)
 
 
-def _figures(text):
+def _figures(text, *, scaled_amount=False):
     """(display, number, decimals, unit) for each checkable figure: no citations, years, dates or small whole numbers."""
     clean = re.sub(r'\[[^\]]*S\d[^\]]*\]', '', text)
     clean = re.sub(r'\b(?:S&P|Nasdaq|Russell|FTSE|Stoxx|Nikkei|MSCI)\s*\d+\b', '', clean, flags=re.I)
     # A list number opens a line ("1. "). A figure that ends a sentence ("... is $378. The") is a figure.
-    clean = re.sub(r'\b(?:19|20)\d\d(?:-\d\d-\d\d)?\b|\bFY\s?\d+|\bQ[1-4]\b|\b\d+(?:st|nd|rd|th)\b|\(\d\)|(?m:^\s*\d+\.\s)', '', clean)
+    if not scaled_amount:
+        clean = re.sub(r'\b(?:19|20)\d\d(?:-\d\d-\d\d)?\b|\bFY\s?\d+|\bQ[1-4]\b|\b\d+(?:st|nd|rd|th)\b|\(\d\)|(?m:^\s*\d+\.\s)', '', clean)
     for match in _NUMBER.finditer(clean):
         raw = match.group(1).replace('$', '').replace(',', '')
         try:
@@ -815,7 +816,7 @@ def _figures(text):
         decimals = len(raw.split('.')[1]) if '.' in raw else 0
         digits = len(raw.replace('-', '').replace('.', '').lstrip('0'))
         # Whole numbers under three digits match some pool value by chance.
-        if decimals == 0 and digits < 3:
+        if not scaled_amount and decimals == 0 and digits < 3:
             continue
         yield match.group(0).strip(), number, decimals, match.group(2)
 
@@ -995,7 +996,7 @@ def repeated_paragraphs(body):
 # measures are checked against the broader trace and the independent review.
 _REPORTED_AMOUNT = re.compile(
     r'\b(revenue|net sales|operating income|net income|gross profit|operating profit)'
-    r'\s+(?:was|were|totaled|amounted to|came to|of)\s+(\$[\d,.]+\s*(?:billion|million|trillion|[bmt])\b)', re.I)
+    r'\s+(?:was|were|totaled|amounted to|came to|of)\s+(\$[\d,.]+\s*(?:billion|million|trillion|bn|mm|[bmt])\b)', re.I)
 _METRIC_NAMES = {'net sales': 'revenue', 'operating profit': 'operating_income'}
 
 
@@ -1004,17 +1005,27 @@ def _unsupported_claim(line, cited, records, pools):
         return False
     if re.search(r'\b(?:forecast|model|estimate|projected|scenario|assum\w+|would|could|expect\w+)\b', line, re.I):
         return False
-    for ref in cited:
-        if ref not in pools:
-            pools[ref] = trace_pools([records[ref]])[0]
+    years = set(re.findall(r'(?i)\b(?:FY\s*)?((?:19|20)\d{2})\b', line))
+    annual = len(years) == 1 and not re.search(r'(?i)\b(?:quarter\w*|Q[1-4]|segment|division|month\w*|TTM|YTD)\b', line)
     for name, display in _REPORTED_AMOUNT.findall(line):
         metric = _METRIC_NAMES.get(name.lower(), name.lower().replace(' ', '_'))
-        for _, number, decimals, unit in _figures(display):
+        for _, number, decimals, unit in _figures(display, scaled_amount=True):
             for ref in cited:
                 data = records[ref].get('data')
+                if ref not in pools:
+                    pools[ref] = trace_pools([records[ref]])[0]
                 values = pools[ref]
-                if isinstance(data, dict) and metric in data:
-                    values = trace_pools([{'data': data[metric]}])[0]
+                if isinstance(data, dict):
+                    if metric in data:
+                        values = trace_pools([{'data': data[metric]}])[0]
+                    baseline = data.get('historical_baseline')
+                    if annual and isinstance(baseline, dict) and isinstance(baseline.get('rows'), list):
+                        # An unrelated value or another year's total in the
+                        # same SEC record cannot substantiate this annual claim.
+                        dated = [row for row in baseline['rows'] if isinstance(row, dict)
+                                 and str(row.get('fiscal_year_end', ''))[:4] in years and row.get('currency') == 'USD']
+                        if dated and any(row.get(metric) is not None for row in dated):
+                            values = trace_pools([{'data': [row.get(metric) for row in dated]}])[0]
                 if _traced(number, decimals, unit, values):
                     break
             else:

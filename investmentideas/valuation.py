@@ -1928,11 +1928,11 @@ def fiscal_value_date(plan):
     return None
 
 
-def fiscal_value_notice(plan):
+def fiscal_value_notice(plan, format_date=str):
     anchor = fiscal_value_date(plan)
     if anchor:
-        return (f"The DCF is valued at fiscal year-end {anchor}. The market inputs are dated "
-                f"{plan['valuation_date']}. The comparison spans different dates without adjusting for "
+        return (f"The DCF is valued at fiscal year-end {format_date(anchor)}. The market inputs are dated "
+                f"{format_date(plan['valuation_date'])}. The comparison spans different dates without adjusting for "
                 "intervening cash flows and changes in debt.")
     return ''
 

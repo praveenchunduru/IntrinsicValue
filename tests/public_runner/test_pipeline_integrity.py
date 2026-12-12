@@ -153,6 +153,14 @@ class IntegrityTests(unittest.TestCase):
                 issues = quality.prereview_checks(claim, sources)
                 self.assertEqual(any(x['id'] == 'citation-mismatch' and x['severity'] == 'major' for x in issues), expected)
 
+    def test_annual_claim_cannot_borrow_another_year_or_metric(self):
+        rows = [{'fiscal_year_end': '2024-11-01', 'currency': 'USD', 'revenue': 35e9, 'operating_income': 12e9},
+                {'fiscal_year_end': '2025-11-01', 'currency': 'USD', 'revenue': 40e9, 'operating_income': 16e9}]
+        sources = [{'id': 'S1', 'data': {'historical_baseline': {'rows': rows}}}]
+        for amount in (35, 16, 40):
+            issues = quality.prereview_checks(f'FY2025 revenue was ${amount} billion [S1].', sources)
+            self.assertEqual(any(x['id'] == 'citation-mismatch' for x in issues), amount != 40)
+
     def test_fiscal_year_end_is_not_presented_as_the_current_valuation(self):
         a = plan()
         a.update(valuation_date='2026-12-12', input_dates={'revenue': {'end_date': '2025-11-02'},
@@ -162,7 +170,12 @@ class IntegrityTests(unittest.TestCase):
         inputs = Mock(base_end='2025-11-02', price=123, price_date='2026-12-11')
         inputs.v.raw.return_value = a['valuation_date']
         line = stage.meta_line(inputs, {'plan': a})
-        self.assertIn('fiscal year-end 2025-11-02', line)
+        self.assertIn('fiscal year-end November 2, 2025', line)
+        self.assertIn('dated December 12, 2026', line)
+        from investmentideas.report_trace import Pool
+        pool = Pool('Broadcom', 2025)
+        notice = valuation.fiscal_value_notice(a, stage.exhibits.long_date)
+        self.assertFalse(quality._code_text_issues({'code_texts': [('meta line', notice)]}, pool))
         self.assertNotIn('Valued December 12', line)
         self.assertIn('2025-11-02', pipeline.computed_summary(a, result))
         a['valuation_timing'] = {'convention': 'stub_v1', 'anchor_date': '2025-11-02'}
