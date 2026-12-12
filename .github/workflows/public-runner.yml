@@ -73,6 +73,8 @@ jobs:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc fonts-liberation
       - run: google-chrome --version && libreoffice --version
+      - name: Verify recovery after a research process exits
+        run: python -m unittest tests.public_runner.test_worker_recovery -v
       - run: python -m tests.public_runner.release_replay -v
   readiness:
     if: always()

@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
-from threading import Lock, Thread
+from threading import Lock, Thread, Timer
 from time import monotonic, sleep
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -20,6 +20,7 @@ from investmentideas import core, pipeline, preflight
 from investmentideas.costs import cost_summary
 from investmentideas.runs import find_run_folder, saved_ledger
 from investmentideas.sec_http import sec_contact_scope
+from tools import memo_worker
 from tools.public_memos import (ArchiveError, ArchiveUnavailable, BRANCH, OPENROUTER_KEY_PATTERN, REPOSITORY,
                                check_archive_access, publish_completed_memo, reviewed_bundle)
 
@@ -44,15 +45,17 @@ public archive without your name, account details or the source of the request.<
 <input type="text" id="ticker" placeholder="MSFT" maxlength="15" autocapitalize="characters" required>
 <label class="approval"><input type="checkbox" required id="approve">
 I authorize up to $__BUDGET__ in OpenRouter charges and agree to public posting of the research.</label>
-<p>Sign in to OpenRouter and <a href="https://openrouter.ai/settings/credits" target="_blank" rel="noreferrer">add credits</a> if needed. Keep the one-day expiry. No key to copy.</p>
+<p>Sign in to OpenRouter and <a href="https://openrouter.ai/settings/credits" target="_blank" rel="noreferrer">add credits</a> if needed. Keep the one-day expiry. No key to copy. If research pauses, the connection can stay in memory for up to one hour to finish this request.</p>
 <button type="submit" disabled>Continue to OpenRouter</button>
 </form>
 <p id="status" role="status"></p>
 <a id="memo" hidden>View the archived research on GitHub</a>
+<button id="continue" type="button" hidden>Continue saved research</button>
 <button id="archive" type="button" hidden>Retry GitHub archive</button>
 <details id="costs" hidden><summary id="cost-total"></summary><ul id="cost-stages"></ul></details>
 <script>
 const form=document.querySelector('form'),button=form.querySelector('button'),status=document.querySelector('#status');
+const resume=document.querySelector('#continue');
 const archive=document.querySelector('#archive');
 const ticker=document.querySelector('#ticker');
 const suggested=new URLSearchParams(location.search).get('ticker');
@@ -64,9 +67,15 @@ const headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'
 async function poll(){
   const reply=await fetch('/status',{headers});const data=await reply.json();
   status.textContent=data.message;
+  resume.hidden=!data.can_continue;
+  form.hidden=data.status!=='ready'&&(!data.resume_ticker||data.can_continue);
   if(data.resume_ticker){
     ticker.value=data.resume_ticker;ticker.readOnly=true;
-    button.textContent='Resume '+ticker.value+' with OpenRouter';
+    button.textContent='Reconnect OpenRouter for '+ticker.value+' · up to $'+data.remaining.toFixed(2);
+    document.querySelector('.approval').hidden=true;
+    document.querySelector('#approve').required=false;
+    status.textContent+=data.can_continue?' Continue '+ticker.value+' with the existing OpenRouter connection.':
+      ' The temporary connection ended. Reconnect for the remaining amount only.';
     button.dataset.resume='1';
     status.textContent+=' Up to $'+data.remaining.toFixed(2)+' remains after earlier charges and holds. Resuming keeps the original limit.';
   }
@@ -89,6 +98,12 @@ async function poll(){
   if(['pending','running','archiving'].includes(data.status))setTimeout(refresh,3000);
 }
 function refresh(){poll().catch(()=>{status.textContent='Waiting for the worker. Reload to check again.';});}
+resume.addEventListener('click',async()=>{
+  resume.disabled=true;
+  try{await fetch('/continue',{method:'POST',headers});await poll();}
+  catch{status.textContent='Reload to check the saved run.';}
+  finally{resume.disabled=false;}
+});
 archive.addEventListener('click',async()=>{
   archive.disabled=true;
   try{await fetch('/archive',{method:'POST',headers});await poll();}
@@ -99,7 +114,7 @@ form.addEventListener('submit',async event=>{
   event.preventDefault();button.disabled=true;
   try{
     const data=await fetch(button.dataset.resume?'/resume':'/start',{method:'POST',headers,body:JSON.stringify({
-      ticker:ticker.value,approved:document.querySelector('#approve').checked
+      ticker:ticker.value,approved:button.dataset.resume==='1'||document.querySelector('#approve').checked
     })});
     const reply=await data.json();
     if(data.ok){location.assign(reply.url);return;}
@@ -138,7 +153,7 @@ def _research(ticker, key, budget, directory, *, resume=None):
 
 
 def create_server(*, address, origin, invitation, budget, directory, sec_contact, app_token,
-                  exchange=_exchange, key_check=preflight.check_key, research=_research,
+                  exchange=_exchange, key_check=preflight.check_key, research=None,
                   publish=publish_completed_memo, archive_check=check_archive_access):
     """Persist the invitation's job status while holding provider credentials only in memory."""
     parsed = urlsplit(origin)
@@ -161,6 +176,33 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
     pending = {}
     worker = None
     closing = False
+    # Only this invitation's server may retain a paused credential. Never add
+    # these fields to the receipt, job snapshot, logs or a child environment.
+    paused = {}
+
+    def forget():
+        timer = paused.get('timer')
+        paused.clear()
+        if timer:
+            timer.cancel()
+
+    def retain(key, expires, retry):
+        def expire():
+            with lock:
+                if paused.get('timer') is timer:
+                    forget()
+        until = datetime.fromisoformat(expires.replace('Z', '+00:00'))
+        seconds = min(3600, (until - datetime.now(timezone.utc)).total_seconds())
+        if seconds <= 0 or closing:
+            return
+        forget()
+        timer = Timer(seconds, expire)
+        timer.daemon = True
+        paused.update(key=key, retry=retry, deadline=monotonic() + seconds, timer=timer)
+        timer.start()
+
+    def connected(retry):
+        return bool(retry and paused.get('retry') == retry and monotonic() < paused['deadline'])
 
     def token():
         try:
@@ -203,7 +245,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         # unfinished named run and its checkpoint, never reconstruct spend
         # from a potentially out-of-date usage export.
         folder = locate(ticker)
-        if (folder is None or not re.fullmatch(r'full-[a-f0-9]{16}', folder.name)
+        if (state.get('budget_blocked') or folder is None or not re.fullmatch(r'full-[a-f0-9]{16}', folder.name)
                 or folder != job_dir.resolve() / ticker / folder.name
                 or not (folder / 'run-identity.json').is_file() or not state.get('can_recover_archive')):
             return None
@@ -302,39 +344,57 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
         thread.start()
         worker = thread
 
-    def work(ticker, code, verifier, retry):
+    def work(ticker, code, verifier, retry, existing=None):
         folder = None
         charged_request = False
         try:
             archive_check(token())
-            key = exchange(code, verifier)
-            limits = key_check(key)
-            remaining = limits.get('limit_remaining')
-            if (not isinstance(remaining, (int, float)) or isinstance(remaining, bool)
-                    or not 0 < remaining <= (retry[2] if retry else budget)):
-                finish('stopped', 'OpenRouter did not confirm a spending limit for this request.')
-                return
-            if not _has_short_expiry(limits.get('expires_at')):
-                finish('stopped', 'OpenRouter did not confirm a key that expires within one day. No model calls were made.')
-                return
-            if retry and (not OPENROUTER_KEY_PATTERN.fullmatch(key) or resumable(ticker) != retry):
-                finish('stopped', 'The saved run could not be verified. No further requests were made.')
-                return
-            if OPENROUTER_KEY_PATTERN.fullmatch(key):
-                # The archive can detect this key format after the in-memory key is lost in a restart.
-                with lock:
-                    update_job('running', state['message'], can_recover_archive=True,
-                               allowance=state['allowance'] if retry else remaining)
-            if not retry:
-                job_dir.mkdir(mode=0o700)
-            charged_request = True
-            with sec_contact_scope(sec_contact):
-                if retry:
-                    name, spent, _ = retry
-                    total = min(state['allowance'], budget, spent + remaining)
-                    folder = locate(ticker, research(ticker, key, total, job_dir, resume=name))
-                else:
-                    folder = locate(ticker, research(ticker, key, remaining, job_dir))
+            key = existing or exchange(code, verifier)
+            # Only a process exit without an outcome can retry automatically,
+            # once. Ordinary errors pause until a deliberate continuation.
+            for attempt in range(2):
+                limits = key_check(key)
+                remaining = limits.get('limit_remaining')
+                maximum = retry[2] if retry and not existing else min(budget, state.get('allowance', budget))
+                if (not isinstance(remaining, (int, float)) or isinstance(remaining, bool)
+                        or not 0 < remaining <= maximum):
+                    finish('stopped', 'OpenRouter did not confirm a spending limit for this request.')
+                    return
+                if not _has_short_expiry(limits.get('expires_at')):
+                    finish('stopped', 'OpenRouter did not confirm a key that expires within one day. No further calls were made.')
+                    return
+                if retry and (not OPENROUTER_KEY_PATTERN.fullmatch(key) or resumable(ticker) != retry):
+                    finish('stopped', 'The saved run could not be verified. No further requests were made.')
+                    return
+                if OPENROUTER_KEY_PATTERN.fullmatch(key):
+                    with lock:
+                        update_job('running', state['message'], can_recover_archive=True,
+                                   allowance=state['allowance'] if retry else remaining)
+                if not retry:
+                    job_dir.mkdir(mode=0o700)
+                total = min(state['allowance'], budget, retry[1] + remaining) if retry else remaining
+                options = {'resume': retry[0]} if retry else {}
+                charged_request = True
+                try:
+                    if research is None:
+                        result = memo_worker.run_attempt(ticker, key, total, job_dir, contact=sec_contact, **options)
+                    else:
+                        with sec_contact_scope(sec_contact):
+                            result = research(ticker, key, total, job_dir, **options)
+                    folder = locate(ticker, result)
+                    break
+                except memo_worker.WorkerExited:
+                    with lock:
+                        retry = resumable(ticker)
+                        remember_costs(ticker)
+                        totals = state.get('costs', {}).get('totals', {})
+                        count = totals.get('request_count')
+                        if (attempt or closing or not retry or not count
+                                or totals['requests_with_known_usage_cost'] != count
+                                or totals['request_statuses'] != {'complete': count}):
+                            raise
+                        update_job('running', 'Restarting research from the saved checkpoint.')
+                    existing = key
             with lock:
                 remember_costs(ticker, folder)
             if folder is None:
@@ -352,16 +412,18 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             with lock:
                 remember_costs(ticker, getattr(exc, 'folder', None))
             initial = re.search(r'allowance is below the \$([\d,.]+) known-context', str(exc))
-            if initial and not retry:
-                finish('stopped', f'This memo needs at least ${initial.group(1)} of allowance to start. Nothing was charged.')
-            else:
-                finish('stopped', 'The next step exceeds the approved allowance. Finished work is saved.')
+            message = (f'This memo needs at least ${initial.group(1)} of allowance to start. Nothing was charged.'
+                       if initial and not retry else 'The next step exceeds the approved allowance. Finished work is saved.')
+            finish('stopped', message, budget_blocked=True)
         except Exception as exc:
             with lock:
                 remember_costs(ticker, getattr(exc, 'folder', None))
-            message = ('The run stopped. OpenRouter records any calls that were made.' if charged_request else
-                       'The request stopped before any model calls.')
-            finish('stopped', message)
+                recovery = resumable(ticker) if charged_request else None
+                if recovery:
+                    retain(key, limits['expires_at'], recovery)
+                message = ('Research paused. Saved work and charges are retained.' if charged_request else
+                           'The request stopped before any model calls.')
+                update_job('stopped', message)
 
     class Handler(BaseHTTPRequestHandler):
         # Never log callback codes, form fields or authorizing headers.
@@ -409,7 +471,8 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                     if state['status'] == 'stopped':
                         retry = resumable(state['ticker'])
                         if retry:
-                            snapshot.update(resume_ticker=state['ticker'], remaining=retry[2])
+                            snapshot.update(resume_ticker=state['ticker'], remaining=retry[2],
+                                            can_continue=connected(retry))
                 return self.respond(200, snapshot)
             if url.path.startswith('/oauth/'):
                 nonce = url.path.removeprefix('/oauth/')
@@ -433,6 +496,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
                     except OSError:
                         state.update(status='stopped' if retry else 'ready', message='The worker could not save this authorization.')
                         return self.respond(503, {'message': 'The worker could not save this authorization.'})
+                    forget()
                     start_worker(work, ticker, code, verifier, retry)
                 return self.respond(303, location='/')
             return self.respond(403, {'message': 'Open your private invitation link.'})
@@ -443,9 +507,21 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             return state['status'] == 'ready' or (state['status'] == 'pending' and not pending.get('retry'))
 
         def do_POST(self):
-            if (self.path not in ('/start', '/resume', '/archive') or not self.authorized()
+            if (self.path not in ('/start', '/resume', '/archive', '/continue') or not self.authorized()
                     or self.headers.get('Origin') != origin):
                 return self.respond(403, {'message': 'Open your private invitation link.'})
+            if self.path == '/continue':
+                if self.headers.get('Content-Length', '0') != '0':
+                    return self.respond(400, {'message': 'Continuation accepts no changes to the request.'})
+                with lock:
+                    retry = resumable(state['ticker']) if state['status'] == 'stopped' else None
+                    if closing or not connected(retry):
+                        return self.respond(409, {'message': 'No connected run to continue.'})
+                    update_job('running', 'Continuing the saved research under the original limit.')
+                    key = paused['key']
+                    forget()
+                    start_worker(work, state['ticker'], None, None, retry, key)
+                return self.respond(202, {'message': 'Continuing research.'})
             if self.path == '/archive':
                 with lock:
                     if closing or state['status'] != 'archive_pending':
@@ -505,6 +581,7 @@ def create_server(*, address, origin, invitation, budget, directory, sec_contact
             nonlocal closing
             with lock:
                 closing = True
+                forget()
             try:
                 super().server_close()
                 if worker is not None:
