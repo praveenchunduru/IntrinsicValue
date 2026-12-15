@@ -13,6 +13,43 @@ from tools import deliver_memos, public_memos
 
 
 class JointEconomicsTests(unittest.TestCase):
+    def test_supplied_forecast_does_not_inherit_the_original_sampling_claim(self):
+        p, r, _ = deliver_memos.example('KO')
+        style = pipeline._style(p, r)
+        state = {'budget_preflight': {'plan_samples': 3}, 'provided_forecast_digest': 'analyst'}
+        # Both a fresh supplied plan and an edited plan after three model calls.
+        for prior in (None, {'sample_count': 3, 'method': 'mean'}):
+            state['plan_consensus'] = prior
+            self.assertIsNone(pipeline._sample_note(r, style, state))
+            self.assertEqual(pipeline._sample_notes(r, style, state), [])
+            self.assertIs(state['plan_consensus'], prior)
+        self.assertIn('requested three samples', pipeline._sample_note(r, style, {'budget_preflight': state['budget_preflight']}))
+
+    def test_rate_disclosure_follows_the_pricing_rule_even_when_no_rate_matches(self):
+        for linked in (True, False):
+            p = plan()
+            p['market_price'] = 1000000
+            for scenario in p['scenarios'].values():
+                scenario.update(terminal_roic_follows_rate=linked, terminal_growth=.0049)
+            r = pipeline._evaluate(p)
+            row = r['implied_return_at_price']['scenarios']['base']
+            self.assertIsNone(row['implied_return'])
+            # The two search floors coincide. Only one changes the terminal return.
+            self.assertAlmostEqual(row['search_floor'], .005)
+            self.assertIs(row['terminal_return_tracks_rate'], linked)
+            self.assertIs(pipeline._implied_follows(r['implied_return_at_price']), linked)
+
+    def test_flat_rate_disclosure_tracks_base_and_mixed_scenarios(self):
+        p, r, _ = deliver_memos.example('KO')
+        first = pipeline.computed_summary(p, r)
+        self.assertIn('terminal growth stays fixed', first)
+        self.assertIn('new capital earns the tested discount rate', first)
+        p = plan()
+        p['market_price'] = 23
+        self.assertNotIn('earns the tested discount rate', pipeline.computed_summary(p, pipeline._evaluate(p)))
+        p['scenarios']['bear']['terminal_roic_basis'] = 'terminal_rate'
+        self.assertIn('only in the scenarios', pipeline.computed_summary(p, pipeline._evaluate(p)))
+
     def test_benefit_label_describes_what_was_deducted(self):
         for types, expected in [
                 (['pension_plans'], 'unfunded pension obligations'),

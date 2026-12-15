@@ -149,7 +149,13 @@ class DiscountRateRowTests(unittest.TestCase):
             table = page.split('**What the price needs.**')[1].split('**Dated tests')[0]
             self.assertTrue('| Discount rate, one flat rate in every year |' in table or 'one flat discount rate' in table,
                             folder)
-            self.assertIn('Each input changed alone, the rest held at the base case.', table, folder)
+            rows = result['implied_return_at_price']['scenarios']
+            tested = [rows['base']] if pipeline._base_headline(result) else rows.values()
+            if any(row.get('terminal_return_tracks_rate', row.get('search_floor') == .005) for row in tested):
+                self.assertIn('terminal growth stays fixed', table, folder)
+                self.assertIn('new capital earns the tested discount rate', table, folder)
+            else:
+                self.assertIn('Each input changed alone, the rest held at the base case.', table, folder)
             found += 1
         if not found:
             self.skipTest('INTRINSICVALUE_SAVED_RUNS names no saved run with an implied return')

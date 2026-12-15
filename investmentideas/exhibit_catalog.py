@@ -999,7 +999,7 @@ def cash_uses(inp, ctx):
     return Exhibit('cash_uses', 'Where the operating cash flow went', primitive='hbar_chart',
                    args={'rows': rows, 'spec': {'fmt': 'pct0', 'label': f"{inp.possessive()} uses of operating cash flow, {window}"}},
                    data={'columns': ['', 'Total', 'Share of operating cash flow'], 'rows': [['Operating cash flow', F(ocf, 'usdB0'), F(lift(1.0), 'pct0')]] + data},
-                   subtitle=f'Uses of cash from operations, {window}, as a share of the total' + missing_phrase(inp, missing),
+                   subtitle=f'Cumulative cash outlays divided by operating cash flow, {window}. The sum can exceed operating cash flow' + missing_phrase(inp, missing),
                    source=source_line(inp, ['filings'], ['Historicals'], (note[:1].upper() + note[1:]) if note else None, span=[span_years[0], span_years[-1]]),
                    sheets=['Historicals'], units='% of cumulative operating cash flow', facts=facts)
 
@@ -2078,7 +2078,7 @@ def scenarios(inp, ctx):
                    data={'columns': head, 'rows': rows},
                    subtitle=f'Three scenarios in {inp.forecast_fy(n)}, and where each margin comes from' if of else f'Three scenarios in {inp.forecast_fy(n)}',
                    source=source_line(inp, ['model', 'filings'], ['Inputs', 'Cases', 'Historicals'],
-                                      ('Gross margins by segment are on segment revenue and the company\'s on total revenue'
+                                      ('Each business line uses its own revenue for gross margin. The company uses consolidated revenue'
                                        + ('; n.m.: operating expenses fall as a share of revenue, so the added operating profit is more than the gross profit gain (or there is no gain)'
                                           if prints(rows) else '')
                                        + '; the scenarios carry no odds') if of else 'The scenarios carry no odds'),
@@ -2352,7 +2352,7 @@ def ev_by_period(inp, ctx):
                    data={'columns': ['', 'Forecast cash flows', 'Terminal value', 'Enterprise value'],
                          'rows': [['The base case', F(pvf, 'B1'), F(pvt, 'B1'), F(ev, 'B1')], ['At the share price', '', '', F(evp, 'B1')]]},
                    subtitle='Enterprise value by period, base case, against enterprise value at the share price, $B',
-                   source=source_line(inp, ['model'], ['DCF'], 'Enterprise value at the price adds net debt and other claims to the market value of the diluted shares'),
+                   source=source_line(inp, ['model'], ['DCF'], 'Enterprise value at the price equals diluted equity value plus net debt and other claims less nonoperating assets'),
                    sheets=['DCF'], units='$B', facts=facts)
 
 
@@ -2487,7 +2487,7 @@ def ev_ebitda(inp, ctx):
                    subtitle=f'Enterprise value at the share price and at the model values, over {fy} EBITDA and operating profit' + ('; n.m.: no multiple of an operating loss' if loss and prints(rows) else ''),
                    source=source_line(inp, ['filings', 'model'], ['DCF', 'Historicals'],
                                       'EBITDA is reported operating profit plus depreciation and amortization; enterprise value at the price adds net debt, '
-                                      'temporary equity claims and other claims to the market value of the diluted shares, as in the bridge to equity'
+                                      'temporary equity claims and other claims to diluted equity value and deducts nonoperating assets'
                                       + ('; n.m.: the denominator is not positive' if prints(rows) else ''), span=[y]),
                    sheets=['DCF', 'Historicals'], units='x', facts=facts)
 
@@ -2595,7 +2595,7 @@ def value_steps(inp, ctx):
                   'noun': 'the optimistic forecast of revenue and investment at base-case margins'})
     steps.append({'label': 'The optimistic margins', 'value': v14 - v12, 'noun': "replacing the base case's operating margins with the optimistic ones"})
     gap = inp.price - v14
-    steps.append({'label': 'Not reached on this path' if float(gap) > 0 else 'Above the price on this path', 'value': gap, 'kind': 'gap' if float(gap) > 0 else 'delta',
+    steps.append({'label': 'Price less final model value', 'value': gap, 'kind': 'gap' if float(gap) > 0 else 'delta',
                   'text': F(gap, 'usd0') if float(gap) > 0 else None, 'noun': None})
     steps.append({'label': 'Share price', 'value': inp.price, 'kind': 'total', 'text': F(inp.price, 'usd0'), 'noun': None})
     nouns = [st.pop('noun', None) for st in steps]
@@ -2628,7 +2628,7 @@ def value_steps(inp, ctx):
                                                   'label': f"From the standard value of {inp.name}'s shares to the share price, one change at a time"}},
                    data={'columns': ['Step', 'Change ($ a share)', 'Value after the step ($ a share)'],
                          'rows': _running(steps)},
-                   subtitle='Value per share: each step is a full recalculation that adds one change to the last; the optimistic forecast is split into its revenue path and its margins',
+                   subtitle='Value per share under successive assumptions. The last adjustment reconciles the final model value to the quote',
                    source=source_line(inp, ['model', 'rates'], ['Cases', 'Sensitivity']), sheets=['Cases', 'Sensitivity'], units='$ a share', facts=facts)
 
 
@@ -3187,13 +3187,21 @@ def price_requirements(inp, ctx):
         if house is None:
             continue
         unit = 'x' if form.startswith('x') else 'pct'
+        capital = r.get('house_sales_to_capital_path') if r.get('input') == 'sales_to_capital' else None
+        varies = bool(capital and len(set(capital)) > 1)
+        house_cell = F(house, form)
+        if varies:
+            name = 'Sales to capital, first and last forecast years'
+            house_cell = Txt('{} to {}', F(get('house_sales_to_capital_path', 0), form),
+                             F(get('house_sales_to_capital_path', len(capital) - 1), form))
+            legend['capital'] = 'the sales-to-capital test replaces the forecast path with one ratio in every year'
         averaged = bool(path_key and when.startswith('on average'))
         base_fact = level(f'{name.lower()}, base case', house, unit, 'base case', 'Base', subject=inp.name, noun=noun, suffix=suffix or None,
-                          when='over the forecast' if averaged else ('in every forecast year' if when == 'in every forecast year' else ''),
+                          when='in the first forecast year' if varies else 'over the forecast' if averaged else ('in every forecast year' if when == 'in every forecast year' else ''),
                           conditions=[SCENARIO_PHRASE['base']], tense='present', **({'measure': 'average'} if averaged else {}))
         if r.get('status') == 'solved':
             needed = get('needed_path', path_key) if path_key and get('needed_path', path_key) is not None else get('needed')
-            rows.append([name, F(house, form), F(needed, form)])
+            rows.append([name, house_cell, F(needed, form)])
             facts += [base_fact,
                       level(f'{name.lower()} the price requires', needed, unit, 'one input changed, all others fixed', inp.name, measure='requirement',
                             noun=noun, suffix=suffix or None, when=when, conditions=others, tense='present')]
@@ -3201,12 +3209,12 @@ def price_requirements(inp, ctx):
             at = get('at_path', path_key) if path_key and get('at_path', path_key) is not None else get('at')
             if abs(float(get('closest_value')) - float(ctx.standard)) < 0.005:
                 # The value does not move with this input on the standard method (new capital earns its cost), so no level reaches the price.
-                rows.append([name, F(house, form), Txt('n.m.: value does not move with this input')])
+                rows.append([name, house_cell, Txt('n.m.: value does not move with this input')])
                 legend['n.m.'] = 'n.m.: the value does not move with the input on the standard method, where new capital earns its cost'
                 facts.append(base_fact)
                 continue
             legend['n.r.'] = 'n.r.: no level in the range tried reaches the price, and the value at the end of the range is shown'
-            rows.append([name, F(house, form), Txt('n.r.: {} at {}', F(get('closest_value'), 'usd2'), F(at, form))])
+            rows.append([name, house_cell, Txt('n.r.: {} at {}', F(get('closest_value'), 'usd2'), F(at, form))])
             facts += [base_fact,
                       level(f'value per share at the end of the range tried for {name.lower()}', get('closest_value'), 'usd_per_share', 'below the price', inp.name,
                             noun='value per share', when='', tense='present',
@@ -3224,7 +3232,7 @@ def price_requirements(inp, ctx):
                         conditions=[SCENARIO_PHRASE['base']], tense='present')]
     ir = inp.v.raw('implied_return_at_price', 'scenarios', 'base') or {}
     if ir.get('status') == 'solved':
-        rows.append(['Return the price implies, base case (against the required return)', F(inp.v.num('implied_return_at_price', 'scenarios', 'base', 'required_return_flat_equivalent'), 'pct1'),
+        rows.append(['Flat discount rate matching base value or price', F(inp.v.num('implied_return_at_price', 'scenarios', 'base', 'required_return_flat_equivalent'), 'pct1'),
                      F(inp.v.num('implied_return_at_price', 'scenarios', 'base', 'implied_return'), 'pct1')])
         facts += [level('return the price implies', inp.v.num('implied_return_at_price', 'scenarios', 'base', 'implied_return'), 'pct', 'base case, a flat rate', 'Base',
                         subject=None, noun='return the share price implies', when='', conditions=[SCENARIO_PHRASE['base'], 'as one flat rate'], tense='present'),
@@ -3232,12 +3240,14 @@ def price_requirements(inp, ctx):
                         subject=None, noun='return the model discount rates require', when='', conditions=[SCENARIO_PHRASE['base'], 'as one flat rate'], tense='present')]
     if len(rows) < 2:
         raise Skip('fewer than two price requirements were solved or bounded')
-    head = ['Input changed, all others as in the base case', 'Base case', 'What the price requires']
+    head = ['Input tested', 'Base case', 'What the price requires']
+    if ir.get('terminal_return_tracks_rate'):
+        legend['rate'] = 'the flat rate also determines what new capital earns after the forecast, with terminal growth fixed'
     return Exhibit('price_requirements', 'What the price requires, one input at a time', form='table', primitive='table',
                    args={'head': head, 'rows': rows}, data={'columns': head, 'rows': rows},
-                   subtitle='The level of one input that makes value equal the share price, with every other input as in the base case; the rows are alternatives',
+                   subtitle='Separate tests of what would make base value equal the share price. Each row preserves the other operating and financing rules',
                    source=source_line(inp, ['model'], ['Sensitivity'],
-                                      '; '.join(legend[k] for k in ('n.r.', 'n.m.') if k in legend) or None),
+                                      '; '.join(legend[k] for k in ('n.r.', 'n.m.', 'capital', 'rate') if k in legend) or None),
                    sheets=['Sensitivity'], units='mixed', facts=facts)
 
 

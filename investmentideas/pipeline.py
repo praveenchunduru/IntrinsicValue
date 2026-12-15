@@ -69,6 +69,8 @@ forecast; the value moves only when the forecast changes, so say what the test g
 differs from the price, argued from primary evidence. The table "What the price needs" is the full account of which
 inputs alone reach the price within the ranges tested, the flat discount rate among them, so count inputs from it
 and from nowhere else; an input not reached within the range tested is not shown to be unable to reach the price.
+In a flat-rate test, state whether returns on new capital follow that rate. Keep terminal growth fixed and
+explain the funding constraint if the implied reinvestment rate exceeds 100%.
 Make each input that reaches the price concrete with one comparison from the record (a base-rate percentile, the
 best reported margin, a segment that already earns it). Then give the strongest sourced opposing case and say, with
 operating evidence (demand, pricing, margins, capital needs), whether it closes the gap. The S&P 500 row is context
@@ -3601,9 +3603,16 @@ def _requirement_percentiles(result, row):
 
 
 def _implied_follows(implied):
-    """True when the implied-return search let the terminal return follow the solved rate (it starts at the 0.50% floor)."""
-    floors=[row.get('search_floor') for row in (implied.get('scenarios') or {}).values() if isinstance(row,dict)]
-    return bool(floors) and all(_finite_number(value) and abs(value-.005)<1e-9 for value in floors)
+    """Use the solver's rule. Only legacy results need the search-floor proxy."""
+    rows=[row for row in (implied.get('scenarios') or {}).values() if isinstance(row,dict)]
+    return bool(rows) and all(_rate_linked(row) for row in rows)
+
+
+def _rate_linked(row):
+    if 'terminal_return_tracks_rate' in row:
+        return row['terminal_return_tracks_rate'] is True
+    floor=row.get('search_floor')
+    return _finite_number(floor) and abs(floor-.005)<1e-9
 
 
 def _growth_effect(result, row, style):
@@ -4026,7 +4035,16 @@ def _price_needs(plan, result, style, sources):
         if with_reported:
             header.append('Reference')
         ranks=any('base rates for' in row[3] for row in body)
-        lines+=['','**What the price needs.** Each input changed alone, the rest held at the base case.'+
+        rule='Each input changed alone, the rest held at the base case.'
+        if rate:
+            rows=(result['implied_return_at_price'].get('scenarios') or {})
+            tested=[rows.get('base') or {}] if _base_headline(result) else list(rows.values())
+            linked=[_rate_linked(row) for row in tested if isinstance(row,dict)]
+            if any(linked):
+                rule=('Each row changes one assumption. In the flat-rate test, terminal growth stays fixed and '
+                      'new capital earns the tested discount rate after the forecast'+
+                      ('.' if all(linked) else ' only in the scenarios that tie those rates together.'))
+        lines+=['','**What the price needs.** '+rule+
                 (' The reference column is computed from reported results'+
                  ('; for revenue growth it also shows where the base-case and needed rates fall among historical '
                   'base rates of large companies.' if ranks else '.') if with_reported else ''),'']
@@ -6414,6 +6432,10 @@ def _stage_sample_note(rebuilt, sources=None):
 
 def _sample_notes(result, style, state):
     """The Method notes on the forecast samples: the saved record's, else one rebuilt from the saved responses."""
+    # A supplied plan replaces the model forecast. The budget and any old
+    # samples remain in the run for audit, but cannot describe this plan.
+    if (state or {}).get('provided_forecast_digest'):
+        return []
     notes=consensus.method_notes(consensus.enrich(_consensus_record(result),(state or {}).get('plan_consensus')),
                                  style,requested=_requested_samples(state or {}))
     rebuilt=_stage_samples(state)
@@ -6424,6 +6446,8 @@ def _sample_notes(result, style, state):
 
 def _sample_note(result, style, state):
     """One line on how the forecast samples were combined, or None."""
+    if (state or {}).get('provided_forecast_digest'):
+        return None
     sentence=consensus.first_page_sentence(_consensus_record(result),style)
     if sentence:
         return sentence
