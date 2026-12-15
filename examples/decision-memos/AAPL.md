@@ -37,6 +37,8 @@ The base operating margin ends at 35.1%. First change sales alone, funding each 
 
 The bear and bull rows borrow only sales from those scenarios. Investment sums full years before discounting. Each margin is a conditional solution, with no claim that the business can earn it.
 
+**Could the cost of capital explain the price?** With the base operating forecast, a flat 10.02% discount rate reproduces base value. A flat 6.30% matches the quote. The terminal return on new capital stays fixed. These rates price the business. Shareholder returns remain uncertain.
+
 ## How sales become cash
 
 Reported sales for the year ended 2026-09-26 were $479B [S4]. The forecast deducts net investment from after-tax operating profit to obtain free cash flow to the firm. The table shows full years.

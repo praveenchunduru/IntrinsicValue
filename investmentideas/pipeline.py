@@ -1312,6 +1312,10 @@ def attach_diagnostics(plan, result):
     rates=base_rates.compare(plan,result)
     if rates:
         result['base_rates']=rates
+        price=result.get('price_attribution')
+        if price and rates.get('status')=='computed':
+            rates['constant_price_path']=base_rates.constant_positions(
+                rates,price['constant_annual_growth'],price['years'])
     return result
 
 
@@ -4276,7 +4280,7 @@ def computed_summary(plan, result, brief=None, sources=()):
     lines+=table
     if cannot:
         lines+=['',cannot]
-    bridge=decision_memo.price_bridge(result,style)
+    bridge=decision_memo.price_bridge(result,style,table=True)
     if bridge:
         lines+=['',bridge]
     tests=_dated_tests(result)
@@ -6114,6 +6118,9 @@ def _appendix_parts(plan, result, sources=None):
     lines=['',DETAIL_HEADING,'',style.header()]
     if result.get('growth_margin_test'):
         lines+=['']+decision_memo.joint_test(result)
+        funding=decision_memo.rate_test(result,warning_only=True)
+        if funding:
+            lines+=['',funding]
     notes=['Tables and the first page are computed by code from the editable assumptions in assumptions.json; '
            'cashflows.csv and sensitivity.csv hold the calculations. The prose is written by one model and reviewed by another.',
            'Amounts are whole currency units and actual share counts before display rounding.',CHANGE_NOTE]

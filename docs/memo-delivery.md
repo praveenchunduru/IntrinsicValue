@@ -31,7 +31,7 @@ and ledger on a retry.
 3. For a unique match, subtract the base present values of forecast and continuing
    cash flows from the corresponding values on that path. Divide both differences
    by the same share count. They sum to price less base value before rounding.
-   The gross investment comparison covers full fiscal years, even when the
+   The net investment comparison covers full fiscal years, even when the
    first discounted cash flow covers only a fraction of a year.
 4. In `valuation.json`, `growth_margin_test` takes each scenario's revenue path
    and funds it at the base sales-to-capital ratios. It then searches for a
@@ -49,7 +49,14 @@ and ledger on a retry.
    committed. See [the timing rules](underwriting.md),
    [Competitive Advantage Period](https://www.morganstanley.com/im/publication/insights/articles/article_theneglectedvaluedriver_ltr.pdf)
    and [Damodaran on excess returns and terminal value](https://pages.stern.nyu.edu/~adamodar/New_Home_Page/valquestions/termvalueexreturns.htm).
-6. Revisit the strongest contrary case on a dated operating observation.
+6. Isolate the discount rate. Use the same operating assumptions to find a
+   flat rate that reproduces base value, then another that fits the quote.
+   The rate can change the terminal return on new capital when both move
+   together. At that return, divide perpetual growth by the return to test
+   funding. More than 100% requires ongoing outside financing. A solution
+   in the model can still be economically implausible. These are operating
+   discount rates, independent of an investor's realized return.
+7. Revisit the strongest contrary case on a dated operating observation.
    The model prices the specified change. A threshold alone cannot prove causality.
    The review tests use the saved quote and dates. A fiscal year-end DCF can
    precede the quote. Check the date notice before drawing a conclusion.
@@ -70,7 +77,10 @@ and manual main run delivers after the Python matrix, Chrome print checks,
 LibreOffice recalculation, worker recovery and publication replay pass. The
 delivery job installs its own wheel, rebuilds both examples from public inputs,
 checks the rendered Markdown against the repository, verifies digests and
-revalues KO with the installed command. Artifacts expire after 30 days.
+downloads the uploaded archive. It compares every downloaded file with its
+original and runs the installed command on both companies' downloaded
+assumptions. The valuations and cash-flow and sensitivity CSVs must match
+byte for byte. Artifacts expire after 30 days.
 No provider, archive credential or write permission is needed. Archive-only
 pushes do not trigger releases. A live request follows the separate
 [authorization and publication process](web-memo-requests.md).

@@ -82,6 +82,20 @@ class JointEconomicsTests(unittest.TestCase):
         self.assertNotIn('<script>', html)
         self.assertNotIn('javascript:', html)
 
+    def test_implied_rate_requires_a_like_for_like_comparator(self):
+        p = plan()
+        p['scenarios']['base']['terminal_roic_basis'] = 'terminal_rate'
+        p['market_price'] = 180
+        r = pipeline._evaluate(p)
+        row = r['implied_return_at_price']['scenarios']['base']
+        self.assertTrue(row['terminal_return_tracks_rate'])
+        self.assertAlmostEqual(row['terminal_reinvestment_at_implied_rate'], .02 / row['implied_return'])
+        self.assertGreater(row['terminal_reinvestment_at_implied_rate'], 1)
+        self.assertIn('outside funding indefinitely', memo.rate_test(r))
+        row.update(required_return_flat_equivalent=None, status='multiple_solutions')
+        self.assertIn('no unique rate', memo.rate_test(r))
+        self.assertEqual('', memo.rate_test(r, warning_only=True))
+
 
 class DeliveryTests(unittest.TestCase):
     def test_expected_coverage_and_numbers_from_public_evidence(self):
@@ -96,6 +110,15 @@ class DeliveryTests(unittest.TestCase):
                 self.assertAlmostEqual(path['constant_annual_growth'], growth, places=7)
                 pv_change = sum(path[k] - base[k] for k in ('pv_forecast_fcff', 'pv_terminal_value'))
                 self.assertAlmostEqual(pv_change/base['diluted_shares'], p['market_price']-value, places=5)
+                attribution = r['price_attribution']
+                self.assertAlmostEqual(attribution['forecast_delta_per_share'] + attribution['continuing_delta_per_share'],
+                                       p['market_price'] - value, places=5)
+                sources = deliver_memos.load(ticker, 'sources')
+                pools = quality.trace_pools(sources, (r, p))
+                model_text = body.partition('## What the price requires')[2].partition('## Sources')[0]
+                self.assertTrue(model_text)
+                for text in (model_text, pipeline.computed_summary(p, r, sources=sources)):
+                    self.assertEqual(quality.untraced_figures(text, pools), [])
                 self.assertAlmostEqual(base['terminal_reinvestment_rate'],
                                        base.get('terminal_growth', .03) / base['terminal_roic_applied'])
                 self.assertIn(rank, body)
@@ -112,8 +135,14 @@ class DeliveryTests(unittest.TestCase):
                 if ticker == 'KO':
                     self.assertIn('9.3% of first-year', body)
                     self.assertIn('+$51.4 from continuing value', body)
+                    self.assertIn('123.5% of steady-state', body)
+                    self.assertIn('outside funding indefinitely', body)
+                    self.assertAlmostEqual(r['base_rates']['constant_price_path']['10']['compared_growth'],
+                                           (1 + growth) / 1.02 - 1)
                     self.assertIn('earns its cost', body)
                 else:
+                    self.assertIn('6.30% matches the quote', body)
+                    self.assertNotIn('outside funding indefinitely', body)
                     self.assertIn('without adjusting for intervening cash flows', body)
                     self.assertIn('only its cost in perpetuity', body)
                     self.assertIn('$360 [S30]', body)
@@ -126,7 +155,8 @@ class DeliveryTests(unittest.TestCase):
         seen = pipeline.reader_view(body, sources, p, r, 'KO')
         rendered = pipeline._render(body, sources, [], p, r, {'ticker': 'KO'})
         self.assertTrue(rendered.startswith(seen))
-        self.assertIn('+$51.4 from continuing value', seen)
+        self.assertIn('| 16.7% annual sales growth | +$128B | +$3.36 | +$51.4 |', seen)
+        self.assertIn('outside funding indefinitely', seen)
         self.assertIn('| Bull | 5.3% | $28.4B | $45.8 | 62.6% |', seen)
         self.assertNotIn('Year 10 margin at price', quality.writer_prose(seen))
 

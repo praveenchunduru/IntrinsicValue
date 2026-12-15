@@ -106,27 +106,63 @@ def _price(plan, result, style):
     return lines
 
 
-def price_bridge(result, style):
+def price_bridge(result, style, *, table=False):
     """Attribute a unique price match. Never silently pick the first of several roots."""
     paths = (result.get('reverse_dcf') or {}).get('solution_projections') or []
-    if len(paths) != 1 or not result.get('growth_margin_test'):
+    attribution = result.get('price_attribution')
+    if len(paths) != 1 or not attribution:
         return ''
-    base, match = result['scenarios']['base'], paths[0]
-    n = result['growth_margin_test']['years']
-    def investment(case):
-        return sum(f['net_reinvestment'] for f in case['cashflows'][:n])
-    def delta(key):
-        return (match[key] - base[key]) / base['diluted_shares']
-    forecast, continuing = delta('pv_forecast_fcff'), delta('pv_terminal_value')
-    text = (f'**What funds the price path?** At constant {_pct(match["constant_annual_growth"])} sales growth, '
-            f'year {n} sales reach {style.amount(match["cashflows"][n-1]["revenue"])} against '
-            f'{style.amount(base["cashflows"][n-1]["revenue"])} in the base. Cumulative net investment changes '
-            f'by {style.amount(investment(match)-investment(base), signed=True)}. Holding financing and shares fixed, '
+    n = attribution['years']
+    growth = _pct(attribution['constant_annual_growth'])
+    forecast = attribution['forecast_delta_per_share']
+    continuing = attribution['continuing_delta_per_share']
+    investment = style.amount(attribution['change_in_net_investment'], signed=True)
+    if table:
+        return '\n'.join(_table(
+            ['Price path vs. base', f'Net investment change over {n} years',
+             'Forecast value change per share', 'Continuing value change per share'],
+            [[f'{growth} annual sales growth', investment, style.per_share(forecast, signed=True),
+              style.per_share(continuing, signed=True)]]))
+    text = (f'**What funds the price path?** At constant {growth} sales growth, '
+            f'year {n} sales reach {style.amount(attribution["price_path_final_sales"])} against '
+            f'{style.amount(attribution["base_final_sales"])} in the base. Cumulative net investment changes '
+            f'by {investment}. Holding financing and shares fixed, '
             f'the change in present value per share is {style.per_share(forecast, signed=True)} from forecast cash '
             f'flows and {style.per_share(continuing, signed=True)} from continuing value.')
     if abs(continuing) > abs(forecast) and abs(continuing) > .01:
         text += ' Most of the difference depends on profit that survives beyond the forecast.'
     return text
+
+
+def rate_test(result, *, warning_only=False):
+    """Separate operating expectations from discount-rate and terminal funding assumptions."""
+    row = ((result.get('implied_return_at_price') or {}).get('scenarios') or {}).get('base') or {}
+    implied = row.get('implied_return')
+    equivalent = row.get('required_return_flat_equivalent')
+    if implied is None or equivalent is None:
+        if warning_only or not row:
+            return ''
+        return ('Several flat rates fit the valuation, so there is no unique rate comparison.'
+                if row.get('status') == 'multiple_solutions' else
+                'The flat-rate search could not match both base value and the quote.')
+    burden = row.get('terminal_reinvestment_at_implied_rate')
+    warning = ''
+    if burden is not None and burden > 1:
+        warning = (f'At the price-implied rate of {_rate(implied)}, the base growth assumption requires '
+                   f'reinvesting {_pct(burden)} of steady-state after-tax operating profit. '
+                   'That would require outside funding indefinitely, which makes this explanation hard to sustain.')
+    elif row.get('fragile'):
+        warning = ('The price-implied rate is within two percentage points of perpetual growth. '
+                   'A small change in either can move value sharply.')
+    if warning_only:
+        return warning
+    text = (f'**Could the cost of capital explain the price?** With the base operating forecast, '
+            f'a flat {_rate(equivalent)} discount rate reproduces base value. A flat {_rate(implied)} matches the quote. ')
+    if row.get('terminal_return_tracks_rate'):
+        text += 'In each test, new investment eventually earns the tested rate. '
+    else:
+        text += 'The terminal return on new capital stays fixed. '
+    return text + 'These rates price the business. Shareholder returns remain uncertain.' + (' ' + warning if warning else '')
 
 
 def _economics(plan, result, style):
@@ -153,12 +189,13 @@ def _economics(plan, result, style):
     final = base.get('terminal_rate', wacc)
     g = base.get('terminal_growth', plan['scenarios']['base'].get('terminal_growth'))
     ret = base['terminal_roic_applied']
-    if n >= 4:
-        invested = sum(f['net_reinvestment'] for f in flows[n-3:n])
+    economics = result.get('incremental_economics')
+    if economics:
+        invested = economics['net_investment']
         if invested > 0:
-            incremental = (flows[n-1]['nopat'] - flows[n-4]['nopat']) / invested
+            incremental = economics['incremental_return']
             lines += ['', f'Over the last three explicit years, the forecast adds '
-                      f'{amount(flows[n-1]["nopat"] - flows[n-4]["nopat"])} of annual after-tax profit '
+                      f'{amount(economics["nopat_change"])} of annual after-tax profit '
                       f'on {amount(invested)} of net investment. That implies a {_pct(incremental)} incremental '
                       f'return against a year {n} cost of capital of {_rate(flows[n-1].get("discount_rate", wacc))}. '
                       'Margin changes on existing sales can also move that return.']
@@ -274,6 +311,9 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
         lines += ['', opening]
     if price:
         lines += ['', '## What the price requires', ''] + _price(plan, result, style) + [''] + joint_test(result)
+        rates = rate_test(result)
+        if rates:
+            lines += ['', rates]
     else:
         lines += ['', 'No quote is available for a price comparison.']
     lines += [''] + _economics(plan, result, style) + [''] + _monitoring(result, style, sources)

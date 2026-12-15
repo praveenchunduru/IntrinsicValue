@@ -34,6 +34,8 @@ The base operating margin ends at 31.5%. First change sales alone, funding each 
 The bear and bull rows borrow only sales from those scenarios. Investment sums full years before discounting. Each margin is a conditional solution, with no claim that the business can earn it.
 The highest reported annual margin in the comparison was 28.7% [S2].
 
+**Could the cost of capital explain the price?** With the base operating forecast, a flat 8.24% discount rate reproduces base value. A flat 4.00% matches the quote. In each test, new investment eventually earns the tested rate. These rates price the business. Shareholder returns remain uncertain. At the price-implied rate of 4.00%, the base growth assumption requires reinvesting 123.5% of steady-state after-tax operating profit. That would require outside funding indefinitely, which makes this explanation hard to sustain.
+
 ## How sales become cash
 
 Reported sales for the year ended 2025-12-31 were $47.9B [S2] [S4]. The forecast deducts net investment from after-tax operating profit to obtain free cash flow to the firm. The table shows full years.

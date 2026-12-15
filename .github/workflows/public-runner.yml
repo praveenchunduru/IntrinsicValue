@@ -112,8 +112,6 @@ jobs:
             --wheel "$RUNNER_TEMP"/wheel/*.whl --revision "$GITHUB_SHA"
           cd "$RUNNER_TEMP/delivery"
           jq -r '.sha256 | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum --check --strict
-          intrinsicvalue --revalue KO/assumptions.json --output "$RUNNER_TEMP/repriced"
-          cmp KO/valuation.json "$RUNNER_TEMP/repriced/valuation.json"
       - name: Deliver wheel, historical research and checksums
         id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,6 +120,23 @@ jobs:
           path: ${{ runner.temp }}/delivery/
           if-no-files-found: error
           retention-days: 30
+      - name: Retrieve the uploaded archive and require a valid digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: IntrinsicValue-${{ env.EDITION }}-${{ github.sha }}
+          path: ${{ runner.temp }}/downloaded
+          digest-mismatch: error
+      - name: Check every downloaded byte and reproduce both models outside the checkout
+        run: |
+          diff -r "$RUNNER_TEMP/delivery" "$RUNNER_TEMP/downloaded"
+          cd "$RUNNER_TEMP/downloaded"
+          jq -e --arg sha "$GITHUB_SHA" '.revision == $sha' manifest.json
+          for ticker in KO AAPL; do
+            intrinsicvalue --revalue "$ticker/assumptions.json" --output "$RUNNER_TEMP/repriced/$ticker"
+            for file in valuation.json cashflows.csv sensitivity.csv; do
+              cmp "$ticker/$file" "$RUNNER_TEMP/repriced/$ticker/$file"
+            done
+          done
       - name: Link the tested build
         env:
           ARTIFACT: ${{ steps.bundle.outputs.artifact-url }}
