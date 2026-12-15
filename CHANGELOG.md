@@ -2,6 +2,12 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
+## 0.5.4
+
+- Market data names separately deducted marketable securities. The reviewer can check those components and the actual trading session for each historical price.
+- The appendix keeps rate cuts beside their own values. The report separates investment residuals from accounting depreciation, identifies missing peer lease data and distinguishes assumptions already in the base case from unmodeled alternatives.
+- Filing links carry the document IDs used in the evidence ledger.
+
 ## 0.5.3
 
 - The report separates the dates and definitions behind market and DCF multiples. Its growth tests distinguish a constant annual rate from a shift to the whole sales path.
