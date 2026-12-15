@@ -2439,15 +2439,15 @@ def _implied_return(actuals, definitions, scenarios, weighted, market, discounti
         inputs, house = definitions[name], scenarios[name]['per_share_value']
         value_of = lambda rate, inputs=inputs: _project(actuals, inputs, flat=rate)['per_share_value']
         row = describe(value_of, house, floor_of(inputs))
+        follows = bool(inputs.get('terminal_roic_follows_rate'))
+        row['terminal_return_tracks_rate'] = follows
         implied = row['implied_return']
         if implied is not None:
             spread = implied - inputs['terminal_growth']
-            follows = bool(inputs.get('terminal_roic_follows_rate'))
             terminal_return = implied if follows else inputs['terminal_roic']
             # A neutral-growth value is finite at and below g. The corresponding
             # reinvestment burden can still make the implied path implausible.
-            row.update(terminal_return_tracks_rate=follows,
-                       terminal_reinvestment_at_implied_rate=inputs['terminal_growth'] / terminal_return)
+            row['terminal_reinvestment_at_implied_rate'] = inputs['terminal_growth'] / terminal_return
             # Under the steady state the spread is no denominator, so it makes nothing fragile.
             row.update(terminal_spread_at_implied_return=spread,
                        fragile=spread < FRAGILE_TERMINAL_SPREAD and not inputs.get('terminal_roic_follows_rate'))
@@ -2465,9 +2465,10 @@ def _implied_return(actuals, definitions, scenarios, weighted, market, discounti
         'scenarios': rows,
         'probability_weighted_value': headline,
         'market_price': market,
-        'basis': 'One flat discount rate applied in every year and in the terminal value, with each scenario\'s cash flows, '
-                 'terminal growth, terminal return and timing fixed. The required return is the flat rate that reproduces '
-                 'the house value from the same cash flows, so the two numbers are like for like. Where the terminal return '
+        'basis': 'One flat discount rate applies throughout. Forecast cash flows, terminal growth and timing stay fixed. '
+                 'The terminal return on new capital follows the tested rate where terminal_return_tracks_rate is true '
+                 'and stays fixed otherwise. Terminal reinvestment equals growth divided by that return. The required '
+                 'return reproduces the house value under the same rules. Where the terminal return '
                  'follows the rate, rates from 0.5% are searched, below terminal growth, because the continuing value is then '
                  'NOPAT over the rate; otherwise the search starts just above terminal growth. When no rate gives the price, '
                  'price_bound reports the highest and lowest values in the range. This describes what the price implies; it '

@@ -14,6 +14,17 @@ def paragraph(value):
 
 
 class PrimaryFocusTests(unittest.TestCase):
+    def test_recurring_tax_impact_can_be_separate_from_the_dollar_claim(self):
+        for number in ('3.8%', '3.8 percentage points'):
+            doc = paragraph('The potential tax and interest liability could exceed $3 billion before any appeal.')
+            doc += paragraph('Other material. ' * 170)
+            doc += paragraph('Applying the disputed method in future years would increase '
+                             'the effective tax rate by approximately ' + number + '.')
+            excerpts = archive_focus_excerpts(doc)
+            self.assert_exact(doc, excerpts)
+            self.assertTrue(any('$3 billion' in e['text'] for e in excerpts))
+            self.assertTrue(any(number in e['text'] and 'annual tax rate impact' in e['label'] for e in excerpts))
+
     def test_quantified_contingencies_and_cash_effects_survive_a_generic_risk_mention(self):
         doc = paragraph('A potential tax and interest liability may result from this dispute. '
                         'The company holds $900 million of cash and equivalents.')

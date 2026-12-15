@@ -148,7 +148,8 @@ RULES = (
     'evidence where the data cannot distinguish the stories. '
     '9. Suspect the method first when the model\'s value is far from the price: hold the forecast and change one convention at a '
     'time; then hold the method and solve for what the price requires on more than one path. State the requirement as a '
-    'floor on the most generous terms credited, beside what it is at current rates and on the standard method, and quote '
+    'floor across the entire required-margin grid, including its highest tested return on new capital, beside '
+    'what it is at current rates and on the standard method, and quote '
     'the floor and the split of the gap (method, rates, margin, in dollars) from the same versions of the method; write '
     '"at least" only if no case run needs less. Say what the forecast assumes and call what results from it an outcome. '
     'Signposts must tell the paths apart: check each pair of the base, optimistic, pessimistic and price paths against '
@@ -454,14 +455,19 @@ REVIEW_INSTRUCTIONS = (
     'quoting it, and it is routed to the code. Report every material defect and at most five minor ones; there is no '
     'quota. Quote one contiguous passage of the CURRENT report verbatim for each finding (for an omission, the heading '
     'where it belongs). Never ask for a figure the model does not compute. Keep each issue under 100 words and each fix '
-    'under 70.')
+    'under 70. Prefer the shortest quote that uniquely identifies the passage. State a single underlying defect '
+    'once, listing all affected locations. Include every distinct material defect. The reader sees the plotted '
+    'series and chart annotations. The citation ledger maps prose to the dossier even when source IDs are hidden '
+    'in the reading copy. The footer names the review process, not a recommendation or a guarantee.')
 
 REVIEW_SCHEMA = ('Return ONLY {"verdict":"pass"|"revise","central_weakness":{"claim":"the one judgment that, if wrong, '
                  'most changes the answer","computed_effect":"its value effect from the model, or not computed",'
                  '"memo_handles_it":"yes"|"partly"|"no"},"findings":[{"id":"F1","severity":"blocker"|"major"|"minor",'
                  '"rule":"RB1".."RN3","issue":"precise defect and location","source_refs":["S1","D2"],'
                  '"current_excerpt":"verbatim quote from the current report, at most 1200 characters","fix":"the '
-                 'correction"}]}. Use revise if any blocker or major remains.')
+                 'correction"}]}. Use revise if any blocker or major remains. Every source_refs entry must match '
+                 'S or D followed by a positive integer. For model, workbook, or exhibit evidence, put the name '
+                 'in issue and use [] for source_refs. Do not put names, section suffixes or exhibit keys in source_refs.')
 
 FINDING_CHECK = ('Check each finding below against the report, the dossier, the sources and the model. A finding is '
                  'upheld when its quote is in the report, the quoted text breaks the named rule, and the evidence or the '

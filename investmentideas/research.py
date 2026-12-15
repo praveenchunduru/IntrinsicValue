@@ -316,6 +316,9 @@ _FOCUS_PHRASES = (
      r'(?i)\b(?:not\s+yet|have\s+not|had\s+not|has\s+not)\s+(?:yet\s+)?commenced\b'),
     ('contingent income tax exposure', 1200, 1100,
      r'(?i)\b(?:incremental|additional|potential)\s+(?:income\s+)?tax(?:es)?\s+and\s+interest\s+liabilit(?:y|ies)\b'),
+    ('annual tax rate impact', 750, 200,
+     r'(?i)\beffective\s+tax\s+rate\s+by\s+(?:(?:approximately|about)\s+)?'
+     r'\d+(?:\.\d+)?\s*(?:%|percentage\s+points\b)'),
     ('operating charge composition', 160, 1250,
      r'(?i)\b(?:recorded|recognized|incurred)\s+(?:other\s+)?(?:operating|restructuring|impairment)\s+charges?\s+of\b'),
     ('change in consolidation scope', 500, 800,
@@ -416,7 +419,8 @@ def archive_focus_excerpts(document):
                 continue
             # A planned disposal can be quantified as a retained stake alone.
             amount = r'\$\s?\d|\d\s?%' if label == 'change in consolidation scope' else r'\$\s?\d'
-            if re.search(amount, cleaned[match.start():end]) and _has_prose_sentence(cleaned[start:end]):
+            if ((label == 'annual tax rate impact' or re.search(amount, cleaned[match.start():end]))
+                    and _has_prose_sentence(cleaned[start:end])):
                 windows.append((start, end, label))
                 break
 

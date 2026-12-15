@@ -156,10 +156,10 @@ def build_history(b):
         expense_rows.append(hist_row('sga', 'Selling, general and administrative expenses', '$m',
                                      'selling_general_administrative', sign=-1, cls='neg', required=True))
     first, lastx = min(expense_rows), max(expense_rows)
-    r = s.series('opex', 'Operating expenses', '$m', None, HC,
+    r = s.series('opex', 'Operating expenses in the lines above', '$m', None, HC,
                  lambda c, i: '=SUM(%s%d:%s%d)' % (c, first, c, lastx), F_M, bold=True)
     s.total_border(r, 'E', 'S')
-    s.series('opinc_calc', 'Gross profit less operating expenses', '$m', None, HC,
+    s.series('opinc_calc', 'Gross profit less the listed operating expenses', '$m', None, HC,
              lambda c, i: '=SUM(%s%d:%s%d)' % (c, k['gp'], c, lastx), F_M)
     hist_row('opinc', 'Operating income, as reported', '$m', 'operating_income', required=True)
     # A filer whose income statement has no consolidated operating income line leaves this row empty. Nothing below
@@ -591,6 +591,26 @@ def _first(refs):
     return refs[0] if refs else 'HA'
 
 
+def _short_borrowings(history):
+    """Recover missing totals only where both parts reconcile to a reported debt total."""
+    direct = _values(history, 'short_term_borrowings')[0]
+    paper, other, due, long_term, current, total = (
+        _values(history, line)[0] for line in ('commercial_paper', 'other_short_term_borrowings',
+        'long_term_debt_current', 'long_term_debt_noncurrent', 'debt_current', 'total_debt'))
+    for year in paper.keys() & other.keys() & due.keys():
+        if direct.get(year) is not None or None in (paper[year], other[year], due[year]):
+            continue
+        short = paper[year] + other[year]
+        checks = []
+        if current.get(year) is not None:
+            checks.append(current[year] - due[year])
+        if total.get(year) is not None and long_term.get(year) is not None:
+            checks.append(total[year] - due[year] - long_term[year])
+        if checks and short >= 0 and all(abs(x - short) < .01 for x in checks):
+            direct[year] = short
+    return direct
+
+
 def balances_block(b, s, years, signs):
     """Balances and share counts: the base-year bridge the engine values, the latest quarter, the weighted averages."""
     plan = b.run.plan
@@ -599,7 +619,7 @@ def balances_block(b, s, years, signs):
     h = b.history
 
     def line(key, label, name, sign=1, cls=None, note=None):
-        values, _ = _values(h, name)
+        values = _short_borrowings(h) if name == 'short_term_borrowings' else _values(h, name)[0]
         if not values:
             return None
         r = s.row(key, label, '$m', 'HS', note)
@@ -616,7 +636,8 @@ def balances_block(b, s, years, signs):
     line('st_gw', 'Goodwill', 'goodwill', cls='pos')
     line('st_ta', 'Total assets', 'assets', cls='pos')
     line('st_cl', 'Current liabilities', 'current_liabilities', -1, cls='neg')
-    line('st_stb', 'Short-term borrowings', 'short_term_borrowings', -1, cls='neg')
+    line('st_stb', 'Short-term borrowings', 'short_term_borrowings', -1, cls='neg',
+         note='Reported total or commercial paper plus other short-term borrowings when the sum reconciles to debt.')
     line('st_ltdc', 'Long-term debt due within one year', 'long_term_debt_current', -1, cls='neg')
     line('st_ltd', 'Long-term debt', 'long_term_debt_noncurrent', -1, cls='neg')
     if 'st_ltdc' in k and 'st_ltd' in k:

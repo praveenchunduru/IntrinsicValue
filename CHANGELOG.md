@@ -2,6 +2,12 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
+## 0.5.2
+
+- The price test now says when the discount rate also determines the return on future investment. The calculator records that rule even if no rate matches the price.
+- A supplied forecast no longer inherits sampling claims from an earlier forecast. The run retains the original sample history for audit.
+- The evidence packet separately captures potential changes to the effective tax rate and dollar claims for past years.
+
 ## 0.5.1
 
 - The memo shows how much growth the price needs if today's cost of capital and unusually high returns on new investment both last. Each combination pays for the investment it needs.
