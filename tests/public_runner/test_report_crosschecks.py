@@ -43,6 +43,39 @@ class StatementTests(unittest.TestCase):
         rows, _, _ = report.case_rows(keys, {'Cases': {(i, 'E'): i + 23 for i in range(3)}})
         self.assertEqual([r for r in rows if r[1]], [[case, f'{i + 23}.00'] for i, case in enumerate(cases)])
 
+    def test_same_rate_and_two_growth_cuts_retain_their_signs(self):
+        cuts = ['Rates +0 point, growth after the forecast ' + change for change in
+                ('0.5 points lower', '1 point lower', '1 point higher', '0.5 points higher')]
+        keys = {'cases': cuts, 'CK': [{'vps': i} for i in range(len(cuts))]}
+        rows, _, _ = report.case_rows(keys, {'Cases': {(i, 'E'): i + 12 for i in range(len(cuts))}})
+        self.assertEqual([r for r in rows if r[1]],
+                         [[case.replace('+0 point', 'as in the run'), f'{i + 12}.00'] for i, case in enumerate(cuts)])
+
+    def test_market_deduction_is_named_by_its_own_facts(self):
+        short = {'concept': 'us-gaap:CashCashEquivalentsAndShortTermInvestments', 'value': 13685e6}
+        extra = {'concept': 'us-gaap:MarketableSecurities', 'value': 2910e6}
+        cash = {'source': {'facts': [short, extra]}, 'value': 16595e6}
+        self.assertEqual(sum(f['value'] for f in report._cash_facts(cash)), cash['value'])
+        self.assertIn('marketable securities', report._cash_basis(cash))
+        self.assertNotIn('marketable securities', report._cash_basis({'source': short}))
+        self.assertNotIn('short-term investments', report._cash_basis({'source': extra}))
+        self.assertNotIn('securities', report._cash_basis({}))
+
+    def test_review_keeps_year_end_separate_from_observed_session(self):
+        close = {'fiscal_year_end': '2022-12-31', 'close_date': '2022-12-30', 'value': 24.0}
+        evidence = report._quote_observations({'prices': {'closes': {'2022': close}},
+                                              'index_prices': {'closes': {'2022': {'value': 222}}}})
+        self.assertEqual(evidence['prices']['closes']['2022'], close)
+        self.assertIsNone(evidence['index_prices']['closes']['2022']['close_date'])
+
+    def test_shared_filing_url_keeps_both_source_ids(self):
+        url = 'https://www.sec.gov/example'
+        docs = {'ticker': 'AAA', 'documents': [{'ticker': 'AAA', 'doc_id': 'D2', 'url': url, 'form': '10-Q'}]}
+        sources = [{'id': 'S4', 'url': url, 'title': 'Interim filing'}]
+        listed = [r for g in report.source_list(['D2', 'S4'], sources, docs) for r in g['items'] if r.get('url') == url]
+        self.assertEqual(len(listed), 1)
+        self.assertIn('D2, S4', listed[0]['text'])
+
 
 class EvidenceTests(unittest.TestCase):
     def test_reviewer_sees_all_120_months_and_the_plotted_detail(self):

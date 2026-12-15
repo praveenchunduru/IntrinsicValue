@@ -573,6 +573,24 @@ class ReviewOneFixes(unittest.TestCase):
         self.assertIn('fifteen fiscal years', cat['peer_capex'].source)
         self.assertIn('prices at', cat['peer_multiples'].source)
 
+    def test_accounting_depreciation_and_investment_residual_are_distinct(self):
+        exhibit = build('KO')['capex_depreciation']
+        self.assertIn('working capital', exhibit.subtitle)
+        self.assertNotIn('depreciation implied', str(exhibit.facts).lower())
+        self.assertIn('investment residual', str(exhibit.facts).lower())
+
+    def test_base_conventions_and_peer_disclosures(self):
+        valuation = records('KO')['valuation']
+        base = valuation['scenarios']['base']
+        base.update(terminal_growth_source='risk_free_rate', terminal_roic_applied=base['terminal_rate'])
+        peers = records('KO')['peers']
+        row = next(c for c in peers['companies'] if c['status'] == 'included' and c['ticker'] != 'KO')
+        row['figures'].pop('operating_lease_liabilities', None)
+        cat = build('KO', valuation=valuation, peers=peers)
+        self.assertIn('Missing operating lease figures', cat['peer_multiples'].source)
+        self.assertIn('Included in the standard case', cat['convention_steps'].source)
+        self.assertNotIn('not applicable to this plan', cat['convention_steps'].source)
+
     def test_peer_multiples_use_the_observed_close_even_before_the_market_opens(self):
         peers = records('KO')['peers']
         peers['valuation_date'] = '2026-11-30'

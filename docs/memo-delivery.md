@@ -98,7 +98,10 @@ and manual main run delivers after the Python matrix, Chrome print checks,
 LibreOffice recalculation, worker recovery and publication replay pass. The
 delivery job installs its own wheel, rebuilds both examples from public inputs,
 checks the rendered Markdown against the repository, verifies digests and
-downloads the uploaded archive. It compares every downloaded file with its
+downloads the archive by the ID returned by this upload. If retrieval fails,
+the job waits 15 seconds and retries that ID once in a clean directory.
+Both attempts require digest verification. A failed retry stops delivery.
+The job compares every downloaded file with its
 original and runs the installed command on both companies' downloaded
 assumptions. The valuations and cash-flow and sensitivity CSVs must match
 byte for byte. Artifacts expire after 30 days.

@@ -929,6 +929,43 @@ def _trim(row, n):
     return out
 
 
+def _cash_facts(item):
+    """The amounts actually selected for the market EV, separate from DCF cash."""
+    source = item.get('source') or {}
+    if not isinstance(source, dict):
+        return []
+    facts = source.get('facts') or [source]
+    return [{k: f.get(k) for k in ('concept', 'value', 'instant')} for f in facts
+            if isinstance(f, dict) and f.get('concept')]
+
+
+def _cash_basis(item):
+    # A combined cash / short-term balance can sit beside a further
+    # marketable securities deduction on the same face statement.
+    names = {str(f['concept']).split(':')[-1] for f in _cash_facts(item)}
+    securities = any('MarketableSecurities' in n for n in names)
+    short = any('ShortTermInvestments' in n for n in names)
+    if securities:
+        return 'cash, short-term investments and marketable securities' if short else 'cash and marketable securities'
+    if short:
+        return 'cash and short-term investments'
+    return 'the cash balance used in the market comparison'
+
+
+def _quote_observations(records):
+    """Retain both the fiscal bucket and the observed session in review evidence."""
+    result = {}
+    for key in ('prices', 'index_prices'):
+        series = records.get(key) or {}
+        closes = series.get('closes') or {}
+        if not closes:
+            continue
+        years = {str(y): {k: v.get(k) for k in ('fiscal_year_end', 'close_date', 'value')}
+                 for y, v in closes.items() if isinstance(v, dict)}
+        result[key] = {'symbol': series.get('symbol'), 'basis': series.get('basis'), 'closes': years}
+    return result
+
+
 def market_line(inputs, valuation=None):
     """The market-data line under the tiles: market value, enterprise value, P/E, EV / operating profit, diluted shares
     and value / price, each the figure the peer comparison and the valuation computed."""
@@ -958,7 +995,7 @@ def market_line(inputs, valuation=None):
         basis = f"Outstanding shares{stamp('shares_outstanding')} at the close{stamp('price')}"
         if isinstance(ev.get('numerator'), (int, float)):
             basis += (f", balance sheet{stamp('cash')}. Enterprise value includes operating lease debt when reported "
-                      "and deducts cash and short-term investments")
+                      "and deducts " + _cash_basis(figures.get('cash') or {}))
         lines.append('Market data. ' + parts[0][:1].upper() + ', '.join(parts)[1:] + '. ' + basis)
     parts = []
     shares = inputs.v.num('scenarios', 'base', 'diluted_shares')
@@ -1130,7 +1167,9 @@ def case_rows(keys, values, price=None):
         group = _case_group(name)
         # A joint sweep moves two inputs independently. Reusing the first
         # span for both mislabels the rate and terminal-growth cases.
-        if len(_SWEPT.findall(label)) > 1:
+        # A verbal direction carries the sign. Keep each distinct shock
+        # beside its own result instead of creating e.g. '+1 points lower'.
+        if len(_SWEPT.findall(label)) > 1 or re.search(r'\bpoints? (?:higher|lower)\b', label):
             groups.setdefault(group, []).append([label, f'{value:,.2f}'])
             continue
         family = re.sub(r'level \d+', 'level N', _SWEPT.sub('±N points', label))
@@ -1319,8 +1358,8 @@ def financial_appendix(keys, values, inputs):
         note = ['Source: the model; each case is a full recalculation on the Cases sheet, tested against the valuation on the '
                 'Checks sheet.']
         if solved:
-            note.append('The cases that solve for what the share price requires are on the Cases sheet; each is proved at '
-                        'the share price.')
+            note.append('The cases that solve for what the share price requires are on the Cases sheet; each is recalculated to match '
+                        'the observed price under the stated inputs.')
         if left:
             note.append('The search steps behind those solves are there too.')
         add('The cases in the model (selected values and ranges per share, $)', ['Case', 'Value per share'], rows, ' '.join(note))
@@ -1339,9 +1378,11 @@ def financial_appendix(keys, values, inputs):
             'recalculates value under the assumptions listed.')
     master = _cell(values, 'Checks', status, 'I') if isinstance(status, int) else None
     if master is not None:
-        note += f' The model\'s Checks sheet reads {master}.'
+        note += f' Workbook reconciliation at Checks!I{status} reads {master}.'
     from .history import reporting_continuity_note
-    intro = 'Drawn from the recalculated workbook ([[excel]]).'
+    intro = 'Financial statements and valuation cases from the recalculated workbook ([[excel]]).'
+    if tests:
+        intro += ' The dated tests pair analyst thresholds with recalculated alternatives.'
     continuity = reporting_continuity_note(inputs.records.get('history'))
     if continuity:
         intro += ' ' + continuity
@@ -1364,12 +1405,19 @@ def source_list(cited, sources, dossier, inputs=None, placed=()):
     subject = (dossier or {}).get('ticker')
     groups = {'company': [], 'peers': [], 'other': []}
     seen = set()
+    # Multiple references may resolve to one URL. Show all their IDs once.
+    ids = {}
+    for identifier, item in list(docs.items()) + list(by_id.items()):
+        if item.get('url') and re.fullmatch(r'[DS]\d+', str(identifier)):
+            ids.setdefault(item['url'], []).append(identifier)
 
     def put(group, text, url=None):
         key = (url or text)
         if key in seen:
             return
         seen.add(key)
+        if url in ids:
+            text += ' (' + ', '.join(ids[url]) + ')'
         groups[group].append({'text': text, 'url': url} if url and str(url).startswith('http') else {'text': text})
 
     def doc_item(d):
@@ -2362,6 +2410,11 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
                   if isinstance(item, dict) and k in ('price', 'cash', 'debt_including_leases', 'shares_outstanding',
                   'noncontrolling_interests', 'temporary_equity_claims', 'market_value', 'net_income', 'operating_income',
                   'enterprise_value', 'average_invested_capital')}
+        if 'cash' in market:
+            market['cash']['selected_facts'] = _cash_facts(figures['cash'])
+        quotes = _quote_observations(material.inputs.records)
+        if quotes:
+            review_prefix += 'ANNUAL QUOTES (fiscal year end and actual close date):\n' + json.dumps(quotes) + '\n'
         review_prefix += 'MARKET SNAPSHOT (separate from DCF):\n' + json.dumps(market) + '\n'
         # Map paragraph openings to source IDs without changing the reviewed text.
         path = material.folder / 'report-ledger.json'
