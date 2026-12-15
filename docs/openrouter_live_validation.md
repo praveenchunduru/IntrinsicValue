@@ -1,5 +1,29 @@
 # Live validation with your OpenRouter key
 
+## Manual validation on a trusted default branch
+
+The optional **Private validation** workflow is separate from pull request and push CI. The repository owner can dispatch it on the current main commit after all jobs of the push workflow have succeeded. It will not run from a fork, a tag, a non-owner dispatch or a rerun. Configure the GitHub environment `intrinsicvalue-live` to allow the **main branch only**, with no tag patterns. Store `SEC_CONTACT_EMAIL` and a fresh `OPENROUTER_API_KEY` as environment secrets. The SEC receives the contact for filing requests. Anyone able to modify trusted workflow code on main can affect how those secrets are used. Protect the branch and review workflow changes.
+
+Select `free-only` for the input and encryption check. Generation requires explicitly selecting `one-capped-run`. The second mode first performs the same free preflight with no model key, rechecks CI, then requires a fresh, non-management key with positive remaining credit, a non-resetting provider cap no larger than $20 and an expiry within one day. The key is not an input to the form. Use a dedicated account configuration without separately billed provider keys. The local budget is the remaining provider limit. Authorization across runs is a human constraint. Never supply another key to reset it. GitHub runner time is separate from provider charges.
+
+Use a fresh output certificate for each review. On a trusted machine with OpenSSL 3, in a private folder outside the repository, create the recipient key and certificate. Keep the private key there. Only paste the **public** base64 certificate into the workflow. Inputs and job status can be visible to other people. Do not use this workflow for a confidential ticker or confidential inputs.
+
+```sh
+umask 077
+openssl req -x509 -newkey rsa:3072 -nodes -days 3 -subj /CN=research-output -keyout recipient.pem -outform DER -out recipient.der
+openssl base64 -A -in recipient.der
+```
+
+The job encrypts the output, including its recovery ledger, using CMS with AES-256-GCM. Only ciphertext is uploaded as `private-checkpoint` with two days of retention. Download and unzip it promptly. Authenticate it before using any output. If the following command fails, discard any partial plaintext without opening it.
+
+```sh
+openssl cms -decrypt -binary -inform DER -inkey recipient.pem -in checkpoint.cms -out verified.tar.gz
+```
+
+Inspect the archive safely in a new private directory. Treat documents and generated content as untrusted. Retain the exact run folder. A canceled runner or failed encryption/upload may leave no retrievable checkpoint. In that case freeze further spending and reconcile usage at the provider. For interrupted work, resume only using the existing ledger with the original cumulative cap and appropriate authorization. Never use a fresh manual dispatch as a retry. A failed job may still contain useful encrypted evidence. Success at this stage means automated checks passed and human review is outstanding. Follow the [investment acceptance protocol](investment-acceptance.md). This workflow does not publish a report.
+
+## Running locally
+
 Start the local app with `python3 -m intrinsicvalue`; it opens the address it prints
 (http://127.0.0.1:8765/#token=...) in your browser. Enter your own key, or save it once
 with `python3 -m intrinsicvalue --setup`. No GitHub secret or account connection is required.

@@ -8,6 +8,8 @@ Excel model and every source linked, in under an hour, for an estimated $4 to $8
 **Not investment advice.** Research and education only. Language models write the report
 and make mistakes. Do your own work before you invest.
 
+Read [what a finished valuation must prove](docs/investment-acceptance.md) for the business analysis, valuation checks, independent decision and release tests.
+
 ## Get started
 
 Using an AI agent? Ask it to follow the [fresh research instructions](https://github.com/praveenchunduru/IntrinsicValue/blob/main/AGENTS.md#fresh-research-requests)

@@ -3047,6 +3047,21 @@ class XlsxWriterCopyTest(unittest.TestCase):
     """fixtures/future_functions_xlsxwriter.json is a faithful copy of XlsxWriter's list."""
 
     def test_fixture_is_xlsxwriters_future_function_list(self):
+        # New versions can change how the substitutions are implemented.
+        # Check the actual OOXML for every function, independent of the source layout.
+        import xlsxwriter
+        stream = io.BytesIO()
+        with xlsxwriter.Workbook(stream, {"use_future_functions": True, "in_memory": True}) as book:
+            sheet = book.add_worksheet()
+            for row, name in enumerate(XLSXWRITER_FUTURE):
+                sheet.write_formula(row, 0, "=" + name + "(1)")
+        with zipfile.ZipFile(stream) as archive:
+            root = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+        actual = [cell.text for cell in root.iter(M + "f")]
+        self.assertEqual(actual, [prefix + name + "(1)" for name, prefix in XLSXWRITER_FUTURE.items()])
+        # Keep exact set equality for the original fixture's source release.
+        if xlsxwriter.__version__ != "3.2.9":
+            return
         source = Path(importlib.util.find_spec("xlsxwriter").origin).with_name("worksheet.py").read_text(encoding="utf-8")
         body = source[source.index("def _prepare_formula"):]
         body = body[:body.index("\n    def ", 10)]

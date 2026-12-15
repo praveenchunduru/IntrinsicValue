@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify evidence, scenario arithmetic, cost controls and approval failures
-        run: python -m unittest tests.public_runner.test_underwriting tests.public_runner.test_release_readiness -v
+        run: python -m unittest tests.public_runner.test_underwriting tests.public_runner.test_release_readiness tests.public_runner.test_private_validation -v
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 75

@@ -1,0 +1,94 @@
+name: Private validation
+on:
+  workflow_dispatch:
+    inputs:
+      ticker:
+        description: Public ticker
+        type: string
+        required: true
+      certificate:
+        description: Public RSA certificate (base64 DER). Never enter a key or email here.
+        type: string
+        required: true
+      mode:
+        description: Validation mode
+        type: choice
+        default: free-only
+        options:
+          - free-only
+          - one-capped-run
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: private-validation
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'praveenchunduru/IntrinsicValue' &&
+      github.actor == github.repository_owner &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require successful CI on this exact main commit
+        run: python3 -m tools.private_validation ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+  evaluate:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 165
+    environment: intrinsicvalue-live
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Verify the output recipient and collect filing inputs without a model key
+        id: dry
+        timeout-minutes: 35
+        run: python -m tools.private_validation dry >/dev/null 2>&1
+        env:
+          VALIDATION_TICKER: ${{ inputs.ticker }}
+          PUBLIC_CERTIFICATE: ${{ inputs.certificate }}
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+      - name: Recheck the reviewed main commit immediately before spending
+        if: inputs.mode == 'one-capped-run'
+        run: python -m tools.private_validation ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Validate the provider cap and run once using the checked folder
+        if: inputs.mode == 'one-capped-run' && steps.dry.outcome == 'success'
+        timeout-minutes: 110
+        run: python -m tools.private_validation paid >/dev/null 2>&1
+        env:
+          VALIDATION_TICKER: ${{ inputs.ticker }}
+          APPROVED_MODE: ${{ inputs.mode }}
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - name: Preserve the encrypted result or interrupted checkpoint
+        id: seal
+        if: always() && !cancelled()
+        run: python -m tools.private_validation seal >/dev/null 2>&1
+        env:
+          PUBLIC_CERTIFICATE: ${{ inputs.certificate }}
+      - name: Retain ciphertext only
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: private-checkpoint
+          path: ${{ runner.temp }}/checkpoint.cms
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
