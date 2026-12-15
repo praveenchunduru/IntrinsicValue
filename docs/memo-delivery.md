@@ -56,7 +56,18 @@ and ledger on a retry.
    funding. More than 100% requires ongoing outside financing. A solution
    in the model can still be economically implausible. These are operating
    discount rates, independent of an investor's realized return.
-7. Revisit the strongest contrary case on a dated operating observation.
+7. Test the interaction. For a forecast whose discount rate moves toward
+   market risk and whose terminal return follows that rate, the
+   `durable_returns_test` compares two risk paths. Keep the planned path
+   or hold the initial rate flat. Pair each with three returns on new
+   capital in perpetuity, first the cost of capital and then 15% and 25%.
+   Use the same terminal growth. Recalculate the investment required, the
+   value per share and all bracketed constant-growth solutions between
+   −50% and +50%. A discount rate at or below perpetual growth is flagged
+   and omitted from this comparison. Stress cases have no assigned odds.
+   A business can have low risk and durable pricing power, but a return
+   earned on old assets alone cannot establish the return on new money.
+8. Revisit the strongest contrary case on a dated operating observation.
    The model prices the specified change. A threshold alone cannot prove causality.
    The review tests use the saved quote and dates. A fiscal year-end DCF can
    precede the quote. Check the date notice before drawing a conclusion.

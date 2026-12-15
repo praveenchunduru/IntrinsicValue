@@ -1829,8 +1829,6 @@ def _reader_label(label):
 
 
 SEGMENT_SUM_GAP = .01
-# Revenue a segment table leaves out or double counts is named above half a percent of revenue.
-SEGMENT_REVENUE_GAP = .005
 
 
 def segment_operating_note(table, consolidated=None, currency='USD'):
@@ -1911,9 +1909,9 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
                        consolidated_revenue=None, other_lines=None):
     """The memo's breakdown tables, one revenue table per axis and a margin table where margins exist: (lines, notes).
 
-    ``consolidated_operating_income`` (fiscal year end -> amount) lets the segment note
-    set the segment sum beside the consolidated figure; ``consolidated_revenue`` does the same for
-    revenue. ``filing_text`` gives labels the filing's own spelling.
+    Show reported consolidated revenue separately. A set of tagged segment
+    members can overlap or omit eliminations, so it cannot establish a bridge.
+    ``filing_text`` gives labels the filing's own spelling.
     """
     if not tables:
         return [], []
@@ -1942,6 +1940,13 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
             growth = (growth + [None] * (len(years) - 1))[:len(years) - 1]
             lines.append(f'| {_reader_label(name(entry))} | ' + ' | '.join(_money(v, scale) for v in entry['revenue']) + ' | ' +
                          ' | '.join(_pct(v) for v in growth) + ' |')
+        if axis == 'segment':
+            total = (consolidated_revenue or {}).get(ends[0]) if ends else None
+            caution = ('Segment rows can overlap or omit eliminations. Use the consolidated figure for total sales.')
+            if isinstance(total, (int, float)) and total > 0:
+                caution += (f' Consolidated revenue for the year ended {ends[0]} was '
+                            f'{memo_style.Style(currency).amount(total)}{ref}.')
+            lines += ['', caution]
         margins = [entry for entry in members if 'gross_margin' in entry or 'operating_margin' in entry]
         if margins:
             gross = any('gross_margin' in entry for entry in margins)
@@ -1964,20 +1969,6 @@ def breakdown_markdown(tables, source_id=None, currency='USD', consolidated_oper
             note = segment_operating_note(table, consolidated_operating_income, currency)
             if note:
                 notes.append(note)
-            total = (consolidated_revenue or {}).get(ends[0]) if ends else None
-            parts = [entry['revenue'][0] for entry in members if entry.get('revenue') and
-                     isinstance(entry['revenue'][0], (int, float)) and ' within ' not in str(entry.get('member') or '')]
-            if isinstance(total, (int, float)) and total > 0 and parts and abs(sum(parts) / total - 1) > SEGMENT_REVENUE_GAP:
-                style = memo_style.Style(currency)
-                gap = total - sum(parts)
-                def money(value):
-                    return f'{style.symbol}{memo_style.fmt(value / 1e9,memo_style.C1)}B' if abs(value) >= 1e9 else style.amount(value)
-                # Printed under the segment table it describes (memo audit, 2026-11-27).
-                lines.append('')
-                lines.append(f'The segment lines shown sum to {money(sum(parts))} against consolidated revenue of '
-                             f'{money(total)} for the fiscal year ending {ends[0]}, ' +
-                             (f'a difference of {money(gap)} that these rows do not break down.'
-                              if gap > 0 else f'{money(-gap)} more than the consolidated figure.'))
         if axis == 'geography' and any(' within ' in str(entry.get('member') or '') for entry in members):
             # Lines inside a segment sit beside the broader lines that hold them (memo audits, 2026-11-28).
             lines += ['', 'Rows overlap and are not summed: a line named "in" a segment is part of that segment\'s sales, '

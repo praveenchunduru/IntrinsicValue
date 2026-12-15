@@ -4790,6 +4790,24 @@ def _stale_bridge_rows(plan, result, style, sources, scale, decimals):
     return rows
 
 
+def _benefit_label(item):
+    """Label only the plan types whose liabilities enter the equity bridge."""
+    plans={line.get('plan') for line in item.get('liability_lines') or []}
+    if item.get('group')=='combined_including_postemployment':
+        subject='pension, other postretirement and postemployment liabilities'
+    elif plans=={'postemployment'}:
+        subject='postemployment liabilities'
+    elif plans=={'pension_plans'}:
+        subject='unfunded pension obligations'
+    elif plans=={'other_postretirement_plans'}:
+        subject='other postretirement liabilities'
+    elif plans:
+        subject='pension and other postretirement liabilities'
+    else:
+        subject='defined-benefit liabilities'
+    return f'Less {subject}, before tax'
+
+
 def _equity_bridge_parts(plan, result, style, sources=None):
     """Base-case enterprise value to value per share, each line with its source and basis: (lines, notes).
 
@@ -4846,7 +4864,7 @@ def _equity_bridge_parts(plan, result, style, sources=None):
                 notes.append(_Specific(f'Preferred stock with a carrying value of {style.amount(item["carrying_value_not_deducted"])} '
                              'is counted through conversion shares in the dilutive increment.'))
             elif name=='defined_benefit_obligations':
-                rows.append([label,money(item['value']),'underfunded plans'+_cite(item.get('source_refs'))])
+                rows.append([_benefit_label(item),money(item['value']),'recognized liabilities'+_cite(item.get('source_refs'))])
                 if item.get('overfunded_plan_assets'):
                     notes.append(_Specific(f'Overfunded plan assets of {style.amount(item["overfunded_plan_assets"])} are not credited.'))
             else:
@@ -6123,6 +6141,8 @@ def _appendix_parts(plan, result, sources=None):
         funding=decision_memo.rate_test(result,warning_only=True)
         if funding:
             lines+=['',funding]
+        if result.get('durable_returns_test'):
+            lines+=['']+decision_memo.durable_returns(result)
     notes=['Tables and the first page are computed by code from the editable assumptions in assumptions.json; '
            'cashflows.csv and sensitivity.csv hold the calculations. The prose is written by one model and reviewed by another.',
            'Amounts are whole currency units and actual share counts before display rounding.',CHANGE_NOTE]
@@ -8094,6 +8114,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 '\nOpen with the operating disagreement that matters most. Explain how the customer, competitor '
                 'or supplier can change the economics. Test the price path against a comparable base rate. '
                 'Use growth_margin_test to distinguish a change in sales alone from the full bull or bear case. '
+                'When durable_returns_test is supplied, test whether the evidence supports both a flat cost of '
+                'capital and persistent returns above cost. State how that changes the growth needed at the price. '
                 'Trace the winning argument through investment, incremental returns and the duration of the advantage. '
                 'Size the best contrary case and give a dated observation that would reverse the conclusion. '
                 'If the evidence cannot distinguish the paths, identify the missing observation.'+

@@ -36,6 +36,21 @@ The highest reported annual margin in the comparison was 28.7% [S2].
 
 **Could the cost of capital explain the price?** With the base operating forecast, a flat 8.24% discount rate reproduces base value. A flat 4.00% matches the quote. In each test, new investment eventually earns the tested rate. These rates price the business. Shareholder returns remain uncertain. At the price-implied rate of 4.00%, the base growth assumption requires reinvesting 123.5% of steady-state after-tax operating profit. That would require outside funding indefinitely, which makes this explanation hard to sustain.
 
+### What if business risk and excess returns persist?
+
+Keep forecast sales and try two discount paths. On each path, vary what new capital earns after year 10. Each case funds 4.94% perpetual growth. The last column replaces forecast growth with the constant annual rate needed to match the price, keeping base margins and capital efficiency.
+
+| Cost of capital | Terminal return | Profit reinvested in perpetuity | Value per share | Sales growth at price |
+|---|---:|---:|---:|---:|
+| 7.37% to 8.74% | 8.74% | 56.5% | $42.9 | 16.7% |
+| 7.37% to 8.74% | 15.00% | 32.9% | $56.5 | 11.9% |
+| 7.37% to 8.74% | 25.00% | 19.8% | $64.1 | 10.0% |
+| Flat 7.37% | 7.37% | 67.1% | $48.9 | 14.3% |
+| Flat 7.37% | 15.00% | 32.9% | $81.0 | 6.8% |
+| Flat 7.37% | 25.00% | 19.8% | $93.4 | 5.0% |
+
+A lower discount rate raises the value of each future dollar. A higher return lets the business keep more of those dollars at the same growth rate. The effects interact. Returns above cost require an advantage that survives competition indefinitely. The growth search covers −50% to 50% a year.
+
 ## How sales become cash
 
 Reported sales for the year ended 2025-12-31 were $47.9B [S2] [S4]. The forecast deducts net investment from after-tax operating profit to obtain free cash flow to the firm. The table shows full years.

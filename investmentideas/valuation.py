@@ -2036,6 +2036,8 @@ def evaluate(plan):
         result['implied_return_at_price'] = _implied_return(actuals, definitions, scenarios, weighted, market, discounting)
         result['price_requirements'] = _price_requirements(actuals, definitions['base'], market)
         result['growth_margin_test'] = _growth_margin_test(actuals, definitions, market)
+        if discounting['convention'] == GLIDE and definitions['base'].get('terminal_roic_follows_rate'):
+            result['durable_returns_test'] = _durable_returns_test(actuals, definitions['base'], market)
         peak = (plan.get('cost_path_reference') or {}).get('max_operating_margin')
         median = (plan.get('terminal_return_reference') or {}).get('median_return_on_capital')
         result['convention_panel'] = _convention_panel(
@@ -2292,6 +2294,47 @@ def _price_attribution(base, match, years):
             'change_in_net_investment': invested(match) - invested(base),
             'forecast_delta_per_share': delta('pv_forecast_fcff'),
             'continuing_delta_per_share': delta('pv_terminal_value')}
+
+
+def _durable_returns_test(actuals, base, market):
+    """Reprice the interaction of persistent low risk and persistent excess returns.
+
+    Use the same two terminal-return stresses as the convention panel. Solve
+    again for sales growth on each joint path, never add one-at-a-time effects.
+    """
+    years = len(base['growth_rates'])
+    rows = []
+    for name, flat in (('base', None), ('flat', base['initial_rate'])):
+        for ret in (None, .15, .25):
+            end_rate = flat or base['terminal_rate']
+            row = {'discount_path': name, 'terminal_rate': end_rate,
+                   'terminal_return': ret or end_rate, 'growth_solutions': []}
+            rows.append(row)
+            if end_rate <= base['terminal_growth']:
+                row.update(status='rate_at_or_below_growth')
+                continue
+            # These are complete operating and risk scenarios. A flat path
+            # retains today's risk by setting the glide destination to its
+            # starting point. The separate single-rate sensitivities retain
+            # their rule that new investments always earn the rate being tested.
+            case = dict(base, terminal_rate=end_rate, terminal_roic=ret or end_rate,
+                        terminal_roic_follows_rate=ret is None)
+
+            def gap(growth):
+                return _project(actuals, dict(case, growth_rates=[growth]*years))['per_share_value'] - market
+
+            try:
+                value = _project(actuals, case)
+                roots = [g for g in _roots(gap, -.5, .5, samples=100)
+                         if math.isclose(gap(g), 0, abs_tol=max(1, market) * 1e-9)]
+                row.update(status='solved' if roots else 'not_bracketed', growth_solutions=roots,
+                           per_share_value=value['per_share_value'],
+                           reinvestment_rate=value['terminal_reinvestment_rate'],
+                           narrow_spread=ret is not None and end_rate - base['terminal_growth'] < FRAGILE_TERMINAL_SPREAD)
+            except (ValueError, ArithmeticError):
+                row.update(status='not_calculated')
+    return {'years': years, 'initial_rate': base['initial_rate'], 'terminal_growth': base['terminal_growth'],
+            'growth_search_range': [-.5, .5], 'rows': rows}
 
 
 def _growth_margin_test(actuals, definitions, market):

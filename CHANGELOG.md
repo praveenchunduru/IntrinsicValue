@@ -2,6 +2,11 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
+## 0.5.1
+
+- The memo shows how much growth the price needs if today's cost of capital and unusually high returns on new investment both last. Each combination pays for the investment it needs.
+- Segment disclosures may overlap. The memo shows consolidated sales separately and avoids inventing a reconciliation. The equity bridge names the benefit plans included in the deduction.
+
 ## 0.5.0
 
 - Full reports include an investment memo. The report reviewer sees the same memo the reader receives. The separate `--memo` and `--memo-only` paths retain their own review.
