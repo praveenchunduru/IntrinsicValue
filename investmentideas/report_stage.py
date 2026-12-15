@@ -2289,13 +2289,14 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
     iteration = record['iteration']
     review_prefix = ('DOSSIER:\n' + (reading or '') + '\n\n' + W.catalog_block(catalog) + '\n\n' + W.cases_block(keys) +
                      '\n\nVALUATION SUMMARY:\n' + valuation_text(ctx['plan'], ctx['result']) + '\n')
-    body = (record.get('draft') or {}).get('body', '')
-    review_prefix += _review_evidence(material, body) + '\n'
-    # Map paragraph openings to source IDs without changing the reviewed text.
-    path = material.folder / 'report-ledger.json'
-    if path.is_file():
-        links = [[row.get('text', '')[:96], row['sources']] for row in _read(path) if row.get('sources')]
-        review_prefix += 'REPORT CITATION LEDGER (opening words and source IDs):\n' + json.dumps(links[:200]) + '\n'
+    if material is not None:
+        body = (record.get('draft') or {}).get('body', '')
+        review_prefix += _review_evidence(material, body) + '\n'
+        # Map paragraph openings to source IDs without changing the reviewed text.
+        path = material.folder / 'report-ledger.json'
+        if path.is_file():
+            links = [[row.get('text', '')[:96], row['sources']] for row in _read(path) if row.get('sources')]
+            review_prefix += 'REPORT CITATION LEDGER (opening words and source IDs):\n' + json.dumps(links[:200]) + '\n'
     earlier = record['reviews'][-1] if record.get('reviews') else None
     ledger = ('\nFindings from the previous review; verify each against this report and do not re-raise a resolved one:\n' +
               json.dumps([{k: f.get(k) for k in ('id', 'severity', 'issue')} for f in earlier.get('findings', [])])
