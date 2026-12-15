@@ -67,3 +67,73 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotIn('rumor', text)
         self.assertNotIn('uncited source', text)
         self.assertLess(len(text), 2000)
+
+
+class ReportBasisTests(unittest.TestCase):
+    def test_only_matching_forecast_thresholds_are_accepted(self):
+        from investmentideas import quality
+
+        row = {'threshold': 'Gross margin below 65%', 'review_by': '2027-11-30', 'conditional_per_share_value': 42.25}
+        inputs = SimpleNamespace(records={'valuation': {'monitoring': [
+            row, dict(row, review_by='2027-02-31'), dict(row, conditional_per_share_value=float('nan'))]}})
+        rows = report._monitoring_rows(inputs)
+        self.assertEqual(rows, [['Gross margin below 65%', 'November 30, 2027', '42.25']])
+        for column in range(3):
+            printed = [list(rows[0])]
+            table = {'number': 'F8', 'kind': 'monitoring', 'rows': printed}
+
+            def issues():
+                material = {'monitoring_table': report._monitoring_table(inputs, {'tables': [table]}),
+                            'code_labels': [('F8 label', printed[0][0])]}
+                return quality._code_text_issues(material, None)
+
+            self.assertFalse(issues())
+            printed[0][column] += '1'
+            self.assertEqual(issues()[0]['severity'], 'major')
+
+    def test_source_dates_use_the_document_role(self):
+        rows = [
+            ('annual_report', '10-K', 'KO', '2025-12-31'),
+            ('proxy', 'DEF 14A', 'KO', '2026-04-29'),
+            ('earnings_release', '8-K', 'KO', '2026-10-27'),
+            ('peer_annual_report', '10-K', 'PEP', '2025-12-27')]
+        dossier = {'ticker': 'KO', 'documents': [
+            dict(doc_id='D' + str(n), role=role, ticker=ticker, form=form, period=period,
+                 filing_date='2026-11-02', url='https://example.com/' + str(n))
+            for n, (role, form, ticker, period) in enumerate(rows, 1)]}
+        rendered = ' '.join(x['text'] for group in report.source_list([], [], dossier) for x in group['items'])
+        self.assertIn('period ended 2025-12-31', rendered)
+        self.assertNotIn('2026-04-29', rendered)
+        self.assertIn('event date 2026-10-27', rendered)
+        self.assertNotIn('2025-12-27', rendered)
+        self.assertEqual(rendered.count('filed 2026-11-02'), 4)
+
+    def test_market_shares_balance_sheet_and_dcf_have_distinct_dates_and_bases(self):
+        def record(ticker):
+            return {'figures': {'shares_outstanding': {'as_of': '2026-10-26'}, 'cash': {'as_of': '2026-10-02'},
+                                'price': {'as_of': '2026-12-14'}},
+                    'multiples': {'ev_to_operating_income': {'numerator': 431e9, 'value': 31.3}}}
+
+        view = SimpleNamespace(num=lambda *path: {'value_to_price': .45, 'diluted_shares': 4.3e9}[path[-1]])
+        text = report.market_line(SimpleNamespace(ticker='KO', v=view, peer=record, base_fy=2025, fy=str))
+        self.assertIn('Outstanding shares on October 26, 2026 at the close on December 14, 2026', text)
+        self.assertIn('balance sheet on October 2, 2026', text)
+        self.assertIn('DCF basis. Diluted shares 4.3B', text)
+
+    def test_review_keeps_checked_evidence_titles_and_traces_unknown_numbers(self):
+        from unittest.mock import patch
+
+        verified = SimpleNamespace(key='margin', available=True, subtitle='Quarterly figures',
+                                   source='Interim results', facts=[{'id': 'q3', 'value': .334}])
+        material = report.Material('.', {}, SimpleNamespace(dossier={}), SimpleNamespace(available=lambda: []), {}, {})
+        info = {'placed': ['margin'], 'titles': [
+            {'key': 'margin', 'ok': True, 'text': 'Margin was 33.4% versus 30.1%', 'facts': ['q3']}]}
+        with patch.object(report, 'meta_line', return_value=''):
+            entries = report.code_texts(material, info, None, [], [verified])
+        self.assertNotIn('33.4%', entries[0][1])
+        self.assertIn('30.1%', entries[0][1])
+        self.assertIn(('source line of Exhibit {margin}', 'Interim results'), entries)
+        verified.available = False
+        with patch.object(report, 'meta_line', return_value=''):
+            rejected = report.code_texts(material, info, None, [], [verified])
+        self.assertIn('33.4%', rejected[0][1])
