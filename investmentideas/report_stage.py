@@ -37,7 +37,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-from . import exhibits, quality, report_trace, report_writer as W
+from . import exhibits, quality, report_trace, report_writer as W, underwriting
 
 INPUTS = 'report-inputs'
 PEER_MIN, PEER_MAX = 4, 6
@@ -1469,6 +1469,7 @@ def source_texts(sources, dossier):
             texts = []
             if isinstance(data, dict):
                 texts = [item.get('text', '') for item in data.get('excerpts') or [] if isinstance(item, dict)]
+                texts += [w['text'] for w in data.get('valuation_excerpts') or [] if isinstance(w, dict) and isinstance(w.get('text'), str)]
                 texts += [data[k] for k in ('excerpt', 'text') if isinstance(data.get(k), str)]
             out[s['id']] = '\n'.join(texts) or json.dumps(data, default=str)[:400000]
     for d in (dossier or {}).get('documents', []):
@@ -1907,6 +1908,11 @@ def valuation_text(plan, result):
              'monitoring': result.get('monitoring'),
              'forecast_continuity': result.get('forecast_continuity'),
              'scenario_rationales': (plan or {}).get('scenario_rationales')}
+    if all(result.get('scenarios', {}).get(c, {}).get('cashflows') for c in ('base', 'bear', 'bull')):
+        brief['annual_driver_order'] = ['year', *underwriting.DRIVERS]
+        brief['annual_drivers'] = {
+            c: [[row[k] for k in brief['annual_driver_order']] for row in result['scenarios'][c]['cashflows']]
+            for c in ('base', 'bear', 'bull')}
     if result.get('valuation_date_notice'):
         brief['valuation_date_notice'] = result['valuation_date_notice']
     return json.dumps(rounded(brief), separators=(',', ':'), default=str)[:60000]
@@ -1960,6 +1966,7 @@ def run(ctx):
         checkpoint()
         raise ReportStageError('The report cannot be written without its dossier (rule 1), and the dossier holds no text. '
                                'The writer was not called. Run the same command again to collect it.')
+    reading += underwriting.filing_reading(inputs.records.get('sources'))
     from .history import reporting_continuity_note
     continuity = reporting_continuity_note(inputs.records.get('history'))
     if continuity:
@@ -2051,10 +2058,14 @@ def run(ctx):
                     (f.get('origin') != 'free_check' and W.computed_text_finding(f, draft['body'], titles))]
         prose = [f for f in review['findings'] if f not in computed]
         material_findings = [f for f in prose if f['severity'] in ('blocker', 'major')]
-        record_entry = {'iteration': iteration, 'verdict': 'revise' if material_findings or any(
+        review_errors = review.get('integrity_errors', [])
+        record_entry = {'iteration': iteration, 'verdict': 'revise' if review_errors or material_findings or any(
             f['severity'] in ('blocker', 'major') for f in computed) else 'pass',
             'findings': prose, 'computed_text_findings': computed, 'refuted': review.get('refuted', []), 'checks': [c['id'] for c in checks],
-            'review_model': ctx['reviewer'], 'author_model': ctx['strong']}
+            'review_model': ctx['reviewer'], 'author_model': ctx['strong'],
+            'central_weakness': review.get('central_weakness'), 'integrity_errors': review_errors,
+            'draft_digest': underwriting.digest(draft), 'value_links': review.get('value_links'),
+            'underwriting': review.get('underwriting')}
         record['reviews'] = [r for r in record['reviews'] if r['iteration'] != iteration] + [record_entry]
         _save(folder / 'reviews' / f'report-review-{iteration}.json', record_entry)
         if computed:
@@ -2062,6 +2073,9 @@ def run(ctx):
                 'iteration': iteration, 'basis': 'Findings that quote text code writes (subtitles, tables, source lines, the '
                 'tiles, the meta line, the financial appendix). No edit can change it; fix it in code.', 'findings': computed})
         checkpoint()
+        if review_errors:
+            record['status'] = 'review_incomplete'
+            break
         if not material_findings:
             record['status'] = 'reviewed' if not any(f['severity'] in ('blocker', 'major') for f in computed) else 'computed_text_open'
             break
@@ -2091,6 +2105,7 @@ def run(ctx):
     open_ids = [c['id'] for c in checks if c['severity'] in ('blocker', 'major')]
     open_ids += [f.get('rule') or f.get('id') for f in (last.get('findings') or []) + (last.get('computed_text_findings') or [])
                  if f.get('severity') in ('blocker', 'major') and f.get('origin') != 'free_check']
+    open_ids += last.get('integrity_errors', [])
     final = record['status'] == 'reviewed' and not open_ids
     record['final'] = final
     record['open_findings'] = sorted(dict.fromkeys(str(x) for x in open_ids))
@@ -2149,13 +2164,21 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
             for stage in (f'report_review_{iteration}', f'report_review_format_{iteration}'):
                 ctx.get('invalidate', lambda name: None)(stage)
             raise ReportStageError('The report review could not be parsed twice. Resume to retry review.') from None
+    sources = material.inputs.records.get('sources') or []
+    texts = source_texts(sources, material.dossier)
+    primary = underwriting.primary_texts(texts, sources, material.dossier)
+    links = value.get('value_links')
+    evidence = underwriting.assess_links(links, visible, primary, ctx['result'])
     findings = parsed['findings']
+    integrity = []
+    if any(ref not in texts for f in findings for ref in f.get('source_refs', [])):
+        integrity.append('review-unknown-source')
     for finding in findings:
         if finding['id'] in {d['id'] for d in deterministic}:
             finding['id'] += '-reviewer'
     material = [f for f in findings if f['severity'] in ('blocker', 'major')]
     refuted = {}
-    if material:
+    if material and not integrity:
         try:
             check = ctx['call'](f'report_finding_check_{iteration}', ctx['reviewer'], W.FINDING_CHECK + '\nFindings:\n' +
                                 json.dumps([{k: f.get(k) for k in ('id', 'severity', 'rule', 'issue', 'current_excerpt', 'fix')}
@@ -2168,8 +2191,14 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
     for f in findings:
         if f['id'] in refuted:
             f['refuted'] = refuted[f['id']]
+    if not any(f['severity'] in ('blocker', 'major') for f in kept + deterministic):
+        if not parsed.get('central_weakness'):
+            integrity.append('review-missing-weakness')
+        if earlier and earlier.get('verdict') == 'revise' and earlier.get('draft_digest') == underwriting.digest(record['draft']):
+            integrity.append('review-unchanged-draft')
     return {'findings': kept + deterministic, 'refuted': [f for f in findings if f['id'] in refuted],
-            'central_weakness': parsed.get('central_weakness')}
+            'central_weakness': parsed.get('central_weakness'), 'integrity_errors': integrity,
+            'value_links': links, 'underwriting': evidence}
 
 
 def _json_block(text):

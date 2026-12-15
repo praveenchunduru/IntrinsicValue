@@ -349,7 +349,7 @@ class FakeCall:
         if name.startswith("report_fix") or name.startswith("report_edits"):
             return json.dumps({"edits": []})
         if name.startswith("report_review"):
-            return json.dumps({"verdict": "pass", "findings": []})
+            return json.dumps({"verdict":"pass","findings":[],"central_weakness":{"claim":"Fixture only. The sales path is uncertain.","computed_effect":"Not computed by the test double.","memo_handles_it":"yes"}})
         if name.startswith("report_finding_check"):
             return json.dumps({"checks": []})
         raise RuntimeError("offline fake has no response for model stage %s" % name)

@@ -19,7 +19,7 @@ import shutil
 import time
 from urllib.request import Request, urlopen
 
-from . import base_rates, consensus, core, memo_style
+from . import base_rates, consensus, core, memo_style, underwriting
 from .costs import cost_summary
 from .analytics import annual_metrics
 from .fundamentals import yahoo_financials
@@ -146,7 +146,7 @@ The report can print only values the model computes: when its argument needs a s
 standard cases do not hold (a share of a gain kept, a revenue line's growth path), name it as a
 counterfactual above, so the engine computes it.
 """
-UNDERWRITING_GUIDANCE = '''When reliable category revenue is supplied, build a company-specific
+UNDERWRITING_GUIDANCE = underwriting.METHOD + '''When reliable category revenue is supplied, build a company-specific
 operating_model instead of guessing consolidated growth/margins. Its shape is
 {"currency":"USD","amount_unit":"currency_units","assumptions_label":"Forward arrays are house assumptions",
 "earnings_mode":"gross_profit_less_expenses","components":[{"name":"products","base_revenue":700,
@@ -1662,6 +1662,9 @@ def _lock(folder):
 def _prepare_source(source):
     _source_raw_bytes(source)
     source=dict(source)
+    if source.get('kind') == 'sec_transaction':
+        # The financial statements in an S-4 may be the target's or pro forma.
+        return source
     raw=source.get('raw_document')
     data=source.get('data',{})
     companyfacts=isinstance(data,dict) and data.get('fact_origin')=='sec_companyfacts'
@@ -1778,7 +1781,7 @@ def _register(folder, sources, source, *, _prepared=False):
 _DELIVERED_FILES=('memo.md','method-notes.md','assumptions.json','valuation.json','sources.json',
     'cashflows.csv','sensitivity.csv','source-ledger.json','usage.json','cost-summary.json',
     'reported-inputs.json','budget-preflight.json','report.md','report-draft.json','report.html','report.pdf',
-    'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json')
+    'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json','report-review-copy.md')
 
 
 def _artifact_file_hash(folder,name):
@@ -2113,7 +2116,7 @@ def _workflow_contract():
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
-                             'macro.py','consensus.py')
+                             'macro.py','consensus.py','underwriting.py')
                 if (root/name).is_file()})}
 
 

@@ -515,6 +515,14 @@ def _research(args):
                 or summary.get('report_final') is False or summary.get('report_open')):
             warn('Research did not pass final review. No publication is authorized.')
             sys.exit(2)
+        if not args.quick and not args.memo_only:
+            from .acceptance import evaluate
+            decision = evaluate(folder, args.budget)
+            if decision['status'] == 'BLOCKED':
+                warn('Investment review blocked. Could not ' + decision['failure'] + '.')
+                sys.exit(2)
+            say('Automated review passed. Independent investment review is still required.')
+            say(f'python3 -m investmentideas.acceptance "{Path(folder).resolve()}" --budget {args.budget}')
 
 
 def _next_step(folder):
