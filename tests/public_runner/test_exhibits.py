@@ -551,9 +551,20 @@ class ReviewOneFixes(unittest.TestCase):
         self.assertEqual(conv['Operating margin held at the reported peak'], '$31.78')
         self.assertEqual(cat['index_benchmark'].data['rows'][0][1], '80%')
         req = {r[0]: r[2] for r in cat['price_requirements'].data['rows']}
-        self.assertEqual(req['Revenue growth a year, one rate for every forecast year'], '34.8%')
+        self.assertEqual(req['Revenue growth a year, one rate for every forecast year'], '34.84%')
         floor = next(f for f in cat['required_margin_steps'].facts if f['metric'] == 'operating margin the price requires at a 15% return')
         self.assertTrue(floor['entity'].startswith('15% after the forecast'))
+
+    def test_growth_path_comparators_and_company_multiple_bases(self):
+        cat = walmart()
+        self.assertIn('compound annual rate', cat['price_requirements'].source)
+        self.assertIn('replaces all years', cat['price_requirements'].source)
+        self.assertIn('reported operating profit', cat['peer_multiples'].source)
+        self.assertIn('Peer multiples use outstanding shares', cat['peer_multiples'].source)
+        self.assertNotIn("market's average risk", cat['cost_of_capital'].source)
+        for key in ('value_grid', 'value_by_margin'):
+            self.assertNotIn('in bold', cat[key].subtitle)
+        self.assertNotIn('finance leases are deducted', build('KO')['debt_leases'].source)
 
     def test_peer_sources_name_what_they_use(self):   # M11
         cat = walmart()

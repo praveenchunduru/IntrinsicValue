@@ -2,6 +2,12 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
+## 0.5.3
+
+- The report separates the dates and definitions behind market and DCF multiples. Its growth tests distinguish a constant annual rate from a shift to the whole sales path.
+- The appendix distinguishes business lines from reported segments and includes dated monitoring tests alongside their conditional values.
+- Exhibit titles use the verified evidence table that supplied their facts. The reviewer also receives the filing metadata, the historical and forecast bases for comparison and the complete citation map.
+
 ## 0.5.2
 
 - The price test now says when the discount rate also determines the return on future investment. The calculator records that rule even if no rate matches the price.

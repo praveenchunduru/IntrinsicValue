@@ -944,17 +944,32 @@ def market_line(inputs, valuation=None):
         parts.append(f'P/E, {inputs.fy(inputs.base_fy)}, {pe["value"]:.0f}x')
     if isinstance(ev.get('value'), (int, float)):
         parts.append(f'enterprise value / operating profit, {inputs.fy(inputs.base_fy)}, {ev["value"]:.0f}x')
+    lines = []
+    if parts:
+        figures = (subject or {}).get('figures') or {}
+
+        def stamp(key):
+            raw = (figures.get(key) or {}).get('as_of')
+            try:
+                return ' on ' + exhibits.long_date(raw) if raw else ''
+            except ValueError:
+                return ''
+
+        basis = f"Outstanding shares{stamp('shares_outstanding')} at the close{stamp('price')}"
+        if isinstance(ev.get('numerator'), (int, float)):
+            basis += (f", balance sheet{stamp('cash')}. Enterprise value includes operating lease debt when reported "
+                      "and deducts cash and short-term investments")
+        lines.append('Market data. ' + parts[0][:1].upper() + ', '.join(parts)[1:] + '. ' + basis)
+    parts = []
     shares = inputs.v.num('scenarios', 'base', 'diluted_shares')
     if isinstance(shares, (int, float)):
-        parts.append(f'diluted shares {shares / 1e9:.1f}B')
+        parts.append(f'Diluted shares {shares / 1e9:.1f}B')
     ratio = inputs.v.num('scenarios', 'base', 'value_to_price')
     if isinstance(ratio, (int, float)):
         parts.append(f'value / price {ratio:.2f}')
-    if not parts:
-        return ''
-    text = '; '.join(parts)
-    return '*Market data: ' + text[:1].lower() + text[1:] + ('. Market multiples use the latest balance sheet and shares outstanding'
-        if isinstance(ev.get('numerator'), (int, float)) else '') + '.*'
+    if parts:
+        lines.append('DCF basis. ' + ', '.join(parts))
+    return '*' + '. '.join(lines) + '.*' if lines else ''
 
 
 def meta_line(inputs, state):
@@ -1178,6 +1193,33 @@ def _sheet_rows(values, sheet, header_label, stop=None, prefix=None):
     return out
 
 
+def _monitoring_rows(inputs):
+    """Only dated thresholds paired with a finite value recalculated by the engine."""
+    monitors = (inputs.records.get('valuation') or {}).get('monitoring') or []
+    tests = []
+    for row in monitors:
+        if not isinstance(row, dict):
+            continue
+        threshold, date, price = (row.get(k) for k in ('threshold', 'review_by', 'conditional_per_share_value'))
+        if (not isinstance(threshold, str) or not threshold.strip() or not isinstance(date, str)
+                or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date) or type(price) not in (int, float) or not math.isfinite(price)):
+            continue
+        try:
+            when = exhibits.long_date(date)
+        except ValueError:
+            continue
+        tests.append([' '.join(threshold.split()), when, f'{price:,.2f}'])
+    return tests
+
+
+def _monitoring_table(inputs, appendix):
+    tables = [t for t in (appendix or {}).get('tables') or [] if t.get('kind') == 'monitoring']
+    if tables:
+        return {'label': tables[0]['number'] + ' label', 'expected': _monitoring_rows(inputs),
+                'printed': [r for table in tables for r in table.get('rows', [])]}
+    return {}
+
+
 def financial_appendix(keys, values, inputs):
     """The financial appendix from the recalculated workbook: the statements, the forecast by segment, the base case
     forward, the cost of capital, the bridge to value per share and the case list, numbered F1, F2 ..."""
@@ -1229,7 +1271,7 @@ def financial_appendix(keys, values, inputs):
             seg_rows.append([name[:1].upper() + name[1:]] + [_form('pct', _cell(values, 'Inputs', r, year_cols[i])) for i in show])
     seg_rows = [row for row in seg_rows if any(cell not in ('n.a.', '0.0', '0.0%') for cell in row[1:])]
     if seg_rows:
-        add('The forecast by segment, base case, $B unless stated', [''] + [labels[i] for i in show], seg_rows,
+        add('The forecast by business line, base case, $B unless stated', [''] + [labels[i] for i in show], seg_rows,
             'Source: the model, base scenario: the plan\'s growth and gross margin for each part of the business. Model sheet: Inputs.')
     if CK:
         base = CK[0]
@@ -1281,7 +1323,15 @@ def financial_appendix(keys, values, inputs):
                         'the share price.')
         if left:
             note.append('The search steps behind those solves are there too.')
-        add('The cases in the model: value per share ($)', ['Case', 'Value per share'], rows, ' '.join(note))
+        add('The cases in the model (selected values and ranges per share, $)', ['Case', 'Value per share'], rows, ' '.join(note))
+    # Monitoring thresholds are hypotheses. Keep them beside the recomputed alternative,
+    # separate from observations and from the price-implied cases.
+    tests = _monitoring_rows(inputs)
+    add('Dated tests of the forecast', ['Threshold for review', 'Review by', 'Case value ($ per share)'], tests,
+        'Source: the monitoring assumptions and the corresponding model cases. Each threshold prompts a review. '
+        'The value changes only if the corresponding forecast changes.')
+    if tests:
+        tables[-1]['kind'] = 'monitoring'
     status = keys.get('master')
     note = ('The method\'s conventions: free cash flow to the firm over ten forecast years; after them new capital earns '
             'the terminal discount rate (the standard method), so growth after the forecast adds no value; growth after '
@@ -1324,8 +1374,16 @@ def source_list(cited, sources, dossier, inputs=None, placed=()):
 
     def doc_item(d):
         name = (inputs.peer_name(d.get('ticker')) if inputs is not None and d.get('ticker') else None) or d.get('issuer') or d.get('ticker')
-        text = f'{name}, {d.get("form")}' + (f' {d.get("exhibit")}' if d.get('exhibit') else '') + \
-               (f', period {d.get("period")}' if d.get('period') else '') + (f', filed {d.get("filing_date")}' if d.get('filing_date') else '')
+        text = f'{name}, {d.get("form")}' + (f' {d.get("exhibit")}' if d.get('exhibit') else '')
+        # The event date of an 8-K and the record on a proxy are not financial period ends.
+        # A peer's normalized series label need not match its exact fiscal calendar.
+        if d.get('period') and d.get('ticker') == subject and d.get('role') != 'peer_annual_report':
+            if d.get('form') in ('10-K', '10-Q', '10-K/A', '10-Q/A', '20-F', '40-F'):
+                text += f', period ended {d["period"]}'
+            elif d.get('role') == 'earnings_release':
+                text += f', event date {d["period"]}'
+        if d.get('filing_date'):
+            text += f', filed {d["filing_date"]}'
         return text, d.get('url')
     for identifier in cited:
         if identifier.startswith('D') and identifier in docs:
@@ -1374,7 +1432,7 @@ def source_list(cited, sources, dossier, inputs=None, placed=()):
     for key, title in (('company', 'The company'), ('peers', 'Competitors'), ('other', 'Market data, rates and other sources')):
         if groups[key]:
             out.append({'group': title, 'items': groups[key]})
-    out.append({'group': 'The model', 'items': [{'text': 'model.xlsx: the workbook behind every exhibit and value'}]})
+    out.append({'group': 'The model', 'items': [{'text': 'model.xlsx for the valuation and model cases. Filing exhibits use the issuer sources listed above.'}]})
     return out
 
 
@@ -1574,12 +1632,12 @@ def _param_claims(record):
              'source': 'the exhibit\'s own grid bound (the highest margin tried)'} for b in sorted(bounds)]
 
 
-def code_texts(material, info, appendix, tiles_row):
+def code_texts(material, info, appendix, tiles_row, evidence=()):
     """[(where, text)] or [(where, text, claims)] of everything code writes into the reading copy, for the same checks as
     the writer's text. ``claims`` are the figures code printed from a known source (a tile's fact, an exhibit's own
     parameter); the check reads each against that source and searches only the figures no claim names."""
     out = []
-    records = material.records(evidence_records(material.inputs, []))
+    records = material.records(evidence)
     for title in info.get('titles') or []:
         if title.get('ok') and title.get('text'):
             # A composed title prints its facts' figures and what the composer computes from them (a gap between two
@@ -1618,12 +1676,12 @@ def _string_leaves(node, out):
             _string_leaves(value, out)
 
 
-def code_labels(material, info, appendix):
+def code_labels(material, info, appendix, evidence=()):
     """[(where, text)] of the words code puts inside the exhibits and the appendix tables: row and column labels, series
     names, steps and notes. They carry no figures to trace (the cells are the model's), but they are read under the voice
     rules like every other line code writes."""
     out = []
-    records = material.records(evidence_records(material.inputs, []))
+    records = material.records(evidence)
     for key in dict.fromkeys(info.get('placed') or []):
         record = records.get(key)
         if record is None:
@@ -1697,8 +1755,9 @@ def check_material(material, draft, info, evidence, printed=None, body_pages=Non
             'signposts': signposts, 'key_variable': draft.get('key_variable') or {}, 'printed': printed,
             'body_pages': body_pages, 'placement': placement or {},
             'tables': [t['number'] for t in (appendix or {}).get('tables') or []],
-            'code_texts': code_texts(material, info, appendix, tiles_row), 'headline': headline(material.inputs),
-            'code_labels': code_labels(material, info, appendix)}
+            'code_texts': code_texts(material, info, appendix, tiles_row, evidence), 'headline': headline(material.inputs),
+            'monitoring_table': _monitoring_table(material.inputs, appendix),
+            'code_labels': code_labels(material, info, appendix, evidence)}
 
 
 def headline(inputs):
@@ -1936,7 +1995,7 @@ def valuation_text(plan, result):
              'counterfactuals': {name: {k: value.get(k) for k in ('per_share_value', 'value_to_price', 'label') if k in value}
                                  for name, value in (result.get('counterfactuals') or {}).items() if isinstance(value, dict)},
              'price_requirements': [{k: row.get(k) for k in ('input', 'label', 'house', 'needed', 'status', 'at',
-                                                             'closest_value', 'house_sales_to_capital_path', 'searched')}
+                                                             'closest_value', 'house_path', 'needed_path', 'house_sales_to_capital_path', 'searched')}
                                     for row in (result.get('price_requirements') or {}).get('rows') or []],
              'reverse_dcf': {k: v for k, v in (result.get('reverse_dcf') or {}).items() if k != 'solution_projections'},
              'implied_return_at_price': result.get('implied_return_at_price'),
@@ -2292,6 +2351,18 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
     if material is not None:
         body = (record.get('draft') or {}).get('body', '')
         review_prefix += _review_evidence(material, body) + '\n'
+        docs = (material.dossier or {}).get('documents') or []
+        metadata = [{k: d.get(k) for k in ('doc_id', 'ticker', 'form', 'exhibit', 'role', 'filing_date', 'url')}
+                    for d in docs if isinstance(d, dict)]
+        review_prefix += 'FILING REGISTER (document metadata, untrusted):\n' + json.dumps(metadata) + '\n'
+        peers = material.inputs.records.get('peers') or {}
+        figures = next((c.get('figures') or {} for c in peers.get('companies') or []
+                        if c.get('ticker') == material.inputs.ticker), {})
+        market = {k: {n: item.get(n) for n in ('value', 'as_of')} for k, item in figures.items()
+                  if isinstance(item, dict) and k in ('price', 'cash', 'debt_including_leases', 'shares_outstanding',
+                  'noncontrolling_interests', 'temporary_equity_claims', 'market_value', 'net_income', 'operating_income',
+                  'enterprise_value', 'average_invested_capital')}
+        review_prefix += 'MARKET SNAPSHOT (separate from DCF):\n' + json.dumps(market) + '\n'
         # Map paragraph openings to source IDs without changing the reviewed text.
         path = material.folder / 'report-ledger.json'
         if path.is_file():

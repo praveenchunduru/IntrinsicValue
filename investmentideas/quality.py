@@ -4016,6 +4016,15 @@ def _code_text_issues(material, pool):
     """What code writes, read like the writer's text: bans and internal words, dashes, and every figure traced."""
     from . import report_trace as RT
     items = []
+    # A threshold is an analyst assumption, never evidence of a reported amount.
+    # Verify every cell against the valuation, including the period and scenario price.
+    monitor = material.get('monitoring_table') or {}
+    thresholds = set()
+    if monitor:
+        if monitor['printed'] != monitor['expected']:
+            items.append('The printed monitoring tests differ from the valuation thresholds, dates or case values.')
+        else:
+            thresholds = {row[0] for row in monitor['expected']}
     for entry in material.get('code_texts') or []:
         where, text = entry[0], entry[1]
         claims = entry[2] if len(entry) > 2 else ()
@@ -4040,6 +4049,8 @@ def _code_text_issues(material, pool):
         b, d, v = _text_checks(text)
         items += [f'{where}: {x}' for x in b] + [f'{where}: dash "{x}"' for x in d] + [f'{where}: voice: {x}' for x in v]
         items += [f'{where}: {check}: {fragment}' for check, fragment in code_style_problems(where, text)]
+        if where == monitor.get('label') and text in thresholds:
+            continue  # This full threshold has already matched the corresponding input verbatim.
         # A descriptive label or note ("Revenue of $999.9B in FY2026") prints a figure like a sentence does: it is traced like one.
         # (The appendix tables' labels and notes; an exhibit's own labels are read from its facts, not traced here.)
         if pool is not None and len(text.split()) >= 3 and re.search(r'\d', text) and not str(where).startswith('label of Exhibit'):
