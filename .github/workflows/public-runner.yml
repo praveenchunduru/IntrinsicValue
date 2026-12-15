@@ -120,16 +120,45 @@ jobs:
           path: ${{ runner.temp }}/delivery/
           if-no-files-found: error
           retention-days: 30
-      - name: Retrieve the uploaded archive and require a valid digest
+      - name: Require the ID of this upload
+        env:
+          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      # A new artifact can take a few seconds to appear in the list.
+      # A rerun can have the same name as a prior upload. Only accept this ID.
+      - name: Retrieve this upload and require a valid digest
+        id: retrieve
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: IntrinsicValue-${{ env.EDITION }}-${{ github.sha }}
+          artifact-ids: ${{ steps.bundle.outputs.artifact-id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/downloaded
           digest-mismatch: error
+      - name: Allow the new upload to appear
+        if: steps.retrieve.outcome == 'failure'
+        run: sleep 15
+      - name: Retry the same ID in a clean directory and require a valid digest
+        id: retry
+        if: steps.retrieve.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.bundle.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/retried
+          digest-mismatch: error
       - name: Check every downloaded byte and reproduce both models outside the checkout
+        env:
+          FIRST: ${{ steps.retrieve.outcome }}
+          RETRY: ${{ steps.retry.outcome }}
         run: |
-          diff -r "$RUNNER_TEMP/delivery" "$RUNNER_TEMP/downloaded"
-          cd "$RUNNER_TEMP/downloaded"
+          case "$FIRST/$RETRY" in
+            success/skipped) verified="$RUNNER_TEMP/downloaded" ;;
+            failure/success) verified="$RUNNER_TEMP/retried" ;;
+            *) echo "No verified download for this upload" >&2; exit 1 ;;
+          esac
+          diff -r "$RUNNER_TEMP/delivery" "$verified"
+          cd "$verified"
           jq -e --arg sha "$GITHUB_SHA" '.revision == $sha' manifest.json
           for ticker in KO AAPL; do
             intrinsicvalue --revalue "$ticker/assumptions.json" --output "$RUNNER_TEMP/repriced/$ticker"
