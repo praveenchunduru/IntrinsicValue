@@ -1878,12 +1878,12 @@ def peer_multiples(inp, ctx):
         # A bank's debt is part of its operations: enterprise value is not meaningful, so only the earnings multiple is shown.
         cols = cols[:1]
     data, facts, by_col = [], [], {c[0]: [] for c in cols}
-    day = long_date(inp.records["peers"]["valuation_date"])
-    close = f'at the {day} close'
+    close = ex.peer_close(inp)
     price_close = f'at the {long_date(inp.price_date)} close'
     for c in rows:
         name = inp.peer_name(c['ticker'])
         mine = c['ticker'] == inp.ticker
+        observed = price_close if mine else ex.peer_close(inp, c)
         line = [f'**{name}**' if mine else name]
         for label, key in cols:
             if mine:
@@ -1895,8 +1895,8 @@ def peer_multiples(inp, ctx):
                 continue
             line.append(F(value, 'x1' if 'invested' in key else 'x0', mine))
             noun, of = MULTIPLE_WORDS[key]
-            facts.append(level(label.lower().replace('operating profit', 'operating income'), value, 'x', f'latest fiscal year, price at the {day} close', name,
-                               'latest fiscal year', measure='ratio', noun=noun, of=of, when=price_close if mine else close))
+            facts.append(level(label.lower().replace('operating profit', 'operating income'), value, 'x', f'latest fiscal year, price {observed}', name,
+                               'latest fiscal year', measure='ratio', noun=noun, of=of, when=observed))
             by_col[label].append((name, value))
         if not inp.is_financial():
             roic5 = inp.p(c['ticker'], 'figures', 'return_on_invested_capital_five_year_average', 'value')
@@ -1948,7 +1948,7 @@ def peer_multiples(inp, ctx):
     return Exhibit('peer_multiples', 'What the market pays, and what the model values imply', form='table', primitive='table',
                    args={'head': head, 'rows': data}, table_spec={'bold_rows': [i for i, r in enumerate(data) if isinstance(r[0], str) and r[0].startswith('**')]},
                    data={'columns': head, 'rows': data},
-                   subtitle=f'Latest fiscal year; prices at the {day} close',
+                   subtitle=f'Latest fiscal year; peer prices {close}',
                    source=source_line(inp, ['peers', 'model'], ['Peers'], note), sheets=['Peers'], units='x', facts=facts)
 
 
