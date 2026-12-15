@@ -1,5 +1,17 @@
 # Regression evaluations
 
+The [memo tests](../tests/public_runner/test_decision_memo.py) reprice
+all six combinations of business risk and terminal returns using a second
+cash-flow calculation. They also guard two presentation errors found in
+review. Segment disclosures can overlap, so a precise reconciliation
+cannot be inferred from displayed rows. A deduction that includes retiree
+health liabilities must describe those as well as pension liabilities.
+The [filing tests](../tests/public_runner/test_primary_focus.py) check
+that a generic mention of tax risk does not crowd out the quantified
+disclosure. The [equity bridge tests](../tests/public_runner/test_stab_truth.py)
+check both single and multiple investment categories for unsupported
+claims of additional surplus.
+
 Treat a live failure as an evaluation case once it can be reproduced. Record the
 code revision, entry point, saved run state, expected outcome, and observed
 outcome. For a runner launched elsewhere, record the module path it actually

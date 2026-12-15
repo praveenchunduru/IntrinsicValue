@@ -305,6 +305,8 @@ _FOCUS_HEADINGS = (
      r'contractual\s+obligations(?:\s+and\s+commitments)?)[ \t]*$'),
     ('property and equipment', 1000, 1,
      r'(?im)^[ \t]*(?:note\s+\d+[a-z]?\s*[–—\-:.]\s*)?property,?\s+(?:plant,?\s+)?and\s+equipment(?:,?\s+net)?[ \t]*$'),
+    ('operating cash flow drivers', 1600, 1,
+     r'(?im)^[ \t]*(?:cash\s+flows?\s+from\s+)?operating\s+activities[ \t]*$'),
 )
 # A lease note puts its not-yet-commenced amount after the maturity table, past
 # a heading window (Microsoft: "had not yet commenced of $329.1 billion"), so
@@ -312,6 +314,12 @@ _FOCUS_HEADINGS = (
 _FOCUS_PHRASES = (
     ('leases signed but not yet commenced', 400, 600,
      r'(?i)\b(?:not\s+yet|have\s+not|had\s+not|has\s+not)\s+(?:yet\s+)?commenced\b'),
+    ('contingent income tax exposure', 1200, 1100,
+     r'(?i)\b(?:incremental|additional|potential)\s+(?:income\s+)?tax(?:es)?\s+and\s+interest\s+liabilit(?:y|ies)\b'),
+    ('operating charge composition', 160, 1250,
+     r'(?i)\b(?:recorded|recognized|incurred)\s+(?:other\s+)?(?:operating|restructuring|impairment)\s+charges?\s+of\b'),
+    ('change in consolidation scope', 500, 800,
+     r'(?i)\b(?:will|expect(?:s)?\s+to|agreed\s+to)\s+deconsolidate\b'),
 )
 _FOCUS_LIMIT = 16000
 
@@ -348,8 +356,9 @@ def archive_focus_excerpts(document):
     ``_FOCUS_LIMIT`` text characters are returned. This is selected evidence, not full review of the
     archive, and no heading or missing disclosure is invented. Margin, inventory,
     purchase-commitment, repurchase, lease, commitment and property disclosures
-    are selected the same way, plus the first sentence stating leases signed but
-    not yet commenced. Substantive repeated headings rank above contents entries,
+    are selected the same way. Targeted passages capture quantified commitments,
+    tax contingencies, operating charges and changes in consolidation scope.
+    Substantive repeated headings rank above contents entries,
     including later MD&A text.
     """
     if not isinstance(document, str):
@@ -398,10 +407,16 @@ def archive_focus_excerpts(document):
             if len(selected) >= count:
                 break
     for label, before, after, pattern in _FOCUS_PHRASES:
-        # The first stated amount: a later repetition adds nothing.
+        # Prefer a quantified disclosure over a generic risk-factor mention
+        # followed by an unrelated dollar amount in a later paragraph.
         for match in re.finditer(pattern, cleaned):
             start, end = max(0, match.start() - before), min(len(cleaned), match.end() + after)
-            if re.search(r'\$\s?\d', cleaned[match.start():end]) and _has_prose_sentence(cleaned[start:end]):
+            if label == 'contingent income tax exposure' and not re.match(
+                    r'[^.!?]{0,220}\$\s?\d', cleaned[match.end():end]):
+                continue
+            # A planned disposal can be quantified as a retained stake alone.
+            amount = r'\$\s?\d|\d\s?%' if label == 'change in consolidation scope' else r'\$\s?\d'
+            if re.search(amount, cleaned[match.start():end]) and _has_prose_sentence(cleaned[start:end]):
                 windows.append((start, end, label))
                 break
 

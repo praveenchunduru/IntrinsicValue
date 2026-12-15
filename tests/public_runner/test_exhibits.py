@@ -412,13 +412,20 @@ class ComposedTitles(unittest.TestCase):
 
     def test_the_reviewers_titles_as_claims(self):
         """Review 2's Walmart titles as claims (fixture from fix2/titles_claims.py): false ones refused or impossible, true ones composed."""
+        # The title probes specify a common November 25 close. Their trimmed
+        # input omits price observations, so supply that premise explicitly.
+        peers = records('WMT')['peers']
+        for row in peers['companies']:
+            if row['status'] == 'included':
+                row['figures'].setdefault('price', {})['as_of'] = '2026-11-25'
+        cat = build('WMT', cases=True, peers=peers)
         with open(FIXTURES / 'claims_review2_wmt.json', encoding='utf-8') as handle:
             probes = json.load(handle)
         wrong = []
         for probe in probes:
             if probe['claim'] is None:
                 continue
-            title = walmart()[probe['key']].compose_title(probe['claim'])
+            title = cat[probe['key']].compose_title(probe['claim'])
             if probe['result'] == 'refused':
                 if title.ok:
                     wrong.append((probe['why'], title.text))
@@ -554,6 +561,23 @@ class ReviewOneFixes(unittest.TestCase):
             self.assertNotIn('prices at', cat[key].source, key)
         self.assertIn('fifteen fiscal years', cat['peer_capex'].source)
         self.assertIn('prices at', cat['peer_multiples'].source)
+
+    def test_peer_multiples_use_the_observed_close_even_before_the_market_opens(self):
+        peers = records('KO')['peers']
+        peers['valuation_date'] = '2026-11-30'
+        rows = [r for r in peers['companies'] if r['status'] == 'included' and r['ticker'] != 'KO']
+        for row in rows:
+            row.setdefault('figures', {}).setdefault('price', {})['as_of'] = '2026-11-27'
+        exhibit = build('KO', peers=peers)['peer_multiples']
+        self.assertIn('November 27, 2026 close', exhibit.subtitle)
+        self.assertIn('November 27, 2026 close', exhibit.source)
+        self.assertNotIn('November 30, 2026 close', str(exhibit.facts))
+        rows[0]['figures']['price']['as_of'] = '2026-11-25'
+        mixed = build('KO', peers=peers)['peer_multiples']
+        self.assertIn('on or before November 30, 2026', mixed.subtitle)
+        self.assertIn('November 27, 2026 close', str(mixed.facts))
+        rows[0]['figures']['price'].pop('as_of')
+        self.assertNotIn('November 30, 2026 close', build('KO', peers=peers)['peer_multiples'].source)
 
     def test_minor_findings(self):
         history = records('WMT')['history']
@@ -894,6 +918,18 @@ def fee_table(**changes):
 class EvidenceTables(unittest.TestCase):
     def setUp(self):
         self.inputs = exhibits.Inputs(**records('WMT'))
+
+    def test_indexed_columns_with_a_shared_row_suffix_stay_on_the_named_line(self):
+        labels = ['Concentrate operations', 'Finished product operations']
+        quotes = ['Concentrate operations $ 100 $ 200 $ 300', 'Finished product operations 10 20 30']
+        def check(quote, row, index, amount):
+            return exhibits._quote_belongs(quote, amount * 1e6, 'usd', labels[row], [labels[1-row]],
+                                           {'quote_unit': 'M', 'quote_index': index})
+        self.assertIsNone(check(quotes[0], 0, 2, 300))
+        self.assertIsNone(check(quotes[1], 1, 2, 30))
+        self.assertIsNotNone(check(' '.join(quotes), 0, 5, 30))
+        self.assertIsNotNone(check(quotes[1], 0, 2, 30))
+        self.assertIsNotNone(check(quotes[0], 0, 1, 300))
 
     def test_a_sourced_table_becomes_a_record(self):
         record, problems = exhibits.evidence_exhibit(fee_table(), self.inputs)

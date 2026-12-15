@@ -2823,6 +2823,19 @@ def long_date(day):
     return f'{MONTHS[day.month - 1]} {day.day}, {day.year}'
 
 
+def peer_close(inp, company=None):
+    """The comparison date can fall before the opening bell, on a weekend or on a holiday."""
+    cutoff = inp.records['peers']['valuation_date']
+    companies = [company] if company is not None else [r for r in inp.peers_included() if r['ticker'] != inp.ticker]
+    dates = {((r.get('figures') or {}).get('price') or {}).get('as_of') for r in companies}
+    if len(dates) == 1:
+        day = next(iter(dates))
+        if isinstance(day, str) and day and day <= cutoff:
+            return f'at the {long_date(day)} close'
+    noun = 'close' if company is not None else 'closes'
+    return f'at the latest {noun} on or before {long_date(cutoff)}'
+
+
 def month_label(day):
     day = date.fromisoformat(str(day)[:10])
     return f'{MONTHS[day.month - 1]} {day.year}'
@@ -3050,7 +3063,7 @@ def source_line(inp, documents, sheets, note=None, span=None):
             latest = "each company's annual report for its latest fiscal year"
             text = {'peers': latest, 'peers_latest': latest, 'peers_history': span, 'peers_both': span}[item] + ', as reported to the SEC'
             if item == 'peers' and day:
-                text += f'; prices at the {long_date(day)} close from Yahoo Finance'
+                text += f'; peer prices {peer_close(inp)} from Yahoo Finance'
             phrases.append(text)
         elif item == 'model':
             phrases.append(f"the model of {inp.name}, valued {long_date(inp.v.raw('valuation_date'))}")
@@ -3670,6 +3683,11 @@ def _quote_belongs(quote, value, kind, label, others, cell, signed=True):
             return f'{value!r} is not number {index} of the quote'
         before = norm[:chosen['start']]
         anchor = max((m.end() for w in own for m in re.finditer(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', before)), default=None)
+        # Distinct rows can share their last word ("Concentrate operations"
+        # and "Finished product operations"). Anchor an exact contiguous
+        # label at its end. Still reject any intervening row after that label.
+        full = re.finditer(r'(?<![a-z0-9])' + re.escape(_norm(label).strip()) + r'(?![a-z0-9])', before)
+        anchor = max((m.end() for m in full), default=anchor)
         if anchor is None or re.search(r'[a-z]{3,}', re.sub(r'\b(?:billion|million|thousand|percent|bps?|basis|points?|times)\b', ' ', before[anchor:])):
             return 'the chosen number does not follow the row\'s line in the quote'
         return None

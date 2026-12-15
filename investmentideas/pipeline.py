@@ -4790,6 +4790,24 @@ def _stale_bridge_rows(plan, result, style, sources, scale, decimals):
     return rows
 
 
+def _benefit_label(item):
+    """Label only the plan types whose liabilities enter the equity bridge."""
+    plans={line.get('plan') for line in item.get('liability_lines') or []}
+    if item.get('group')=='combined_including_postemployment':
+        subject='pension, other postretirement and postemployment liabilities'
+    elif plans=={'postemployment'}:
+        subject='postemployment liabilities'
+    elif plans=={'pension_plans'}:
+        subject='unfunded pension obligations'
+    elif plans=={'other_postretirement_plans'}:
+        subject='other postretirement liabilities'
+    elif plans:
+        subject='pension and other postretirement liabilities'
+    else:
+        subject='defined-benefit liabilities'
+    return f'Less {subject}, before tax'
+
+
 def _equity_bridge_parts(plan, result, style, sources=None):
     """Base-case enterprise value to value per share, each line with its source and basis: (lines, notes).
 
@@ -4846,7 +4864,7 @@ def _equity_bridge_parts(plan, result, style, sources=None):
                 notes.append(_Specific(f'Preferred stock with a carrying value of {style.amount(item["carrying_value_not_deducted"])} '
                              'is counted through conversion shares in the dilutive increment.'))
             elif name=='defined_benefit_obligations':
-                rows.append([label,money(item['value']),'underfunded plans'+_cite(item.get('source_refs'))])
+                rows.append([_benefit_label(item),money(item['value']),'recognized liabilities'+_cite(item.get('source_refs'))])
                 if item.get('overfunded_plan_assets'):
                     notes.append(_Specific(f'Overfunded plan assets of {style.amount(item["overfunded_plan_assets"])} are not credited.'))
             else:
@@ -4894,16 +4912,14 @@ def _equity_bridge_parts(plan, result, style, sources=None):
     excluded=(((plan or {}).get('net_debt_bridge') or {}).get('cash_coverage') or {}).get('excluded_reported_categories') or []
     excluded=[item for item in excluded if isinstance(item,dict) and _finite_number(item.get('value'))]
     if excluded:
-        # No overlap is asserted: the run's figures do not establish one (memo audits, 2026-11-28). The cap is the
-        # lines' own carrying value, which no overlap can raise.
-        total=sum(item['value'] for item in excluded)
+        # A category left out of this bridge may be part of a balance already
+        # counted or needed in operations. It establishes no incremental surplus.
         named=_words_list(f'{item.get("label")} of {style.amount(item["value"])}{_cite(item.get("source_refs"))}'
                           for item in excluded)
         many=len(excluded)>1 or str(excluded[0].get('label') or '').endswith('s')
-        notes.append(_Specific(f'Reported {named} {"are" if many else "is"} left out of the bridge under the house rule '
-                               'for which cash and investment lines it uses. Leaving '
-                               f'{"them" if many else "it"} out understates equity value by at most '
-                               f'{"their combined" if len(excluded)>1 else "their" if many else "its"} carrying value, {style.amount(total)}.'))
+        notes.append(_Specific(f'Reported {named} {"are" if many else "is"} excluded as separate additions. '
+                               'The evidence does not establish how much is surplus to operations and distinct '
+                               'from assets already counted.'))
     if assets or components is not None:
         notes.append('Claims and investments are carrying values on the balance-sheet date of net debt. A category with '
                      'no reported concept is zero by assumption.')
@@ -6123,6 +6139,8 @@ def _appendix_parts(plan, result, sources=None):
         funding=decision_memo.rate_test(result,warning_only=True)
         if funding:
             lines+=['',funding]
+        if result.get('durable_returns_test'):
+            lines+=['']+decision_memo.durable_returns(result)
     notes=['Tables and the first page are computed by code from the editable assumptions in assumptions.json; '
            'cashflows.csv and sensitivity.csv hold the calculations. The prose is written by one model and reviewed by another.',
            'Amounts are whole currency units and actual share counts before display rounding.',CHANGE_NOTE]
@@ -7945,6 +7963,12 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             if reserve_cached:
                 # Not part of the stage key: it changes the reservation, not the request.
                 extra['reserve_cached']=True
+            if name == 'report_draft':
+                def writer_call(stage, text, limit):
+                    return router.complete(stage,model,text,max_tokens=limit,web=web,**extra)
+                value=report_stage.writer_completion(state,cache,prompt,tokens,writer_call,checkpoint,progress)
+                state['stages'][cache]=value
+                return value
             try:
                 value=router.complete(name,model,prompt,max_tokens=tokens,web=web,**extra)
             except core.ReasoningExhausted:
@@ -8094,6 +8118,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 '\nOpen with the operating disagreement that matters most. Explain how the customer, competitor '
                 'or supplier can change the economics. Test the price path against a comparable base rate. '
                 'Use growth_margin_test to distinguish a change in sales alone from the full bull or bear case. '
+                'When durable_returns_test is supplied, test whether the evidence supports both a flat cost of '
+                'capital and persistent returns above cost. State how that changes the growth needed at the price. '
                 'Trace the winning argument through investment, incremental returns and the duration of the advantage. '
                 'Size the best contrary case and give a dated observation that would reverse the conclusion. '
                 'If the evidence cannot distinguish the paths, identify the missing observation.'+

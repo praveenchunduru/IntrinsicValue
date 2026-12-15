@@ -63,6 +63,41 @@ def joint_test(result):
     return lines
 
 
+def durable_returns(result):
+    """Show the price argument when risk and returns on new capital change together."""
+    test = result.get('durable_returns_test')
+    if not test:
+        return []
+    share = ms.Style(result['currency']).per_share
+    start = _rate(test['initial_rate'])
+    rows = []
+    for row in test['rows']:
+        path = f'{start} to {_rate(row["terminal_rate"])}' if row['discount_path'] == 'base' else f'Flat {start}'
+        if row['status'] == 'rate_at_or_below_growth':
+            cells = ['–', '–', 'Rate at or below growth']
+        elif row['status'] == 'not_calculated':
+            cells = ['–', '–', 'Unavailable']
+        else:
+            growth = ' or '.join(_pct(g) for g in row['growth_solutions'])
+            cells = [_pct(row['reinvestment_rate']), share(row['per_share_value']), growth or 'No match found']
+        rows.append([path, _rate(row['terminal_return']), *cells])
+    lines = ['### What if business risk and excess returns persist?', '',
+             f'Keep forecast sales and try two discount paths. On each path, vary what new capital earns after '
+             f'year {test["years"]}. Each case funds {_rate(test["terminal_growth"])} perpetual growth. '
+             'The last column replaces forecast growth with the constant annual rate needed to match the price, '
+             'keeping base margins and capital efficiency.', '']
+    lines += _table(['Cost of capital', 'Terminal return', 'Profit reinvested in perpetuity',
+                     'Value per share', 'Sales growth at price'], rows)
+    lines += ['', 'A lower discount rate raises the value of each future dollar. A higher return lets the business '
+              'keep more of those dollars at the same growth rate. The effects interact. '
+              'Returns above cost require an advantage that survives competition indefinitely. '
+              'The growth search covers −50% to 50% a year.']
+    if any(row.get('narrow_spread') for row in test['rows']):
+        lines.append('The terminal discount rate in at least one fixed-return case sits within two points of '
+                     'perpetual growth. Small changes there can move the value sharply.')
+    return lines
+
+
 def _price(plan, result, style):
     base = result['scenarios']['base']
     reverse = result.get('reverse_dcf') or {}
@@ -314,6 +349,8 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
         rates = rate_test(result)
         if rates:
             lines += ['', rates]
+        if result.get('durable_returns_test'):
+            lines += [''] + durable_returns(result)
     else:
         lines += ['', 'No quote is available for a price comparison.']
     lines += [''] + _economics(plan, result, style) + [''] + _monitoring(result, style, sources)

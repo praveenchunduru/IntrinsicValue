@@ -486,8 +486,12 @@ class Builder(object):
             rows['PP'] = ('PP', 'Peer figures as peers.collect_peers reads them from company facts', 'SEC, EDGAR',
                           files.get('peers') or 'peers.json', self.peers.get('valuation_date'), ((self.peers.get('retrieved_at') or '')[:10]) or None,
                           'Every typed figure on Peers but the market rows; the row of IDs names each company')
-            rows['PM'] = ('PM', 'Closing prices on %s from Yahoo Finance daily charts, saved in the peer pull' % self.peers.get('valuation_date'),
-                          'Yahoo Finance', files.get('peers') or 'peers.json', self.peers.get('valuation_date'),
+            closes = {((c.get('figures') or {}).get('price') or {}).get('as_of')
+                      for c in self.peers.get('companies') or [] if c.get('status') == 'included'}
+            day = next(iter(closes)) if len(closes) == 1 else None
+            timing = 'on ' + day if day else 'on or before %s' % self.peers.get('valuation_date')
+            rows['PM'] = ('PM', 'Closing prices %s from Yahoo Finance daily charts, saved in the peer pull' % timing,
+                          'Yahoo Finance', files.get('peers') or 'peers.json', day,
                           ((self.peers.get('retrieved_at') or '')[:10]) or None, 'Market rows on Peers')
         if getattr(self, 'latest', None):
             lt = self.latest

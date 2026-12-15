@@ -7,12 +7,68 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from investmentideas import decision_memo as memo, memo_html, pipeline, quality, valuation, web
+from investmentideas import decision_memo as memo, evidence_tables, memo_html, pipeline, quality, valuation, web
 from tests.public_runner.test_valuation import plan
 from tools import deliver_memos, public_memos
 
 
 class JointEconomicsTests(unittest.TestCase):
+    def test_benefit_label_describes_what_was_deducted(self):
+        for types, expected in [
+                (['pension_plans'], 'unfunded pension obligations'),
+                (['other_postretirement_plans'], 'other postretirement liabilities'),
+                (['pension_plans']*2 + ['other_postretirement_plans']*2, 'pension and other postretirement liabilities'),
+                (['combined_plans'], 'pension and other postretirement liabilities'),
+                (['postemployment'], 'postemployment liabilities'),
+                ([], 'defined-benefit liabilities')]:
+            item = {'liability_lines': [{'plan': name} for name in types]}
+            self.assertEqual(pipeline._benefit_label(item), f'Less {expected}, before tax')
+
+    def test_joint_rates_recompute_investment_and_discount_each_flow(self):
+        p, r, _ = deliver_memos.example('KO')
+        base = r['scenarios']['base']
+        given = p['scenarios']['base']
+        panel = {row['name']: row['per_share_value'] for row in r['convention_panel']['rows']}
+        rows = r['durable_returns_test']['rows']
+        self.assertEqual(len(rows), 6)
+        for row, value in zip(rows, (base['per_share_value'], panel['terminal_return_15_percent'],
+                                     panel['terminal_return_25_percent'], panel['constant_initial_rate'])):
+            self.assertAlmostEqual(row['per_share_value'], value)
+        self.assertAlmostEqual(rows[0]['growth_solutions'][0], r['price_attribution']['constant_annual_growth'])
+        for row in rows:
+            ret, rate = row['terminal_return'], row['terminal_rate']
+            self.assertAlmostEqual(row['reinvestment_rate'], base['terminal_growth'] / ret)
+            growth, = row['growth_solutions']
+            for sales_path, target in ((given['growth_rates'], row['per_share_value']), ([growth]*10, p['market_price'])):
+                pv, sales = 0, p['actuals']['revenue']
+                factor = (1 + base['initial_rate']) ** base['stub_years']
+                for year, growth_rate in enumerate(sales_path):
+                    new_sales = sales * (1 + growth_rate)
+                    nopat = new_sales * given['ebit_margins'][year] * (1 - given['tax_rate'])
+                    capital = (new_sales - sales) / given['sales_to_capital'][year]
+                    factor /= 1 + (rate if row['discount_path'] == 'flat' else r['discounting']['base_rate_path'][year])
+                    pv += (nopat - capital) * factor * (1 - base['stub_years'] if not year else 1)
+                    sales = new_sales
+                pv += nopat * factor * (1 - base['terminal_growth']/ret) / (rate - base['terminal_growth'])
+                equity = pv - base['net_debt'] + base['nonoperating_assets'] - base['other_equity_claims']
+                self.assertAlmostEqual(equity / base['diluted_shares'], target, places=6)
+        self.assertNotIn('durable_returns_test', deliver_memos.example('AAPL')[1])
+
+    def test_overlapping_segments_never_assert_an_unverified_reconciliation(self):
+        source = next(s for s in deliver_memos.load('KO', 'sources') if s.get('breakdown_tables'))
+        tables = source['breakdown_tables']
+        for total in (47_941_000_000, 52_000_000_000, None):
+            lines, _ = evidence_tables.breakdown_markdown(tables, source['id'],
+                consolidated_revenue={'2025-12-31': total})
+            text = '\n'.join(lines)
+            self.assertIn('Segment rows can overlap', text)
+            self.assertNotIn('shown sum to', text)
+            self.assertNotIn('$865M', text)
+            if total == 47_941_000_000:
+                self.assertIn('Consolidated revenue for the year ended 2025-12-31 was $47.9B', text)
+            if total is None:
+                self.assertNotIn('Consolidated revenue for the year ended', text)
+
     def test_reprice_without_the_solver(self):
         # Unlike a full bull/bear, substitute sales only. Different margin, tax,
         # reinvestment, discount and terminal assumptions must stay behind.
@@ -174,7 +230,8 @@ class DeliveryTests(unittest.TestCase):
             for ticker in ('AAPL', 'KO'):
                 html = (out / ticker / 'memo.html').read_text()
                 self.assertIn('Year 10 margin at price', html)
-                self.assertEqual(html.count('<table>'), 2)
+                self.assertEqual(html.count('<table>'), 3 if ticker == 'KO' else 2)
+                self.assertEqual('business risk and excess returns persist' in html, ticker == 'KO')
                 self.assertIn('https://www.sec.gov/Archives/', html)
                 self.assertIn('Content-Security-Policy', html)
             with self.assertRaises(FileExistsError):

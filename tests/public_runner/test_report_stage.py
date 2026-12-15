@@ -20,6 +20,84 @@ HERE = Path(__file__).resolve().parent
 FIX = HERE / 'fixtures' / 'report' / 'KO'
 
 
+class WriterContinuation(unittest.TestCase):
+    def setUp(self):
+        self.state = {'report': {}, 'ledger': []}
+        self.calls = []
+        lines = [f'## {n}. Topic {{#{kind}}}\n\nParagraph {n}.' for n, kind in enumerate(W.KIND_NAMES, 1)]
+        split = W.KIND_NAMES.index('management')
+        self.first = '<<<REPORT\n# Test\n\n[[tiles]]\n\n[[contents]]\n\n' + '\n\n'.join(lines[:split])
+        self.partial = self.first + '\n\n' + lines[split].split('\n')[0] + '\n\nUnfinished claim'
+        self.tail = ('<<<REPORT\n' + '\n\n'.join(lines[split:]) + '\n\n## Appendix A. Timeline\n\n'
+                     '[[financial-appendix]]\nREPORT>>>\n<<<DATA\n{"key_variable":{"term":"margin"}}\nDATA>>>')
+        self.saved = []
+
+    def send(self, stage, prompt, limit):
+        self.calls.append((stage, limit))
+        if len(self.calls) == 1:
+            self.state['ledger'].append(dict(stage=stage, status='incomplete', finish_reason='length',
+                                              partial_response=self.partial, charged_or_reserved_usd=2.5))
+            raise pipeline.core.LengthLimited('cutoff')
+        if stage == 'report_continuation':
+            self.assertIn('Paragraph 1.', prompt)
+            self.assertNotIn('Unfinished claim', prompt)
+        if isinstance(self.tail, Exception):
+            raise self.tail
+        return self.tail
+
+    def write(self, request='request'):
+        return R.writer_completion(self.state, request, 'write', 60000, self.send,
+                                   lambda: self.saved.append(copy.deepcopy(self.state)), lambda _: None)
+
+    def test_only_tail_retried_at_original_limit_and_checked_as_one_body(self):
+        draft = W.parse_writer(self.write())
+        self.assertEqual(self.calls, [('report_draft', 60000), ('report_continuation', 60000)])
+        self.assertEqual(tuple(s[1] for s in W.numbered_sections(draft['body'])), W.KIND_NAMES)
+        self.assertNotIn('Unfinished claim', draft['body'])
+        self.assertEqual(draft['body'].count('# Test'), 1)
+        self.assertNotIn('interrupted_writer', self.state['report'])
+
+    def test_resumed_after_refusal_preserves_ledger_and_never_repeats_opening(self):
+        answer, self.tail = self.tail, pipeline.core.BudgetExceeded('budget')
+        with self.assertRaises(pipeline.core.BudgetExceeded):
+            self.write()
+        self.state, self.tail = self.saved[-1], answer
+        self.assertIn('interrupted_writer', self.state['report'])
+        self.assertIn('Paragraph 1.', self.write())
+        self.assertEqual([s for s, _ in self.calls], ['report_draft', 'report_continuation', 'report_continuation'])
+        self.assertEqual(self.state['ledger'][0]['charged_or_reserved_usd'], 2.5)
+
+    def test_changed_evidence_or_damaged_text_does_not_reuse_prior_sections(self):
+        self.tail = pipeline.core.BudgetExceeded('budget')
+        with self.assertRaises(pipeline.core.BudgetExceeded):
+            self.write()
+        self.tail = 'a new draft'
+        prior = copy.deepcopy(self.state)
+        self.assertEqual(self.write('different'), self.tail)
+        self.assertEqual(self.calls[-1][0], 'report_draft')
+        self.state = prior
+        self.state['ledger'][0]['partial_response'] += ' added'
+        self.assertEqual(self.write(), self.tail)
+        self.assertEqual(self.calls[-1][0], 'report_draft')
+
+    def test_unordered_missing_or_truncated_completion_cannot_be_a_draft(self):
+        valid = self.tail
+        for tail in (valid.replace('{#capital}', '{#management}'), valid.replace('[[financial-appendix]]', ''),
+                     valid.replace('## 12.', '## 11.'), valid[:-9], valid.replace('<<<REPORT', '<<<REPORT\n# Test')):
+            self.tail = tail
+            with self.assertRaises(R.ReportStageError):
+                self.write()
+        self.assertEqual(sum(name == 'report_draft' for name, _ in self.calls), 1)
+
+    def test_early_or_ambiguous_cutoff_keeps_the_existing_single_retry(self):
+        self.partial = self.first
+        self.tail = 'complete reply'
+        self.assertEqual(self.write(), self.tail)
+        self.assertEqual(self.calls, [('report_draft', 60000), ('report_draft', 105000)])
+        self.assertIsNone(W.interrupted_body(self.partial.replace('## 3.', '## 2.')))
+        self.assertIsNone(W.interrupted_body('<<<DATA\n{}'))
+
+
 def load(name):
     with gzip.open(FIX / f'{name}.json.gz', 'rt', encoding='utf-8') as handle:
         return json.load(handle)
