@@ -2,11 +2,15 @@
 
 **Open-source equity valuation built to a hedge-fund research standard.**
 
-Enter a ticker. Get a discounted cash flow valuation, a long-form research report with its
+Enter a ticker. Get an investment memo, a discounted cash flow valuation, a research report with its
 Excel model and every source linked, in under an hour, for an estimated $4 to $8 in model fees.
 
 **Not investment advice.** Research and education only. Language models write the report
 and make mistakes. Do your own work before you invest.
+
+Read the historical [Coca-Cola](examples/decision-memos/KO.md) and
+[Apple](examples/decision-memos/AAPL.md) examples or download the
+[tested package and models](docs/memo-delivery.md).
 
 ## Get started
 
@@ -35,7 +39,7 @@ when configured.
 [Web requests and the public archive](docs/web-memo-requests.md)
 
 - **Companies:** US domestic 10-K filers that report like an operating company. Banks, insurers, other financials, REITs, utilities, partnerships, foreign filers, SPAC-born registrants, merger successors and Up-C structures are refused before any paid call, with the reason.
-- **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. `--memo` also writes the earlier, shorter memo for comparison.
+- **Output:** keep the window open until the run ends. It prints the value, the cost and the paths to `report.html`, `report.pdf` (when Chrome is installed) and `model.xlsx`. Open `memo.html` for the short investment case. Use `--memo` for a separately written and reviewed memo with appendices.
 - For automation, use `--require-final`. An unfinished review then returns exit code 2. Check the valuation date notice before comparing a fiscal year-end value with a later market quote.
 - **Past runs:** `--list` shows each run's date, value, cost and report.
 - **Rerun:** an unfinished run resumes automatically within 24 hours. For an older run, use the [`--resume` name](docs/reference.md#editable-auditable-output) shown by `--list` in the original workspace. `--dry-run` checks inputs for free.
@@ -53,7 +57,8 @@ The rules follow best practice from leading investors and valuation experts.
 - **Discount rate:** current implied equity risk premium and industry betas, moving to market-average risk by year ten.
 - **Growth:** paid for with reinvestment. R&D counts as investment.
 - **Terminal value:** new investment earns its cost of capital. Growth equals the risk-free rate.
-- **Cases:** the base case is the headline. Bear and bull are unweighted stress cases.
+- **Cases:** the base case is the headline. Bear and bull are unweighted stress cases in new house forecasts.
+- **Price test:** hold capital efficiency and rates fixed. Compare the revenue growth needed at base margins with historical outcomes. Then solve for the margin needed on three different sales paths.
 - **Benchmark:** a stylized S&P 500 values at about 0.80 of its price under the same rules (November 2026).
 - **Report:** written from the company's filings, its peers' filings and the model. Code ties each printed figure to one fact of the run, with its unit, company and year; a report with an open blocking finding is marked not final.
 - **Review:** a model from a different lab checks the report against the evidence.

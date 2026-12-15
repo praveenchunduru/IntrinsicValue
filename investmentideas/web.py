@@ -149,7 +149,7 @@ _CRITICAL_ARTIFACTS=_MODEL_ARTIFACTS+_MEMO_ARTIFACTS
 def _critical_artifacts(saved):
     outputs=saved.get('outputs') if isinstance(saved.get('outputs'),dict) else {'memo': True, 'report': False}
     names=list(_MODEL_ARTIFACTS)
-    if outputs.get('memo'):
+    if outputs.get('memo') or (saved.get('report') or {}).get('companion_memo'):
         names+=_MEMO_ARTIFACTS
     if outputs.get('report'):
         names+=_REPORT_ARTIFACTS

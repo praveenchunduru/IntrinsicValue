@@ -70,7 +70,7 @@ python3 -m intrinsicvalue --setup
 # Full research: Claude Haiku research, Claude Opus forecasts and report, GPT-6.2 Sol review
 python3 -m intrinsicvalue AAPL
 
-# The same, with the earlier memo beside the report (or the memo alone)
+# The same, with an independently written memo (or that memo alone)
 python3 -m intrinsicvalue AAPL --memo
 python3 -m intrinsicvalue AAPL --memo-only
 
@@ -138,8 +138,11 @@ the valuation: `report.md`, `report.html` (the primary copy), `report.pdf` when 
 Chromium is installed, and `model.xlsx` (the workbook of `tools/build_workbook.py`, with its
 keys file). `report-sources.json` is the linked source list, `report-ledger.json` the citations
 of every paragraph (the reading copy carries none), `report-checks.json` every free check,
-`exhibits.json` the exhibit catalog and `report-draft.json` the writer's text. `--memo` also
-writes the earlier memo; `--memo-only` writes the memo alone.
+`exhibits.json` the exhibit catalog and `report-draft.json` the writer's text. The default
+`memo.md` pairs the report opening with the model calculations. It enters the same independent
+review. With `--memo`, a separate writer and review cycle produce the more detailed memo
+in its place. With `--memo-only` the detailed memo runs alone. The CLI also creates
+`memo.html`. See [memo delivery](memo-delivery.md) for free examples and the price tests.
 
 How the stage runs (`investmentideas/report_stage.py`, `report_writer.py`):
 

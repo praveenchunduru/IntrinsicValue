@@ -85,3 +85,48 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+
+  deliver:
+    # No checkout of a moving branch, no write token and no provider keys.
+    # PRs and non-main manual runs produce clearly labelled previews.
+    needs: readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EDITION: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'release' || 'preview' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install the exact wheel being delivered
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheel" .
+          python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheel/*.whl
+          python -I -m intrinsicvalue --version
+      - name: Reprice both companies and check the rendered memos from the installed package
+        run: |
+          python -I tools/deliver_memos.py --check --out "$RUNNER_TEMP/delivery" \
+            --wheel "$RUNNER_TEMP"/wheel/*.whl --revision "$GITHUB_SHA"
+          cd "$RUNNER_TEMP/delivery"
+          jq -r '.sha256 | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum --check --strict
+          intrinsicvalue --revalue KO/assumptions.json --output "$RUNNER_TEMP/repriced"
+          cmp KO/valuation.json "$RUNNER_TEMP/repriced/valuation.json"
+      - name: Deliver wheel, historical research and checksums
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IntrinsicValue-${{ env.EDITION }}-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Link the tested build
+        env:
+          ARTIFACT: ${{ steps.bundle.outputs.artifact-url }}
+          DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+        run: |
+          echo "## [IntrinsicValue $EDITION]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Open KO/memo.html or AAPL/memo.html. Historical evidence and forecasts, recalculated offline. No provider charges." >> "$GITHUB_STEP_SUMMARY"
+          echo "Archive SHA-256 \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

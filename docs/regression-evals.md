@@ -129,8 +129,9 @@ market input date. The disclosure does not estimate interim cash flows.
 Run `python3 -m tests.public_runner.release_replay -v` with Chrome and
 LibreOffice installed. The invitation, callback, one report revision, PDF,
 workbook recalculation and archive retry run locally. The KO financial inputs
-are saved fixtures, the short memo is a stand-in and the provider and GitHub
-are simulated. No report-length exemption is applied. Other tests exercise
+are saved fixtures. The current engine reprices them and renders the actual companion memo.
+The writer, reviewer and GitHub are simulated. The test compares the edited copy sent to
+review with the archived bytes. [Delivery checks](memo-delivery.md) run on the packaged code. No report-length exemption is applied. Other tests exercise
 the three-sample forecast and the short memo's review. Automated figure checks
 cover direct dated claims only where structured evidence allows a comparison.
 An independent review is still required for interpretation and attribution.

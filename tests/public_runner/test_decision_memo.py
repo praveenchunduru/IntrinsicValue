@@ -1,0 +1,162 @@
+"""Cross-check the price solutions independently, then test the delivered reading copy."""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from investmentideas import decision_memo as memo, memo_html, pipeline, quality, valuation, web
+from tests.public_runner.test_valuation import plan
+from tools import deliver_memos, public_memos
+
+
+class JointEconomicsTests(unittest.TestCase):
+    def test_reprice_without_the_solver(self):
+        # Unlike a full bull/bear, substitute sales only. Different margin, tax,
+        # reinvestment, discount and terminal assumptions must stay behind.
+        p = plan()
+        p['market_price'] = 23
+        b = p['scenarios']['base']
+        b.update(ebit_margins=[-.04, .05, .10, .17, .2], sales_to_capital=[.8, 1, 1.5, 2, 3])
+        p['scenarios']['bull'].update(wacc=.15, terminal_roic=.5, tax_rate=.3, sales_to_capital=4)
+        before = copy.deepcopy(p)
+        value = valuation.evaluate(p)
+        self.assertEqual(before, p)
+        for row in value['growth_margin_test']['rows']:
+            with self.subTest(row['sales_path']):
+                self.assertEqual(len(row['solutions']), 1)
+                solution = row['solutions'][0]
+                growth = p['scenarios'][row['sales_path']]['growth_rates']
+                for shift, target in ((0, row['value_at_base_margins']), (solution['shift'], p['market_price'])):
+                    sales, investment, pv = 1e9, 0, 0
+                    for i in range(5):
+                        new = sales * (1 + growth[i])
+                        capital = (new - sales) / b['sales_to_capital'][i]
+                        investment += capital
+                        ebit = new * (b['ebit_margins'][i] + shift)
+                        profit = ebit - max(ebit, 0) * .25
+                        pv += (profit - capital) / 1.1 ** (i+1)
+                        sales = new
+                    terminal = profit * (1 - .02 / .15) / (.10 - .02)
+                    self.assertAlmostEqual((pv + terminal / 1.1**5 - 1e8) / 1e8, target, places=7)
+                    self.assertAlmostEqual(investment, row['net_reinvestment'], places=4)
+                self.assertAlmostEqual(solution['final_margin'], .2 + solution['shift'])
+        self.assertNotEqual(value['growth_margin_test']['rows'][2]['value_at_base_margins'],
+                            value['scenarios']['bull']['per_share_value'])
+
+    def test_no_solution_or_no_quote_is_explicit(self):
+        p = plan()
+        result = pipeline._evaluate(p)
+        self.assertNotIn('growth_margin_test', result)
+        self.assertIn('No quote', memo.render('ABC', p, result, [], ''))
+        p['market_price'] = 100000
+        value = pipeline._evaluate(p)
+        self.assertTrue(all(not r['solutions'] for r in value['growth_margin_test']['rows']))
+        text = memo.render('ABC', p, value, [], '')
+        self.assertIn('No constant sales growth rate matched', text)
+        self.assertIn('No match found', text)
+        self.assertNotIn('What funds the price path', text)
+        self.assertIn('No dated operating test', text)
+
+    def test_multiple_solutions_and_different_horizons_do_not_select_a_convenient_answer(self):
+        p = plan()
+        p['market_price'] = 18
+        p['scenarios']['bull'].update(growth_rates=[.05], ebit_margins=[.25])
+        r = pipeline._evaluate(p)
+        self.assertIn('Different horizon', '\n'.join(memo.joint_test(r)))
+        r['reverse_dcf']['solution_projections'] = [{'constant_annual_growth': x} for x in [.04, .10]]
+        text = memo.render('ABC', p, r, [], '')
+        self.assertIn('4.0% or 10.0%', text)
+        self.assertIn('Several growth paths', text)
+        self.assertNotIn('What funds the price path', text)
+
+    def test_negative_reinvestment_and_untrusted_sources(self):
+        p = plan()
+        p['scenarios']['base']['growth_rates'] = [-.02] * 5
+        text = memo.render('ABC', p, pipeline._evaluate(p),
+                           [{'id': 'S1', 'title': '<script>bad</script>', 'url': 'javascript:bad'}], '')
+        self.assertIn('zero or negative', text)
+        html = memo_html.convert(text)
+        self.assertNotIn('<script>', html)
+        self.assertNotIn('javascript:', html)
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_expected_coverage_and_numbers_from_public_evidence(self):
+        for ticker, value, growth, rank, deadline in (
+                ('KO', 42.86250766, .166660235, '98th percentile', '2027-02-28'),
+                ('AAPL', 159.53059035, .168045681, '99th percentile', '2027-11-15')):
+            with self.subTest(ticker):
+                p, r, body = deliver_memos.example(ticker)
+                base = r['scenarios']['base']
+                self.assertAlmostEqual(base['per_share_value'], value, places=6)
+                path, = r['reverse_dcf']['solution_projections']
+                self.assertAlmostEqual(path['constant_annual_growth'], growth, places=7)
+                pv_change = sum(path[k] - base[k] for k in ('pv_forecast_fcff', 'pv_terminal_value'))
+                self.assertAlmostEqual(pv_change/base['diluted_shares'], p['market_price']-value, places=5)
+                self.assertAlmostEqual(base['terminal_reinvestment_rate'],
+                                       base.get('terminal_growth', .03) / base['terminal_roic_applied'])
+                self.assertIn(rank, body)
+                self.assertIn(deadline, body)
+                self.assertIn(p['input_dates']['market_price']['observed_at'][:10], body)
+                self.assertIn('Historical example', body)
+                self.assertIn('incremental return', body)
+                self.assertIn('What funds the price path?', body)
+                self.assertIn('per-share values', body)
+                self.assertIn('Year 10 margin at price', body)
+                for source_id in quality.citation_ids(body.split('## Sources')[0]):
+                    self.assertIn('- [' + source_id + '] [', body)
+                self.assertGreaterEqual(body.count('The conditional value is'), 2)
+                if ticker == 'KO':
+                    self.assertIn('9.3% of first-year', body)
+                    self.assertIn('+$51.4 from continuing value', body)
+                    self.assertIn('earns its cost', body)
+                else:
+                    self.assertIn('without adjusting for intervening cash flows', body)
+                    self.assertIn('only its cost in perpetuity', body)
+                    self.assertIn('$360 [S30]', body)
+                    self.assertIn('add net cash', body)
+
+    def test_authored_memo_review_sees_the_same_tests_as_the_reader(self):
+        p, r, _ = deliver_memos.example('KO')
+        sources = deliver_memos.load('KO', 'sources')
+        body = '## Investment case\n\nTest the margin against reported results [S4].'
+        seen = pipeline.reader_view(body, sources, p, r, 'KO')
+        rendered = pipeline._render(body, sources, [], p, r, {'ticker': 'KO'})
+        self.assertTrue(rendered.startswith(seen))
+        self.assertIn('+$51.4 from continuing value', seen)
+        self.assertIn('| Bull | 5.3% | $28.4B | $45.8 | 62.6% |', seen)
+        self.assertNotIn('Year 10 margin at price', quality.writer_prose(seen))
+
+    def test_build_is_offline_reviewable_and_does_not_include_private_files(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('socket.socket.connect', side_effect=AssertionError('network')):
+            out = deliver_memos.build(Path(tmp) / 'delivery', check=True)
+            deliver_memos.manifest(out, 'tested')
+            data = json.loads((out / 'manifest.json').read_text())
+            allowed = {'memo.md', 'memo.html', 'assumptions.json', 'valuation.json', 'cashflows.csv', 'sensitivity.csv'}
+            self.assertEqual(set(data['sha256']), {f'{t}/{n}' for t in ('AAPL', 'KO') for n in allowed})
+            for name, digest in data['sha256'].items():
+                raw = (out / name).read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
+                public_memos._check_artifact(name, raw, ())
+            for ticker in ('AAPL', 'KO'):
+                html = (out / ticker / 'memo.html').read_text()
+                self.assertIn('Year 10 margin at price', html)
+                self.assertEqual(html.count('<table>'), 2)
+                self.assertIn('https://www.sec.gov/Archives/', html)
+                self.assertIn('Content-Security-Policy', html)
+            with self.assertRaises(FileExistsError):
+                deliver_memos.build(out)
+
+    def test_browser_checks_companion_even_when_downloading_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = {'outputs': {'memo': False, 'report': True}, 'report': {'companion_memo': True},
+                     'complete': True, 'sources': []}
+            (root / 'memo.md').write_text('reviewed')
+            state['completed_artifact_hashes'] = pipeline._delivered_artifact_hashes(root, state)
+            self.assertIsNone(web._browser_artifact_integrity(root, state))
+            (root / 'memo.md').write_text('changed')
+            self.assertIn('memo.md', web._browser_artifact_integrity(root, state))
