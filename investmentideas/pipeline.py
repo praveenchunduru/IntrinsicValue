@@ -19,7 +19,7 @@ import shutil
 import time
 from urllib.request import Request, urlopen
 
-from . import base_rates, consensus, core, memo_style
+from . import base_rates, consensus, core, memo_style, underwriting
 from .costs import cost_summary
 from .analytics import annual_metrics
 from .fundamentals import yahoo_financials
@@ -146,7 +146,7 @@ The report can print only values the model computes: when its argument needs a s
 standard cases do not hold (a share of a gain kept, a revenue line's growth path), name it as a
 counterfactual above, so the engine computes it.
 """
-UNDERWRITING_GUIDANCE = '''When reliable category revenue is supplied, build a company-specific
+UNDERWRITING_GUIDANCE = underwriting.METHOD + '''When reliable category revenue is supplied, build a company-specific
 operating_model instead of guessing consolidated growth/margins. Its shape is
 {"currency":"USD","amount_unit":"currency_units","assumptions_label":"Forward arrays are house assumptions",
 "earnings_mode":"gross_profit_less_expenses","components":[{"name":"products","base_revenue":700,
@@ -1662,6 +1662,9 @@ def _lock(folder):
 def _prepare_source(source):
     _source_raw_bytes(source)
     source=dict(source)
+    if source.get('kind') == 'sec_transaction':
+        # The financial statements in an S-4 may be the target's or pro forma.
+        return source
     raw=source.get('raw_document')
     data=source.get('data',{})
     companyfacts=isinstance(data,dict) and data.get('fact_origin')=='sec_companyfacts'
@@ -1778,7 +1781,7 @@ def _register(folder, sources, source, *, _prepared=False):
 _DELIVERED_FILES=('memo.md','method-notes.md','assumptions.json','valuation.json','sources.json',
     'cashflows.csv','sensitivity.csv','source-ledger.json','usage.json','cost-summary.json',
     'reported-inputs.json','budget-preflight.json','report.md','report-draft.json','report.html','report.pdf',
-    'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json')
+    'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json','report-review-copy.md')
 
 
 def _artifact_file_hash(folder,name):
@@ -2113,7 +2116,7 @@ def _workflow_contract():
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
-                             'macro.py','consensus.py')
+                             'macro.py','consensus.py','underwriting.py')
                 if (root/name).is_file()})}
 
 
@@ -4101,7 +4104,7 @@ def _component_label(name, sources=None):
     return filing_spelling(plain,text) if text else plain
 
 
-def _override_words(overrides, sources=None, *, detail=False):
+def _override_words(overrides, sources=None, *, detail=False, currency=None):
     """What a named case changes, read from its saved overrides: 'Walmart US gross margin 27.6% in every year'.
 
     The case and test names are the plan's identifiers, and one ("slower membership advertising fees")
@@ -4120,6 +4123,22 @@ def _override_words(overrides, sources=None, *, detail=False):
             if isinstance(values,list):
                 word='growth' if field=='growth_rates' else OVERRIDE_WORDS.get(field,field.replace('_',' '))
                 parts.append(f'{_component_label(name,sources)} {word} {path(values)}')
+    # Expense overrides are annual amounts in the reporting currency, never rates.
+    expenses=(overrides.get('operating_overrides') or {}).get('expenses') or {}
+    for name,values in expenses.items():
+        if not isinstance(values,list) or not values or not all(_finite_number(v) for v in values):
+            continue
+        label={'selling_general_administrative': 'Selling, general and administrative costs',
+               'research_and_development': 'Research and development costs'}.get(name,_plain(name))
+        style=memo_style.Style(currency)
+        amounts=[_amount1(style,v) for v in values]
+        if detail or (values!=sorted(values) and values!=sorted(values,reverse=True)):
+            words=', '.join(f'Y{i} {amount}' for i,amount in enumerate(amounts,1))
+        elif min(values)==max(values):
+            words=f'{amounts[0]} in every year'
+        else:
+            words=f'{amounts[0]} in year 1, moving to {amounts[-1]} by year {len(values)}'
+        parts.append(f'{label} {words}')
     for field,value in overrides.items():
         if field=='operating_overrides':
             continue
@@ -4146,7 +4165,7 @@ def _case_words(result, name, sources=None):
     detail=bool(short) and any(isinstance(other,dict) and other.get('overrides')!=overrides
                                and _override_words(other.get('overrides'))==short
                                for other in (result.get('counterfactuals') or {}).values())
-    words=_override_words(overrides,sources,detail=detail)
+    words=_override_words(overrides,sources,detail=detail,currency=(result or {}).get('currency'))
     if not words and name:
         comparison=next((row for row in (result or {}).get('calibration_comparisons') or []
                          if isinstance(row,dict) and row.get('name')==name),None)

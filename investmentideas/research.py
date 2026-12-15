@@ -451,21 +451,91 @@ def _source(title, url, document, *, kind, source_tier, metadata, max_chars=MAX_
                      'raw_decoded_text_sha256': hashlib.sha256(document.encode()).hexdigest(),
                      'cleaned_text_sha256': hashlib.sha256(text.encode()).hexdigest(),
                      'cleaned_text_chars': len(text), 'excerpt_chars': sum(len(e['text']) for e in excerpts),
+                     'valuation_excerpts': (valuation_excerpts(text, registration=kind == 'sec_transaction')
+                                            if kind in ('sec_filing', 'sec_transaction') else []),
                      'excerpts': excerpts,
                      'coverage_note': ('Complete cleaned document.' if len(text) <= max_chars else
                                        'Selected exact text windows only; the full document is archived separately. '
                                        'Missing sections are not evidence that an issue is immaterial.')}}
 
 
+# Registration statements can describe a refinancing or a completed deal.
+# They are evidence about claims and forecasts, never historical operating facts.
+_REGISTRATIONS = {'S-4', 'S-4/A', 'F-4', 'F-4/A'}
+_VALUE_TOPICS = (
+    ('consideration', r'exchange ratio|merger consideration|shares of .{0,30} for each'),
+    ('forecasts', r'unlevered free cash flow|standalone projections|prospective financial information'),
+    ('combination', r'revenue synergies|cost synergies|integration costs|estimated synergies'),
+    ('claims', r'contingent consideration|earn.out|conversion price|exercise price|purchase warrant'),
+    ('customers', r'customer concentration|accounted for.{1,90}%|single customer'),
+    ('incentives', r'performance (?:share|stock) units|performance targets|repurchase authorization'),
+)
+
+
+def _projection_tables(text):
+    """Read the years and sales alongside cash flow, even if a contents page mentions forecasts first.
+
+    A possible forecast table is reading material only. Neither this heuristic nor
+    a registration statement establishes which issuer, basis or outcome to use.
+    """
+    tables = []
+    years = r'(?<!\d)(?:FY\s*)?20\d{2}[EA]?(?:[\s|,]{1,16}(?:FY\s*)?20\d{2}[EA]?){3,14}(?!\d)'
+    for header in re.finditer(years, text, re.I):
+        if tables and header.start() < tables[-1]['end']:
+            continue
+        labels = [int(y) for y in re.findall(r'20\d{2}', header.group())]
+        if any(b != a + 1 for a, b in zip(labels, labels[1:])):
+            continue
+        start, end = max(0, header.start() - 500), min(len(text), header.start() + 1700)
+        after = text[header.end():end]
+        if (not re.search(r'\b(?:revenue[s]?|sales)\b', after[:350], re.I)
+                or not re.search(r'(?:free cash flow|U?FCF)\b', after, re.I)
+                or not re.search(r'projections?|forecasts?|prospective|unlevered', text[start:end], re.I)):
+            continue
+        tables.append(dict(topic='projection_table', start=start, end=end, text=text[start:end]))
+        if len(tables) == 2:
+            break
+    return tables
+
+
+def valuation_excerpts(text, *, registration=False):
+    """Bounded, exact slices of cleaned text. Save the offsets for reproducible review."""
+    out = _projection_tables(text) if registration else []
+    for name, pattern in _VALUE_TOPICS:
+        match = next((m for m in re.finditer(pattern, text, re.I)
+                      if not any(e['start'] <= m.start() and m.end() <= e['end'] for e in out)), None)
+        if match:
+            start, end = max(0, match.start() - 220), min(len(text), match.end() + 600)
+            out.append({'topic': name, 'start': start, 'end': end, 'text': text[start:end]})
+    return out
+
+
+def registration_record(submissions, as_of):
+    """Latest valid issuer registration or amendment filed in the prior year."""
+    recent = (submissions.get('filings') or {}).get('recent') or {}
+    rows = []
+    for i, form in enumerate(recent.get('form') or []):
+        if isinstance(form, str) and form in _REGISTRATIONS:
+            row = _filing_record(recent, i, form)
+            if row and 0 <= (as_of - datetime.strptime(row['filingDate'], '%Y-%m-%d').date()).days <= 365:
+                rows.append(row)
+    return max(rows, key=lambda x: (x['filingDate'], x['accessionNumber']), default=None)
+
+
 def _filing_record(recent, index, form):
     """One validated submission-history row, or None."""
     try:
-        record = {key: recent[key][index] for key in ('filingDate', 'reportDate', 'accessionNumber', 'primaryDocument')}
+        record = {key: recent[key][index] for key in ('filingDate', 'accessionNumber', 'primaryDocument')}
+        if form not in _REGISTRATIONS:
+            record['reportDate'] = recent['reportDate'][index]
         if (not re.fullmatch(r'\d{10}-\d{2}-\d{6}', record['accessionNumber']) or
                 not re.fullmatch(r'[A-Za-z0-9_.-]+', record['primaryDocument'])):
             return None
+        if record['primaryDocument'] in ('.', '..'):
+            return None
         for key in ('filingDate', 'reportDate'):
-            datetime.strptime(record[key], '%Y-%m-%d')
+            if key in record:
+                datetime.strptime(record[key], '%Y-%m-%d')
     except (KeyError, IndexError, ValueError, TypeError):
         return None
     record['form'] = form
@@ -677,7 +747,8 @@ def exchangeable_units_statement(document):
 def gather_primary(ticker, fetch_json, fetch_text=None):
     """Return public primary source records and specific unresolved retrieval gaps.
 
-    At most two SEC filings are retrieved, plus the exhibit-99.1 earnings release
+    Retrieve at most two operating filings, the latest registration statement
+    or amendment within a year, and the exhibit-99.1 earnings release
     of the latest 8-K reporting results (Item 2.02), for every issuer, whether
     or not it is newer than the latest 10-Q; no fabricated per-company URLs are
     used. The SEC industry code (SIC) from the
@@ -735,6 +806,18 @@ def gather_primary(ticker, fetch_json, fetch_text=None):
                                        url, document, kind='sec_filing', source_tier='regulatory_primary', metadata=metadata))
             except (RuntimeError, ValueError, OSError, TypeError):
                 gaps.append(f'SEC {record["form"]} filed {record["filingDate"]} was identified but its document was unavailable; it was not reviewed.')
+        registration = registration_record(submissions, datetime.now(timezone.utc).date())
+        if registration:
+            code = registration['accessionNumber'].replace('-', '')
+            url = f'https://www.sec.gov/Archives/edgar/data/{cik}/{code}/{registration["primaryDocument"]}'
+            title = f'SEC {registration["form"]} registration of {issuer} filed {registration["filingDate"]}'
+            try:
+                time.sleep(.15)
+                sources.append(_source(title, url, fetch_text(url), kind='sec_transaction',
+                                       source_tier='regulatory_primary', metadata=dict(
+                                           registration, issuer=issuer, cik=cik, source_url=submissions_url)))
+            except (RuntimeError, ValueError, OSError, TypeError):
+                gaps.append(title + ' could not be reviewed. Verify transaction terms and current status.')
         release = _earnings_release_record(submissions)
         if release is None:
             gaps.append('No 8-K reporting results of operations (Item 2.02) is in the recent SEC filing history; '

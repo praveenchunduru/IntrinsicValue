@@ -1362,7 +1362,7 @@ class FakeCall:
             return json.dumps({'edits': [{'finding': 'F1', 'quote': 'The evidence is set out below.',
                                           'replacement': 'The record below argues it from the filings.'}]})
         if name.startswith('report_review'):
-            return json.dumps({'verdict': 'pass', 'findings': []})
+            return json.dumps({"verdict":"pass","findings":[],"central_weakness":{"claim":"Fixture only. The sales path is uncertain.","computed_effect":"Not computed by the test double.","memo_handles_it":"yes"}})
         raise AssertionError(name)
 
 

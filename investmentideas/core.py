@@ -444,6 +444,11 @@ class Router:
         catalog_model = self.catalog[model]
         pin, pout = _text_price_caps(catalog_model['pricing'])
         # Count earlier charges and the amounts still held for uncertain requests.
+        if (not _valid_reported_number(held) or not _valid_reported_number(reserve)
+                or not isinstance(self.ledger, list) or any(
+                    not isinstance(row, dict) or not _valid_reported_number(row.get('charged_or_reserved_usd'))
+                    for row in self.ledger)):
+            raise BudgetExceeded('Invalid spending record or reservation. Reconcile billing before retrying.')
         spent = sum(row['charged_or_reserved_usd'] for row in self.ledger)
         if spent + held > self.budget:
             raise BudgetExceeded(f'Budget would be exceeded before {stage}: ${spent:.4f} used/reserved, ${held:.4f} reserved for next call. '

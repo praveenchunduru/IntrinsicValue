@@ -8,8 +8,21 @@ on:
 permissions:
   contents: read
 jobs:
+  underwriting:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify evidence, scenario arithmetic, cost controls and approval failures
+        run: python -m unittest tests.public_runner.test_underwriting tests.public_runner.test_release_readiness tests.public_runner.test_private_validation -v
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +51,7 @@ jobs:
   test-python-3-9:
     runs-on: ubuntu-latest
     container: python:3.9-slim
+    timeout-minutes: 75
     steps:
       # The prefetch manifest records HEAD, so checkout needs a Git working tree.
       - run: apt-get update && apt-get install -y --no-install-recommends git
@@ -52,6 +66,7 @@ jobs:
   workbook-libreoffice:
     # Use the LTS image that provides libreoffice-calc through its configured APT sources.
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -78,7 +93,7 @@ jobs:
       - run: python -m tests.public_runner.release_replay -v
   readiness:
     if: always()
-    needs: [test, test-python-3-9, workbook-libreoffice, release-replay]
+    needs: [underwriting, test, test-python-3-9, workbook-libreoffice, release-replay]
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation job

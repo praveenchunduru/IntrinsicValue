@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import exhibits, report_trace
+from . import exhibits, report_trace, underwriting
 from . import quality
 from .quality import (citations, parse_json, report_paragraphs, strip_citations, style_problems,
                       REPORT_BANNED, REPORT_DASHES, REPORT_NOTICE_REMOVED, VOICE_FAIL, VOICE_BANNED, writer_units)
@@ -103,7 +103,7 @@ WHAT_THE_REPORT_IS = (
     '220 words of prose a page: about 4,800 to 6,200 words of prose. The body ends with a plain Conclusion (or Summary) section '
     'of three to five paragraphs that restates what the price implies and the key value drivers, and prescribes no action.')
 
-RULES = (
+RULES = underwriting.METHOD + (
     'The twelve rules. 1. Use only what the dossier, the run\'s sources, the exhibits\' facts and the model hold. '
     '2. Write the sentence the report is built on first (the title) and make every section test it. '
     '3. Explain the company before arguing the value, at specialist depth: segments over the record held, the unit base, '
@@ -376,6 +376,14 @@ REPORT_RUBRIC_RULES = (
     ('RM13', 'major', 'the first person ("I", "my", "we", "our", "us", "let\'s"), a label standing in for the conclusion ("the read", '
                       '"bottom line", "net", "key point", "all told"), a coined method term, recommendation wording, an author or '
                       'holdings line, or a section, case or version number inside a sentence'),
+    ('RM14', 'major', 'a material claim about competition, bargaining power or customer dependence with no evidence '
+                      'of how it changes price, volume, profit, investment or the duration of returns'),
+    ('RM15', 'major', 'a material incentive, capital allocation choice, acquisition, conversion right or dilution '
+                      'omitted from the economics, valued twice or given an arbitrary premium'),
+    ('RM16', 'major', 'a material break in cash flow, investment efficiency or competitive returns at maturity '
+                      'left unexplained, or a favorable case capped by an assumption without evidence'),
+    ('RM17', 'major', 'the strongest opposing evidence, permanent loss mechanism or measurable condition for a '
+                      'change of view is missing, or a conditional price-implied result is treated as a prediction'),
     ('RN1', 'minor', 'rounding within the last digit shown'),
     ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold in the body, or a figure repeated'),
     ('RN3', 'minor', 'an omission that does not change the view'),
@@ -401,7 +409,7 @@ REPORT_RUBRIC = ('The report\'s quality standard (the writer, the free checks an
                  _rules('minor') + '. Severity follows the effect on the answer: a blocker changes the answer or a value '
                  'printed; a defect of wording alone is minor.')
 
-REVIEW_INSTRUCTIONS = (
+REVIEW_INSTRUCTIONS = underwriting.METHOD + (
     'Review this research report against the dossier, the run\'s sources, the exhibits\' facts and the model, by the '
     'quality standard below. The reviews of the Walmart prototype (rounds 9 and 10) set what to check: (1) every fact '
     'against the dossier and every figure against the model, the exhibit facts or the cited source, recomputing the '
@@ -451,9 +459,9 @@ REVIEW_INSTRUCTIONS = (
 REVIEW_SCHEMA = ('Return ONLY {"verdict":"pass"|"revise","central_weakness":{"claim":"the one judgment that, if wrong, '
                  'most changes the answer","computed_effect":"its value effect from the model, or not computed",'
                  '"memo_handles_it":"yes"|"partly"|"no"},"findings":[{"id":"F1","severity":"blocker"|"major"|"minor",'
-                 '"rule":"RB1".."RN3","issue":"precise defect and location","source_refs":["S1","D2"],'
+                 '"rule":"RB1".."RN4","issue":"precise defect and location","source_refs":["S1","D2"],'
                  '"current_excerpt":"verbatim quote from the current report, at most 1200 characters","fix":"the '
-                 'correction"}]}. Use revise if any blocker or major remains.')
+                 'correction"}]}. Use revise if any blocker or major remains.' + underwriting.REVIEW_EVIDENCE)
 
 FINDING_CHECK = ('Check each finding below against the report, the dossier, the sources and the model. A finding is '
                  'upheld when its quote is in the report, the quoted text breaks the named rule, and the evidence or the '

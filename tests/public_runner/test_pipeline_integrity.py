@@ -69,7 +69,7 @@ class RetryTests(unittest.TestCase):
                 raise core.BudgetExceeded('simulation')
             result = original(router, name, *args, **kwargs)
             if name.startswith('report_review'):
-                return '{"verdict":"pass","findings":[]}' if resumed else 'not JSON'
+                return '{"verdict":"pass","findings":[],"central_weakness":{"claim":"Fixture only. The sales path is uncertain.","computed_effect":"Not computed by the test double.","memo_handles_it":"yes"}}' if resumed else 'not JSON'
             if name.startswith('report_fix'):
                 return '{"edits":[]}'
             return result
@@ -130,7 +130,8 @@ class IntegrityTests(unittest.TestCase):
                     patch.multiple(report_writer, catalog_block=Mock(return_value=''), cases_block=Mock(return_value='')):
                 ctx = {'reviewer': 'mock', 'plan': {}, 'result': {},
                        'call': Mock(side_effect=[review, json.dumps({'checks': decisions})])}
-                result = stage._review(ctx, None, visible, [], {'iteration': 0}, ('reading', {}, {}))
+                material = Mock(dossier={}, inputs=Mock(records={}))
+                result = stage._review(ctx, material, visible, [], {'iteration': 0}, ('reading', {}, {}))
                 self.assertEqual(bool(result['findings']), decisions != [no])
                 self.assertEqual(bool(result['refuted']), decisions == [no])
 

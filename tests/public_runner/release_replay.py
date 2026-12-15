@@ -80,6 +80,11 @@ class ReleaseReplay(unittest.TestCase):
         print('Review stages', call.stages, 'open findings', record['open_findings'])
         self.assertTrue(record['final'], record.get('checks'))
         self.assertIn('report_review_1', call.stages)
+        from investmentideas import acceptance
+        acceptance.workbook(folder, replay._load(folder / 'valuation.json'))
+        # Layout fixtures do not contain independent investment research.
+        self.assertTrue(record['reviews'][-1]['underwriting']['errors'])
+        self.assertEqual(acceptance.evaluate(folder, cap)['status'], 'BLOCKED')
         self.assertIn(call.correction, (folder / 'report.md').read_text())
         self.assertGreater(replay._pdf_counts(folder)[0], 1)
         self.assertEqual(replay._workbook_check(folder / 'model.xlsx'),
