@@ -14,6 +14,27 @@ def paragraph(value):
 
 
 class PrimaryFocusTests(unittest.TestCase):
+    def test_quantified_contingencies_and_cash_effects_survive_a_generic_risk_mention(self):
+        doc = paragraph('A potential tax and interest liability may result from this dispute. '
+                        'The company holds $900 million of cash and equivalents.')
+        doc += paragraph('Other material. ' * 170)
+        doc += paragraph('The company estimates its additional tax and interest liability could be '
+                         'approximately $3 billion. The stated estimate is subject to appeal.')
+        doc += paragraph('Upon approval of the transaction we will deconsolidate the business '
+                         'and retain a 30% stake in the operation.')
+        doc += paragraph('The company recorded other operating charges of $532 million. '
+                         'These charges consisted of impairments of acquired brands.')
+        doc += '<h2>Cash Flows from Operating Activities</h2>'
+        doc += paragraph('The largest change reflects a final milestone payment for a former acquisition.')
+        excerpts = archive_focus_excerpts(doc)
+        self.assert_exact(doc, excerpts)
+        text = ' '.join(e['text'] for e in excerpts)
+        self.assertNotIn('$900 million', text)
+        for claim in ('$3 billion', 'retain a 30% stake', 'impairments of acquired brands', 'final milestone payment'):
+            self.assertIn(claim, text)
+        self.assertTrue(any('change in consolidation scope' in e['label'] for e in excerpts))
+        self.assertTrue(any('contingent income tax exposure' in e['label'] for e in excerpts))
+
     def assert_exact(self, document, excerpts):
         cleaned = html_to_text(document)
         self.assertLessEqual(sum(len(e['text']) for e in excerpts), 6000)

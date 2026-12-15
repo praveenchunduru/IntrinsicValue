@@ -6,6 +6,7 @@ User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsi
 
 - The memo shows how much growth the price needs if today's cost of capital and unusually high returns on new investment both last. Each combination pays for the investment it needs.
 - Segment disclosures may overlap. The memo shows consolidated sales separately and avoids inventing a reconciliation. The equity bridge names the benefit plans included in the deduction.
+- Filing excerpts now capture quantified contingent tax exposure, operating charges, changes in consolidation and the operating cash-flow discussion. The bridge no longer assumes that excluded securities are incremental surplus assets.
 
 ## 0.5.0
 

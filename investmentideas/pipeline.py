@@ -4912,16 +4912,14 @@ def _equity_bridge_parts(plan, result, style, sources=None):
     excluded=(((plan or {}).get('net_debt_bridge') or {}).get('cash_coverage') or {}).get('excluded_reported_categories') or []
     excluded=[item for item in excluded if isinstance(item,dict) and _finite_number(item.get('value'))]
     if excluded:
-        # No overlap is asserted: the run's figures do not establish one (memo audits, 2026-11-28). The cap is the
-        # lines' own carrying value, which no overlap can raise.
-        total=sum(item['value'] for item in excluded)
+        # A category left out of this bridge may be part of a balance already
+        # counted or needed in operations. It establishes no incremental surplus.
         named=_words_list(f'{item.get("label")} of {style.amount(item["value"])}{_cite(item.get("source_refs"))}'
                           for item in excluded)
         many=len(excluded)>1 or str(excluded[0].get('label') or '').endswith('s')
-        notes.append(_Specific(f'Reported {named} {"are" if many else "is"} left out of the bridge under the house rule '
-                               'for which cash and investment lines it uses. Leaving '
-                               f'{"them" if many else "it"} out understates equity value by at most '
-                               f'{"their combined" if len(excluded)>1 else "their" if many else "its"} carrying value, {style.amount(total)}.'))
+        notes.append(_Specific(f'Reported {named} {"are" if many else "is"} excluded as separate additions. '
+                               'The evidence does not establish how much is surplus to operations and distinct '
+                               'from assets already counted.'))
     if assets or components is not None:
         notes.append('Claims and investments are carrying values on the balance-sheet date of net debt. A category with '
                      'no reported concept is zero by assumption.')

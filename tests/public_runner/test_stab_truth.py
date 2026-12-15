@@ -219,11 +219,20 @@ class DataHookTests(unittest.TestCase):
         self.assertIn('preferred stock', text)
         self.assertNotIn('nothing to add or deduct: less unfunded pension', text)
         self.assertNotIn('not a reported fact', text)
-        # Changed 2026-11-28 (memo audits): no overlap is asserted; the cap is the lines' own carrying value.
-        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are left out of the bridge under the '
-                      'house rule for which cash and investment lines it uses. Leaving them out understates equity value '
-                      'by at most their carrying value, $1.8B.', text)
+        # A reported category alone establishes neither spare cash nor an understatement.
+        self.assertIn('Reported available-for-sale debt securities of $1.8B [S1] are excluded as separate additions. '
+                      'The evidence does not establish how much is surplus to operations and distinct '
+                      'from assets already counted.', text)
         self.assertNotIn('overlap', text)
+        self.assertNotIn('understates equity', text)
+        value['net_debt_bridge']['cash_coverage']['excluded_reported_categories'].append(
+            {'label': 'marketable securities', 'value': 1934e6, 'source_refs': ['S2']})
+        _, notes = pipeline._equity_bridge_parts(value, result, STYLE)
+        both = ' '.join(notes)
+        self.assertIn('available-for-sale debt securities of $1.8B [S1]', both)
+        self.assertIn('marketable securities of $1.9B [S2]', both)
+        self.assertNotIn('$3.7B', both)
+        self.assertNotIn('understates equity', both)
         omitted = pipeline._assumption_notes('An omitted investment category counts as zero by assumption.', result, value)
         self.assertEqual(omitted, [])
 
