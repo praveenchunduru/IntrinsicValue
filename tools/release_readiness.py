@@ -11,7 +11,7 @@ import subprocess
 REPO = 'praveenchunduru/IntrinsicValue'
 WORKFLOW = '.github/workflows/public-runner.yml'
 JOBS = {'test (3.10)', 'test (3.12)', 'test (3.13)', 'test-python-3-9',
-        'workbook-libreoffice', 'release-replay', 'readiness'}
+        'workbook-libreoffice', 'release-replay', 'underwriting', 'readiness'}
 GRAPH = """query($n:Int!) {
  repository(owner:"praveenchunduru", name:"IntrinsicValue") {
   pullRequest(number:$n) {
