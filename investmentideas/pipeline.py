@@ -4276,13 +4276,15 @@ def computed_summary(plan, result, brief=None, sources=()):
     exit_line=_exit_multiple_line(result)
     if exit_line:
         lines+=['',exit_line]
+    # Attribute the constant-growth path separately from the list of
+    # inputs that can each explain the entire gap on their own.
+    bridge=decision_memo.price_bridge(result,style,table=True)
+    if bridge:
+        lines+=['',bridge]
     table,cannot=_price_needs(plan,result,style,sources)
     lines+=table
     if cannot:
         lines+=['',cannot]
-    bridge=decision_memo.price_bridge(result,style,table=True)
-    if bridge:
-        lines+=['',bridge]
     tests=_dated_tests(result)
     if tests:
         u=style.unit('')
