@@ -2015,14 +2015,27 @@ def evaluate(plan):
                          'market-average business risk (market operating-asset beta relevered at the firm\'s own leverage) '
                          'by year 10. Forecasts shorter than 10 years are extended to year 10 with steady-state years.'}
                if discounting['convention'] == GLIDE else {})}
+    years = len(definitions['base']['growth_rates'])
+    flows = scenarios['base']['cashflows'][:years]
+    if years >= 4:
+        invested = sum(f['net_reinvestment'] for f in flows[-3:])
+        profit_change = flows[-1]['nopat'] - flows[-4]['nopat']
+        result['incremental_economics'] = {
+            'period_years': 3, 'end_year': years, 'net_investment': invested,
+            'nopat_change': profit_change,
+            'incremental_return': profit_change / invested if invested > 0 else None}
     if market is not None:
         result['market_price'] = market
         result['weighted_value_to_price'] = weighted / market
         result['reverse_dcf'] = _reverse_growth(actuals, definitions['base'], market)
+        paths = result['reverse_dcf']['solution_projections']
+        if len(paths) == 1:
+            result['price_attribution'] = _price_attribution(scenarios['base'], paths[0], years)
         if discounting['convention'] != GLIDE:
             result['reverse_dcf']['discount_rate'] = _reverse_wacc(actuals, definitions['base'], market, calibration)
         result['implied_return_at_price'] = _implied_return(actuals, definitions, scenarios, weighted, market, discounting)
         result['price_requirements'] = _price_requirements(actuals, definitions['base'], market)
+        result['growth_margin_test'] = _growth_margin_test(actuals, definitions, market)
         peak = (plan.get('cost_path_reference') or {}).get('max_operating_margin')
         median = (plan.get('terminal_return_reference') or {}).get('median_return_on_capital')
         result['convention_panel'] = _convention_panel(
@@ -2265,6 +2278,72 @@ def _roots(function, low, high, samples=160):
     return sorted(roots)
 
 
+def _price_attribution(base, match, years):
+    """Explain the difference from base only for a unique reverse-growth solution."""
+    def invested(case):
+        return sum(f['net_reinvestment'] for f in case['cashflows'][:years])
+
+    def delta(key):
+        return (match[key] - base[key]) / base['diluted_shares']
+
+    return {'years': years, 'constant_annual_growth': match['constant_annual_growth'],
+            'base_final_sales': base['cashflows'][years-1]['revenue'],
+            'price_path_final_sales': match['cashflows'][years-1]['revenue'],
+            'change_in_net_investment': invested(match) - invested(base),
+            'forecast_delta_per_share': delta('pv_forecast_fcff'),
+            'continuing_delta_per_share': delta('pv_terminal_value')}
+
+
+def _growth_margin_test(actuals, definitions, market):
+    """What margins clear the quote if only the sales path comes from each scenario?
+
+    Reprice through the same DCF, including incremental investment, any stub,
+    tax on positive operating income, the rate glide and terminal R&D. A
+    stress case's sales path need not be its most favorable assumption.
+    """
+    base = definitions['base']
+    margins = base['ebit_margins']
+    years = len(margins)
+    # Preserve a positive final margin and keep every year inside [-1, 1].
+    low = max(-1 - min(margins), -margins[-1] + 1e-10)
+    high = 1 - max(margins)
+    rows = []
+    for name in SCENARIOS:
+        growth = definitions[name]['growth_rates']
+        if len(growth) != years:
+            rows.append({'sales_path': name, 'status': 'different_horizon'})
+            continue
+
+        def project(shift):
+            scenario = dict(base, growth_rates=growth, ebit_margins=[m + shift for m in margins])
+            return _project(actuals, scenario)
+
+        def gap(shift):
+            return project(shift)['per_share_value'] - market
+
+        try:
+            unchanged = project(0)
+            flows = unchanged['cashflows'][:years]
+            solutions = []
+            for shift in _roots(gap, low, high, samples=12):
+                value = project(shift)['per_share_value']
+                if math.isclose(value, market, rel_tol=1e-8, abs_tol=1e-7):
+                    solutions.append({'shift': shift, 'final_margin': margins[-1] + shift,
+                                      'per_share_value': value})
+            rows.append({'sales_path': name, 'status': 'solved' if solutions else 'not_bracketed',
+                         'compound_growth': (flows[-1]['revenue'] / actuals['revenue']) ** (1 / years) - 1,
+                         'final_revenue': flows[-1]['revenue'],
+                         'net_reinvestment': sum(f['net_reinvestment'] for f in flows),
+                         'value_at_base_margins': unchanged['per_share_value'], 'solutions': solutions})
+        except (ValueError, ArithmeticError):
+            rows.append({'sales_path': name, 'status': 'not_calculated'})
+    return {'years': years, 'market_price': market, 'base_final_margin': margins[-1],
+            'margin_shift_range': [low, high], 'rows': rows,
+            'basis': 'Use each sales path with base taxes, sales-to-capital, discount rates, claims and '
+                     'terminal growth and return. Shift all explicit EBIT margins by the same number of '
+                     'points and carry the last margin forward. These are conditional tests.'}
+
+
 def _implied_return(actuals, definitions, scenarios, weighted, market, discounting):
     """The one flat rate at which value equals the price, beside its like-for-like comparator.
 
@@ -2320,6 +2399,12 @@ def _implied_return(actuals, definitions, scenarios, weighted, market, discounti
         implied = row['implied_return']
         if implied is not None:
             spread = implied - inputs['terminal_growth']
+            follows = bool(inputs.get('terminal_roic_follows_rate'))
+            terminal_return = implied if follows else inputs['terminal_roic']
+            # A neutral-growth value is finite at and below g. The corresponding
+            # reinvestment burden can still make the implied path implausible.
+            row.update(terminal_return_tracks_rate=follows,
+                       terminal_reinvestment_at_implied_rate=inputs['terminal_growth'] / terminal_return)
             # Under the steady state the spread is no denominator, so it makes nothing fragile.
             row.update(terminal_spread_at_implied_return=spread,
                        fragile=spread < FRAGILE_TERMINAL_SPREAD and not inputs.get('terminal_roic_follows_rate'))

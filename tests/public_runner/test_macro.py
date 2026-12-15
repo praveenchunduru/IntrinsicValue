@@ -316,7 +316,8 @@ class CalibrationTransportTests(unittest.TestCase):
         request = transport.call_args.args[0]
         self.assertEqual(request.full_url, AA_URL)
         self.assertEqual(request.get_header('Accept'), '*/*')
-        self.assertEqual(request.get_header('User-agent'), 'IntrinsicValue research')
+        from investmentideas import __version__
+        self.assertEqual(request.get_header('User-agent'), 'IntrinsicValue/' + __version__)
         self.assertNotIn('github', request.get_header('User-agent').lower())
         self.assertFalse(request.has_header('Authorization'))
 

@@ -19,7 +19,7 @@ import shutil
 import time
 from urllib.request import Request, urlopen
 
-from . import base_rates, consensus, core, memo_style
+from . import base_rates, consensus, core, decision_memo, memo_style
 from .costs import cost_summary
 from .analytics import annual_metrics
 from .fundamentals import yahoo_financials
@@ -218,6 +218,9 @@ These keep base operating cash flows fixed and are not probability-weighted scen
 Without supported category/rate data retain an explicit consolidated house model and identify the gap.
 Optional counterfactuals may use operating_overrides with existing component growth_rates/gross_margins
 or existing expense arrays. Never mix these with aggregate growth/EBIT overrides. Maximum eight cases.
+Where evidence permits, include dated operating tests in both directions. Pick an observable
+that separates demand from price, mix or timing. Tie each threshold to a plausible path for
+reinvestment as well as profit. Do not force a second test the evidence cannot support.
 Optional monitoring is a list of name, observation, review_by(YYYY-MM-DD), threshold,
 source_refs, direction ("lowers_value" or "raises_value": what crossing the threshold does to value)
 and exactly one of counterfactual(name) or calibration_comparison(name); the linked case must move
@@ -1309,6 +1312,10 @@ def attach_diagnostics(plan, result):
     rates=base_rates.compare(plan,result)
     if rates:
         result['base_rates']=rates
+        price=result.get('price_attribution')
+        if price and rates.get('status')=='computed':
+            rates['constant_price_path']=base_rates.constant_positions(
+                rates,price['constant_annual_growth'],price['years'])
     return result
 
 
@@ -2113,7 +2120,7 @@ def _workflow_contract():
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
-                             'macro.py','consensus.py')
+                             'macro.py','consensus.py','decision_memo.py')
                 if (root/name).is_file()})}
 
 
@@ -2346,7 +2353,12 @@ def _fetch_calibration_bytes(url):
     # An explicit Accept header is required: FRED closes the connection without
     # a response for this User-Agent when Accept is absent (verified live
     # 2026-11-14: same UA with Accept -> 200, without -> RemoteDisconnected).
-    request = Request(url, headers={'User-Agent':'IntrinsicValue research','Accept':'*/*'})
+    # FRED now times out with the unversioned product name. Keep the
+    # application identity, with no SEC contact or provider credentials.
+    from .macro import AA_URL
+    from .sec_http import PRODUCT_USER_AGENT
+    agent = PRODUCT_USER_AGENT if url == AA_URL else 'IntrinsicValue research'
+    request = Request(url, headers={'User-Agent':agent,'Accept':'*/*'})
     with urlopen(request, timeout=25) as response:
         raw = response.read(3000001)
     if len(raw) > 3000000:
@@ -4264,6 +4276,11 @@ def computed_summary(plan, result, brief=None, sources=()):
     exit_line=_exit_multiple_line(result)
     if exit_line:
         lines+=['',exit_line]
+    # Attribute the constant-growth path separately from the list of
+    # inputs that can each explain the entire gap on their own.
+    bridge=decision_memo.price_bridge(result,style,table=True)
+    if bridge:
+        lines+=['',bridge]
     table,cannot=_price_needs(plan,result,style,sources)
     lines+=table
     if cannot:
@@ -6101,6 +6118,11 @@ def _appendix_parts(plan, result, sources=None):
     plan,_,_=materialize(plan)
     style=_style(plan,result)
     lines=['',DETAIL_HEADING,'',style.header()]
+    if result.get('growth_margin_test'):
+        lines+=['']+decision_memo.joint_test(result)
+        funding=decision_memo.rate_test(result,warning_only=True)
+        if funding:
+            lines+=['',funding]
     notes=['Tables and the first page are computed by code from the editable assumptions in assumptions.json; '
            'cashflows.csv and sensitivity.csv hold the calculations. The prose is written by one model and reviewed by another.',
            'Amounts are whole currency units and actual share counts before display rounding.',CHANGE_NOTE]
@@ -7643,6 +7665,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             state['complete']=False
             state['quality_status']='needs_review'
     state['outputs']=dict(outputs)
+    if outputs['memo'] and state.get('report'):
+        state['report'].pop('companion_memo',None)
     if report_draft is not None and _digest(report_draft)!=(state.get('report') or {}).get('provided_digest'):
         # An edited report supplied for review: the saved draft gives way to it and the run is reviewed again.
         state.setdefault('report',{'inputs':{},'iteration':0,'reviews':[],'status':'collecting'})
@@ -8067,6 +8091,12 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         if not state.get('current_memo'):
             draft=call('full_draft',strong,
                 WRITER_OPENING+ticker+', '+MEMO_WORDS+'. '+SECTIONS+
+                '\nOpen with the operating disagreement that matters most. Explain how the customer, competitor '
+                'or supplier can change the economics. Test the price path against a comparable base rate. '
+                'Use growth_margin_test to distinguish a change in sales alone from the full bull or bear case. '
+                'Trace the winning argument through investment, incremental returns and the duration of the advantage. '
+                'Size the best contrary case and give a dated observation that would reverse the conclusion. '
+                'If the evidence cannot distinguish the paths, identify the missing observation.'+
                 '\nThe FIRST PAGE below is placed above your text. Copy any computed or reported figure exactly as the first '
                 'page, the COMPUTED FROM REPORTED FILINGS tables, the valuation output or a source shows it, in the memo\'s '
                 'number style. Calculate no new figures (growth rates, margins, per-share amounts, differences or sums); if a '
@@ -8825,6 +8855,13 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         checkpoint()
     if state.get('complete'):
         hashes=_delivered_artifact_hashes(folder,state)
+        if (state.get('report') or {}).get('companion_memo'):
+            reviewed_hash = state['report']['reviews'][-1].get('memo_sha256')
+            if not reviewed_hash or hashes['memo.md'] != reviewed_hash:
+                state['complete']=False
+                state['quality_status']='needs_review'
+                checkpoint()
+                raise ValueError('The investment memo differs from the copy read by the reviewer.')
         if _bad_archive_paths(folder,state,hashes):
             # Evidence can change while a provider request is in flight. A
             # fresh completion may never bless bytes that fail source checks.

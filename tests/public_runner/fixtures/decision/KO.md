@@ -1,0 +1,7 @@
+## Coca-Cola needs more than a good quarter
+
+Coca-Cola can ship concentrate to a bottler one quarter and sell the finished drink to a consumer the next. In the third quarter of 2026, concentrate sales grew 7% while unit case volume grew 5%. Coca-Cola attributed the two-point lead to shipment timing. In North America, net revenue rose 3% on flat volume [S6]. Treating the shipment lead as lasting demand would overstate the pace consumers can sustain.
+
+The strongest argument for a higher value is the strength of the brand at the point of sale. Global volume grew even as price and mix contributed another point. The reported operating margin reached 33.4%, up from 32.0%, with help from currency [S6]. If bottlers keep expanding distribution and the company can protect shelf space without spending away the extra profit, the base assumption that new investment earns only its cost after year ten could be too harsh.
+
+**The real dispute is how long Coca-Cola can earn exceptional returns on a growing pool of capital.** Let new investments earn 25% indefinitely and the model gives {terminal_return_25_percent} per share. That still leaves a substantial gap to the quote. The next useful evidence would be growth in case volume after shipment timing normalizes, alongside margins after marketing costs. A sustained gain on both measures would challenge the forecast more than another quarter of strong concentrate orders.

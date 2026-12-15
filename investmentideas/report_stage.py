@@ -37,7 +37,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-from . import exhibits, quality, report_trace, report_writer as W
+from . import decision_memo, exhibits, quality, report_trace, report_writer as W
 
 INPUTS = 'report-inputs'
 PEER_MIN, PEER_MAX = 4, 6
@@ -1909,6 +1909,11 @@ def valuation_text(plan, result):
              'scenario_rationales': (plan or {}).get('scenario_rationales')}
     if result.get('valuation_date_notice'):
         brief['valuation_date_notice'] = result['valuation_date_notice']
+    if result.get('growth_margin_test'):
+        brief['memo_only_tests'] = {
+            'growth_margin_test': result['growth_margin_test'],
+            'growth_ranks': (result.get('base_rates') or {}).get('scenarios', {}).get('base'),
+            'use': 'For interpreting the accompanying memo only. Cite only workbook or exhibit cases in the report.'}
     return json.dumps(rounded(brief), separators=(',', ':'), default=str)[:60000]
 
 
@@ -2042,6 +2047,13 @@ def run(ctx):
             checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='review')
             draft = record['draft']
         visible = info['review_copy']
+        # A separately authored --memo has its own review loop. In the default
+        # mode review the short memo alongside the report, after every edit.
+        memo = None
+        if (state.get('outputs') or {}).get('memo') is False:
+            memo = decision_memo.render(ctx['ticker'], ctx['plan'], ctx['result'], state['sources'],
+                                        decision_memo.report_opening(draft['body']))
+            visible += '\n\n<<<COMPANION MEMO>>>\n' + memo
         deterministic = [{'id': c['id'], 'severity': c['severity'], 'issue': c['issue'] + (
             ' Examples: ' + '; '.join(str(i)[:160] for i in c.get('items', [])[:6]) if c.get('items') else ''),
             'fix': c['fix'], 'source_refs': [], 'origin': 'free_check'} for c in checks]
@@ -2055,6 +2067,8 @@ def run(ctx):
             f['severity'] in ('blocker', 'major') for f in computed) else 'pass',
             'findings': prose, 'computed_text_findings': computed, 'refuted': review.get('refuted', []), 'checks': [c['id'] for c in checks],
             'review_model': ctx['reviewer'], 'author_model': ctx['strong']}
+        if memo is not None:
+            record_entry['memo_sha256'] = hashlib.sha256(memo.encode()).hexdigest()
         record['reviews'] = [r for r in record['reviews'] if r['iteration'] != iteration] + [record_entry]
         _save(folder / 'reviews' / f'report-review-{iteration}.json', record_entry)
         if computed:
@@ -2103,6 +2117,11 @@ def run(ctx):
         record['open_findings'] = sorted(dict.fromkeys(still))
         checks, info, printed = render(material, record['draft'], pdf=pdf, fonts=fonts, progress=progress, status='not_final',
                                        open_ids=record['open_findings'], debate_second=info.get('debate_second'))
+    if memo is not None:
+        delivered = memo if final else '**Not final. The report review has open findings.**\n\n' + memo
+        (folder / 'memo.md').write_bytes(delivered.encode())
+        _save(folder / 'source-ledger.json', quality.claim_ledger(delivered))
+        record['companion_memo'] = True
     record['checks'] = [{'id': c['id'], 'severity': c['severity'], 'count': len(c.get('items') or [])} for c in checks]
     record['outputs'] = {name: (folder / name).is_file() for name in OUTPUT_FILES}
     record['print'] = (printed or {}).get('note') if printed else 'PDF not printed'
@@ -2124,7 +2143,15 @@ def _review(ctx, material, visible, deterministic, record, prefix_parts):
     ledger = ('\nFindings from the previous review; verify each against this report and do not re-raise a resolved one:\n' +
               json.dumps([{k: f.get(k) for k in ('id', 'severity', 'issue')} for f in earlier.get('findings', [])])
               if earlier else '')
-    prompt = (W.REVIEW_INSTRUCTIONS + '\n' + W.REPORT_RUBRIC + ledger + '\n' + W.REVIEW_SCHEMA +
+    instructions = ('\nChallenge the central economic claim. Does the strongest counterexample change the assumed '
+                    'growth, margin, reinvestment or duration? Does the price comparison hold those inputs consistent? '
+                    'Check the observation that would change the conclusion against the same metric and period. '
+                    'Apply the existing materiality rules. ')
+    if '<<<COMPANION MEMO>>>' in visible:
+        instructions += ('Also audit the separate companion memo for factual errors and consistency. Its sales '
+                         'tests use a parallel margin shift, distinct from the report ramp. Its format, length, '
+                         'citations and tables are independent of report layout rules. Quote material defects in either.')
+    prompt = (W.REVIEW_INSTRUCTIONS + instructions + '\n' + W.REPORT_RUBRIC + ledger + '\n' + W.REVIEW_SCHEMA +
               '\nDeterministic diagnostics from the free checks (facts, not for you to re-judge):\n' +
               json.dumps([{k: d[k] for k in ('id', 'severity', 'issue')} for d in deterministic])[:30000] +
               '\nReport (quote only text between the markers):\n<<<REPORT\n' + visible + '\nREPORT>>>\n')

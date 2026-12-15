@@ -115,7 +115,7 @@ def build_parser(prog=None):
     advanced.add_argument('--require-final', action='store_true',
                           help='Exit with code 2 when research returned but review is unfinished')
     advanced.add_argument('--memo', action='store_true',
-                          help='Also write the earlier, shorter memo (memo.md) beside the report, for comparison')
+                          help='Write the independently drafted memo in place of the automatic report digest')
     advanced.add_argument('--memo-only', action='store_true',
                           help='Write only the earlier memo, without the report and its Excel model')
     advanced.add_argument('--report-draft', type=Path, metavar='FILE',

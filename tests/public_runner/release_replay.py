@@ -3,6 +3,7 @@
 Use python -m tests.public_runner.release_replay. Starts from saved KO forecasts.
 The writer and reviewer are deterministic. No production threshold is overridden.
 """
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -22,6 +23,8 @@ class Revision(replay.FakeCall):
     correction = 'The value depends on the profit the company can earn after paying for distribution.'
 
     def __call__(self, name, model, prompt, **kwargs):
+        if name.startswith('report_review_'):
+            self.reviewed_memo = prompt.split('<<<COMPANION MEMO>>>\n', 1)[1].rsplit('\nREPORT>>>', 1)[0]
         if name == 'report_draft':
             body = super().__call__(name, model, prompt, **kwargs)
             # Distinct paragraphs exercise pagination and text extraction. Only
@@ -66,14 +69,17 @@ class ReleaseReplay(unittest.TestCase):
         root = Path(__file__).with_name('fixtures') / 'report'
         _, paths, documents = replay._fixture_documents(root, ticker)
         replay._copy_run_inputs(paths, folder)
-        state = {'ticker': ticker, 'sources': [], 'plan': replay._load(folder / 'assumptions.json'),
+        state = {'ticker': ticker, 'sources': replay._load(folder / 'sources.json'),
+                 'outputs': {'report': True, 'memo': False}, 'plan': replay._load(folder / 'assumptions.json'),
                  'plan_peers': [{'ticker': name, 'reason': 'saved peer'} for name in replay.PEERS[ticker]]}
+        result = pipeline._evaluate(state['plan'])
+        pipeline.save_valuation(folder, state['plan'], result)
         collector = report_stage.SavedCollector(replay._with_scope(documents), directory=replay._directory(ticker))
         report_stage.collect_before_plan(folder, state, ticker, collector=collector)
         call = Revision(folder, ticker)
         record = report_stage.run({
             'folder': folder, 'state': state, 'ticker': ticker, 'plan': state['plan'],
-            'result': replay._load(folder / 'valuation.json'), 'call': call, 'strong': replay.WRITER_MODEL,
+            'result': result, 'call': call, 'strong': replay.WRITER_MODEL,
             'reviewer': replay.REVIEW_MODEL, 'max_revisions': 1, 'collector': collector, 'pdf': True,
             'fonts': False, 'progress': print,
         })
@@ -84,7 +90,14 @@ class ReleaseReplay(unittest.TestCase):
         self.assertGreater(replay._pdf_counts(folder)[0], 1)
         self.assertEqual(replay._workbook_check(folder / 'model.xlsx'),
                          {'evaluator': 'libreoffice', 'master_check': 'OK', 'formula_errors': 0})
-        (folder / 'memo.md').write_text('# KO\n\nOffline release fixture.\n')
+        memo = (folder / 'memo.md').read_bytes()
+        self.assertEqual(memo, call.reviewed_memo.encode())
+        self.assertEqual(hashlib.sha256(memo).hexdigest(), record['reviews'][-1]['memo_sha256'])
+        self.assertIn(call.correction, memo.decode())
+        self.assertNotIn(call.quote, memo.decode())
+        self.assertIn('98th percentile', memo.decode())
+        self.assertIn('| Bull | 5.3% | $28.4B | $45.8 | 62.6% |', memo.decode())
+        self.assertIn('2027-02-28', memo.decode())
         (folder / 'run-identity.json').write_text('{"started_at":"2026-11-27T00:00:00+00:00"}')
         state.update(complete=True, report_final=record['final'], quality_status='reviewed_draft',
                      completed_artifact_hashes=pipeline._delivered_artifact_hashes(folder, state))

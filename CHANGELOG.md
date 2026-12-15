@@ -2,6 +2,13 @@
 
 User-visible changes, newest first. Update with `git pull`; `python3 -m intrinsicvalue --version` shows the version you have.
 
+## 0.5.0
+
+- Full reports include an investment memo. The report reviewer sees the same memo the reader receives. The separate `--memo` and `--memo-only` paths retain their own review.
+- The price tests attribute the difference in value to forecast and continuing cash flows. They solve for operating margins on three sales paths, charge each path for its own reinvestment and flag a price-implied discount rate that would require outside funding indefinitely.
+- CI rebuilds the public Apple and Coca-Cola examples and delivers an installed, tested wheel with the memos and financial inputs. [Details and rollback](docs/memo-delivery.md)
+- FRED requests use the versioned product identity to recover the dated AA yield when the old client name times out.
+
 ## 0.4.0 (2026-11-30)
 
 - What the checks and tests do not yet guarantee is listed in [docs/known-limits.md](docs/known-limits.md).
