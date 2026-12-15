@@ -3670,6 +3670,11 @@ def _quote_belongs(quote, value, kind, label, others, cell, signed=True):
             return f'{value!r} is not number {index} of the quote'
         before = norm[:chosen['start']]
         anchor = max((m.end() for w in own for m in re.finditer(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', before)), default=None)
+        # Distinct rows can share their last word ("Concentrate operations"
+        # and "Finished product operations"). Anchor an exact contiguous
+        # label at its end. Still reject any intervening row after that label.
+        full = re.finditer(r'(?<![a-z0-9])' + re.escape(_norm(label).strip()) + r'(?![a-z0-9])', before)
+        anchor = max((m.end() for m in full), default=anchor)
         if anchor is None or re.search(r'[a-z]{3,}', re.sub(r'\b(?:billion|million|thousand|percent|bps?|basis|points?|times)\b', ' ', before[anchor:])):
             return 'the chosen number does not follow the row\'s line in the quote'
         return None

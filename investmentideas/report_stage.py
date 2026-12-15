@@ -1922,6 +1922,45 @@ def _draft_from_text(text):
     return {'body': draft['body'], 'key_variable': draft['key_variable'], 'evidence_tables': draft['evidence_tables']}
 
 
+def writer_completion(state, request_id, prompt, limit, complete, checkpoint, progress):
+    """Spend at most one retry. A late cutoff can reuse the paid sections on a named resume."""
+    from . import core
+    record, ledger = state['report'], state['ledger']
+
+    def recover(index, digest):
+        if type(index) is int and 0 <= index < len(ledger):
+            row = ledger[index]
+            partial = row.get('partial_response')
+            if (row.get('stage') == 'report_draft' and row.get('status') == 'incomplete' and
+                    row.get('finish_reason') == 'length' and isinstance(partial, str) and _sha(partial) == digest):
+                return W.interrupted_body(partial)
+
+    saved = record.get('interrupted_writer') or {}
+    work = recover(saved.get('index'), saved.get('digest')) if saved.get('request') == request_id else None
+    if not work:
+        record.pop('interrupted_writer', None)
+        index = len(ledger)
+        try:
+            return complete('report_draft', prompt, limit)
+        except core.LengthLimited:
+            digest = _sha(ledger[index].get('partial_response')) if index < len(ledger) else None
+            work = recover(index, digest)
+            if work:
+                record['interrupted_writer'] = {'request': request_id, 'index': index, 'digest': digest}
+            checkpoint()
+            if not work:
+                progress('Report writer reached the output limit. Retrying with a larger limit.')
+                return complete('report_draft', prompt, int(limit * core.LENGTH_RETRY_FACTOR))
+    progress(f'Report writer reached the output limit. Continuing at section {work[1]} with the same limit.')
+    try:
+        text = W.continue_writer(prompt, work, lambda tail: complete('report_continuation', tail, limit))
+    except W.DraftError as exc:
+        raise ReportStageError('The report continuation could not be verified. Resume to retry the unfinished '
+                               'sections or supply --report-draft.') from exc
+    record.pop('interrupted_writer', None)
+    return text
+
+
 def run(ctx):
     """The stage after the valuation. ``ctx`` is a dict the pipeline builds:
 

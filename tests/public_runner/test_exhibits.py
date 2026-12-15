@@ -895,6 +895,18 @@ class EvidenceTables(unittest.TestCase):
     def setUp(self):
         self.inputs = exhibits.Inputs(**records('WMT'))
 
+    def test_indexed_columns_with_a_shared_row_suffix_stay_on_the_named_line(self):
+        labels = ['Concentrate operations', 'Finished product operations']
+        quotes = ['Concentrate operations $ 100 $ 200 $ 300', 'Finished product operations 10 20 30']
+        def check(quote, row, index, amount):
+            return exhibits._quote_belongs(quote, amount * 1e6, 'usd', labels[row], [labels[1-row]],
+                                           {'quote_unit': 'M', 'quote_index': index})
+        self.assertIsNone(check(quotes[0], 0, 2, 300))
+        self.assertIsNone(check(quotes[1], 1, 2, 30))
+        self.assertIsNotNone(check(' '.join(quotes), 0, 5, 30))
+        self.assertIsNotNone(check(quotes[1], 0, 2, 30))
+        self.assertIsNotNone(check(quotes[0], 0, 1, 300))
+
     def test_a_sourced_table_becomes_a_record(self):
         record, problems = exhibits.evidence_exhibit(fee_table(), self.inputs)
         self.assertEqual(problems, [])

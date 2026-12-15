@@ -7963,6 +7963,12 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             if reserve_cached:
                 # Not part of the stage key: it changes the reservation, not the request.
                 extra['reserve_cached']=True
+            if name == 'report_draft':
+                def writer_call(stage, text, limit):
+                    return router.complete(stage,model,text,max_tokens=limit,web=web,**extra)
+                value=report_stage.writer_completion(state,cache,prompt,tokens,writer_call,checkpoint,progress)
+                state['stages'][cache]=value
+                return value
             try:
                 value=router.complete(name,model,prompt,max_tokens=tokens,web=web,**extra)
             except core.ReasoningExhausted:

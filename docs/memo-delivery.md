@@ -13,6 +13,16 @@ Use `--require-final` in automation. A review with unresolved findings can retur
 2. A changed artifact invalidates completion. Keep the original run directory
 and ledger on a retry.
 
+When the report writer reaches its output limit during management, capital
+allocation, monitoring or the conclusion, the runner can keep the completed
+sections and request only the remaining text and supporting data. This retry
+uses the original output limit and the same spending ledger. A named resume
+checks the saved text digest and the original request before reusing sections.
+The complete draft still goes through the exhibit checks and independent
+review. An earlier or structurally ambiguous cutoff uses the existing single
+larger retry. An analyst can supply a complete edited manuscript with
+`--report-draft` on the same named run.
+
 ## Reading the evidence
 
 1. Start with a disagreement you can test. What benefit reaches a customer, who

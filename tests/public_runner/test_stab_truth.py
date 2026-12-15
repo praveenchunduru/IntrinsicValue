@@ -115,7 +115,8 @@ def check_conditions(case, memo, result, plan):
     cash = ((plan.get('net_debt_bridge') or {}).get('cash_coverage') or {}).get('excluded_reported_categories')
     if cash and 'An omitted investment category counts as zero by assumption.' in computed:
         failures.append(f'{case}: omitted-category note beside the listed excluded categories')
-    if cash and 'left out of the bridge' not in computed:
+    if cash and not any('excluded as separate additions' in line and
+                        all(item['label'] in line for item in cash) for line in computed.splitlines()):
         failures.append(f'{case}: excluded cash categories not listed')
     annual = computed.split('### Annual results')[1].split('###')[0] if '### Annual results' in computed else ''
     if '| outside filings scanned' in annual.lower() and 'older filings report' not in annual:
