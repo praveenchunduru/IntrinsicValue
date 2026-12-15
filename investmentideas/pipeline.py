@@ -4104,7 +4104,7 @@ def _component_label(name, sources=None):
     return filing_spelling(plain,text) if text else plain
 
 
-def _override_words(overrides, sources=None, *, detail=False):
+def _override_words(overrides, sources=None, *, detail=False, currency=None):
     """What a named case changes, read from its saved overrides: 'Walmart US gross margin 27.6% in every year'.
 
     The case and test names are the plan's identifiers, and one ("slower membership advertising fees")
@@ -4123,6 +4123,22 @@ def _override_words(overrides, sources=None, *, detail=False):
             if isinstance(values,list):
                 word='growth' if field=='growth_rates' else OVERRIDE_WORDS.get(field,field.replace('_',' '))
                 parts.append(f'{_component_label(name,sources)} {word} {path(values)}')
+    # Expense overrides are annual amounts in the reporting currency, never rates.
+    expenses=(overrides.get('operating_overrides') or {}).get('expenses') or {}
+    for name,values in expenses.items():
+        if not isinstance(values,list) or not values or not all(_finite_number(v) for v in values):
+            continue
+        label={'selling_general_administrative': 'Selling, general and administrative costs',
+               'research_and_development': 'Research and development costs'}.get(name,_plain(name))
+        style=memo_style.Style(currency)
+        amounts=[_amount1(style,v) for v in values]
+        if detail or (values!=sorted(values) and values!=sorted(values,reverse=True)):
+            words=', '.join(f'Y{i} {amount}' for i,amount in enumerate(amounts,1))
+        elif min(values)==max(values):
+            words=f'{amounts[0]} in every year'
+        else:
+            words=f'{amounts[0]} in year 1, moving to {amounts[-1]} by year {len(values)}'
+        parts.append(f'{label} {words}')
     for field,value in overrides.items():
         if field=='operating_overrides':
             continue
@@ -4149,7 +4165,7 @@ def _case_words(result, name, sources=None):
     detail=bool(short) and any(isinstance(other,dict) and other.get('overrides')!=overrides
                                and _override_words(other.get('overrides'))==short
                                for other in (result.get('counterfactuals') or {}).values())
-    words=_override_words(overrides,sources,detail=detail)
+    words=_override_words(overrides,sources,detail=detail,currency=(result or {}).get('currency'))
     if not words and name:
         comparison=next((row for row in (result or {}).get('calibration_comparisons') or []
                          if isinstance(row,dict) and row.get('name')==name),None)

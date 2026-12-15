@@ -94,6 +94,20 @@ class ValuationTests(TestCase):
 
 
 class EvidenceTests(TestCase):
+    def test_cost_case_names_the_annual_spending_instead_of_a_scenario_id(self):
+        costs = {'research_and_development': [52.17e9, 55.2e9, 78.2e9],
+                 'selling_general_administrative': [32.2e9, 34e9, 32.2e9]}
+        case = {'overrides': {'operating_overrides': {'expenses': costs}}}
+        result = {'currency': 'USD', 'counterfactuals': {'operating_cost_leverage': case}}
+        words = pipeline._case_words(result, 'operating_cost_leverage')
+        self.assertIn('Research and development costs $52.2B in year 1, moving to $78.2B by year 3', words)
+        self.assertIn('Selling, general and administrative costs Y1 $32.2B, Y2 $34.0B, Y3 $32.2B', words)
+        self.assertNotIn('%', words)
+        self.assertNotIn('leverage', words)
+        result['currency'] = 'EUR'
+        costs['research_and_development'] = [12e6] * 3
+        self.assertIn('€12.0M in every year', pipeline._case_words(result, 'operating_cost_leverage'))
+
     def test_exact_distinct_links_and_changed_driver(self):
         _, result = model()
         links, visible, docs = examples()
