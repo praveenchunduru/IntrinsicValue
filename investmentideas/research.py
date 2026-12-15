@@ -451,7 +451,8 @@ def _source(title, url, document, *, kind, source_tier, metadata, max_chars=MAX_
                      'raw_decoded_text_sha256': hashlib.sha256(document.encode()).hexdigest(),
                      'cleaned_text_sha256': hashlib.sha256(text.encode()).hexdigest(),
                      'cleaned_text_chars': len(text), 'excerpt_chars': sum(len(e['text']) for e in excerpts),
-                     'valuation_excerpts': valuation_excerpts(text) if kind in ('sec_filing', 'sec_transaction') else [],
+                     'valuation_excerpts': (valuation_excerpts(text, registration=kind == 'sec_transaction')
+                                            if kind in ('sec_filing', 'sec_transaction') else []),
                      'excerpts': excerpts,
                      'coverage_note': ('Complete cleaned document.' if len(text) <= max_chars else
                                        'Selected exact text windows only; the full document is archived separately. '
@@ -471,9 +472,35 @@ _VALUE_TOPICS = (
 )
 
 
-def valuation_excerpts(text):
+def _projection_tables(text):
+    """Read the years and sales alongside cash flow, even if a contents page mentions forecasts first.
+
+    A possible forecast table is reading material only. Neither this heuristic nor
+    a registration statement establishes which issuer, basis or outcome to use.
+    """
+    tables = []
+    years = r'(?<!\d)(?:FY\s*)?20\d{2}[EA]?(?:[\s|,]{1,16}(?:FY\s*)?20\d{2}[EA]?){3,14}(?!\d)'
+    for header in re.finditer(years, text, re.I):
+        if tables and header.start() < tables[-1]['end']:
+            continue
+        labels = [int(y) for y in re.findall(r'20\d{2}', header.group())]
+        if any(b != a + 1 for a, b in zip(labels, labels[1:])):
+            continue
+        start, end = max(0, header.start() - 500), min(len(text), header.start() + 1700)
+        after = text[header.end():end]
+        if (not re.search(r'\b(?:revenue[s]?|sales)\b', after[:350], re.I)
+                or not re.search(r'(?:free cash flow|U?FCF)\b', after, re.I)
+                or not re.search(r'projections?|forecasts?|prospective|unlevered', text[start:end], re.I)):
+            continue
+        tables.append(dict(topic='projection_table', start=start, end=end, text=text[start:end]))
+        if len(tables) == 2:
+            break
+    return tables
+
+
+def valuation_excerpts(text, *, registration=False):
     """Bounded, exact slices of cleaned text. Save the offsets for reproducible review."""
-    out = []
+    out = _projection_tables(text) if registration else []
     for name, pattern in _VALUE_TOPICS:
         match = next((m for m in re.finditer(pattern, text, re.I)
                       if not any(e['start'] <= m.start() and m.end() <= e['end'] for e in out)), None)

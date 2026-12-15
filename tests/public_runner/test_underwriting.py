@@ -50,6 +50,24 @@ class ValuationTests(TestCase):
                     self.assertAlmostEqual(expected + sum(effects[case].values()),
                                            result['scenarios'][case]['per_share_value'], places=6)
 
+    def test_return_required_by_price_round_trips_and_has_limits(self):
+        for ticker in BASE:
+            _, result = model(ticker)
+            base = result['scenarios']['base']
+            hurdle = gate.continuing_return(base, base['per_share_value'])
+            self.assertAlmostEqual(hurdle['required_return'], base['terminal_roic_applied'])
+            self.assertAlmostEqual(hurdle['no_excess_return_value'], base['per_share_value'])
+            upper = hurdle['zero_reinvestment_limit']
+            for price in (upper, upper + 1):
+                self.assertEqual(gate.continuing_return(base, price)['status'], 'no_finite_return')
+            low = gate.continuing_return(base, hurdle['explicit_pv_after_claims'])
+            self.assertEqual(low['status'], 'nonpositive_continuing_cash')
+            for field in ('terminal_growth', 'terminal_nopat'):
+                self.assertEqual(gate.continuing_return(dict(base, **{field: 0}), 12)['status'],
+                                 'outside_positive_growth_model')
+            premium = gate.continuing_return(base, (upper + base['per_share_value']) / 2)
+            self.assertAlmostEqual(premium['required_return'], 2 * base['terminal_roic_applied'])
+
     def test_corrupt_identical_engine_and_saved_results_still_fail(self):
         plan, result = model()
         for key in ('per_share_value', 'terminal_reinvestment', 'pv_terminal_value', 'diluted_shares',
@@ -138,6 +156,30 @@ class EvidenceTests(TestCase):
         self.assertIn('exchange ratio', report_stage.source_texts([row], {})['S12'])
         self.assertIn('exchange ratio', pipeline._evidence_context([row]))
         self.assertEqual(u.primary_texts({'S1': 'text'}, [{'id': 'S1', 'source_tier': 'secondary'}], {}), {})
+
+    def test_projection_numbers_keep_their_header_and_basis(self):
+        preamble = 'See standalone projections, including unlevered free cash flow. ' + 'Background. ' * 1600
+        years = '2027E 2028E 2029E 2030E 2031E'
+        rows = ('Sales 10 12 14 19 21 ' + 'Costs and adjustments. ' * 24
+                + 'Unlevered free cash flow excluding grants 1 2 3 4 5 '
+                + 'Unlevered free cash flow including grants (1) 0 1 2 3')
+        doc = preamble + 'Issuer standalone projections in millions ' + years + ' ' + rows
+        source = research._source('Registration', 'https://www.sec.gov/', doc, kind='sec_transaction',
+                                  source_tier='regulatory_primary', metadata={})
+        source['id'] = 'S8'
+        windows = source['data']['valuation_excerpts']
+        self.assertEqual(windows[0]['topic'], 'projection_table')
+        self.assertEqual(research.html_to_text(doc)[windows[0]['start']:windows[0]['end']], windows[0]['text'])
+        for panel in (pipeline._evidence_context([source]), u.filing_reading([source]),
+                      report_stage.source_texts([source], {})['S8']):
+            for phrase in (years, 'Sales 10 12 14', 'including grants (1) 0 1 2 3'):
+                self.assertIn(phrase, panel)
+        self.assertEqual(research._projection_tables(doc.replace('2030E', '2027E')), [])
+        self.assertEqual(research._projection_tables(preamble), [])
+        self.assertLessEqual(len(research._projection_tables(doc * 8)), 2)
+        plan, result = model()
+        self.assertIn('reconcile_management_projections', gate.diagnostics(plan, result, [source])['questions'])
+        self.assertIn('check_for_missing_projections', gate.diagnostics(plan, result, [], ['SEC S-4 registration of Example'])['questions'])
 
     def test_registration_dates_amendments_and_paths(self):
         recent = dict(form=['S-4', 'S-4/A', 'F-4', 'S-4/A'], filingDate=['2026-01-12', '2026-01-14',

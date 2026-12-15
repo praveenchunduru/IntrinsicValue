@@ -144,6 +144,36 @@ def transaction(*, buyer_equity, buyer_shares, target_equity, target_shares, exc
             'net_pv_to_preserve_standalone': before * new + cash_paid - target_equity}
 
 
+def continuing_return(case, price):
+    """Conditional on fixed forecast, continuing profit, growth, risk and claims.
+
+    Solve only for the return on new capital. The upper bound assumes that
+    reinvestment tends to zero even as the business grows. It is a limit,
+    never a defensible forecast or a cap on the value of a different business.
+    """
+    profit, growth, rate = case['terminal_nopat'], case['terminal_growth'], case['terminal_rate']
+    shares = case['diluted_shares']
+    factor = case['cashflows'][-1]['discount_factor']
+    if not all(_number(x) for x in (price, profit, growth, rate, shares, factor)) or min(shares, factor) <= 0:
+        raise ValueError('invalid continuing return inputs')
+    if not (profit > 0 and rate > growth > 0):
+        return {'status': 'outside_positive_growth_model'}
+    fixed = (case['pv_forecast_fcff'] + case['equity_value'] - case['enterprise_value']) / shares
+    capacity = profit * factor / (rate - growth) / shares
+    upper = fixed + capacity
+    required = (upper - price) / capacity
+    answer = dict(explicit_pv_after_claims=fixed, zero_reinvestment_limit=upper,
+                  no_excess_return_value=fixed + profit * factor / rate / shares,
+                  required_reinvestment_fraction=required, required_return=None)
+    if price >= upper:
+        return dict(answer, status='no_finite_return')
+    if price <= fixed:
+        return dict(answer, status='nonpositive_continuing_cash')
+    implied = growth / required
+    _tie(fixed + capacity * (1 - growth / implied), price, 'implied continuing return')
+    return dict(answer, status='solved', required_return=implied)
+
+
 def diagnostics(plan, result, sources, gaps=()):
     """Triage thresholds trigger review. None changes the estimate."""
     questions = ['evidence_and_competition', 'capital_allocation', 'price_and_downside', 'accounting_and_risk']
@@ -161,6 +191,10 @@ def diagnostics(plan, result, sources, gaps=()):
     if any(s.get('kind') == 'sec_transaction' for s in sources) or any(
             'registration of' in str(x) for x in gaps):
         questions.append('transaction_scope')
+        has_table = any(w.get('topic') == 'projection_table'
+                        for s in sources if s.get('kind') == 'sec_transaction'
+                        for w in (s.get('data') or {}).get('valuation_excerpts', []))
+        questions.append('reconcile_management_projections' if has_table else 'check_for_missing_projections')
     if any((s.get('data') or {}).get('metadata', {}).get('filingDate', '') > day.isoformat()
            for s in sources if s.get('kind') in ('sec_filing', 'sec_transaction')):
         raise ValueError('filing after valuation date')
@@ -172,6 +206,9 @@ def diagnostics(plan, result, sources, gaps=()):
     if result['market_price'] > max(c['per_share_value'] for c in cases.values()) or (
             result['market_price'] < min(c['per_share_value'] for c in cases.values())):
         questions.append('outside_range')
+    hurdle = continuing_return(base, result['market_price'])
+    if hurdle['status'] != 'solved':
+        questions.append('price_requires_other_changes')
     cash = {}
     for key in ('bear', 'base', 'bull'):
         s = cases[key]
@@ -184,7 +221,8 @@ def diagnostics(plan, result, sources, gaps=()):
                      'change_in_nopat': profit, 'change_in_investment': investment, 'change_in_fcff': change}
         if abs(change) >= .25 * max(1., abs(last['fcff'])):
             questions.append('terminal_transition_' + key)
-    return {'questions': questions, 'transition': cash, 'as_of': day.isoformat(),
+    return {'questions': questions, 'transition': cash, 'base_continuing_return': hurdle,
+            'as_of': day.isoformat(),
             'debt_age_days': (day - debt).days, 'share_age_days': (day - shares).days,
             'quote_age_days': (day - quote).days}
 
