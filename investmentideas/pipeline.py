@@ -221,7 +221,9 @@ complete dated discount-rate input record. At most eight cases; replace Treasury
 These keep base operating cash flows fixed and are not probability-weighted scenarios.
 Without supported category/rate data retain an explicit consolidated house model and identify the gap.
 Optional counterfactuals may use operating_overrides with existing component growth_rates/gross_margins
-or existing expense arrays. Never mix these with aggregate growth/EBIT overrides. Maximum eight cases.
+or existing expense lines. Within operating_overrides use expenses for dollar arrays or expense_shares
+for shares of that case's sales. Each changed cost has only one basis. Unspecified expenses retain base
+dollars. Never mix these with aggregate growth/EBIT overrides. Maximum eight cases.
 Where evidence permits, include dated operating tests in both directions. Pick an observable
 that separates demand from price, mix or timing. Tie each threshold to a plausible path for
 reinvestment as well as profit. Do not force a second test the evidence cannot support.
@@ -2123,7 +2125,7 @@ def _workflow_contract():
             'report':_report_contract(),
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
-                             'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
+                             'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py','credit_files.py',
                              'macro.py','consensus.py','decision_memo.py','strategy.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
                 if (root/name).is_file()})}
 
@@ -4154,12 +4156,37 @@ def _override_words(overrides, sources=None, *, detail=False):
             return _path_words(values,ratio)
         return ', '.join(f'Y{i} {_rate_words(v,ratio)}' for i,v in enumerate(values,1) if _finite_number(v))
     parts=[]
-    components=((overrides.get('operating_overrides') or {}).get('components') or {})
+    operating=overrides.get('operating_overrides') or {}
+    components=operating.get('components') or {}
     for name,fields in components.items():
         for field,values in (fields or {}).items():
             if isinstance(values,list):
                 word='growth' if field=='growth_rates' else OVERRIDE_WORDS.get(field,field.replace('_',' '))
                 parts.append(f'{_component_label(name,sources)} {word} {path(values)}')
+    for name,spec in (operating.get('expense_shares') or {}).items():
+        label={'selling_general_administrative':'SG&A','research_and_development':'R&D'}.get(name,_plain(name))
+        if isinstance(spec,list):
+            phrase=path(spec)
+        elif isinstance(spec,dict) and _finite_number(spec.get('year1')):
+            first=spec['year1']
+            target=spec.get('target',first)
+            if not _finite_number(target):
+                continue
+            phrase=(_rate_words(first)+' in every year' if first==target else
+                    f'{_rate_words(first)} in year 1, moving to {_rate_words(target)}'+
+                    (f' by year {spec["target_year"]}' if spec.get('target_year') else ' by the final year'))
+        elif _finite_number(spec):
+            phrase=_rate_words(spec)+' in every year'
+        else:
+            continue
+        if phrase:
+            parts.append(f'{label} as a share of case revenue {phrase}')
+    for name,values in (operating.get('expenses') or {}).items():
+        label={'selling_general_administrative':'SG&A','research_and_development':'R&D'}.get(name,_plain(name))
+        if isinstance(values,list) and values and all(_finite_number(v) for v in values):
+            amounts=(enumerate(values,1) if detail else
+                     [(1,values[0])]+([(len(values),values[-1])] if len(values)>1 else []))
+            parts.append(label+' in currency units '+', '.join(f'Y{i} {v:,.2f}' for i,v in amounts))
     for field,value in overrides.items():
         if field=='operating_overrides':
             continue
@@ -4189,6 +4216,11 @@ def _case_words(result, name, sources=None):
                                and _override_words(other.get('overrides'))==short
                                for other in (result.get('counterfactuals') or {}).values())
     words=_override_words(overrides,sources,detail=detail)
+    ops=(overrides or {}).get('operating_overrides') if isinstance(overrides,dict) else None
+    if (isinstance(ops,dict) and not ops.get('expenses') and not ops.get('expense_shares')
+            and any('growth_rates' in c for c in (ops.get('components') or {}).values())
+            and (case.get('operating_forecast') or {}).get('earnings_mode')=='gross_profit_less_expenses'):
+        words+=', holding operating expense amounts at base levels'
     if not words and name:
         comparison=next((row for row in (result or {}).get('calibration_comparisons') or []
                          if isinstance(row,dict) and row.get('name')==name),None)
@@ -7475,7 +7507,7 @@ def _coverage_stop_text(coverage, gate, gaps, snapshot):
 def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='research-output', evidence='',
         easy_model=None, strong_model=None, progress=lambda message: None, max_revisions=DEFAULT_MAX_REVISIONS, review_notes='', extra_sources=None, counterfactuals=None, draft=None, review_model=None,
         source_snapshot=None, forecast_plan=None, plan_samples=None, memo=None, report=None, report_collector=None,
-        report_draft=None, pdf=True, resume=None, research_thesis=None):
+        report_draft=None, pdf=True, resume=None, research_thesis=None, provider_remaining=None):
     """One full run. ``report`` (default DEFAULT_OUTPUTS) writes the long-form research report and its Excel
     model; ``memo`` also writes the older memo for comparison. ``report_collector`` replaces the free
     collection (report_stage.SavedCollector for offline runs), ``report_draft`` supplies the writer's text
@@ -7629,7 +7661,8 @@ def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='re
         core.save(marker_path,marker)
         default_reviewer=_default_reviewer(profile,strong)
         return _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources or [],counterfactuals,draft,review_model,source_snapshot,forecast_plan,default_reviewer=default_reviewer,plan_samples=plan_samples,
-                    outputs=outputs,report_collector=report_collector,report_draft=report_draft,pdf=pdf)
+                    outputs=outputs,report_collector=report_collector,report_draft=report_draft,pdf=pdf,
+                    provider_remaining=provider_remaining)
 
 
 # What a run writes by default: the long-form research report and its workbook. The memo stays
@@ -7647,7 +7680,7 @@ def _outputs(memo=None, report=None):
 
 
 def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources,counterfactuals,draft,review_model,source_snapshot=None,forecast_plan=None,default_reviewer=None,plan_samples=1,
-         outputs=None,report_collector=None,report_draft=None,pdf=True):
+         outputs=None,report_collector=None,report_draft=None,pdf=True,provider_remaining=None):
     outputs=outputs or _outputs()
     default_reviewer=default_reviewer or strong
     if isinstance(plan_samples,bool) or not isinstance(plan_samples,int) or not 1<=plan_samples<=MAX_PLAN_SAMPLES:
@@ -7995,6 +8028,12 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         preflight=_initial_budget_preflight(router,state,ticker=ticker,easy=easy,strong=strong,
             reviewer=reviewer,forecast_plan=forecast_plan,draft=draft,max_revisions=max_revisions,plan_samples=plan_samples,
             outputs=outputs,report_bytes=_report_prompt_bytes(folder,state) if outputs['report'] else 0)
+        # Use only a fresh provider reading. Never include account balances
+        # in run artifacts, change the approved budget or reset a paid ledger.
+        shortfall=(preflight['passed'] and provider_remaining is not None and
+                   provider_remaining < preflight['known_context_reservation_floor_usd'])
+        if shortfall:
+            preflight.update(passed=False,provider_limit_insufficient=True)
         state['budget_preflight']=preflight
         core.save(folder/'budget-preflight.json',preflight)
         progress(f'Initial budget preflight: ${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
@@ -8003,6 +8042,14 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         if not preflight['passed']:
             state['quality_status']='budget_paused'
             checkpoint()
+            if shortfall:
+                error=core.BudgetExceeded(
+                    'The remaining OpenRouter key limit is below the '
+                    f'${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
+                    'planning reserve for the first draft and review. Check the provider spending limit '
+                    'or wait for its reset. No paid requests were started.')
+                error.folder=folder
+                raise error
             suggested=preflight['suggested_total_allowance_usd']
             action=(f'Rerun the same settings with --budget {suggested:g} '
                 '(a planning allowance; the run can cost less), or choose --quick. '
@@ -8088,6 +8135,9 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             ('claims','test an earlier management promise against subsequent expenditure and outcomes. Match acquisition consideration, earnouts, impairments and return on the capital paid. Check board independence, succession, proxy target definitions, exclusions and actual payouts. Reconcile dated insider purchases and sales with plan disclosures, same-day exercises and withholding by owner. Check net dilution, stock compensation, equity awards, debt/lease/tax/purchase commitments and actual repurchase prices. Match repurchase dollars and shares within the same disclosure/period; distinguish cash-flow payments, share retirements and EPS accretion from value creation. Identify changed operating drivers or claims without deducting ordinary procurement costs twice')]:
             independent=bool(state.get('research_thesis')) and lane=='challenge'
             brief_text=state.get('research_thesis','')
+            if brief_text:
+                from . import credit_files
+                question+=credit_files.QUESTIONS.get(lane,'')
             if independent:
                 brief_text+=' Write the strongest opposing holder case in its own voice, including the price, cash path, precedent and falsifier. '
             answer=call('web_'+lane,reviewer if independent else easy,
@@ -8122,7 +8172,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     context,later=_evidence_blocks(state)
     research_history=''
     if state.get('research_thesis'):
-        from . import research_inputs
+        from . import credit_files, research_inputs
         history_path=folder/'report-inputs'/'history.json'
         history=_saved_json(history_path,'history') if history_path.is_file() else None
         annual=research_inputs.trace(dict(reported,valuation_date=state['research_day']),{},
@@ -8132,6 +8182,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 'Default to the relevant base rate unless evidence supports a departure.\n'
                 +_prompt_json({key:{k:s[k] for k in ('values','unit','basis_breaks','sources')}
                                for key,s in annual.items() if s['values']})+'\n')
+        index=credit_files.inventory(folder,state['sources'],state['research_day'])
+        research_history+='\n'+credit_files.context(index)+'\n'+credit_files.STRESS+'\n'
     def evidence_above():
         competing = state.get('opposition',{}).get('text')
         return (EVIDENCE_ABOVE+(LATER_EVIDENCE+later if later else '')+state.get('research_thesis','')

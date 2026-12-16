@@ -247,6 +247,33 @@ class InitiationTests(unittest.TestCase):
             router.assert_not_called()
         self.assertEqual(self.stage.read_text(encoding='utf-8'), '{"ledger":[')
 
+    def test_same_verified_supply_anchor_reaches_author_manuscript_and_auditor(self):
+        import hashlib
+        from tests.public_runner.test_supply_chain import hearing, evidence
+        text = ('Opening material. '*319 + 'The Juno facility supplies all boards to the Pacific region. '
+                'A single-source supplier builds the boards.')
+        source = evidence()
+        source['data'].update(coverage_type='investor_day',
+                              excerpts=[{'text':'A fabricated supplier builds imaginary components.'}])
+        source.update(id='S905', archive='sources_raw/S905.txt',
+                      archive_sha256=hashlib.sha256(text.encode()).hexdigest())
+        (self.folder/'sources_raw').mkdir()
+        (self.folder/source['archive']).write_bytes(text.encode())
+        self.save('sources',read(self.folder/'sources.json')+[source])
+        data = self.prepare()
+        self.assertIn(hearing()['anchor'],data['prompt'])
+        self.assertNotIn('A fabricated supplier',data['prompt'])
+        draft = self.draft()
+        draft['supply_chain'] = json.loads(json.dumps(hearing()).replace('S21','S905'))
+        target, report = initiation.build(self.folder,data,draft)
+        self.assertFalse([s for s in report['risk']['issues'] if s.startswith('supply')])
+        receipt = target/'supply-evidence.txt'
+        self.assertEqual(receipt.read_bytes(),text.encode())
+        receipt.write_bytes(text.replace('Juno','June').encode())
+        changed = report_eval.evaluate(target,'operating',require_ready=True)
+        self.assertNotEqual(changed['snapshot'],report['snapshot'])
+        self.assertTrue(any(s.startswith('supply') for s in changed['risk']['issues']))
+
     def test_offline_edition_preserves_history_private_state_and_open_findings(self):
         draft = self.draft()
         args = ('--record', str(self.save('draft', draft)))
@@ -264,7 +291,9 @@ class InitiationTests(unittest.TestCase):
         self.assertEqual(report, report_eval.evaluate(folder, 'operating', require_ready=True))
         self.assertEqual(report['decision'], 'hold')
         self.assertEqual(result['open_items'], len(report['issues']))
-        self.assertTrue({'review', 'judge'} <= {i['area'] for i in report['issues']})
+        self.assertTrue({'review', 'judge','risk'} <= {i['area'] for i in report['issues']})
+        self.assertEqual(report['risk']['decision'],'hold')
+        self.assertTrue(any(i.startswith('supply') for i in report['risk']['issues']))
         self.assertTrue(report['standard']['gates']['cruxes'])
         for gate in ('history', 'thesis', 'owner_returns', 'forecasts', 'opposing_case'):
             self.assertFalse(report['standard']['gates'][gate], gate)

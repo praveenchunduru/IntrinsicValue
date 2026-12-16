@@ -33,7 +33,11 @@ def plain(message, *, browser=False, ticker=None):
     match = re.match(r'HTTP (\d{3}) from openrouter\.ai', text)
     if match:
         code = int(match.group(1))
-        if code in (401, 403):
+        if code == 403:
+            return ('OpenRouter refused this request (HTTP 403). Check the key spending limit at '
+                    f'{KEYS_PAGE}, workspace budgets and model access. The refused call was not billed. '
+                    'Keep the saved run and ledger to resume after resolving the restriction.')
+        if code == 401:
             return f'OpenRouter rejected the key (HTTP {code}). Copy it again from {KEYS_PAGE}. Nothing was charged for the refused call.'
         if code == 402:
             return 'OpenRouter says the key is out of credit. Add credit at https://openrouter.ai/settings/credits, then start again with the same settings; finished steps are reused.'

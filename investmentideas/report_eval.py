@@ -28,7 +28,7 @@ FAMILIES = {
     'unclassified': 'Analyst must select and justify the business model.',
 }
 FILES = ('memo.md','report.md','assumptions.json','valuation.json','sources.json','review-status.json','selection.json','report-checks.json')
-FILES += ('standard.json','thesis.json','opposition.json','run-identity.json')
+FILES += ('standard.json','thesis.json','opposition.json','run-identity.json','supply-evidence.txt')
 REPORT_FILES = ('report-ledger.json','report-sources.json')
 
 
@@ -74,6 +74,13 @@ def _run_review(folder):
 
 def snapshot(folder, family, manuscript):
     folder = Path(folder)
+    receipt=folder/'supply-evidence.txt'
+    if receipt.is_symlink():
+        raise ValueError('Use a local supply receipt without links')
+    if receipt.is_file():
+        from . import research
+        if receipt.stat().st_size>research.MAX_DOCUMENT_BYTES:
+            raise ValueError('Supply receipt exceeds the archive size limit')
     names = FILES + (REPORT_FILES if manuscript == 'report.md' else ())
     files = [(name, hashlib.sha256((folder / name).read_bytes()).hexdigest())
              for name in names if (folder / name).is_file()]
@@ -396,12 +403,29 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
     check('judge','complete',assessment['status']=='recorded','Missing evidence-backed independent grades')
     details={}
     if require_ready or (folder/'standard.json').is_file():
-        standard=audit(body,plan,result,load(folder,'standard.json',{}),load(folder,'thesis.json',{}),
+        record=load(folder,'standard.json',{})
+        standard=audit(body,plan,result,record,load(folder,'thesis.json',{}),
                        load(folder,'run-identity.json',{}),load(folder,'opposition.json',{}),
                        {key for key in ids if isinstance(key,str) and key.strip()})
         details['standard']=standard
         for gate,errors in standard['gates'].items():
             check('standard',gate,not errors,' '.join(errors))
+        from . import research, risk_package
+        record=record if isinstance(record,dict) else {}
+        texts={}
+        evidence=folder/'supply-evidence.txt'
+        supply=record.get('supply_chain')
+        sid=supply.get('source') if isinstance(supply,dict) else None
+        if (isinstance(sid,str) and not evidence.is_symlink() and evidence.is_file()
+                and evidence.stat().st_size<=research.MAX_DOCUMENT_BYTES):
+            try:
+                texts[sid]=evidence.read_bytes().decode('utf-8')
+            except (OSError,UnicodeError):
+                pass
+        groups=risk_package.analyze(plan,result,sources,record,texts)
+        risks=risk_package.verify(body,record,groups,sources,plan.get('valuation_date') if isinstance(plan,dict) else None)
+        details['risk']={'decision':'hold' if risks else 'review','issues':risks}
+        check('risk','capital impairment',not risks,' '.join(risks))
     if digest!=snapshot(folder,family,manuscript):
         raise ValueError('Run changed during audit')
     return dict(snapshot=digest, manuscript=manuscript, family=family, route=FAMILIES[family],

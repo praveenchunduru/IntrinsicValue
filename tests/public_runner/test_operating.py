@@ -199,6 +199,38 @@ class OperatingTests(unittest.TestCase):
         self.assertEqual(inputs, original)
         self.assertEqual(derive(inputs)['scenarios']['base']['cashflows'][0]['revenue'], 1130)
 
+    def test_changed_expenses_use_trial_sales_and_leave_untouched_lines_in_dollars(self):
+        inputs = plan()
+        line = 'selling_general_administrative'
+        shifts = {'components': {'services': {'growth_rates': [.3, .1]}},
+                  'expense_shares': {line: {'year1': .05, 'target': .06, 'target_year': 2}}}
+        inputs['counterfactuals'] = {'mix': {'operating_overrides': shifts}}
+        before = copy.deepcopy(inputs)
+        base, detail = derive_counterfactual(inputs, shifts)
+        self.assertEqual(before, inputs)
+        first, second = detail['cashflows']
+        self.assertAlmostEqual(first['revenue'], 1160)
+        self.assertAlmostEqual(first['expense_breakdown'][line], 58)
+        self.assertAlmostEqual(first['expense_breakdown']['research_and_development'], 100)
+        self.assertAlmostEqual(first['ebit'], 462)
+        self.assertAlmostEqual(second['expense_breakdown'][line], second['revenue']*.06)
+        self.assertIn('expense_shares.'+line,validate(inputs)['counterfactual_basis']['mix']['overridden_operating_fields'])
+        explicit = dict(shifts, expenses={line: detail['effective_component_inputs']['expenses'][line]})
+        del explicit['expense_shares']
+        for variant in (explicit,dict(shifts,expense_shares={line:[.05,.06]})):
+            self.assertEqual(derive_counterfactual(inputs,variant)[0],base)
+
+    def test_cost_overrides_reject_ambiguous_and_invalid_ratios(self):
+        line = 'selling_general_administrative'
+        for item in (True, -1, [.2], [.1,.2,.3], [float('nan'),.2], {'year1':.2,'target':.3,'target_year':1},
+                     {'year1':.25,'target_year':3}, {'year1':.2,'other':1}, {'target':.2}, {}):
+            with self.subTest(item=item),self.assertRaises(ValueError):
+                derive_counterfactual(plan(),{'expense_shares':{line:item}})
+        for row in ({'expense_shares':{line:.2}, 'expenses':{line:[10,20]}},
+                    {'expense_shares':{'new_line':.2}}, {'expense_shares':{}}):
+            with self.assertRaises(ValueError):
+                derive_counterfactual(plan(),row)
+
     def test_temporary_and_persistent_gross_margin_shocks_have_different_durations(self):
         inputs = plan()
         baseline = derive(inputs)['scenarios']['base']['cashflows']

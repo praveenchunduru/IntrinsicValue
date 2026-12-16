@@ -63,7 +63,10 @@ The optional [initiation step](MEMO_STANDARD.md#build-an-initiation-from-a-saved
 turns a completed operating-company model and analyst record into a layered draft
 with annual charts, sensitivity rankings, shareholder returns and a forecast ledger.
 For a saved run, the evaluator's `--sheet` prepares the independent review and
-`--require-ready` enforces ten additional checks. See the [memo standard](MEMO_STANDARD.md)
+`--require-ready` enforces ten additional checks and a separate capital impairment review.
+The [credit and supply-chain workflow](MEMO_STANDARD.md#trace-the-risk-to-one-share)
+collects recent SEC filings and accepts public presentations and rating records.
+See the [memo standard](MEMO_STANDARD.md)
 for the required analyst records, exit codes and optional Jev preview.
 
 ## Methodology

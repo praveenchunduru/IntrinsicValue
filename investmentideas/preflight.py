@@ -150,7 +150,10 @@ def check_key(key, *, opener=open_http, timeout=20):
         with opener(request, timeout=timeout) as response:
             body = response.read(65536)
     except HTTPError as exc:
-        if exc.code in (401, 403):
+        if exc.code == 403:
+            raise PreflightError('OpenRouter refused the key check (HTTP 403). Check access permissions and '
+                                 f'spending limits at {KEYS_PAGE}. Nothing was charged.', 'key') from None
+        if exc.code == 401:
             raise PreflightError('That key was rejected by OpenRouter. Copy it again from '
                                  f'{KEYS_PAGE}; nothing was charged.', 'key') from None
         if exc.code == 402:

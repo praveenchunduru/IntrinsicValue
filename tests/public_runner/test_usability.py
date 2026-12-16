@@ -146,7 +146,7 @@ class KeyCheck(unittest.TestCase):
         self.assertEqual(result, {'limit_remaining': 8, 'expires_at': expires_at})
 
     def test_other_statuses_and_certificates(self):
-        for code, words in ((402, 'no credit'), (429, 'limiting'), (500, 'did not answer')):
+        for code, words in ((402, 'no credit'), (403, 'permissions'), (429, 'limiting'), (500, 'did not answer')):
             def opener(request, timeout, code=code):
                 raise HTTPError(request.full_url, code, 'x', {}, io.BytesIO(b''))
             with self.subTest(code=code), self.assertRaises(preflight.PreflightError) as caught:
@@ -163,6 +163,13 @@ class KeyCheck(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_strict_run_uses_provider_headroom_without_changing_budget(self):
+        check=Mock(return_value={'limit_remaining':5.6})
+        _,_,_,runner=run_cli(['MSFT','--require-final','--budget','20'],
+                             {'OPENROUTER_API_KEY':KEY, 'SEC_CONTACT_EMAIL':EMAIL},key_check=check)
+        self.assertEqual(runner.call_args.kwargs['provider_remaining'],5.6)
+        self.assertEqual(runner.call_args.kwargs['budget'],20)
+
     def test_no_key_and_no_dry_run_stops_before_any_work(self):
         code, out, err, runner = run_cli(['MSFT'], {'SEC_CONTACT_EMAIL': EMAIL})
         self.assertEqual(code, 1)
@@ -665,6 +672,12 @@ class ResumeAcrossMidnight(unittest.TestCase):
 
 
 class Wording(unittest.TestCase):
+    def test_forbidden_can_mean_a_spending_limit(self):
+        message=explain.plain('HTTP 403 from openrouter.ai')
+        self.assertIn('spending limit',message)
+        self.assertIn('resume',message)
+        self.assertNotIn('Copy it again',message)
+
     def test_messages_are_reworded_and_secrets_removed(self):
         self.assertIn('OpenRouter rejected the key', explain.plain('HTTP 401 from openrouter.ai; check API key validity'))
         text = explain.plain('Initial budget preflight stopped before paid research: $2.00 allowance is below the $7.89 '
