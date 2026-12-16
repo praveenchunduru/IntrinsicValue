@@ -122,6 +122,8 @@ class InitiationTests(unittest.TestCase):
             self.save('run-identity', self.marker)
             for challenge in ({}, dict(edition()['opposition'], opponent=' analyst a '),
                               dict(edition()['opposition'], opponent='Analyst  A'),
+                              dict(edition()['opposition'], opponent='Analyst A\ufe0f'),
+                              dict(edition()['opposition'], opponent='Analyst A\u034f'),
                               dict(edition()['opposition'], opponent='Analyst A\u200b'),
                               dict(edition()['opposition'], opponent=core.MODELS['balanced'][1]+'\u200b'),
                               dict(edition()['opposition'], opponent=core.MODELS['balanced'][1])):

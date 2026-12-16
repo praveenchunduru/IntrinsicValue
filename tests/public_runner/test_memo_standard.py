@@ -101,7 +101,7 @@ class StandardTests(unittest.TestCase):
         self.assertEqual([f['status'] for f in computed['forecasts'].values()], ['pending']*5)
 
     def test_hidden_or_reformatted_opponent_does_not_count_as_independent(self):
-        for alias in ('Analyst A\u200b','Analyst   A','\u200b'):
+        for alias in ('Analyst A\u200b','Analyst   A','\u200b','Analyst A\ufe0f','Analyst A\u034f','\ufe0f','Analyst A\x00'):
             data = edition()
             data['opposition']['opponent'] = alias
             self.assertHeld(data, 'opposing_case')

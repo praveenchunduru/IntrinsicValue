@@ -55,8 +55,12 @@ def reviewer_id(name):
     """Ignore formatting controls, composition, case and spacing in a reviewer identity."""
     if not isinstance(name, str):
         return ''
-    plain = ''.join(c for c in unicodedata.normalize('NFKC', name) if unicodedata.category(c)!='Cf')
-    return ' '.join(plain.casefold().split())
+    # Variation selectors and the combining grapheme joiner can be invisible
+    # without belonging to Cf. Keep visible accents and ordinary word breaks.
+    plain=re.sub('[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f'
+                 '\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]', '', name)
+    plain=''.join(c for c in plain if c.isspace() or unicodedata.category(c) not in ('Cf','Cc','Cs'))
+    return ' '.join(unicodedata.normalize('NFKC',plain).casefold().split())
 
 
 def _open_review(review):

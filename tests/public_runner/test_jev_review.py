@@ -151,6 +151,12 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(result['rows']),10)
         self.assertEqual(len(self.requests),2)
         lead, argument = [r['state']['excerpts'] for r in self.requests]
-        self.assertLess(len(''.join(lead.values())),len(''.join(argument.values())))
+        opening=''.join(lead.values())
+        full=''.join(argument.values())
+        self.assertIn('House decision at the snapshot quote',opening)
+        self.assertNotIn('## Business economics',opening)
+        self.assertIn('## Business economics',full)
+        for heading in ('## Executable valuation','## Source register','## Review status'):
+            self.assertNotIn(heading,full)
         self.assertEqual(self.run_review()['additional_usd'],0)
         self.assertEqual(len(self.requests),2)

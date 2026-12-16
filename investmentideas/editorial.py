@@ -75,7 +75,7 @@ def argument(body):
     split = re.search(r'^## (?:Evidence|Supporting studies)\s*$', body, flags=re.M)
     if not split:
         split = re.search(r'^## (?:Appendix\b.*|What the price requires|From cash flow to value|'
-                          r'Sources|Notes|Review)\s*$', body, flags=re.M)
+                          r'Executable valuation|Source register|Sources|Notes|Review(?: status)?)\s*$', body, flags=re.M|re.I)
     return body[:split.start() if split else None].rstrip()
 
 
@@ -128,5 +128,11 @@ def preview(body, snapshot):
     lead = argument(body)
     # The print edition puts all material before the first chapter on the cover
     # and decision page, including the comparison and shareholder return tables.
-    opening = re.split(r'^ {0,3}##[ \t]+', lead, maxsplit=1, flags=re.M)[0].rstrip()
+    # Native and older public editions put the decision under a separate
+    # heading. The metadata strip alone is not a decision packet.
+    headings = list(re.finditer(r'^ {0,3}##[ \t]+(.+)$', lead, flags=re.M))
+    if headings and re.match(r'^(?:summary|executive (?:valuation )?(?:view|summary)|'
+                             r'1\. conclusion and the gap to price)\b', headings[0][1], flags=re.I):
+        headings = headings[1:]
+    opening = lead[:headings[0].start() if headings else None].rstrip()
     return jev_review.preview_readings([(opening, OPENING_QUESTIONS), (lead, QUESTIONS)], snapshot)

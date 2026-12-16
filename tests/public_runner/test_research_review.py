@@ -48,6 +48,14 @@ class EditorialTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exceeds Jev review limit'):
                 editorial.preview(lead + ('\n\nSales rose.' * 12000), 'abc')
 
+    def test_native_first_section_is_part_of_the_decision(self):
+        for title in ('Summary','1. Conclusion and the gap to price','Executive Valuation View'):
+            lead = '# Company\n\n## '+title+'\n\nPass at the quote.'
+            body = lead+'\n\n## Second chapter\n\nCustomers.\n\n## Source register\nDetails.'
+            left, right = editorial.preview(body, 'frozen')['packets']
+            self.assertEqual(left['state']['excerpts']['p000000'], lead)
+            self.assertTrue(right['state']['excerpts']['p000000'].endswith('Customers.'))
+
     def test_quote_strip_is_metadata_but_numeric_prose_still_counts(self):
         strip = ('SHOP · Shop Inc. · USD 1,100.00 on 2026-10-01 · DCF as of 2026-10-02'
                  ' · Model dated 2026-10-03')

@@ -350,8 +350,14 @@ def verify_opening(body, record, result):
             chapter,=[r for r in record['studies']['studies'] if r['id']==path['study']]
             text=body.split('\n### '+chapter['title']+'\n',1)[1].split('\n### ',1)[0]
             original=body.split('\n## Evidence\n',1)[1].split('\n## Supporting studies\n',1)[0]
+            from .report_eval import reviewer_id
+            # Compare visible tokens. Neither a source URL nor markup inserted
+            # between digits can supply the missing part of an exit multiple.
+            text=re.sub(r'\[([^\]\n]+)\]\(https?://[^)\n]+\)',r'\1',text)
+            text=reviewer_id(re.sub(r'https?://\S+|[*_~`]', '', text))
             def printed_number(token):
-                return re.search(r'(?<![\w.,+−-])'+re.escape(token)+r'(?!\w|[.,]\d)',text) is not None
+                return re.search(r'(?:^|[\s|(\[])'+re.escape(reviewer_id(token))
+                                 +r'(?=$|[\s|)\]]|[.!?,](?!\d))',text) is not None
             table=study_returns(record['owner'],path)
             style=ms.Style(record['owner']['currency'])
             # The return arithmetic is checked here. Whether the study justifies
