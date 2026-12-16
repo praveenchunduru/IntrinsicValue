@@ -1,0 +1,127 @@
+"""Synthetic per-share inputs, with no issuer, quote or provider calls."""
+import copy
+import json
+import math
+import unittest
+
+from investmentideas import memo_standard
+from investmentideas.owner_evidence import build_owner_evidence
+from investmentideas.owner_returns import owner_return
+
+
+def example(weights=(.25, .5, .25)):
+    scenarios = {name: dict(probability=p) for name, p in zip(('bear', 'base', 'bull'), weights)}
+    plan = dict(currency='EUR', market_price=100, valuation_date='2024-03-01', scenarios=scenarios,
+                input_dates=dict(market_price=dict(observed_at='2024-02-29T20:00:00Z')))
+    result = copy.deepcopy(plan)
+    for case in result['scenarios'].values():
+        case.update(enterprise_value=10_000, per_share_value=999, cashflows=[dict(fcff=2_000)])
+    inputs = dict(hurdle=.10, margin_of_safety=.15,
+                  alternative='A comparable investment compounds at ten percent.',
+                  probability_basis='The valuation supplies the joint scenario weights.',
+                  paths=dict(
+                      bear=dict(dividends=0, exit_price={'5': 0, '10': 0},
+                                basis='No payout or recovery after the lease expires [S1].'),
+                      base=dict(dividends=10, eps={'5': 5, '10': 5}, exit_pe=20,
+                                basis='Flat annual earnings and a constant multiple [S1].'),
+                      bull=dict(dividends=list(range(1, 11)), eps={'5': 10, '10': 20},
+                                exit_pe={'5': 20, '10': 15},
+                                basis='Higher volume funds rising payouts despite a lower exit multiple [S2].')))
+    return plan, result, inputs
+
+
+class OwnerEvidenceTests(unittest.TestCase):
+    def test_owner_anchors_replay_in_both_horizons(self):
+        plan, result, inputs = example()
+        before = copy.deepcopy((plan, result, inputs))
+        evidence = build_owner_evidence(plan, result, inputs, source_ids={'S1', 'S2'})
+        self.assertEqual((plan, result, inputs), before)
+        self.assertEqual(evidence['status'], 'computed', evidence['gaps'])
+        owner, markdown = evidence['owner'], evidence['markdown']
+        report = memo_standard.audit(markdown, plan, result, dict(owner=owner), {}, {}, {}, {'S1', 'S2'})
+        self.assertEqual(report['gates']['owner_returns'], [])
+        self.assertIn('€100.00', markdown)
+        self.assertIn('2024-02-29', markdown)
+        self.assertIn('2024-03-01', markdown)
+        for h, sale in (('5', '2029-02-28'), ('10', '2034-02-28')):
+            self.assertEqual(owner[h]['sale_date'], sale)
+            mix = evidence['computed'][h]
+            self.assertEqual(mix, report['computed'][h])
+            self.assertEqual(mix['cases']['bear']['irr'], -1)
+            self.assertIsNone(evidence['repricing'][h]['bear']['buffered_irr'])
+            self.assertEqual(mix['cases']['bull']['dividends'], list(range(1, int(h) + 1)))
+            expected = mix['expected_cashflow_return']
+            self.assertEqual(expected['exit_price'], 100 if h == '5' else 125)
+            self.assertEqual(expected['cashflows'][1], 5.25)
+            self.assertEqual(expected['cashflows'][-1], expected['exit_price'] + 5 + .25 * int(h))
+            self.assertNotAlmostEqual(expected['irr'], mix['mean_irr'])
+            self.assertAlmostEqual(owner[h]['ceiling_irr'], .10)
+            self.assertGreater(owner[h]['buffered_irr'], .10)
+            self.assertAlmostEqual(owner[h]['buffered_entry'], .85 * expected['entry_ceiling'])
+            self.assertAlmostEqual(expected['alternative_wealth'], 100 * 1.10 ** int(h))
+
+    def test_base_only_does_not_assign_odds_to_stresses(self):
+        evidence = build_owner_evidence(*example((0, 1, 0)))
+        self.assertIn('Zero-weight paths are stress tests', evidence['markdown'])
+        for h in ('5', '10'):
+            self.assertAlmostEqual(evidence['owner'][h]['irr'], .10)
+            self.assertAlmostEqual(evidence['owner'][h]['buffered_entry'], 85)
+            test = evidence['repricing'][h]['base']
+            self.assertAlmostEqual(test['required_exit'], 100)
+            self.assertAlmostEqual(test['break_even_pe'], 20)
+
+    def test_missing_exit_only_permits_a_conditional_threshold(self):
+        plan, result, inputs = example()
+        del inputs['paths']['bull']['exit_pe']
+        evidence = build_owner_evidence(plan, result, inputs)
+        self.assertEqual(evidence['status'], 'incomplete')
+        self.assertIsNone(evidence['owner'])
+        self.assertFalse(evidence['computed'])
+        for h, prices in evidence['required_exit'].items():
+            self.assertAlmostEqual(prices['bear'], 100 * 1.10 ** int(h))
+            check = owner_return(100, list(range(1, int(h) + 1)), prices['bull'],
+                                 hurdle=.10, margin_of_safety=0)
+            self.assertAlmostEqual(check['irr'], .10)
+
+    def test_no_negative_sale_needed_when_dividends_alone_cover_the_hurdle(self):
+        plan, result, inputs = example()
+        inputs['paths']['base']['dividends'] = 40
+        evidence = build_owner_evidence(plan, result, inputs)
+        for h in ('5', '10'):
+            self.assertEqual(evidence['repricing'][h]['base']['required_exit'], 0)
+            self.assertEqual(evidence['repricing'][h]['base']['break_even_pe'], 0)
+
+    def test_fail_closed_on_unsupported_or_inconsistent_data(self):
+        for change in (
+                lambda p, r, i: p.update(family='bank'),
+                lambda p, r, i: r.update(model='dividend-discount'),
+                lambda p, r, i: p.pop('market_price'),
+                lambda p, r, i: p.update(market_price=0),
+                lambda p, r, i: r.update(market_price=101),
+                lambda p, r, i: r.update(currency='USD'),
+                lambda p, r, i: r.update(valuation_date='2024-03-02'),
+                lambda p, r, i: p['input_dates']['market_price'].update(observed_at='2024-04-01'),
+                lambda p, r, i: r['scenarios']['bull'].update(probability=.3),
+                lambda p, r, i: i.update(hurdle=math.nan),
+                lambda p, r, i: i.update(hurdle=1e15),
+                lambda p, r, i: i.update(margin_of_safety=True),
+                lambda p, r, i: i.pop('alternative'),
+                lambda p, r, i: i['paths'].pop('bear'),
+                lambda p, r, i: i['paths']['base'].update(dividends=[1] * 9),
+                lambda p, r, i: i['paths']['base'].update(dividends=False),
+                lambda p, r, i: i['paths']['base'].update(probability=1),
+                lambda p, r, i: i['paths']['base'].update(exit_price={'5': 60, '10': 120}),
+                lambda p, r, i: i['paths']['base'].update(basis='Unsupported source [S3].'),
+                lambda p, r, i: i['paths']['base'].update(exit_pe=math.inf),
+                lambda p, r, i: i['paths']['base'].update(eps={'5': -1, '10': 2})):
+            with self.subTest(change=change):
+                data = example()
+                change(*data)
+                evidence = build_owner_evidence(*data, source_ids={'S1', 'S2'})
+                self.assertEqual(evidence['status'], 'incomplete')
+                self.assertIsNone(evidence['owner'])
+                self.assertTrue(evidence['gaps'])
+                json.dumps(evidence, allow_nan=False)
+        plan, result, _ = example()
+        self.assertFalse(build_owner_evidence(plan, result)['required_exit'])
+        self.assertFalse(build_owner_evidence(*example(), source_ids={'S1'})['required_exit'])

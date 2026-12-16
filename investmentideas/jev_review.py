@@ -155,6 +155,11 @@ def attach(out, answers, sheet):
     if sheet:
         for key in out.get('judgment',{}).get('missing',[]):
             grades[key]='unverified'
+    counts=Counter(row['id'] for row in answers['rows'])
+    for key in sorted(set(grades)|set(counts)):
+        if counts[key]!=1:
+            out['issues'].append(dict(area='jev',id=key,reason='Expected one Jev result for this criterion.'))
+            out['decision']='hold'
     table = {}
     for row in answers['rows']:
         status, key = row['status'], row['id']

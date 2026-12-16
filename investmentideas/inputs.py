@@ -13,6 +13,7 @@ import math
 import re
 
 from . import roic
+from .primary_debt import REFINANCED_SCOPE, matches_refinanced_total
 
 REVENUE = {'us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax',
            'us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax',
@@ -731,8 +732,18 @@ def _classified_debt(sources, items, anchor, classification):
                                     re.search(r'\blong[\s-]+term\s+debt\b' + amount_after_label, normalized, re.I))
             scope_type = declaration.get('scope_evidence_type')
             if method == 'primary_debt_table_total':
-                if not ((scope_type == 'dated_no_short_term_financing' and dated_scope) or
-                        (scope_type == 'disjoint_debt_categories' and categories_scope)):
+                if scope_type == REFINANCED_SCOPE:
+                    note = declaration.get('refinancing_excerpt')
+                    # The table establishes the total, the note explains the
+                    # classification. Neither may be borrowed from another filing.
+                    if (concept != 'us-gaap:LongTermDebtNoncurrent' or item['unit'] != 'iso4217:USD' or
+                            any(other and other['value'] > 0 for key, other in items.items()
+                                if key != 'noncurrent_term_debt') or
+                            not matches_refinanced_total(excerpt, note, anchor, item['value']) or
+                            note not in strings(data.get('excerpts'))):
+                        continue
+                elif not ((scope_type == 'dated_no_short_term_financing' and dated_scope) or
+                          (scope_type == 'disjoint_debt_categories' and categories_scope)):
                     continue
             elif not (dated_scope or categories_scope):
                 continue
@@ -1957,6 +1968,9 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
         unclassified = {name: item for name, item in (
             (name, pick('us-gaap:' + concept, name)) for name, concept in UNCLASSIFIED_FINANCING.items())
             if item and item['value'] > 0}
+        if (unclassified and classified_total and
+                classified_total['classification_evidence'].get('scope_evidence_type') == REFINANCED_SCOPE):
+            conflicts.append('Annual debt total cannot be reconciled with separately reported financing')
         legacy_leases = [name for name, concept in LEGACY_LEASES.items()
                          if (found := pick('us-gaap:' + concept, 'capital lease ' + name)) and found['value'] > 0]
         debt_choice = _debt_selection(debt_items, lease, conflicts,

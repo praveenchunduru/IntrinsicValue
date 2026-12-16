@@ -2124,7 +2124,7 @@ def _workflow_contract():
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
-                             'macro.py','consensus.py','decision_memo.py','strategy.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py')
+                             'macro.py','consensus.py','decision_memo.py','strategy.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
                 if (root/name).is_file()})}
 
 
@@ -8120,6 +8120,18 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     sampling=bool(state.get('plan_sample_log')) and frozen==[source.get('id') for source in state['sources']]
     _freeze_evidence(state,refresh='plan' not in state and not sampling)
     context,later=_evidence_blocks(state)
+    research_history=''
+    if state.get('research_thesis'):
+        from . import research_inputs
+        history_path=folder/'report-inputs'/'history.json'
+        history=_saved_json(history_path,'history') if history_path.is_file() else None
+        annual=research_inputs.trace(dict(reported,valuation_date=state['research_day']),{},
+                                     state['sources'],history=history)['history']
+        if annual:
+            research_history=('\nFiscal history. Check definitions, breaks and peers before extrapolating. '
+                'Default to the relevant base rate unless evidence supports a departure.\n'
+                +_prompt_json({key:{k:s[k] for k in ('values','unit','basis_breaks','sources')}
+                               for key,s in annual.items() if s['values']})+'\n')
     def evidence_above():
         competing = state.get('opposition',{}).get('text')
         return (EVIDENCE_ABOVE+(LATER_EVIDENCE+later if later else '')+state.get('research_thesis','')
@@ -8165,7 +8177,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 'a proposed counterfactual for Python to value. Do not invent the value before calculation. '
                 'If operating expectations are near consensus, say so and identify the actual rate, terminal '
                 'or capitalization disagreement instead of manufacturing contrarianism. '
-                'Preserve material owner incentives, actions and contrary views with dates and source IDs. Rank the most important uncertainties.\n'+strategy.SELECTION+'\nEvidence:\n'+context,tokens=EVIDENCE_SYNTHESIS_TOKENS)
+                'Preserve material owner incentives, actions and contrary views with dates and source IDs. Rank the most important uncertainties.\n'+
+                state.get('research_thesis','')+research_history+strategy.SELECTION+'\nEvidence:\n'+context,tokens=EVIDENCE_SYNTHESIS_TOKENS)
     if thesis:
         primary_ids = strategy.source_ids(state['sources'])
         state['strategy_selection'] = strategy.selection(thesis, primary_ids)
@@ -8188,7 +8201,11 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 (('\nReported operating margins (reference for the final-year margin ceilings):\n'+
                   _prompt_json(cost_path_reference(state['sources'],reported.get('operating_reference'),anchor_revenue)))
                  if cost_path_reference(state['sources'],reported.get('operating_reference'),anchor_revenue) else '')+
-                base_rates.plan_context(reported)+
+                base_rates.plan_context(reported)+research_history+
+                ('\nWhere the evidence allows it, name three distinct numerical counterfactuals that test the approved '
+                 'disputes. Each needs a dated public threshold, a causal mechanism, a primary source and changed '
+                 'operating inputs. Include the strongest opposing case. Avoid redundant cases.\n'
+                 if state.get('research_thesis') else '')+
                 evidence_above()+'\nDiligence synthesis:\n'+thesis+'\nRetrieval gaps:\n'+gaps+
                 # A rerun after a discarded plan would otherwise resend the identical request.
                 ('\nAn earlier attempt at this plan was rejected for these reasons; avoid them: '+
@@ -8211,6 +8228,10 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     if state.get('research_thesis'):
         from .memo_standard import WRITING
         valuation_context+=WRITING
+        if plan and result:
+            research_map=research_inputs.trace(plan,result,state['sources'],history=history)
+            core.save(folder/'input-map.json',research_map)
+            valuation_context+='\n'+research_inputs.prompt_context(research_map)
     if (result or {}).get('strategy_effects'):
         valuation_context+='\nComputed strategy tests (do not add the changes):\n'+_prompt_json(result['strategy_effects'])
     state['prompt_context_metrics'] = {

@@ -54,6 +54,50 @@ to check. A different model ID alone cannot establish independent judgment.
 Keep the original files and spending ledger for retries. Changing the thesis or
 review model changes the run identity.
 
+## Build an initiation from a saved run
+
+The thesis workflow now uses available annual history before selecting a strategy
+and making the forecast. It saves an input map alongside the model. The map
+separates figures reproduced from the dated sources, derived values, other linked
+fields, assumptions and unresolved inputs. Only the first two supply automatic
+receipts. The analyst must explain the forecast.
+
+The following commands illustrate a 10% nominal annual hurdle and a 20% discount
+to the present value of expected shareholder receipts. Both are example policies.
+Choose the economic comparison and justify these inputs for the actual edition.
+
+```sh
+run=path/to/full-run
+python3 -m investmentideas.initiation "$run" --hurdle .10 --buffer .20 --dry-run
+python3 -m investmentideas.initiation "$run" --hurdle .10 --buffer .20 --record analyst.json
+```
+
+Both commands work offline. The second compiles a supplied analyst record in
+the [author format](investmentideas/initiation.py) with the
+[owner assumptions](investmentideas/owner_evidence.py). The headings, cruxes,
+input references, verdicts and opposition response come from the record. Python
+calculates the return tables and reproduces the dated history, scenario range,
+weights and ranked changes from the saved research. A missing shareholder path
+leaves returns open. A heading or a registered source alone proves no claim.
+
+To generate the record with **one separately authorized paid call**, use
+`--budget AMOUNT --confirm DIGEST` in place of `--record analyst.json`.
+Use the digest from the dry run with the same inputs and policies. The
+Balanced writer receives the manuscripts, challenge, model presentation and
+evidence context. Check that these can be disclosed to the provider. The
+research ledger and the new `initiation-stage.json` have separate caps. Set
+their sum, plus any Jev allowance, within the total approved spend. An
+interrupted call retains its reservation. Repeating the same command reuses
+the saved response or stops if billing or the output is uncertain. Preserve
+the ledger and correct an unusable response offline with `--record`.
+
+Look in the returned `initiation-…` directory for `memo.html`, the Markdown,
+analyst record, forecast ledger, owner calculations, input map, standard and
+evaluation. Keep the parent directory for the original memo, full report,
+workbook, source files and reviews. The compiler returns 2 on a hold, including
+the normal first pass awaiting independent grades. Use that new directory for
+the review sheet. Never promote the generated record to independent grades.
+
 ## Assemble the review package
 
 Work from a private copy of the completed run. Preserve the original review
@@ -85,8 +129,8 @@ incompatible file format.
 
 ### Ten gates in standard.json
 
-**The analyst prepares this file.** The runner supplies research and writing
-guidance. It cannot produce an approved editorial record on its own. For a complete
+An analyst can prepare this file directly or review the compiler's draft.
+The runner cannot approve its own work. For a complete
 synthetic example, see [edition() in the gate tests](tests/public_runner/test_memo_standard.py).
 Its `package` object is the content of `standard.json`. The surrounding test data
 exercise the gates in isolation. They are insufficient for a full model replay.

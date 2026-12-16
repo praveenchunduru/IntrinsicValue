@@ -3,7 +3,9 @@
 LongTermDebt is not intrinsically all financial debt. A labeled debt-note total
 must align with the exact inline fact and dated table column, and the note must
 positively establish whole-debt scope through disjoint categories or an explicit
-dated no-short-term-financing statement. Missing short-term debt tags never
+dated no-short-term-financing statement. A separate annual total may also
+corroborate noncurrent debt when dated refinancing evidence explains the
+classification of commercial paper. Missing short-term debt tags never
 participate in the decision and never become reported zeros.
 """
 from __future__ import annotations
@@ -20,6 +22,9 @@ MAX_TABLE_CHARS = 100_000
 MAX_EXCERPT_CHARS = 12_000
 _NOTE = re.compile(r'Note\s+\d+[a-z]?\s*[\u2013\u2014.:-]\s*(?:Debt|Borrowings)', re.I)
 _TOTAL = re.compile(r'Total\s+(?:financial\s+)?debt', re.I)
+_SUMMARY_TOTAL = re.compile(r'Total\s+(?:financial\s+)?debt\s*\(\$\)', re.I)
+_NONCURRENT = 'us-gaap:LongTermDebtNoncurrent'
+REFINANCED_SCOPE = 'annual_total_and_dated_commercial_paper_refinancing'
 _NARROW = re.compile(
     r'\b(?:components|composition|summary|details|breakdown)\s+of\s+(?:our\s+)?long[- ]term\s+debt\b'
     r'|\blong[- ]term\s+debt\s+(?:consists|consisted|comprises|comprised)\b', re.I)
@@ -34,6 +39,7 @@ class _Tables(HTMLParser):
         self.stack, self.tables = [], []
         self.heading, self.last_heading = None, None
         self.hidden = []
+        self.refinancing = []
 
     def char_offset(self):
         line, column = self.getpos()
@@ -97,6 +103,8 @@ class _Tables(HTMLParser):
             return
         if self.heading is not None and tag == self.heading['tag']:
             text = ' '.join(''.join(self.heading['parts']).split())
+            if not self.stack and 'commercial paper' in text.lower() and 'refinance' in text.lower():
+                self.refinancing.append((self.heading['start'], self.document.find('>', self.char_offset()) + 1))
             # Word-exported SEC filings often use a bold paragraph as a note
             # heading. Ordinary explanatory paragraphs keep the note scope.
             if self.heading['tag'] != 'p' or re.match(r'Note\s+\d', text, re.I):
@@ -186,6 +194,64 @@ def _scope_evidence(preface, rows, column, fact):
     return ('disjoint_debt_categories' if sum(amounts.values()) == Decimal(fact['normalized_decimal']) else None)
 
 
+def matches_refinanced_total(summary, note, anchor, value):
+    """Recheck the two disclosures in archived evidence as well as at ingestion."""
+    if not all(isinstance(text, str) and 0 < len(text) <= MAX_EXCERPT_CHARS for text in (summary, note)):
+        return False
+    dated = anchor.strftime('%B ') + str(anchor.day) + ','
+    note = ' '.join(note.split())
+    if (not re.search(r'\bcommercial paper notes\s*\(the [“"]Notes[”"]\)', note, re.I) or
+            not re.search(r'\bThe Notes issued under the Program were included in [“"]Long-term debt[”"] '
+                          r'on the (?:accompanying )?(?:Consolidated )?Balance Sheets? as of ' +
+                          re.escape(dated) + ' ' + str(anchor.year) +
+                          r'(?: and \d{4})?, as the Company has the ability and intent to refinance '
+                          r'these Notes on a long-term basis\.', note, re.I) or
+            re.search(r'\b(?:except|excluding|other than|however|but|separately)\b', note, re.I)):
+        return False
+    # Only the first, explicitly dated annual column. The scale comes from
+    # this table, independently of the scale used by the inline fact.
+    summary = ' '.join(summary.split())
+    header = re.match(r'Years? ended ' + re.escape(dated) + ' ' + str(anchor.year) +
+                      r'(?: (?:19|20)\d{2})+ \(In (thousands|millions)(?:, except [^()]+)?\)', summary, re.I)
+    totals = list(re.finditer(_SUMMARY_TOTAL.pattern + r' ([\d,]+)(?= |$)', summary, re.I))
+    if (not header or re.search(r'\b(?:debt|borrowings)\b', header.group(), re.I) or len(totals) != 1 or
+            not re.search(r'\bselect(?:ed)? balance sheet\b', summary[:totals[0].start()], re.I)):
+        return False
+    from .research import _inline_number
+    scale = '3' if header[1].lower() == 'thousands' else '6'
+    _, exact, status = _inline_number(totals[0][1], {'scale': scale})
+    return status == 'parsed' and Decimal(exact) == value and value > 0
+
+
+def _annual_debt_summary(tables):
+    """Find one unambiguous annual summary with matching year and value columns."""
+    from .research import INVISIBLE_CHARACTERS
+    totals = [(table, index) for table in tables for index, row in enumerate(table['rows'])
+              for cell in row if _TOTAL.match(cell['text'])]
+    if len(totals) != 1:
+        return None
+    table, index = totals[0]
+    if table['invalid'] or table['end'] - table['start'] > 2 * MAX_TABLE_CHARS:
+        return None
+    rows = [[cell for cell in row if cell['text'].strip(INVISIBLE_CHARACTERS + ' ')]
+            for row in table['rows'][:index + 1]]
+    rows = [row for row in rows if row]
+    if (len(rows) < 4 or not _SUMMARY_TOTAL.fullmatch(rows[-1][0]['text']) or
+            not re.fullmatch(r'Years? ended [a-z]+ \d{1,2},', rows[0][0]['text'], re.I)):
+        return None
+    header, amounts = rows[0][1:], rows[-1][1:]
+    years = [cell['text'] for cell in header]
+    if (len(years) < 2 or not all(re.fullmatch(r'(?:19|20)\d{2}', year) for year in years) or
+            years != sorted(set(years), reverse=True) or
+            not all(re.fullmatch(r'[\d,]+', cell['text']) for cell in amounts) or
+            any(_column_date(cell['text']) for row in rows[1:-1] for cell in row) or
+            any(cell['facts'] for cell in header + amounts) or
+            [(cell['column'], cell['span']) for cell in header] !=
+            [(cell['column'], cell['span']) for cell in amounts]):
+        return None
+    return table
+
+
 def classify_primary_debt(document, facts, *, anchor=None):
     """Return classifications and exact source excerpts, or empty collections.
 
@@ -210,10 +276,11 @@ def classify_primary_debt(document, facts, *, anchor=None):
         return empty
     # The collector imports this module; lazy imports avoid a module-load cycle.
     from .research import html_to_text, inline_facts
+    concepts = ('us-gaap:LongTermDebt', _NONCURRENT)
     supplied = {_fact_key(fact) for fact in facts if isinstance(fact, dict) and
-                fact.get('concept') == 'us-gaap:LongTermDebt'}
+                fact.get('concept') in concepts}
     verified = [fact for fact in inline_facts(document) if
-                fact.get('concept') == 'us-gaap:LongTermDebt' and
+                fact.get('concept') in concepts and
                 fact.get('parse_status') == 'parsed' and not fact.get('is_nil') and
                 fact.get('dimensions') == {} and fact.get('instant') and
                 isinstance(fact.get('unit'), str) and
@@ -221,7 +288,12 @@ def classify_primary_debt(document, facts, *, anchor=None):
                 _fact_key(fact) in supplied]
     if not verified:
         return empty
-    by_start = {fact['location']['start_char']: fact for fact in verified}
+    by_start = {fact['location']['start_char']: fact for fact in verified
+                if fact['concept'] == 'us-gaap:LongTermDebt'}
+    noncurrent = [fact for fact in verified if fact['concept'] == _NONCURRENT and
+                  fact['instant'] == anchor and fact['unit'] == 'iso4217:USD']
+    if not by_start and (len(noncurrent) != 1 or 'refinance' not in document.lower()):
+        return empty
     parser = _Tables(document)
     parser.feed(document)
     candidates = []
@@ -276,6 +348,10 @@ def classify_primary_debt(document, facts, *, anchor=None):
                 scope = _scope_evidence(preface, table['rows'], cell['column'], fact)
                 if scope:
                     candidates.append((instant, fact, heading['start'], table['end'], scope))
+    if not candidates and len(noncurrent) == 1 and len(parser.refinancing) == 1:
+        table = _annual_debt_summary(parser.tables)
+        if table:
+            candidates.append((anchor, noncurrent[0], table['start'], table['end'], REFINANCED_SCOPE))
     if not candidates:
         return empty
     latest = max(item[0] for item in candidates)
@@ -283,21 +359,32 @@ def classify_primary_debt(document, facts, *, anchor=None):
     if len(selected) != 1:
         return empty  # Repeated totals/tables are ambiguous even if values coincide.
     instant, fact, raw_start, raw_end, scope = selected[0]
-    excerpt = html_to_text(document[raw_start:raw_end])
-    if len(excerpt) > MAX_EXCERPT_CHARS or not _TOTAL.search(excerpt):
-        return empty
     cleaned = html_to_text(document)
-    start = cleaned.find(excerpt)
-    if start < 0 or cleaned.find(excerpt, start + 1) >= 0:
+    ranges = [('Primary debt-note table: labeled total and dated inline fact', raw_start, raw_end)]
+    if scope == REFINANCED_SCOPE:
+        ranges = [('Annual balance-sheet data: reported total debt', raw_start, raw_end),
+                  ('Commercial paper: dated long-term classification and refinancing', *parser.refinancing[0])]
+    excerpts = []
+    for label, raw_start, raw_end in ranges:
+        excerpt = html_to_text(document[raw_start:raw_end])
+        start = cleaned.find(excerpt)
+        if not excerpt or len(excerpt) > MAX_EXCERPT_CHARS or start < 0 or cleaned.find(excerpt, start + 1) >= 0:
+            return empty
+        excerpts.append({
+            'label': label, 'start_char': start, 'end_char': start + len(excerpt), 'text': excerpt,
+            'text_sha256': hashlib.sha256(excerpt.encode()).hexdigest(),
+            'cleaned_text_sha256': hashlib.sha256(cleaned.encode()).hexdigest(),
+            'raw_decoded_text_sha256': hashlib.sha256(document.encode()).hexdigest(),
+            'raw_start_char': raw_start, 'raw_end_char': raw_end,
+            'offset_basis': 'html_to_text(document) Unicode character offsets'})
+    if not _TOTAL.search(excerpts[0]['text']):
         return empty
     declaration = {'method': 'primary_debt_table_total', 'concept': fact['concept'],
                    'instant': instant, 'normalized_decimal': fact['normalized_decimal'],
-                   'source_excerpt': excerpt, 'scope_evidence_type': scope}
-    return {'classifications': {'financial_debt_total': declaration}, 'excerpts': [{
-        'label': 'Primary debt-note table: labeled total and dated inline fact',
-        'start_char': start, 'end_char': start + len(excerpt), 'text': excerpt,
-        'text_sha256': hashlib.sha256(excerpt.encode()).hexdigest(),
-        'cleaned_text_sha256': hashlib.sha256(cleaned.encode()).hexdigest(),
-        'raw_decoded_text_sha256': hashlib.sha256(document.encode()).hexdigest(),
-        'raw_start_char': raw_start, 'raw_end_char': raw_end,
-        'offset_basis': 'html_to_text(document) Unicode character offsets'}]}
+                   'source_excerpt': excerpts[0]['text'], 'scope_evidence_type': scope}
+    if scope == REFINANCED_SCOPE:
+        declaration['refinancing_excerpt'] = excerpts[1]['text']
+        if not matches_refinanced_total(excerpts[0]['text'], excerpts[1]['text'],
+                                        date.fromisoformat(instant), Decimal(fact['normalized_decimal'])):
+            return empty
+    return {'classifications': {'financial_debt_total': declaration}, 'excerpts': excerpts}

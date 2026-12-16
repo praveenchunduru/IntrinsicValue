@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 
 from . import strategy, strategy_effects
+from .memo_standard import audit, manuscript_text
 
 FAMILIES = {
     'operating': 'Operating company. Check maintenance investment, tax and net operating assets.',
@@ -49,6 +50,12 @@ def _hash(x):
     return hashlib.sha256(json.dumps(x,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
+def _open_review(review):
+    return (review.get('verdict') in ('fail','revise') or any(
+        f.get('severity') in ('blocker','major')
+        for key in ('findings','computed_text_findings') for f in review.get(key,[])))
+
+
 def _run_review(folder):
     """Read only review and strategy decisions from native runs. Never export session data."""
     state = load(folder, 'state.json', {})
@@ -57,6 +64,11 @@ def _run_review(folder):
                  if k in state}
     if report:
         decisions['report'] = {k: report[k] for k in ('status', 'final', 'open_findings') if k in report}
+    # Older findings may have been resolved in a later iteration. A stale
+    # summary must not conceal the latest review's outstanding findings.
+    for key, history in (('memo_open',state.get('review_history')), ('report_open',report.get('reviews'))):
+        if history:
+            decisions[key]=_open_review(history[-1])
     return decisions
 
 
@@ -273,13 +285,14 @@ def _prior_open(folder, state):
     record = load(folder, 'review-status.json', {})
     report = state.get('report') or {}
     checks = load(folder, 'report-checks.json', {})
-    return (record.get('report_open') or record.get('report_final') is False
+    return (record.get('memo_open') or record.get('report_open') or record.get('report_final') is False
             or record.get('review_status') in ('unresolved_findings','needs_review','computed_text_open')
-            or any((record.get(k) or {}).get('verdict') in ('fail','revise') for k in ('memo','report'))
+            or any(_open_review(record.get(k) or {}) for k in ('memo','report'))
+            or state.get('memo_open') or state.get('report_open')
             or state.get('quality_status') in ('unresolved_findings','needs_review','in_progress','missing_valuation','budget_paused')
             or state.get('report_final') is False or state.get('complete') is False
             or report.get('open_findings') or report.get('final') is False
-            or report.get('status') in ('unresolved_findings','computed_text_open','needs_review')
+            or report.get('status') in ('unresolved_findings','computed_text_open','needs_review','not_final','in_review')
             or checks.get('status') in ('not_final','in_review')
             or any(r.get('severity') in ('blocker','major') for r in checks.get('checks', [])))
 
@@ -295,7 +308,7 @@ def _model_refs(node, bound=False):
         yield node
 
 
-def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None):
+def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,*,require_ready=False):
     """The decision applies only to the files read here. No threshold averaging."""
     folder=Path(folder)
     if family not in FAMILIES or manuscript not in ('memo.md','report.md'):
@@ -310,9 +323,8 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None)
             findings.append(dict(area=area,id=key,reason=reason))
     check('model','scope',family=='operating',FAMILIES[family])
     body=(folder/manuscript).read_text(encoding='utf-8') if (folder/manuscript).is_file() else ''
+    body=manuscript_text(body)
     check('evidence','manuscript',bool(body.strip()),'Missing manuscript')
-    # Markdown link definitions are not claims in the body of a manuscript.
-    body=re.sub(r'(?m)^[ \t]*\[[^\]\n]+\]:[ \t]*[^\n]*','',body)
     state=_run_review(folder)
     plan=load(folder,'assumptions.json',{})
     result=load(folder,'valuation.json',{})
@@ -350,8 +362,10 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None)
                         actual=result.get(group,{}).get(key,{})
                         check('replay',group+'/'+key,_matches(actual,item),
                               'Saved case or cash flow schedule differs from saved assumptions')
-                for key in ('model','currency','amount_unit','share_unit','valuation_date','effective_valuation_date',
-                            'monitoring','weighted_per_share_value','weighted_value_to_price','source_refs'):
+                # The manuscript may rely on a reverse DCF, sensitivity or
+                # discount-rate calculation even when scenario values agree.
+                fields=set(rebuilt) | {'valuation_date','effective_valuation_date','monitoring','weighted_value_to_price'}
+                for key in sorted(fields-{'scenarios','counterfactuals'}):
                     check('replay',key,_matches(result.get(key),rebuilt.get(key)),
                           'Saved model field differs from replayed assumptions')
                 check('replay','quote',close(result.get('market_price'),plan.get('market_price')),'Quote mismatch')
@@ -373,11 +387,19 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None)
           'Prior review has open findings. A companion pass cannot clear them.')
     assessment=score(rows,body,grade_sheet,digest,check)
     check('judge','complete',assessment['status']=='recorded','Missing evidence-backed independent grades')
+    details={}
+    if require_ready or (folder/'standard.json').is_file():
+        standard=audit(body,plan,result,load(folder,'standard.json',{}),load(folder,'thesis.json',{}),
+                       load(folder,'run-identity.json',{}),load(folder,'opposition.json',{}),
+                       {key for key in ids if isinstance(key,str) and key.strip()})
+        details['standard']=standard
+        for gate,errors in standard['gates'].items():
+            check('standard',gate,not errors,' '.join(errors))
     if digest!=snapshot(folder,family,manuscript):
         raise ValueError('Run changed during audit')
     return dict(snapshot=digest, manuscript=manuscript, family=family, route=FAMILIES[family],
                 decision='hold' if findings else 'eligible for editorial review',
-                checks=checks,issues=findings,judgment=assessment,
+                checks=checks,issues=findings,judgment=assessment,**details,
                 scope='Offline checks and reviewer attestations. No assertion of investment accuracy or release approval.')
 
 
@@ -401,21 +423,7 @@ def main():
             print(json.dumps(form,indent=2,ensure_ascii=False))
             return
         sheet=json.loads(args.grades.read_text(encoding='utf-8')) if args.grades else None
-        out=evaluate(args.folder,args.family,args.manuscript,sheet)
-        from .memo_standard import audit
-        if args.require_ready or (args.folder/'standard.json').is_file():
-            def read(name):
-                return load(args.folder,name+'.json',{})
-            body=(args.folder/args.manuscript).read_text(encoding='utf-8') if (args.folder/args.manuscript).is_file() else ''
-            standard=audit(body,read('assumptions'),read('valuation'),read('standard'),read('thesis'),
-                           read('run-identity'),read('opposition'),{s['id'] for s in load(args.folder,'sources.json',[]) if s.get('id')})
-            out['standard']=standard
-            for gate,errors in standard['gates'].items():
-                if errors:
-                    out['issues'].append(dict(area='standard',id=gate,reason=' '.join(errors)))
-                    out['decision']='hold'
-            if snapshot(args.folder,args.family,args.manuscript)!=out['snapshot']:
-                raise ValueError('Files changed during standards review')
+        out=evaluate(args.folder,args.family,args.manuscript,sheet,require_ready=args.require_ready)
         jev_review.run(args,out,criteria(),sheet,snapshot)
     except (OSError,ValueError,TypeError,AttributeError) as e:
         p.error(str(e))

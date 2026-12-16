@@ -157,6 +157,8 @@ class FullPipelineTests(unittest.TestCase):
             self.assertNotIn(thesis['approved_by'],prompts['web_business'][1])
             self.assertNotEqual(prompts['web_challenge'][0],prompts['full_draft'][0])
             self.assertIn('Independent substitute evidence',prompts['valuation_plan'][1])
+            self.assertTrue((folder/'input-map.json').is_file())
+            self.assertIn('Independent changes versus base',prompts['full_draft'][1])
             self.assertEqual(json.loads((folder/'thesis.json').read_text()),thesis)
             self.assertEqual(json.loads((folder/'opposition.json').read_text())['opponent'],prompts['web_challenge'][0])
             self.assertNotEqual(folder,run(research_thesis=dict(thesis,thesis='A different testable hypothesis.')))
