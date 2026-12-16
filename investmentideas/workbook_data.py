@@ -1372,17 +1372,29 @@ def market_block(b, s, subject, rivals, pc, med, signs):
     for c in pc:
         s.v(c, r, '=%s%d-%s%d' % (c, k['mk_cap'], c, k['mk_net']), F_M, bold=True)
     s.total_border(r, 'E', pc[-1], key_output=True)
-    for key, label, fmt, f in (
-            ('mk_pe', 'Market value over net income', F_X, '=%(c)s%(cap)d/%(c)s%(ni)d'),
-            ('mk_ee', 'Enterprise value over operating income', F_X, '=%(c)s%(ev)d/%(c)s%(oi)d'),
-            ('mk_ea', 'The same before one-off charges', F_X, '=%(c)s%(ev)d/(%(c)s%(oi)d-%(c)s%(chg)d)'),
-            ('mk_es', 'Enterprise value over revenue', F_X, '=%(c)s%(ev)d/%(c)s%(rev)d'),
-            ('mk_ei', 'Enterprise value over invested capital', F_X, '=%(c)s%(ev)d/%(c)s%(ic)d')):
+    for key, label, field, f in (
+            ('mk_pe', 'Market value over net income', 'price_to_earnings', '=%(c)s%(cap)d/%(c)s%(ni)d'),
+            ('mk_ee', 'Enterprise value over operating income', 'ev_to_operating_income', '=%(c)s%(ev)d/%(c)s%(oi)d'),
+            ('mk_ea', 'The same before one-off charges', 'ev_to_operating_income_before_one_time_items',
+             '=%(c)s%(ev)d/(%(c)s%(oi)d-%(c)s%(chg)d)'),
+            ('mk_es', 'Enterprise value over revenue', 'ev_to_sales', '=%(c)s%(ev)d/%(c)s%(rev)d'),
+            ('mk_ei', 'Enterprise value over invested capital', 'ev_to_average_invested_capital', '=%(c)s%(ev)d/%(c)s%(ic)d')):
         r = s.row(key, label, 'x')
-        for c in pc:
+        excluded = []
+        for c, rec in zip(pc, [subject] + rivals):
+            # Preserve the peer pull's exclusions from its median and the P/E bounds.
+            reading = ((rec.get('multiples') or {}).get(field) or {})
+            if rec is not subject and reading.get('status') == 'n.m.':
+                s.v(c, r, 'n.m.', F_TXT, h='right')
+                excluded.append('%s: %s' % (rec['ticker'], reading.get('reason') or 'Not meaningful.'))
+                continue
             s.v(c, r, f % dict(c=c, cap=k['mk_cap'], ni=k['mk_ni'], ev=k['mk_ev'], oi=k['oi'], chg=k['chg'], rev=k['rev'],
-                               ic=k['ic_avg']), fmt)
-        s.v(med, r, '=MEDIAN(%s%d:%s%d)' % (pc[1], r, pc[-1], r), fmt)
+                               ic=k['ic_avg']), F_X)
+        if excluded:
+            s.note(r, 'Excluded from the median. ' + ' '.join(excluded))
+        # A missing price for every rival leaves no numeric multiple for MEDIAN.
+        row = '%s%d:%s%d' % (pc[1], r, pc[-1], r)
+        s.v(med, r, '=IF(COUNT(%s)>0,MEDIAN(%s),"n.a.")' % (row, row), F_X)
 
 
 def peers_tests(b, s, pc, med, signs):

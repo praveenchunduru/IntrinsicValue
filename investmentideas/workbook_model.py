@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 
-from . import valuation
+from . import operating, valuation
 from .workbook import (HIST, F_CNT, F_DATE, F_DF, F_FYA, F_FYE, F_M, F_MON, F_PCT, F_PER, F_PS, F_PTS, F_RATE,
                        F_S2C, F_SH, F_TXT, F_X, F_BETA, MED, SCENARIOS, SWITCH_FILL, THIN, TIME_W, STD_W, YC,
                        Sheet, WorkbookError, L, col, day, mm)
@@ -485,9 +485,20 @@ def alternative_paths(b, s):
                     else:
                         s.series('%s_m%d' % (pre, q), '%s: gross margin, as the base case' % comp_label(b, comp['name']), '%',
                                  None, YC, lambda c, i, q=q: '=%s%d' % (c, k['sm1_%d' % q]), F_PCT)
+                # Keep percentage inputs outside the contiguous dollar subtotal. The sxr prefix
+                # also includes these paths in the workbook's expense-ratio checks.
+                shares = ops.get('expense_shares') or {}
+                ratio_rows = {}
+                for e, ename in enumerate(b.expense_names):
+                    if ename in shares:
+                        path = operating._cost_shares(shares[ename], len(YC), 'operating_overrides.expense_shares.' + ename)
+                        ratio_rows[e] = s.series('sxr_%s_%d' % (pre, e), expense_label(ename).capitalize() + ' / revenue',
+                                                 '%', 'HA', YC, path, F_RATE)
                 for e, ename in enumerate(b.expense_names):
                     o = (ops.get('expenses') or {}).get(ename)
-                    if o is not None:
+                    if e in ratio_rows:
+                        s.row('%s_x%d' % (pre, e), expense_label(ename).capitalize(), '$m')
+                    elif o is not None:
                         s.series('%s_x%d' % (pre, e), expense_label(ename).capitalize(), '$m', 'HA', YC, [-mm(v) for v in o], F_M)
                     else:
                         s.series('%s_x%d' % (pre, e), expense_label(ename).capitalize() + ', as the base case', '$m', None, YC,
@@ -501,6 +512,9 @@ def alternative_paths(b, s):
                 c, k['%s_r0' % pre], c, k['%s_r%d' % (pre, last)]), F_M, bold=True)
             s.total_border(r, 'F', 'P')
             if mode == 'gross_profit_less_expenses':
+                for e, ratio in ratio_rows.items():
+                    for c in YC:
+                        s.v(c, k['%s_x%d' % (pre, e)], '=-%s%d*%s%d' % (c, ratio, c, k['%s_rev' % pre]), F_M)
                 s.series('%s_gp' % pre, 'Gross profit', '$m', None, YC, lambda c, i: '=SUMPRODUCT(%s%d:%s%d,%s%d:%s%d)' % (
                     c, k['%s_r0' % pre], c, k['%s_r%d' % (pre, last)], c, k['%s_m0' % pre], c, k['%s_m%d' % (pre, last)]), F_M)
                 ne = len(b.expense_names) - 1

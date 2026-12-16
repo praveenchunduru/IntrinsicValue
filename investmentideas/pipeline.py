@@ -4156,12 +4156,37 @@ def _override_words(overrides, sources=None, *, detail=False):
             return _path_words(values,ratio)
         return ', '.join(f'Y{i} {_rate_words(v,ratio)}' for i,v in enumerate(values,1) if _finite_number(v))
     parts=[]
-    components=((overrides.get('operating_overrides') or {}).get('components') or {})
+    operating=overrides.get('operating_overrides') or {}
+    components=operating.get('components') or {}
     for name,fields in components.items():
         for field,values in (fields or {}).items():
             if isinstance(values,list):
                 word='growth' if field=='growth_rates' else OVERRIDE_WORDS.get(field,field.replace('_',' '))
                 parts.append(f'{_component_label(name,sources)} {word} {path(values)}')
+    for name,spec in (operating.get('expense_shares') or {}).items():
+        label={'selling_general_administrative':'SG&A','research_and_development':'R&D'}.get(name,_plain(name))
+        if isinstance(spec,list):
+            phrase=path(spec)
+        elif isinstance(spec,dict) and _finite_number(spec.get('year1')):
+            first=spec['year1']
+            target=spec.get('target',first)
+            if not _finite_number(target):
+                continue
+            phrase=(_rate_words(first)+' in every year' if first==target else
+                    f'{_rate_words(first)} in year 1, moving to {_rate_words(target)}'+
+                    (f' by year {spec["target_year"]}' if spec.get('target_year') else ' by the final year'))
+        elif _finite_number(spec):
+            phrase=_rate_words(spec)+' in every year'
+        else:
+            continue
+        if phrase:
+            parts.append(f'{label} as a share of case revenue {phrase}')
+    for name,values in (operating.get('expenses') or {}).items():
+        label={'selling_general_administrative':'SG&A','research_and_development':'R&D'}.get(name,_plain(name))
+        if isinstance(values,list) and values and all(_finite_number(v) for v in values):
+            amounts=(enumerate(values,1) if detail else
+                     [(1,values[0])]+([(len(values),values[-1])] if len(values)>1 else []))
+            parts.append(label+' in currency units '+', '.join(f'Y{i} {v:,.2f}' for i,v in amounts))
     for field,value in overrides.items():
         if field=='operating_overrides':
             continue
@@ -4191,6 +4216,11 @@ def _case_words(result, name, sources=None):
                                and _override_words(other.get('overrides'))==short
                                for other in (result.get('counterfactuals') or {}).values())
     words=_override_words(overrides,sources,detail=detail)
+    ops=(overrides or {}).get('operating_overrides') if isinstance(overrides,dict) else None
+    if (isinstance(ops,dict) and not ops.get('expenses') and not ops.get('expense_shares')
+            and any('growth_rates' in c for c in (ops.get('components') or {}).values())
+            and (case.get('operating_forecast') or {}).get('earnings_mode')=='gross_profit_less_expenses'):
+        words+=', holding operating expense amounts at base levels'
     if not words and name:
         comparison=next((row for row in (result or {}).get('calibration_comparisons') or []
                          if isinstance(row,dict) and row.get('name')==name),None)

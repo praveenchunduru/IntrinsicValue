@@ -89,6 +89,20 @@ class SavedRunSourceTests(unittest.TestCase):
 
 
 class RuleTests(unittest.TestCase):
+    def test_labels_distinguish_expense_ratios_from_flat_dollars(self):
+        def words(**drivers):
+            case={'overrides':{'operating_overrides':drivers},
+                  'operating_forecast':{'earnings_mode':'gross_profit_less_expenses'}}
+            return pipeline._case_words({'counterfactuals':{'ambiguous_label':case}},'ambiguous_label')
+        line='selling_general_administrative'
+        faster={'repair_parts':{'growth_rates':[.08,.055]}}
+        self.assertIn('holding operating expense amounts at base levels',words(components=faster))
+        for spec in ([.24,.21],{'year1':.24,'target':.21,'target_year':2},.24):
+            text=words(components=faster,expense_shares={line:spec})
+            self.assertIn('SG&A as a share of case revenue 24%',text)
+            self.assertNotIn('holding operating expense',text)
+        self.assertIn('currency units Y1 1,200.00',words(expenses={line:[1200,1340]}))
+
     def test_case_labels_come_from_the_saved_overrides(self):
         overrides = {'operating_overrides': {'components': {'membership_other_income': {
             'growth_rates': [0.12, 0.09, 0.07, 0.06, 0.05, 0.05, 0.04, 0.04, 0.035, 0.03]}}}}
