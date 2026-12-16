@@ -1,21 +1,46 @@
 # AAPL · Investment memo
 
-**Historical example.** Recalculated from saved public inputs. No fresh research or independent review was performed for this edition.
+**Historical example.** Recalculated from saved public inputs. The argument was edited separately. The evidence and quote retain their original dates.
 
 **Base value $160 per share** on 2026-09-26. Bear $97.7, bull $238. Amounts in USD.
 The quote was $344.17 on 2026-11-05 [S1].
 
 The DCF is valued at fiscal year-end 2026-09-26. The model is dated 2026-11-06. The quote and rate inputs have their own observation dates. The comparison spans different dates without adjusting for intervening cash flows and changes in debt.
 
-## Apple can retain customers without retaining every dollar of profit
+**The quote exceeds all three scenario values.**
 
-In a UK regulator's survey, just 4% of people whose previous phone was an iPhone switched to Android at their last replacement [S19]. This measures one decision in one country. It supports the case for customers staying in Apple's ecosystem, but it cannot tell us how much Apple can charge them or how much revenue developers and distributors will keep.
+## How much of a Services dollar has the customer already paid?
 
-The distinction matters because Services earned a 76.2% gross margin in fiscal 2026 against 39.3% for Products. Product mix and tariff refunds helped hardware margins while memory costs worked against them [S4]. The forecast starts Products at a 36% gross margin. It needs Services growth and operating leverage to carry consolidated profit as hardware recovers.
+Apple sold $254B of iPhones and recorded $123B of Services revenue in fiscal 2026 [S4]. The strongest argument for the quote is that recurring service fees could make cash flows safer than hardware sales suggest. I would change my view if paid usage sustained gross profit through a weak replacement cycle after cloud costs. The timing of bundled revenue makes that test difficult.
 
-**The rate assumption can reverse the conclusion.** The base projects $523B of fiscal 2027 sales, close to the $527B external mean from 31 contributors [S25]. Substituting the saved alternative sales path while holding margins and rates fixed gives $161 per share. Keeping the base operations and using the 6.5% discount rate and 3.5% terminal growth in Phillip Securities' public note instead yields $360 [S30]. This tests two inputs from the note. The full external forecast was unavailable and the analyst used a later valuation date.
+Products supplied $26.8B of Apple’s $38.4B increase in gross profit in fiscal 2026 [S4]. I would start with the economics of replacing an iPhone. Services earned a 76.2% gross margin, against 39.3% for Products [S4], but the accounting puts part of a device sale in Services.
 
-A lower risk estimate would be more persuasive if recurring paid usage kept cash flow resilient through a device downturn. Switching evidence alone leaves that question open. The model uses Apple's historical sensitivity to the market [S39], which could overstate future risk if recurring services change the business.
+Apple defers revenue for features included with a device [S4]. On the November earnings call, CFO Kevan Parekh said Apple would include Siri AI in those deferrals beginning in the December quarter. Running the service in the cloud also costs money, which Apple charges to Services [S15]. A customer could pay Apple once, use Siri more often and cost Apple more to serve. Recognizing the earlier payment can lift Services revenue even if the shopper never pays again. Apple plans to charge for greater access [S9]. I want to know how much those fees and extra device profit cover.
+
+A UK regulator found that just 4% of prior iPhone owners in its survey switched to Android at their last replacement [S19]. A loyal owner can still wait a year. A developer may also route a payment around Apple even if the buyer keeps the phone. The UK regulator’s steering proposal would make that easier if adopted [S16].
+
+Apple took the other side of that timing risk. It committed $89.7B to manufacturing purchases, $82.7B due within twelve months [S4]. On the call John Ternus put the quarterly increase at $33B and described raising prices as memory costs climbed [S15]. Our forecast needs Products gross margin to recover from 36% to 37.5% in year two. If buyers wait for prices to fall, Apple has committed to supply before securing the upgrade.
+
+The faster Services path gives $174 a share. The alternative sales path uses outside estimates for the first two years [S25], a model assumption in year three and base growth thereafter. It gives $161. The larger disagreement concerns risk. Keeping operations fixed and substituting the 6.5% discount rate and 3.5% terminal growth from Phillip Securities gives $360 [S30]. The analyst rolled the target forward a year [S30]. I could test those two inputs but lacked the full forecast. The base case uses Apple’s historical market sensitivity [S39]. For recurring services to justify much lower risk, their cash flows would have to hold up when hardware demand and the wider economy weaken together.
+
+## How sales become cash
+
+| Full year | Revenue | EBIT | EBIT margin | NOPAT | Net investment | FCFF |
+|---|---:|---:|---:|---:|---:|---:|
+| 2026-09-26 actual [S4] | $479B | $158B | 33.0% | – | – | – |
+| 2027-09-25 base | $523B | $158B | 30.1% | $131B | $14.7B | $116B |
+| 2028-09-30 base | $573B | $180B | 31.4% | $150B | $16.6B | $133B |
+| 2029-09-29 base | $599B | $195B | 32.5% | $162B | $8.9B | $153B |
+
+Base dates follow the forecast fiscal calendar. The base forecast subtracts net investment from after-tax operating profit (NOPAT) to get free cash flow to the firm (FCFF), before payments to lenders and shareholders. Neither measure represents net income. Dashes mark figures without a comparable reported basis.
+
+## What would change the conclusion
+
+- **2027-11-15** · Four-quarter Services revenue growth at least 12%, with evidence of recurring paid usage, pricing or retention benefits after licensing/FX normalization. Does not assume disclosed separate AI revenue or eliminate regulatory risk [S4] [S15] [S9] [S10]. Services growth 13% in year 1, moving to 5.5% by year 10. The conditional value is $174 a share (+$14.3 versus base).
+- **2027-11-15** · FY2027 category revenue growth at least 12%, with future disclosed pricing/mix commentary or credible shipment evidence supporting persistence; such evidence is not currently a reported units-times-ASP bridge and may be unavailable; a single quarter is insufficient. The conditional path uses 13%, 10%, 8.5%, 7% underlying growth for its first four years, then base [S4] [S15] [S11] [S29]. iPhone growth 13% in year 1, moving to 3% by year 10. The conditional value is $167 a share (+$7.88 versus base).
+- **2028-11-15** · FY2028 Products gross margin remains at least 2 percentage points below the 37.5% base despite price/mix changes. Test the separate permanent 2-point path rather than adding the temporary and persistent case effects [S4] [S15] [S29]. Persistent product margin shock. The conditional value is $153 a share (-$6.57 versus base).
+
+The review dates and thresholds are analyst judgments. Each test changes its own assumptions. The effects can overlap.
 
 ## What the price requires
 
@@ -39,15 +64,7 @@ The bear and bull rows borrow only sales from those scenarios. Investment sums f
 
 **Could the cost of capital explain the price?** With the base operating forecast, a flat 10.02% discount rate reproduces base value. A flat 6.30% matches the quote. The terminal return on new capital stays fixed. These rates price the business. Shareholder returns remain uncertain.
 
-## How sales become cash
-
-Reported sales for the year ended 2026-09-26 were $479B [S4]. The forecast deducts net investment from after-tax operating profit to obtain free cash flow to the firm. The table shows full years.
-
-| Year | Sales | EBIT margin | After-tax profit | Net investment | Free cash flow |
-|---|---:|---:|---:|---:|---:|
-| 1 | $523B | 30.1% | $131B | $14.7B | $116B |
-| 5 | $668B | 33.2% | $184B | $11.3B | $173B |
-| 10 | $821B | 35.1% | $239B | $9.9B | $229B |
+## From cash flow to value
 
 Over the last three explicit years, the forecast adds $32.4B of annual after-tax profit on $29.7B of net investment. That implies a 109.3% incremental return against a year 10 cost of capital of 10.02%. Margin changes on existing sales can also move that return.
 
@@ -61,14 +78,6 @@ Moving discount rates down one point gives $187. Moving them up one point gives 
 
 **From operations to equity.** Forecast cash flows are worth $1,031B and continuing value contributes $1,231B (54.4% of enterprise value). From $2,263B of enterprise value, add net cash of $56.8B, deduct $1.5B of other claims and add $0 of separate assets. Equity of $2,318B divided by 14,532,182,000 model shares gives $160 a share [S4].
 
-## What would change the conclusion
-
-- **2027-11-15** · Four-quarter Services revenue growth at least 12%, with evidence of recurring paid usage, pricing or retention benefits after licensing/FX normalization. Does not assume disclosed separate AI revenue or eliminate regulatory risk [S4] [S15] [S9] [S10]. Services growth 13% in year 1, moving to 5.5% by year 10. The conditional value is $174 a share (+$14.3 versus base).
-- **2027-11-15** · FY2027 category revenue growth at least 12%, with future disclosed pricing/mix commentary or credible shipment evidence supporting persistence; such evidence is not currently a reported units-times-ASP bridge and may be unavailable; a single quarter is insufficient. The conditional path uses 13%, 10%, 8.5%, 7% underlying growth for its first four years, then base [S4] [S15] [S11] [S29]. IPhone growth 13% in year 1, moving to 3% by year 10. The conditional value is $167 a share (+$7.88 versus base).
-- **2028-11-15** · FY2028 Products gross margin remains at least 2 percentage points below the 37.5% base despite price/mix changes. Test the separate permanent 2-point path rather than adding the temporary and persistent case effects [S4] [S15] [S29]. Persistent product margin shock. The conditional value is $153 a share (-$6.57 versus base).
-
-The review dates and thresholds are analyst judgments. Each test changes its own assumptions. The effects can overlap.
-
 ## Sources
 
 - [S1] [Yahoo Finance market snapshot (possibly delayed)](https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d&range=1mo)
@@ -77,6 +86,7 @@ The review dates and thresholds are analyst judgments. Each test changes its own
 - [S10] [Apple Sept14 Siri AI availability and future fee disclosure](https://www.apple.com/newsroom/2026/09/siri-ai-a-profoundly-more-capable-and-personal-assistant-is-here/)
 - [S11] [Apple Sept9 iPhone Duo release: Oct23 availability and pricing](https://www.apple.com/newsroom/2026/09/apple-unveils-iphone-duo/)
 - [S15] [Motley Fool Nov2 2026 Apple earnings-call transcript: management statements](https://www.fool.com/earnings/call-transcripts/2026/11/02/apple-aapl-q4-2026-earnings-call-transcript/)
+- [S16] [CMA proposed Apple steering conduct requirement, June30 2026](https://assets.publishing.service.gov.uk/media/6a42a56a3413112faed80e26/Consultation_document__Apple_steering_.pdf)
 - [S19] [CMA Oct22 2025 final Apple SMS decision: observed UK switching and survey method](https://assets.publishing.service.gov.uk/media/68fb86f430c331c88be6f0cb/Final_decision_report.pdf)
 - [S25] [SimplyWallSt Apple future estimates; S&P Global, updated November5 2026](https://simplywall.st/stocks/us/tech/nasdaq-aapl/apple/future)
 - [S29] [Morningstar William Kerwin: Apple earnings, smooth transition despite memory and supply headwinds](https://www.morningstar.com.au/stocks/apple-earnings-smooth-transition-despite-continued-memory-supply-headwinds)

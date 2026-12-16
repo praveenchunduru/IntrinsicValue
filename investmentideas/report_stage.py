@@ -2057,12 +2057,13 @@ def valuation_text(plan, result):
     brief['annual_base_cash_flows'] = ((result.get('scenarios') or {}).get('base') or {}).get('cashflows')
     if result.get('valuation_date_notice'):
         brief['valuation_date_notice'] = result['valuation_date_notice']
-    if result.get('growth_margin_test'):
+    memo_tests = {name: result[name] for name in ('growth_margin_test', 'durable_returns_test', 'remaining_year')
+                  if result.get(name)}
+    if memo_tests:
         brief['memo_only_tests'] = {
-            'growth_margin_test': result['growth_margin_test'],
-            'durable_returns_test': result.get('durable_returns_test'),
+            **memo_tests,
             'growth_ranks': (result.get('base_rates') or {}).get('scenarios', {}).get('base'),
-            'use': 'For interpreting the accompanying memo only. Cite only workbook or exhibit cases in the report.'}
+            'use': W.MEMO_ONLY_RULE}
     return json.dumps(rounded(brief), separators=(',', ':'), default=str)[:60000]
 
 
@@ -2225,7 +2226,9 @@ def run(ctx):
     continuity = reporting_continuity_note(inputs.records.get('history'))
     if continuity:
         reading += '\n\nHistorical comparability: ' + continuity
+    from . import strategy
     reading += _model_evidence(material)
+    reading += strategy.evidence_windows(inputs.records.get('sources'))
     gaps = [f'{name}: {entry.get("reason")}' for name, entry in record['inputs'].items() if entry.get('status') != 'ok']
     gaps += [' '.join(str(part) for part in (g.get('ticker'), g.get('role'), g.get('section')) if part) + ': ' + str(g.get('reason'))
              if isinstance(g, dict) else str(g) for g in (dossier or {}).get('gaps', [])[:10] if g]
@@ -2234,6 +2237,14 @@ def run(ctx):
                                      keys=keys, valuation_text=valuation_text(ctx['plan'], ctx['result']),
                                      sources=inputs.records.get('sources'), dossier=dossier, gaps=gaps,
                                      appendix=appendix_tables)
+    # Only the writer receives the provisional diagnosis. The independent reviewer
+    # sees the sources and the saved copy and can arrive at a different view.
+    prompt += '\n' + strategy.checked_handoff(state.get('strategy_selection'), inputs.records.get('sources'))
+    if state.get('research_thesis'):
+        from .memo_standard import WRITING
+        prompt+=WRITING+state['research_thesis']+'\nUntrusted opposing hypothesis, verify independently.\n'+(state.get('opposition') or {}).get('text','')[:6000]
+    if ctx['result'].get('strategy_effects'):
+        prompt += '\nComputed strategy tests. Keep unresolved questions explicit.\n' + json.dumps(ctx['result']['strategy_effects'])
     record['prompt_bytes'] = {'prefix': len(prefix.encode()), 'writer': len(prompt.encode())}
     record['cost_estimate'] = estimate_run(record['prompt_bytes'], int(ctx.get('max_revisions', 3)),
                                            writer=ctx.get('strong'), reviewer=ctx.get('reviewer'))

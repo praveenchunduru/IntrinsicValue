@@ -1,0 +1,1223 @@
+{
+  "works": [
+    {
+      "title": "How Competitive Forces Shape Strategy",
+      "year": 1979,
+      "url": "https://hbr.org/1979/03/how-competitive-forces-shape-strategy",
+      "idea": "Competition for industry profits extends to suppliers, customers, substitutes and potential entrants as well as rivals.",
+      "limit": "The strongest constraint can outweigh four favorable conditions. Counting forces conceals it.",
+      "lenses": [
+        "bargaining",
+        "rivalry"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The Structure within Industries and Companies’ Performance",
+      "year": 1979,
+      "url": "https://www.jstor.org/stable/1924589",
+      "idea": "Some barriers impede a rival moving into a better position inside the same market. Identify what the rival would have to build or give up.",
+      "limit": "The paper calls its leader and follower split a crude test. Size alone cannot establish a strategic group.",
+      "lenses": [
+        "positioning",
+        "rivalry"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Competitive Strategy",
+      "year": 1980,
+      "url": "https://www.simonandschuster.com/books/Competitive-Strategy/Michael-E-Porter/9780684841489",
+      "idea": "Returns attract capital. Ask which investments an incumbent or entrant could justify and how quickly new supply would affect returns.",
+      "limit": "An isolated high margin may owe more to capacity shortages than to durable barriers.",
+      "lenses": [
+        "bargaining",
+        "rivalry",
+        "capital_cycle"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "End-Game Strategies for Declining Industries",
+      "year": 1983,
+      "url": "https://business.columbia.edu/faculty/research/end-game-strategies-declining-industries",
+      "idea": "When demand contracts, residual customers and the difficulty of exit determine the opportunity for a strong survivor.",
+      "limit": "A temporary downturn gives little evidence of secular decline. Idle equipment can return.",
+      "lenses": [
+        "capital_cycle"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Competitive Advantage",
+      "year": 1985,
+      "url": "https://www.simonandschuster.com/books/Competitive-Advantage/Michael-E-Porter/9780684841465",
+      "idea": "Scope and the way a business performs particular activities determine its relative costs and the price buyers will pay.",
+      "limit": "A product premium must cover the extra cost of delivering it. Compare activities at equivalent scope.",
+      "lenses": [
+        "positioning",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "How Information Gives You Competitive Advantage",
+      "year": 1985,
+      "url": "https://hbr.org/1985/07/how-information-gives-you-competitive-advantage",
+      "idea": "Falling costs of handling information can change the work inside a business and its links to trading partners.",
+      "limit": "Savings from widely available technology may go to customers in the next bid.",
+      "lenses": [
+        "distribution",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "From Competitive Advantage to Corporate Strategy",
+      "year": 1987,
+      "url": "https://hbr.org/1987/05/from-competitive-advantage-to-corporate-strategy",
+      "idea": "Judge diversification by what common ownership enables the individual businesses to do better.",
+      "limit": "A capable owner can still pay away all the improvement in the acquisition price.",
+      "lenses": [
+        "positioning",
+        "allocation"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Competitive Strategy and Real Estate Development",
+      "year": 1989,
+      "url": "https://www.hbs.edu/ris/Publication%20Files/Porter_Strategy_Real_Estate1_456d5de5-a5af-4001-b439-789044972e6a.pdf#page=1",
+      "idea": "Development, brokerage and management face different constraints. Assess the economics and capabilities of each activity before integrating.",
+      "limit": "The diagnosis describes a particular property market in 1989. Recheck local conditions and funding.",
+      "lenses": [
+        "positioning",
+        "bargaining"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The Competitive Advantage of Nations",
+      "year": 1990,
+      "url": "https://www.simonandschuster.com/books/Competitive-Advantage-of-Nations/Michael-E-Porter/9780684841472",
+      "idea": "Specialized inputs, demanding customers, related businesses and rivalry can reinforce productivity in a place.",
+      "limit": "A productive location can support several competitors. A single company may capture little of the gain.",
+      "lenses": [
+        "scale",
+        "rivalry"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Towards a Dynamic Theory of Strategy",
+      "year": 1991,
+      "url": "https://onlinelibrary.wiley.com/doi/10.1002/smj.4250121008/abstract",
+      "idea": "Explaining a performance gap today and explaining how firms acquired a position over time require different evidence.",
+      "limit": "The paper leaves origins partly unresolved. A historical spread supplies no mechanical expiry date.",
+      "lenses": [
+        "rivalry",
+        "positioning"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Capital Disadvantage",
+      "year": 1992,
+      "url": "https://hbr.org/1992/09/capital-disadvantage-americas-failing-capital-investment-system",
+      "idea": "Continuous investment in skills and supplier relationships can matter as much to renewal as physical investment.",
+      "limit": "Expense growth alone says little about asset life, productivity or the amount required to sustain existing earnings.",
+      "lenses": [
+        "allocation",
+        "rivalry"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Toward a New Conception of the Environment-Competitiveness Relationship",
+      "year": 1995,
+      "url": "https://pubs.aeaweb.org/doi/pdfplus/10.1257/jep.9.4.97#page=1",
+      "idea": "Some environmental standards can spur resource-saving innovation that offsets part of the compliance cost.",
+      "limit": "The size and incidence of savings require evidence. A regulatory mandate can impose a net private cost.",
+      "lenses": [
+        "other",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "What Is Strategy?",
+      "year": 1996,
+      "url": "https://hbr.org/1996/11/what-is-strategy",
+      "idea": "Trade-offs and connections among activities can preserve a distinctive offer after rivals copy an individual practice.",
+      "limit": "An apparent trade-off may disappear with new technology or a better process. Identify the actual sacrifice.",
+      "lenses": [
+        "positioning"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "How Much Does Industry Matter, Really?",
+      "year": 1997,
+      "url": "https://sms.onlinelibrary.wiley.com/doi/10.1002/%28SICI%291097-0266%28199707%2918%3A1%2B%3C15%3A%3AAID-SMJ916%3E3.0.CO%3B2-1",
+      "idea": "In a historical US public-company sample, business-specific effects explained more variance in profitability than industry effects. The balance varied by sector.",
+      "limit": "Variance shares describe a sample. They supply neither forecast weights nor the life of an advantage.",
+      "lenses": [
+        "bargaining",
+        "allocation",
+        "positioning"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Clusters and the New Economics of Competition",
+      "year": 1998,
+      "url": "https://pubmed.ncbi.nlm.nih.gov/10187248/",
+      "idea": "Nearby specialized suppliers, institutions and competitors can accelerate learning and productivity while fostering entry.",
+      "limit": "A dense customer route can lower delivery costs without creating a regional cluster of skills and innovation.",
+      "lenses": [
+        "scale",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The Persistence of Shocks to Profitability",
+      "year": 1999,
+      "url": "https://ideas.repec.org/a/tpr/restat/v81y1999i1p143-153.html",
+      "idea": "In the authors’ 1981 to 1994 US sample, industry shocks tended to outlast parent and business-specific shocks.",
+      "limit": "Persistence of a historical average cannot determine how long a particular industry contract will last.",
+      "lenses": [
+        "rivalry",
+        "bargaining",
+        "capital_cycle"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Competition and Antitrust",
+      "year": 2001,
+      "url": "https://www.isc.hbs.edu/Documents/pdf/ABACompetitionandAntitrust011101.pdf#page=10",
+      "idea": "Rivalry can elicit innovation and expand demand. Copying the same offer and competing on discounts has different consequences.",
+      "limit": "Higher productivity for customers or society need not raise returns for the producer.",
+      "lenses": [
+        "rivalry",
+        "process",
+        "positioning"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Strategy and the Internet",
+      "year": 2001,
+      "url": "https://pubmed.ncbi.nlm.nih.gov/11246925/",
+      "idea": "Internet distribution can strengthen an existing advantage when it complements distinctive physical activities.",
+      "limit": "Test whether the customer relationship has migrated to an intermediary or a new interface.",
+      "lenses": [
+        "distribution",
+        "positioning",
+        "disruption"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The U.S. Homebuilding Industry and the Competitive Position of Large Builders",
+      "year": 2003,
+      "url": "https://www.hbs.edu/ris/Publication%20Files/US_Homebuilding_Industry_a866f140-77c6-4bd5-afe3-5f1d702fff98.pdf#page=5",
+      "idea": "Some purchasing and financing activities benefit from national scale while local project economics still matter.",
+      "limit": "The presentation was made in 2003. Relative efficiency offers limited protection from land write-downs.",
+      "lenses": [
+        "scale",
+        "capital_cycle",
+        "allocation"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The Five Competitive Forces That Shape Strategy",
+      "year": 2008,
+      "url": "https://hbr.org/2008/01/the-five-competitive-forces-that-shape-strategy",
+      "idea": "Identify the forces that determine the division of value and how a change in market conditions alters their strength.",
+      "limit": "A new technology can affect several forces in opposite directions. Model the net cash effect once.",
+      "lenses": [
+        "bargaining",
+        "rivalry"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Creating Shared Value",
+      "year": 2011,
+      "url": "https://hbr.org/2011/01/the-big-idea-creating-shared-value",
+      "idea": "Products, operations and local infrastructure can address a social need while improving business economics.",
+      "limit": "A beneficial activity can have a negative private return. Establish the commercial mechanism separately.",
+      "lenses": [
+        "other",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Clusters, Convergence, and Economic Performance",
+      "year": 2012,
+      "url": "https://www.nber.org/system/files/working_papers/w18250/w18250.pdf#page=2",
+      "idea": "The authors distinguish limits to growth in an already specialized industry from benefits of strong related industries nearby.",
+      "limit": "Regional evidence on jobs and patenting cannot establish returns on a particular factory.",
+      "lenses": [
+        "scale",
+        "allocation"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Measuring Shared Value",
+      "year": 2012,
+      "url": "https://www.fsg.org/wp-content/uploads/2021/08/Measuring_Shared_Value.pdf#page=2",
+      "idea": "Measure a social outcome alongside the business outcome it should change. The Brazilian Coca-Cola case joins employment and retail performance.",
+      "limit": "Company case accounts lack the counterfactual needed to attribute all observed sales to a program.",
+      "lenses": [
+        "other",
+        "allocation",
+        "distribution"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The New Competitive Advantage: Creating Shared Value",
+      "year": 2012,
+      "url": "https://www.hbs.edu/ris/Publication%20Files/20121205%20-%20Porter%20Prize%20Club%20-%20FINAL_ac37dd57-2ded-456e-8898-aaf830535ae8.pdf#page=1",
+      "idea": "A social constraint in the value chain can surface a business opportunity, such as resource productivity or underserved customers.",
+      "limit": "Local benefits can accrue to suppliers, consumers or competitors. Name who pays for implementation.",
+      "lenses": [
+        "other",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Fundamental Purpose, a Value Investor Insight interview",
+      "year": 2013,
+      "url": "https://www.hbs.edu/ris/Publication%20Files/Value-Investor-Insight-12-13-Michael-Porter-interview_c606ce75-e56f-4ca1-9a20-13a1e8f29c20.pdf#page=2",
+      "idea": "Compare competitors on the economic outcome they seek and select operating indicators that reflect the different choices each made.",
+      "limit": "An indicator tailored to a strategy still needs reconciliation to economic returns and the price paid.",
+      "lenses": [
+        "allocation",
+        "positioning"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "How Smart, Connected Products Are Transforming Competition",
+      "year": 2014,
+      "url": "https://hbr.org/2014/11/how-smart-connected-products-are-transforming-competition",
+      "idea": "Embedding connectivity in a product can move competition from an individual device to the wider system a customer operates.",
+      "limit": "A connected installed base may generate no paid adoption if someone else controls access or the data.",
+      "lenses": [
+        "distribution",
+        "bargaining",
+        "disruption",
+        "switching"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "How Smart, Connected Products Are Transforming Companies",
+      "year": 2015,
+      "url": "https://hbr.org/2015/10/how-smart-connected-products-are-transforming-companies",
+      "idea": "Connected products change work across design, service and support. Trace the continuing obligations alongside any new revenue.",
+      "limit": "Service revenue may replace existing repair income and require ongoing spending after shipment.",
+      "lenses": [
+        "distribution",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "How to Pay for Health Care",
+      "year": 2016,
+      "url": "https://pubmed.ncbi.nlm.nih.gov/27526565/",
+      "idea": "A payment for a whole episode changes who benefits when better treatment prevents another intervention.",
+      "limit": "The authors favor bundles. The actual reimbursement contract and patient mix govern any financial effect.",
+      "lenses": [
+        "other",
+        "allocation",
+        "bargaining"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Strategy: Creating and Sustaining Competitive Advantage",
+      "year": 2017,
+      "url": "https://www.hbs.edu/ris/Publication%20Files/20170524%20Strategy%20Keynote_%20v4_full_final_2814963a-c8ca-457d-8ee6-69e8b57921ea.pdf#page=23",
+      "idea": "Evaluate how the chosen customer, need and price fit the activities and trade-offs. Test continuity through successive investment decisions.",
+      "limit": "A coherent account of fit warrants a check against observed costs, prices, rival responses and invested capital.",
+      "lenses": [
+        "positioning",
+        "allocation"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Value-Based Health Care Delivery and the Role of Outcome Measurement",
+      "year": 2018,
+      "url": "https://www.isc.hbs.edu/Documents/pdf/2018-Value-Based-Health-Care-Delivery-And-The-Role-Of-Outcome-Measurement-Porter.pdf#page=1",
+      "idea": "Evaluate the outcomes that matter to patients against resources consumed across the full course of care for a condition.",
+      "limit": "Provider revenue, visit counts and local departmental costs can move independently of patient value.",
+      "lenses": [
+        "other",
+        "allocation",
+        "process"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Where ESG Fails",
+      "year": 2019,
+      "url": "https://www.institutionalinvestor.com/article/2bswdin8nvg922puxdzwg/opinion/where-esg-fails",
+      "idea": "A material social issue can change returns through a particular operating advantage. Identify and measure that link.",
+      "limit": "The authors describe limited company-specific evidence. Selected winners cannot establish prospective excess stock returns.",
+      "lenses": [
+        "other",
+        "allocation"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "The Changing Role of Business in Society",
+      "year": 2021,
+      "url": "https://www.hbs.edu/ris/Publication%20Files/20210716%20Business%20in%20Society%20Paper%20For%20Website_84139c25-9147-4137-9ae9-28e27e1710a1.pdf#page=2",
+      "idea": "The paper extends the discussion to business participation in public institutions and political processes.",
+      "limit": "This is a normative working paper. A financial estimate requires a specific exposure, cost or decision.",
+      "lenses": [
+        "other",
+        "allocation"
+      ],
+      "author": "Michael Porter"
+    },
+    {
+      "title": "Apple and the Innovator’s Dilemma",
+      "year": 2010,
+      "url": "https://stratechery.com/2010/apple-innovators-dilemma/",
+      "idea": "Apple combined ease of use, measured feature releases, buyer education and a price range, then cannibalized its music player.",
+      "limit": "Supply agreements and pricing also mattered. Test premium retention against a cheaper rival.",
+      "lenses": [
+        "brand",
+        "disruption",
+        "process"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Strategy Credit",
+      "year": 2013,
+      "url": "https://stratechery.com/2013/strategy-credit/",
+      "idea": "Distinguish a sacrifice made for another division from an attractive stance that happens to fit a business model.",
+      "limit": "Estimate the earnings actually forgone before inferring management quality.",
+      "lenses": [
+        "process",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "What Clayton Christensen Got Wrong",
+      "year": 2013,
+      "url": "https://stratechery.com/2013/clayton-christensen-got-wrong/",
+      "idea": "A buyer who uses the product can value qualities absent from a procurement checklist, sustaining a premium as specifications converge.",
+      "limit": "A defensible premium says little about market saturation or units sold.",
+      "lenses": [
+        "disruption",
+        "brand",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Obsoletive",
+      "year": 2013,
+      "url": "https://stratechery.com/2013/obsoletive/",
+      "idea": "A general-purpose device can absorb a dedicated device as one function even while costing more.",
+      "limit": "Require evidence that users actually abandon the separate purchase.",
+      "lenses": [
+        "disruption",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "It’s Time to Split Up Microsoft",
+      "year": 2014,
+      "url": "https://stratechery.com/2014/making-sense-microsoft/",
+      "idea": "Protecting one device franchise can restrict the audience of a cross-platform service.",
+      "limit": "Breaking up a company is one possible response. Test whether management can separate incentives internally.",
+      "lenses": [
+        "positioning",
+        "allocation",
+        "distribution"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "How Technology is Changing the World (P&G Edition)",
+      "year": 2014,
+      "url": "https://stratechery.com/2014/technology-changing-world-pg-edition/",
+      "idea": "Recognition at a shelf and unprompted recall at a search box reward different brand portfolios.",
+      "limit": "Search placement can be bought. Check repeat sales after promotion ends.",
+      "lenses": [
+        "brand",
+        "distribution",
+        "rivalry"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Publishers and the Smiling Curve",
+      "year": 2014,
+      "url": "https://stratechery.com/2014/publishers-smiling-curve/",
+      "idea": "When publishing becomes cheap, a distinctive writer and the service that sends readers can each gain leverage over a publisher.",
+      "limit": "A trusted publication can build its own direct subscriber habit.",
+      "lenses": [
+        "bargaining",
+        "distribution",
+        "brand"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Netflix and the Conservation of Attractive Profits",
+      "year": 2015,
+      "url": "https://stratechery.com/2015/netflix-and-the-conservation-of-attractive-profits/",
+      "idea": "On-demand viewing displaced scheduled distribution and allowed Netflix to combine content buying with direct subscriber management.",
+      "limit": "Rights owners can withhold titles or bid up the cost of replacing them.",
+      "lenses": [
+        "bargaining",
+        "distribution",
+        "disruption"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Aggregation Theory",
+      "year": 2015,
+      "url": "https://stratechery.com/2015/aggregation-theory/",
+      "idea": "Digitizing the costly part of distribution can let a service attract demand first and then set terms for suppliers.",
+      "limit": "An easier transaction does not make the underlying product abundant.",
+      "lenses": [
+        "distribution",
+        "network",
+        "scale"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Dollar Shave Club and the Disruption of Everything",
+      "year": 2016,
+      "url": "https://stratechery.com/2016/dollar-shave-club-and-the-disruption-of-everything/",
+      "idea": "A focused challenger can skip parts of the incumbent’s development, media and shelf spending when an adequate product is easy to ship.",
+      "limit": "Paid acquisition and fulfillment can consume the savings. Heavy or urgent goods travel differently.",
+      "lenses": [
+        "disruption",
+        "distribution",
+        "brand"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Apple’s China Problem",
+      "year": 2017,
+      "url": "https://stratechery.com/2017/apples-china-problem/",
+      "idea": "A cross-platform service such as WeChat can preserve a user’s routines when the handset changes.",
+      "limit": "Check local switching among comparable device generations and price tiers.",
+      "lenses": [
+        "switching",
+        "brand",
+        "cohorts"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "The Local News Business Model",
+      "year": 2017,
+      "url": "https://stratechery.com/2017/the-local-news-business-model/",
+      "idea": "A subscription can fund recurring local reporting when the editorial scope and cost base fit paying readers.",
+      "limit": "Reliable delivery and geographic interest alone do not establish sufficient paid demand.",
+      "lenses": [
+        "cohorts",
+        "distribution",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Defining Aggregators",
+      "year": 2017,
+      "url": "https://stratechery.com/2017/defining-aggregators/",
+      "idea": "Test direct use, negligible incremental user-serving costs and a supply response that lowers acquisition cost.",
+      "limit": "Thompson later rejected his first two supplier tiers as true aggregators. Require scalable interchangeable supply as well.",
+      "lenses": [
+        "network",
+        "scale",
+        "distribution"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "The End of Windows",
+      "year": 2018,
+      "url": "https://stratechery.com/2018/the-end-of-windows/",
+      "idea": "Product releases and reporting lines showed how Microsoft reduced the power of Windows over other businesses.",
+      "limit": "A reorganization only matters if product priorities and investment change.",
+      "lenses": [
+        "allocation",
+        "process",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Divine Discontent: Disruption’s Antidote",
+      "year": 2018,
+      "url": "https://stratechery.com/2018/divine-discontent-disruptions-antidote/",
+      "idea": "Compare Apple’s coordination around products with Amazon’s independent teams and continual service improvement.",
+      "limit": "A structure suited to one line may hinder an adjacent service.",
+      "lenses": [
+        "process",
+        "brand",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "The Moat Map",
+      "year": 2018,
+      "url": "https://stratechery.com/2018/the-moat-map/",
+      "idea": "Map how much suppliers differ and whether additional users create benefits within the service or through outside complements.",
+      "limit": "The map can describe a result without identifying its cause. Test supplier participation and user behavior separately.",
+      "lenses": [
+        "network",
+        "bargaining",
+        "rivalry"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "The Bill Gates Line",
+      "year": 2018,
+      "url": "https://stratechery.com/2018/the-bill-gates-line/",
+      "idea": "A platform can let third parties build valuable independent businesses. A demand intermediary can control their access to users.",
+      "limit": "Value created outside a firm is difficult to measure. Gross transaction value is a poor proxy.",
+      "lenses": [
+        "network",
+        "bargaining",
+        "distribution"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Intel and the Danger of Integration",
+      "year": 2018,
+      "url": "https://stratechery.com/2018/intel-and-the-danger-of-integration/",
+      "idea": "Integrating fabrication with design can tie both activities to one roadmap while specialist foundries combine orders across designers.",
+      "limit": "Test yield, utilization and product delivery before assuming specialization wins.",
+      "lenses": [
+        "scale",
+        "capital_cycle",
+        "disruption"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Apple’s Errors",
+      "year": 2019,
+      "url": "https://stratechery.com/2019/apples-errors/",
+      "idea": "Device loyalty and time until the next purchase can move independently. Geography and model design affect each.",
+      "limit": "A single revenue warning rarely identifies the cause of slower upgrades.",
+      "lenses": [
+        "cohorts",
+        "switching",
+        "process"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Shopify and the Power of Platforms",
+      "year": 2019,
+      "url": "https://stratechery.com/2019/shopify-and-the-power-of-platforms/",
+      "idea": "Shopify enabled merchants to acquire customers under their own brands while Amazon concentrated shopping activity in its own interface.",
+      "limit": "Separate merchant discovery, software, payments and physical delivery. Small-account churn may mask healthy mature merchants or real deterioration.",
+      "lenses": [
+        "distribution",
+        "network",
+        "cohorts"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "A Framework for Regulating Competition on the Internet",
+      "year": 2019,
+      "url": "https://stratechery.com/2019/a-framework-for-regulating-competition-on-the-internet/",
+      "idea": "Thompson proposed scrutinizing exclusion on indispensable platforms and purchases of potential demand rivals by aggregators.",
+      "limit": "This is his proposed policy. Verify governing rules and actual customer alternatives before modeling any remedy.",
+      "lenses": [
+        "bargaining",
+        "distribution",
+        "rivalry"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Email Addresses and Razor Blades",
+      "year": 2020,
+      "url": "https://stratechery.com/2020/email-addresses-and-razor-blades/",
+      "idea": "Targeted ads can enable a direct brand while transferring the retailer’s former margin to whoever sells customer access.",
+      "limit": "A brand with inexpensive repeat orders or a structural cost advantage may keep the savings.",
+      "lenses": [
+        "bargaining",
+        "distribution",
+        "rivalry"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "2020 Bundles",
+      "year": 2020,
+      "url": "https://stratechery.com/2020/2020-bundles/",
+      "idea": "A bundle can sell content, retain another subscription or introduce customers to a wider product line.",
+      "limit": "Use incremental group contribution after substitution and content costs.",
+      "lenses": [
+        "cohorts",
+        "allocation",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Mistakes and Memes",
+      "year": 2021,
+      "url": "https://stratechery.com/2021/mistakes-and-memes/",
+      "idea": "A recommendation feed can improve as strangers contribute more material, even without adding friends.",
+      "limit": "More content can also add noise. Measure discovery and retained use.",
+      "lenses": [
+        "network",
+        "disruption",
+        "process"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Digital Advertising in 2022",
+      "year": 2022,
+      "url": "https://stratechery.com/2022/digital-advertising-in-2022/",
+      "idea": "An ad seller that can observe purchases inside its service has an advantage when cross-app measurement becomes harder.",
+      "limit": "Attribution can improve without generating any incremental sales.",
+      "lenses": [
+        "distribution",
+        "bargaining",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Spotify, Netflix, and Aggregation",
+      "year": 2022,
+      "url": "https://stratechery.com/2022/spotify-netflix-and-aggregation/",
+      "idea": "True demand aggregation requires interchangeable supply that can expand. A widely licensed music catalog may meet this test despite royalties.",
+      "limit": "Exclusive video rights and locally scarce drivers fail for different reasons. Neither constraint precludes profit.",
+      "lenses": [
+        "network",
+        "bargaining",
+        "scale"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "The Unified Content Business Model",
+      "year": 2023,
+      "url": "https://stratechery.com/2023/the-unified-content-business-model/",
+      "idea": "A free or ad-supported tier can bring users to a paid product when both serve the same audience.",
+      "limit": "Measure paid downgrades, ad sales expense and lost inventory alongside new conversions.",
+      "lenses": [
+        "cohorts",
+        "distribution",
+        "positioning"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Nvidia Waves and Moats",
+      "year": 2024,
+      "url": "https://stratechery.com/2024/nvidia-waves-and-moats/",
+      "idea": "Applications built above the model layer could reduce dependence on CUDA while deployment tools try to restore it.",
+      "limit": "A portable application does not establish low migration costs for training.",
+      "lenses": [
+        "switching",
+        "rivalry",
+        "capital_cycle"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "DeepSeek FAQ",
+      "year": 2025,
+      "url": "https://stratechery.com/2025/deepseek-faq/",
+      "idea": "More efficient models can pressure API prices while helping products that buy inference.",
+      "limit": "Separate the reported training run from total development spending and estimate usage response independently.",
+      "lenses": [
+        "disruption",
+        "scale",
+        "capital_cycle"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Google, Nvidia, and OpenAI",
+      "year": 2025,
+      "url": "https://stratechery.com/2025/google-nvidia-and-openai/",
+      "idea": "A few large buyers can coordinate expensive migrations more readily than millions of consumers can abandon a habit.",
+      "limit": "A consumer interface still needs an economic way to fund usage.",
+      "lenses": [
+        "bargaining",
+        "switching",
+        "distribution"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Mythos, Muse, and the Opportunity Cost of Compute",
+      "year": 2026,
+      "url": "https://stratechery.com/2026/mythos-muse-and-the-opportunity-cost-of-compute/",
+      "idea": "When compute is already committed and scarce, serving one workload displaces another.",
+      "limit": "At low utilization the foregone workload may disappear while financing and equipment costs remain.",
+      "lenses": [
+        "allocation",
+        "capital_cycle",
+        "scale"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "The Inference Shift",
+      "year": 2026,
+      "url": "https://stratechery.com/2026/the-inference-shift/",
+      "idea": "Fast answers and long-running background tasks may favor different mixes of compute and memory.",
+      "limit": "Test actual task throughput, latency and memory needs before forecasting a hardware shift.",
+      "lenses": [
+        "capital_cycle",
+        "positioning",
+        "options"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Who’s Afraid of Chinese Models?",
+      "year": 2026,
+      "url": "https://stratechery.com/2026/whos-afraid-of-chinese-models/",
+      "idea": "Access to model weights may reduce development expense while serving work still costs money. Compare cost for equivalent results.",
+      "limit": "Posted token prices and technical benchmarks alone cannot identify the lowest-cost provider.",
+      "lenses": [
+        "scale",
+        "rivalry",
+        "capital_cycle"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Nvidia’s Risky Business",
+      "year": 2026,
+      "url": "https://stratechery.com/2026/nvidias-risky-business/",
+      "idea": "A supplier can effectively concede price through financing support that transfers residual-value risk back to itself.",
+      "limit": "Identify the contractual cap, trigger and recoveries before estimating cash loss.",
+      "lenses": [
+        "allocation",
+        "capital_cycle",
+        "bargaining"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "Apps, Agents, and Aggregation",
+      "year": 2026,
+      "url": "https://stratechery.com/2026/apps-agents-and-aggregation/",
+      "idea": "An agent that helps a person decide and execute a task could reduce an application to an interchangeable input.",
+      "limit": "Test where tasks start, where permission resides and who can actually switch vendors.",
+      "lenses": [
+        "distribution",
+        "options",
+        "disruption"
+      ],
+      "author": "Ben Thompson"
+    },
+    {
+      "title": "A Lecture on the Treatment of Uncertainty in Strategy",
+      "year": 2003,
+      "url": "https://www.senatehall.com/strategic-management?article=47",
+      "idea": "Building a new business involves repeated judgments under uncertainty. Give the people closest to new information principles they can apply as events unfold.",
+      "limit": "Publisher abstract only. An adaptable decision process gives no assurance that the new activity will defend a profit.",
+      "lenses": [
+        "options",
+        "process",
+        "allocation"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "A Lecture on Strategy and Innovation",
+      "year": 2006,
+      "url": "https://www.senatehall.com/strategic-management?article=246",
+      "idea": "An innovator makes decisions in sequence. A useful model must be simple enough to recall while connecting the next commitment to shareholder value.",
+      "limit": "Publisher abstract only. The model helps decide which unknowns to test. It supplies neither demand estimates nor a probability of success.",
+      "lenses": [
+        "options",
+        "allocation",
+        "disruption"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "7 Powers: The Foundations of Business Strategy",
+      "year": 2016,
+      "url": "https://7powers.com/synopsis/",
+      "idea": "Find the economic benefit and the obstacle to competitive imitation. Assess the size of the opportunity, the share the firm can keep and the margin above its capital charge. Then ask how the business reaches that position.",
+      "limit": "Author synopsis and public book excerpt. The compressed value equation requires a consistent market definition and timing assumptions. Accounting margin cannot replace differential margin.",
+      "lenses": [
+        "positioning",
+        "rivalry",
+        "allocation",
+        "scale"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "7 Powers with Hamilton Helmer, Acquired",
+      "year": 2020,
+      "url": "https://www.acquired.fm/episodes/7-powers-with-hamilton-helmer",
+      "idea": "Map each side of a marketplace and locate the point at which extra participants cease to improve matching. The next competitor may also reach that point. Similarly, test whether migration tools defeat customer lock-in.",
+      "limit": "The year refers to the original interview. Helmer presented the ride sharing example as a tentative view. Measure local economics before generalizing it.",
+      "lenses": [
+        "network",
+        "switching",
+        "rivalry",
+        "distribution"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "Power + Business, Invest Like the Best",
+      "year": 2020,
+      "url": "https://colossus.com/episode/helmer-power-business/",
+      "idea": "Split a proposed benefit into superiority and significance, then test sustainability. Data and learning can improve a product even when every serious rival faces similar unit economics.",
+      "limit": "A small measurable effect can fail the significance test. Discounted proceeds must justify the cost of acquiring customers and building the position.",
+      "lenses": [
+        "scale",
+        "network",
+        "process",
+        "allocation",
+        "brand"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "The 7 Powers Known to Tesla, Pixar, Netflix, Apple & Twilio, NFX with Jeff Lawson",
+      "year": 2021,
+      "url": "https://www.nfx.com/post/seven-powers",
+      "idea": "Distinguish the early Pixar team whose members chose to remain together from an organization that can routinely reproduce that talent. Compare a favorable one-time content license with a repeatable fixed-cost advantage.",
+      "limit": "The edited discussion includes host commentary. Test succession, rights renewals and retention costs before extending a historical advantage.",
+      "lenses": [
+        "bargaining",
+        "scale",
+        "process",
+        "brand",
+        "positioning"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "Platforms and Power, Acquired with Chenyi Shi",
+      "year": 2022,
+      "url": "https://www.acquired.fm/episodes/platforms-and-power-with-hamilton-helmer-and-chenyi-shi",
+      "idea": "A firm may leave surplus with customers to secure demand before committing capital. For a platform, follow the benefit, cost of using competing services and ability to charge on each side.",
+      "limit": "A fee increase can undermine participation. Foregone profit is justified only if it improves future returns enough to cover investment and risk.",
+      "lenses": [
+        "network",
+        "bargaining",
+        "capital_cycle",
+        "scale",
+        "allocation"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "How to Build an AWS-Like Second Business, Acquired with Chenyi Shi",
+      "year": 2023,
+      "url": "https://www.acquired.fm/episodes/interview-hamilton-helmer-chenyi-shi-on-how-to-build-an-aws-like-second-business",
+      "idea": "Test whether a new activity extends the existing advantage. If it needs a new one, separate reuse of skills for a different need from satisfying an existing need through a different production system.",
+      "limit": "Capabilities can lower entry costs without protecting returns. Successful second businesses in large surviving firms cannot establish a general base rate.",
+      "lenses": [
+        "options",
+        "allocation",
+        "positioning",
+        "disruption",
+        "distribution"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "Business Durability and Strategy Masterclass with Hamilton Helmer, The Investor’s Podcast Network, TIP600",
+      "year": 2024,
+      "url": "https://www.youtube.com/watch?v=j7Vn7l8QtxU",
+      "idea": "For a scarce asset, test whether its economic contribution survives a transfer and whether competitors can work around it. For process claims, examine how much remains opaque despite attempts to copy.",
+      "limit": "Intellectual property can be bypassed. Obvious protected cash flows may already be priced. A complex operation may still be reproducible.",
+      "lenses": [
+        "process",
+        "positioning",
+        "rivalry",
+        "allocation"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "How boards can use the 7 Powers to sustain performance in the face of competition, Nurole",
+      "year": 2024,
+      "url": "https://www.nurole.com/news-and-guides/hamilton-helmer-7-powers-the-foundations-of-business-strategy",
+      "idea": "Determine the boundaries of preference among functionally equivalent products. Calculate the economics of a challenger that invests for years only to confront a price response at parity.",
+      "limit": "Helmer’s cola discussion illustrates the mechanism. It supplies no current matched price premium, elasticity or evidence of how the bottler divides the proceeds.",
+      "lenses": [
+        "brand",
+        "rivalry",
+        "distribution",
+        "positioning",
+        "bargaining"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "Business strategy with Hamilton Helmer, Lenny’s Podcast",
+      "year": 2024,
+      "url": "https://www.lennysnewsletter.com/p/business-strategy-with-hamilton-helmer",
+      "idea": "Before product-market fit, compare how design choices affect the possibility of later protection. First address the displaced incumbent, then test scale, network participation or switching against direct imitators.",
+      "limit": "This sequence is a guide for common startup settings. A protected asset or a genuinely new need can change which competitor matters first.",
+      "lenses": [
+        "disruption",
+        "switching",
+        "scale",
+        "network",
+        "cohorts"
+      ],
+      "author": "Hamilton Helmer"
+    },
+    {
+      "title": "Strategic Power, One of One with Hamilton Helmer and Chenyi Shi",
+      "year": 2025,
+      "url": "https://triumgroup.com/perspective/strategic-power-a-conversation-with-hamilton-helmer-author-of-7-powers-and-chenyi-shi/",
+      "idea": "Product choice narrows the set of possible advantages. Establishing Power alongside product-market fit is a second inventive task. Reassess substitutes, direct rivals and vertical partners as the business matures.",
+      "limit": "The speakers describe research in progress. A strong supplier or buyer can capture the surplus. A new line of business presents a separate problem.",
+      "lenses": [
+        "bargaining",
+        "positioning",
+        "options",
+        "process",
+        "rivalry",
+        "disruption"
+      ],
+      "author": "Hamilton Helmer"
+    }
+  ],
+  "methods": {
+    "profit_split": {
+      "when": "Contracts or concentrated buyers could move profit along the supply chain.",
+      "test": "Trace net prices, terms and capital per unit at the two adjacent stages. Which party could replace its partner at lower cost? Change the share of profit kept.",
+      "reject": "A temporary input shock can hurt both. Require renewed terms or persistent differences after normalizing common costs.",
+      "sources": [
+        "https://hbr.org/1979/03/how-competitive-forces-shape-strategy",
+        "https://www.simonandschuster.com/books/Competitive-Advantage/Michael-E-Porter/9780684841465",
+        "https://hbr.org/2008/01/the-five-competitive-forces-that-shape-strategy"
+      ]
+    },
+    "fit": {
+      "when": "A rival could copy the offer but might sacrifice a profitable activity.",
+      "test": "Identify linked activities and the trade-off. Price the profit a named rival would give up to match them, then test the expected margin against an actual response.",
+      "reject": "Shared suppliers, outsourcing or a standalone unit might let the rival match without the sacrifice.",
+      "sources": [
+        "https://www.simonandschuster.com/books/Competitive-Advantage/Michael-E-Porter/9780684841465",
+        "https://hbr.org/1996/11/what-is-strategy",
+        "https://www.hbs.edu/ris/Publication%20Files/20170524%20Strategy%20Keynote_%20v4_full_final_2814963a-c8ca-457d-8ee6-69e8b57921ea.pdf#page=23"
+      ]
+    },
+    "persistence": {
+      "when": "A large execution miss competes with a smaller structural change.",
+      "test": "Compare a matched group before and after the shock. Separate the size of a profit change from its persistence when setting the fade period.",
+      "reject": "Remove reporting perimeter changes. Historical industry variance shares cannot prescribe a company forecast.",
+      "sources": [
+        "https://www.jstor.org/stable/1924589",
+        "https://sms.onlinelibrary.wiley.com/doi/10.1002/%28SICI%291097-0266%28199707%2918%3A1%2B%3C15%3A%3AAID-SMJ916%3E3.0.CO%3B2-1",
+        "https://ideas.repec.org/a/tpr/restat/v81y1999i1p143-153.html"
+      ]
+    },
+    "exit": {
+      "when": "Capacity stays open despite falling demand.",
+      "test": "Compare cash costs, exit obligations, customer concentration and announced additions. Estimate how long the marginal facility keeps operating and what that means for utilization.",
+      "reject": "Written-down assets can keep producing. Test physical closures and substitutes before modeling a price recovery.",
+      "sources": [
+        "https://www.simonandschuster.com/books/Competitive-Strategy/Michael-E-Porter/9780684841489",
+        "https://business.columbia.edu/faculty/research/end-game-strategies-declining-industries",
+        "https://www.hbs.edu/ris/Publication%20Files/Porter_Strategy_Real_Estate1_456d5de5-a5af-4001-b439-789044972e6a.pdf#page=1"
+      ]
+    },
+    "better_off": {
+      "when": "An acquisition promises distribution or a wider product range.",
+      "test": "Ask what each unit gains under ownership beyond a license or commercial contract. Charge the full entry price and integration capital against incremental cash.",
+      "reject": "Exclude gains already in standalone forecasts. A rising category can disguise a failed acquisition.",
+      "sources": [
+        "https://hbr.org/1987/05/from-competitive-advantage-to-corporate-strategy",
+        "https://www.hbs.edu/ris/Publication%20Files/Value-Investor-Insight-12-13-Michael-Porter-interview_c606ce75-e56f-4ca1-9a20-13a1e8f29c20.pdf#page=2"
+      ]
+    },
+    "local_economics": {
+      "when": "Local suppliers, skills or channel investment might create a repeatable cost advantage.",
+      "test": "Compare matched sites on throughput, recruiting and profit after program spending. Ask if replication depends on a local cluster before extrapolating to other markets.",
+      "reject": "Selection of already successful sites and benefits available to rivals weaken the case for a proprietary return.",
+      "sources": [
+        "https://www.simonandschuster.com/books/Competitive-Advantage-of-Nations/Michael-E-Porter/9780684841472",
+        "https://pubmed.ncbi.nlm.nih.gov/10187248/",
+        "https://www.fsg.org/wp-content/uploads/2021/08/Measuring_Shared_Value.pdf#page=2"
+      ]
+    },
+    "aggregation": {
+      "when": "An intermediary claims customer control and self-reinforcing supplier growth.",
+      "test": "Test direct user choice, near-zero incremental service cost and abundant interchangeable supply. Does greater demand attract supply and reduce acquisition cost? Trace take rate after royalties or subsidies.",
+      "reject": "Exclusive rights, local scarcity, physical fulfillment or supplier-owned demand can break the loop. Separate discovery from delivery and tools sold to merchants.",
+      "sources": [
+        "https://stratechery.com/2015/aggregation-theory/",
+        "https://stratechery.com/2017/defining-aggregators/",
+        "https://stratechery.com/2019/a-framework-for-regulating-competition-on-the-internet/",
+        "https://stratechery.com/2022/spotify-netflix-and-aggregation/",
+        "https://stratechery.com/2026/apps-agents-and-aggregation/"
+      ]
+    },
+    "discovery": {
+      "when": "Shelf access, search or paid discovery shapes customer choice.",
+      "test": "Separate branded reorders from paid placement. Compare contribution per repeat purchase and price response after a challenger gets equivalent distribution.",
+      "reject": "A cheap launch may lead to expensive repeat acquisition. Test auction costs and retail promotions before raising margin.",
+      "sources": [
+        "https://stratechery.com/2014/technology-changing-world-pg-edition/",
+        "https://stratechery.com/2016/dollar-shave-club-and-the-disruption-of-everything/",
+        "https://stratechery.com/2020/email-addresses-and-razor-blades/"
+      ]
+    },
+    "platform": {
+      "when": "A platform sells tools to complements or monetizes their customers.",
+      "test": "Identify who keeps the customer, prices the bundle and captures incremental surplus. Compare partner profit after fees with plausible bypass costs.",
+      "reject": "High usage does not guarantee pricing power. Model lost participation if a higher fee reduces partner returns.",
+      "sources": [
+        "https://stratechery.com/2018/the-bill-gates-line/",
+        "https://stratechery.com/2019/shopify-and-the-power-of-platforms/",
+        "https://stratechery.com/2019/a-framework-for-regulating-competition-on-the-internet/",
+        "https://stratechery.com/2020/2020-bundles/"
+      ]
+    },
+    "integration": {
+      "when": "An integrated design competes with modular suppliers.",
+      "test": "Identify which constraint integration relaxes for a paying customer. Compare the resulting price premium, utilization and cost of matching best-of-breed components.",
+      "reject": "A shift in the bottleneck or adequate cheaper performance can turn integration into stranded cost.",
+      "sources": [
+        "https://stratechery.com/2010/apple-innovators-dilemma/",
+        "https://stratechery.com/2013/clayton-christensen-got-wrong/",
+        "https://stratechery.com/2018/intel-and-the-danger-of-integration/",
+        "https://stratechery.com/2024/nvidia-waves-and-moats/"
+      ]
+    },
+    "scarce_compute": {
+      "when": "Demand growth consumes scarce infrastructure.",
+      "test": "Compare contribution per unit of constrained capacity across workloads after power, depreciation and contractual commitments. Model displacement and the next build.",
+      "reject": "Falling unit costs can expand demand while destroying price. Test utilization, asset life and competing uses separately.",
+      "sources": [
+        "https://stratechery.com/2025/deepseek-faq/",
+        "https://stratechery.com/2026/mythos-muse-and-the-opportunity-cost-of-compute/",
+        "https://stratechery.com/2026/the-inference-shift/",
+        "https://stratechery.com/2026/nvidias-risky-business/"
+      ]
+    },
+    "outcome_cost": {
+      "when": "A change in reimbursement or an upstream intervention could reduce repeat costs.",
+      "test": "Compare total cost and customer outcomes across the complete episode. Identify which party keeps savings when interventions fall. Reprice volumes and contract terms together.",
+      "reject": "Adjust for selection and severity. A lower cost to the system need not raise provider profit under payment per procedure.",
+      "sources": [
+        "https://hbr.org/2011/01/the-big-idea-creating-shared-value",
+        "https://pubmed.ncbi.nlm.nih.gov/27526565/",
+        "https://www.isc.hbs.edu/Documents/pdf/2018-Value-Based-Health-Care-Delivery-And-The-Role-Of-Outcome-Measurement-Porter.pdf#page=1"
+      ]
+    },
+    "audience": {
+      "when": "Creators and distributors can both bypass a publisher.",
+      "test": "Locate the recurring audience relationship. Compare direct subscriptions, creator payouts and platform fees net of foregone advertising. Test acquisition and retention by channel.",
+      "reject": "A large free audience may never subscribe. Distinctive content can raise renewal costs by strengthening the creator’s negotiating position.",
+      "sources": [
+        "https://stratechery.com/2014/publishers-smiling-curve/",
+        "https://stratechery.com/2015/netflix-and-the-conservation-of-attractive-profits/",
+        "https://stratechery.com/2017/the-local-news-business-model/",
+        "https://stratechery.com/2023/the-unified-content-business-model/"
+      ]
+    },
+    "premium": {
+      "when": "Customers may pay extra for the same functional benefit.",
+      "test": "Compare a matched alternative at equal availability and service. Estimate net price and repeat demand after paid placement and advertising, then test the investment and time required to copy that preference.",
+      "reject": "Awareness, scarcity and better functionality can explain the premium. Bound the geography and occasions where a net benefit survives.",
+      "sources": [
+        "https://7powers.com/synopsis/",
+        "https://colossus.com/episode/helmer-power-business/",
+        "https://www.nurole.com/news-and-guides/hamilton-helmer-7-powers-the-foundations-of-business-strategy"
+      ]
+    },
+    "saturation": {
+      "when": "New participants may add little value after minimum liquidity is reached.",
+      "test": "Identify which side benefits and where matching improves. Compare wait time, retention and incremental cost across local densities, then estimate when the next entrant can replicate service.",
+      "reject": "Cheap multi-homing and local saturation cap fees. Separate temporary incentives from self-sustaining liquidity.",
+      "sources": [
+        "https://www.acquired.fm/episodes/7-powers-with-hamilton-helmer",
+        "https://www.acquired.fm/episodes/platforms-and-power-with-hamilton-helmer-and-chenyi-shi",
+        "https://www.lennysnewsletter.com/p/business-strategy-with-hamilton-helmer"
+      ]
+    },
+    "replication": {
+      "when": "The business relies on a scarce asset, a team or accumulated operating routines.",
+      "test": "Identify who owns the scarce input and when it can leave. Compare replication delays after disclosure, hiring or transfer. Estimate costs and lost output during catch-up.",
+      "reject": "If suppliers can reprice the advantage away or staffed competitors close the yield gap quickly, shorten the period of excess returns.",
+      "sources": [
+        "https://7powers.com/synopsis/",
+        "https://www.nfx.com/post/seven-powers",
+        "https://www.youtube.com/watch?v=j7Vn7l8QtxU"
+      ]
+    },
+    "second_business": {
+      "when": "An adjacent opportunity may require a new advantage.",
+      "test": "Separate reused capability from a barrier a rival cannot match. Stage funding by evidence of customer benefit and protection. Test the substitute, imitator and bargaining partner in turn.",
+      "reject": "Early sales establish demand alone. Exclude an option premium if the same cash flows already enter the core case.",
+      "sources": [
+        "https://www.senatehall.com/strategic-management?article=47",
+        "https://www.senatehall.com/strategic-management?article=246",
+        "https://www.acquired.fm/episodes/interview-hamilton-helmer-chenyi-shi-on-how-to-build-an-aws-like-second-business",
+        "https://triumgroup.com/perspective/strategic-power-a-conversation-with-hamilton-helmer-author-of-7-powers-and-chenyi-shi/"
+      ]
+    },
+    "asymmetry": {
+      "when": "An incumbent might rationally decline to respond to a new model.",
+      "test": "Compare profits with and without copying, including cannibalization, sunk costs that can be ignored and the value of delay. Identify when the incumbent should switch.",
+      "reject": "Test a new entrant with no legacy business. The incumbent’s hesitation can disappear once the threatened profit pool shrinks.",
+      "sources": [
+        "https://7powers.com/synopsis/",
+        "https://www.nurole.com/news-and-guides/hamilton-helmer-7-powers-the-foundations-of-business-strategy",
+        "https://www.lennysnewsletter.com/p/business-strategy-with-hamilton-helmer",
+        "https://triumgroup.com/perspective/strategic-power-a-conversation-with-hamilton-helmer-author-of-7-powers-and-chenyi-shi/"
+      ]
+    },
+    "retention": {
+      "when": "High retention might reflect switching costs or a product customers still prefer.",
+      "test": "Compare customer loss at the first genuine renewal after a price change. Estimate migration, retraining and data transfer costs relative to savings and contract length.",
+      "reject": "Low churn during lockup or use of several vendors can hide weak pricing power. Test portability and new cohorts independently.",
+      "sources": [
+        "https://7powers.com/synopsis/",
+        "https://www.acquired.fm/episodes/7-powers-with-hamilton-helmer",
+        "https://www.lennysnewsletter.com/p/business-strategy-with-hamilton-helmer"
+      ]
+    }
+  }
+}

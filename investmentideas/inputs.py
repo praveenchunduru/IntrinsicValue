@@ -272,6 +272,8 @@ NONOPERATING_FIELDS = ('long_term_investments', 'securities_noncurrent', *roic.N
 # Marketable equity at fair value: the roic tag, then the current-and-noncurrent total.
 MARKETABLE_EQUITY = tuple(dict.fromkeys((*roic.INSTANTS['equity_securities_marketable'], *EXCLUDED_EQUITY_SECURITIES)))
 EQUITY_METHOD_QUOTED_VALUE = 'EquityMethodInvestmentQuotedMarketValue'
+LISTED_EQUITY_DIMENSIONS = {'us-gaap:TransactionTypeAxis': 'us-gaap:ExchangeTradedMember'}
+LISTED_EQUITY_FILTER = 'exchange_traded_equity_method'
 # Selected cash categories that can contain noncurrent securities.
 NONCURRENT_CASH_CATEGORIES = ('noncurrent_marketable_securities', 'marketable_securities', 'available_for_sale_debt_securities')
 # Investments maturing within a year; equity securities cannot be among them.
@@ -1371,7 +1373,30 @@ def _equity_free_inclusive_cash(pick, cash):
     return {'cash_and_short_term_investments'} if abs(total['value'] - sum(item['value'] for item in parts)) <= tolerance else set()
 
 
-def _nonoperating_assets(pick, cash):
+def _listed_investment_comparison(held, quoted, listed_facts):
+    """Match a listed subtotal to the quoted stakes, without repricing the base case.
+
+    Require the same inline filing to support the total book, the exchange-traded
+    book and the quoted value. The entity-wide API alone cannot supply the subset.
+    """
+    def filings(item):
+        return {fact['source_id'] for fact in item['facts'] if fact['fact_origin'] == 'inline_xbrl'}
+    common = filings(held) & filings(quoted)
+    candidates = [fact for fact in listed_facts if fact['source_id'] in common and
+                  fact['entity_identifier'] == held['entity_identifier'] and fact['unit'] == held['unit'] and
+                  fact['parsed_instant'] == held['parsed_instant']]
+    listed = _unique(candidates, 'listed equity-method carrying value', [])
+    if not listed or not 0 <= listed['value'] <= held['value']:
+        return None
+    return {'carrying_value': _json_number(listed['value']),
+            'quoted_less_carrying_value': _json_number(quoted['value'] - listed['value']),
+            'as_of': listed['instant'], 'dimensions': dict(LISTED_EQUITY_DIMENSIONS),
+            'source_refs': listed['source_refs'], 'facts': listed['facts'],
+            'basis': 'Replace only the exchange-traded carrying value at the balance-sheet date. '
+                     'Before tax and transaction costs. The base case retains book value.'}
+
+
+def _nonoperating_assets(pick, cash, listed_facts=()):
     """Non-operating investments at carrying value: the lines roic removes from invested capital, less selected cash.
 
     Returns the bridge record; ``nonoperating_assets`` is its Decimal total.
@@ -1444,6 +1469,9 @@ def _nonoperating_assets(pick, cash):
                 'value': _json_number(quoted['value']), 'concept': 'us-gaap:' + EQUITY_METHOD_QUOTED_VALUE,
                 'source_refs': quoted['source_refs'],
                 'basis': 'Reported quoted market value of the listed equity-method stakes; carrying value is used.'}
+            comparison = _listed_investment_comparison(found['equity_method_investments'][1], quoted, listed_facts)
+            if comparison:
+                record['reported_quoted_market_value_not_used']['listed_comparison'] = comparison
     return record
 
 
@@ -1696,6 +1724,7 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
     today = datetime.now(timezone.utc).date()
     cutoff = min(_day(as_of) or today, today)
     conflicts, skipped, facts, source_ids, scanned_dates = [], [], [], set(), set()
+    listed_facts = []
     annual_forms_seen, successor_statements, exchange_statements = False, [], []
     for source in sources:
         if not isinstance(source, dict) or not (source.get('kind')=='regulatory_primary' or
@@ -1739,7 +1768,12 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                 continue
             share_class = _share_class(raw, origin)
             plan_type = None if share_class else _plan_type(raw, origin)
-            if raw.get('dimensions') != {} and not share_class and not plan_type:
+            listed = raw.get('dimension_filter') == LISTED_EQUITY_FILTER
+            if listed and not (origin == 'inline_xbrl' and raw.get('concept') == 'us-gaap:EquityMethodInvestments'
+                               and raw.get('dimensions') == LISTED_EQUITY_DIMENSIONS and expected_entity
+                               and source_filed and metadata.get('form') in ANNUAL_REPORT_FORMS):
+                continue
+            if raw.get('dimensions') != {} and not share_class and not plan_type and not listed:
                 continue
             annual_forms_seen = annual_forms_seen or (origin == 'sec_companyfacts' and raw.get('form') in ANNUAL_REPORT_FORMS)
             filed = source_filed
@@ -1783,6 +1817,11 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                                                           'original_unit', 'frame', 'source_url', 'source_record')})
             item.update(source_id=sid, entity_identifier=entity, value=value, parsed_instant=instant,
                         parsed_start=start, parsed_end=end)
+            # Keep this subtotal out of every entity-wide selector, especially the book balance.
+            if listed:
+                if instant and not start and not end:
+                    listed_facts.append(item)
+                continue
             if share_class:
                 item['share_class'] = share_class
             if plan_type:
@@ -2127,7 +2166,12 @@ def canonical_reported_inputs(sources, *, currency=None, as_of=None):
                                     diluted_shares=_json_number(Decimal(str(actuals['shares_outstanding'])) +
                                                                 dilution['dilutive_shares']))
         if 'net_debt' in actuals:
-            record = _nonoperating_assets(pick, cash)
+            record = _nonoperating_assets(pick, cash, listed_facts)
+            # Keep the memo's per-share sensitivity traceable without repricing the base case.
+            comparison = record.get('reported_quoted_market_value_not_used', {}).get('listed_comparison')
+            if comparison and share_bridge.get('diluted_shares', 0) > 0:
+                comparison['quoted_less_carrying_value_per_diluted_share'] = (
+                    comparison['quoted_less_carrying_value'] / share_bridge['diluted_shares'])
             components = record['components']
             actuals['nonoperating_assets'] = _json_number(record['nonoperating_assets'])
             # With nothing added, the evidence is the reported lines left out (already in cash, or within another line).

@@ -132,6 +132,35 @@ class FullPipelineTests(unittest.TestCase):
     def tearDown(self):
         for p in reversed(self.patches):p.stop()
 
+    def test_thesis_precedes_research_and_opposition_reaches_forecast(self):
+        thesis=dict(ticker='AAPL',thesis='Renewal rates will rise as switching gets harder.',
+                    market_belief='Customers can leave at low cost.',why_different='Migration takes months.',
+                    falsifier='Two renewal cohorts fall below 70%.',
+                    cruxes=['Contract renewal rates','Replacement capacity','Incentive costs'],
+                    approved_by='Internal approval only',approved_on='2024-01-01')
+        prompts={}
+        original=FakeRouter.complete
+        def capture(router,stage,model,prompt,**kwargs):
+            prompts[stage]=(model,prompt)
+            result=original(router,stage,model,prompt,**kwargs)
+            return 'Independent substitute evidence to challenge.' if stage=='web_challenge' else result
+        with tempfile.TemporaryDirectory() as directory,patch.object(FakeRouter,'complete',capture):
+            def run(**kwargs):
+                return pipeline.run('AAPL','synthetic',directory=directory,**kwargs)
+            with self.assertRaises(ValueError):
+                run(research_thesis=dict(thesis,ticker='KO'))
+            with self.assertRaises(ValueError):
+                run(research_thesis=thesis,strong_model='same',review_model='same')
+            self.assertFalse(prompts)
+            folder=run(research_thesis=thesis)
+            self.assertIn(thesis['thesis'],prompts['web_business'][1])
+            self.assertNotIn(thesis['approved_by'],prompts['web_business'][1])
+            self.assertNotEqual(prompts['web_challenge'][0],prompts['full_draft'][0])
+            self.assertIn('Independent substitute evidence',prompts['valuation_plan'][1])
+            self.assertEqual(json.loads((folder/'thesis.json').read_text()),thesis)
+            self.assertEqual(json.loads((folder/'opposition.json').read_text())['opponent'],prompts['web_challenge'][0])
+            self.assertNotEqual(folder,run(research_thesis=dict(thesis,thesis='A different testable hypothesis.')))
+
     def test_changed_completed_downloads_are_preserved_reconstructed_and_freshly_reviewed(self):
         for name in ('memo.md','assumptions.json','valuation.json','sources.json','cashflows.csv','sensitivity.csv'):
             with self.subTest(name=name),tempfile.TemporaryDirectory() as directory:

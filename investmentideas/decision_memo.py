@@ -5,6 +5,7 @@ The separately authored memo also carries the joint sales/margin test.
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
 import math
 import re
 
@@ -28,6 +29,36 @@ def _rate(value):
 def _table(headers, rows):
     return ['| ' + ' | '.join(headers) + ' |', '|---|' + '---:|' * (len(headers) - 1),
             *['| ' + ' | '.join(row) + ' |' for row in rows]]
+
+
+def remaining_year(result):
+    """Show the operating hurdle from the last reported period to fiscal year-end."""
+    check = result.get('remaining_year')
+    if not check:
+        return []
+    amount = ms.Style(check['currency']).amount
+    actual, period = check['year_to_date'], check['period']
+    dates = actual['period']
+    timing = ('The DCF separately prorates first-year cash flow from the valuation date.'
+              if result['scenarios']['base'].get('stub_years') else
+              'The DCF still counts the full first year of cash flow.')
+    lines = ['### What must the rest of the fiscal year deliver?', '',
+             f'From {dates["start_date"]} through {dates["end_date"]}, the company reported '
+             f'{amount(actual["revenue"])} in sales and {amount(actual["operating_income"])} in operating income '
+             f'({_pct(actual["operating_margin"])} margin) {_refs(actual["source_refs"])}. '
+             f'Subtracting the unrounded results from each full-year forecast gives the sales and EBIT needed from '
+             f'{period["start_date"]} through the modeled year-end of {period["end_date"]}. {timing}', '']
+    rows = []
+    for name in ('bear', 'base', 'bull'):
+        row = check['scenarios'][name]
+        rows.append([name.title(), amount(row['full_year_revenue']), amount(row['full_year_ebit']),
+                     amount(row['revenue']), amount(row['ebit']), ms.pct(row['operating_margin'])])
+    lines += _table(['Case', 'Full-year sales', 'Full-year EBIT', 'Remaining sales', 'Remaining EBIT',
+                     'Implied margin'], rows)
+    if any(row['revenue'] <= 0 for row in check['scenarios'].values()):
+        lines += ['', 'Where reported sales already meet or exceed the full-year forecast, the remaining '
+                  'operating margin has no meaningful denominator.']
+    return lines
 
 
 def joint_test(result):
@@ -92,6 +123,26 @@ def durable_returns(result):
               'keep more of those dollars at the same growth rate. The effects interact. '
               'Returns above cost require an advantage that survives competition indefinitely. '
               'The growth search covers −50% to 50% a year.']
+    # Show the economic time horizon of the most generous tested path, even
+    # when that path has no finite solution. A price match isn't a forecast.
+    candidates = [r for r in test['rows'] if r.get('duration')]
+    if candidates:
+        row = max(candidates, key=lambda r: r['per_share_value'])
+        d = row['duration']
+        short, long = d['values']
+        risk = ('a flat ' + start if row['discount_path'] == 'flat'
+                else 'the forecast path from ' + start + ' to ' + _rate(row['terminal_rate']))
+        answer = {
+            'below_at_cost': 'The value already exceeds the quote with new projects earning their cost.',
+            'above_perpetual': 'Even permanent excess returns fall short of the quote on this sales path.',
+            'perpetual_only': 'Only permanent excess returns match the quote on this sales path.',
+            'finite': 'Matching the quote takes about %.1f additional years on this path.' %
+                      (d['additional_years_at_price'] or 0),
+        }[d['status']]
+        lines += ['', f'At {risk}, suppose new projects earn {_rate(row["terminal_return"])} after year '
+                  f'{test["years"]}. If that advantage lasts another 10 years, the value is '
+                  f'{share(short["per_share"])} per share. Extending it to 30 years gives {share(long["per_share"])}. '
+                  'New projects then earn their cost while earlier projects keep their earnings. ' + answer]
     if any(row.get('narrow_spread') for row in test['rows']):
         lines.append('The terminal discount rate in at least one fixed-return case sits within two points of '
                      'perpetual growth. Small changes there can move the value sharply.')
@@ -169,6 +220,13 @@ def price_bridge(result, style, *, table=False):
     return text
 
 
+def no_growth_equivalent(row):
+    """A linked terminal return prices only flat earnings at or below growth."""
+    spread = row.get('terminal_spread_at_implied_return')
+    # Bisection can leave the rate a few floating-point units above exact equality.
+    return bool(row.get('terminal_return_tracks_rate') and spread is not None and spread <= 1e-12)
+
+
 def rate_test(result, *, warning_only=False):
     """Separate operating expectations from discount-rate and terminal funding assumptions."""
     row = ((result.get('implied_return_at_price') or {}).get('scenarios') or {}).get('base') or {}
@@ -182,7 +240,17 @@ def rate_test(result, *, warning_only=False):
                 'The flat-rate search could not match both base value and the quote.')
     burden = row.get('terminal_reinvestment_at_implied_rate')
     warning = ''
-    if burden is not None and burden > 1:
+    flat_earnings = no_growth_equivalent(row)
+    if flat_earnings:
+        spread = row['terminal_spread_at_implied_return']
+        below = spread < -1e-12
+        relation = 'below' if below else 'equal to'
+        warning = (f'A flat {_rate(implied)} matches the quote, {relation} the {_rate(implied - spread)} terminal growth assumption. '
+                   'The match uses a no-growth equivalent that holds after-tax operating profit flat forever.')
+        if below and burden is not None:
+            warning += (f' Sustaining the assumed growth would require reinvesting {_pct(burden)} of steady-state '
+                        'after-tax operating profit and raising outside funding indefinitely.')
+    elif burden is not None and burden > 1:
         warning = (f'At the price-implied rate of {_rate(implied)}, the base growth assumption requires '
                    f'reinvesting {_pct(burden)} of steady-state after-tax operating profit. '
                    'That would require outside funding indefinitely, which makes this explanation hard to sustain.')
@@ -192,34 +260,192 @@ def rate_test(result, *, warning_only=False):
     if warning_only:
         return warning
     text = (f'**Could the cost of capital explain the price?** With the base operating forecast, '
-            f'a flat {_rate(equivalent)} discount rate reproduces base value. A flat {_rate(implied)} matches the quote. ')
+            f'a flat {_rate(equivalent)} discount rate reproduces base value. ')
+    if not flat_earnings:
+        text += f'A flat {_rate(implied)} matches the quote. '
     if row.get('terminal_return_tracks_rate'):
         text += 'In each test, new investment eventually earns the tested rate. '
     else:
         text += 'The terminal return on new capital stays fixed. '
+    if flat_earnings:
+        return text + warning + ' Shareholder returns remain uncertain.'
     return text + 'These rates price the business. Shareholder returns remain uncertain.' + (' ' + warning if warning else '')
 
 
+def _annual_end(period):
+    """Require the same annual duration for reported results and forecast anchors."""
+    try:
+        start = date.fromisoformat(period['start_date'])
+        end = date.fromisoformat(period['end_date'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return end if 320 <= (end - start).days <= 400 else None
+
+
+def _forecast_dates(plan, count):
+    """Use an explicit fiscal calendar as a unit. Never mix a broken one with anniversaries."""
+    from .valuation import _one_year_after
+    try:
+        annual = plan['input_dates']['revenue']
+        anchor = _annual_end(annual)
+        if anchor is None:
+            return []
+        if (plan.get('valuation_timing') or {}).get('anchor_date', annual['end_date']) != annual['end_date']:
+            return []
+        periods = plan.get('forecast_periods', [])
+        if not isinstance(periods, list):
+            return []
+        ends = []
+        for index in range(count):
+            if periods:
+                row = periods[index]
+                if not isinstance(row, dict) or row.get('year', index + 1) != index + 1:
+                    return []
+                end = date.fromisoformat(row.get('period_end', row.get('end_date')))
+                start = (anchor + timedelta(days=1)).isoformat()
+                days = (end - anchor).days
+                if (days not in (364, 365, 366, 371) or row.get('weeks', days / 7) != days / 7 or
+                        row.get('end_date', end.isoformat()) != end.isoformat() or
+                        any(row.get(k, start) != start for k in ('period_start', 'start_date'))):
+                    return []
+            else:
+                end = _one_year_after(anchor)
+            ends.append(end.isoformat())
+            anchor = end
+        return ends
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        return []
+
+
+def _segments(sources, refs, annual):
+    """Compare same-axis reported margins. Segment sales can include internal transfers."""
+    from .pipeline import _finite_number
+    for source in sources:
+        if source.get('id') not in refs or source.get('source_tier') != 'regulatory_primary':
+            continue
+        data = source.get('data') or {}
+        metadata = data.get('metadata') if isinstance(data, dict) else None
+        if not isinstance(metadata, dict) or metadata.get('reportDate') != annual:
+            continue
+        tables = source.get('breakdown_tables') or data.get('breakdown_tables') or {}
+        if not isinstance(tables, dict):
+            continue
+        for axis in ('segment', 'geography', 'product_or_service'):
+            table = tables.get(axis)
+            if not isinstance(table, dict) or not isinstance(table.get('members'), list):
+                continue
+            ends = table.get('fiscal_year_ends')
+            if not isinstance(ends, list) or ends[:1] != [annual]:
+                continue
+            margins = []
+            for item in table['members']:
+                if not isinstance(item, dict):
+                    continue
+                series = [item.get(k) for k in ('operating_margin', 'revenue', 'operating_income')]
+                if not all(isinstance(values, list) and values for values in series):
+                    continue
+                label = item.get('label')
+                margin, sales, profit = (values[0] for values in series)
+                if (isinstance(label, str) and re.fullmatch(r"[\w .,’&'()-]{1,70}", label) and
+                        all(_finite_number(x) for x in (margin, sales, profit)) and sales > 0 and
+                        math.isclose(margin, profit / sales)):
+                    margins.append((margin, label.removesuffix(' Segment')))
+            if len(margins) >= 2:
+                margins.sort(reverse=True)
+                pairs = [margins[0], margins[-1]]
+                if pairs[0][1] == pairs[1][1]:
+                    continue
+                return ('For the year ended ' + annual + ', operating margins ranged from '
+                        f'{_pct(pairs[1][0])} in {pairs[1][1]} to {_pct(pairs[0][0])} in {pairs[0][1]} '
+                        f'among the disclosed lines with both sales and operating income {_refs(source["id"])}. '
+                        'These lines can overlap and may exclude corporate costs.')
+    return ''
+
+
+def _outlook(plan, result, sources, style):
+    """Keep reported income, full operating years and the valuation stub on their own bases."""
+    from .pipeline import _finite_number
+    base = result['scenarios']['base']
+    flows = base['cashflows'][:min(3, base.get('explicit_forecast_years', 3))]
+    ends = _forecast_dates(plan, len(flows))
+    dates = (plan.get('input_dates') or {}).get('revenue') or {}
+    sales = plan['actuals']['revenue']
+    reported = plan.get('reported_inputs') or {}
+    filed = (reported.get('input_dates') or {}).get('revenue') or {}
+    refs = result['source_refs']['revenue']
+    currency = result['currency']
+    def same_units(row):
+        return (row.get('currency', currency) == currency and row.get('amount_unit', 'currency_units') == 'currency_units'
+                and row.get('unit', currency) in (currency, 'iso4217:' + currency, 'currency_units'))
+
+    primary = {s.get('id') for s in sources if 'regulatory_primary' in (s.get('kind'), s.get('source_tier'))}
+    def sourced(ids):
+        return isinstance(ids, list) and bool(ids) and all(isinstance(k, str) and k in primary for k in ids)
+
+    matched = (_annual_end(dates) is not None and reported.get('currency') == currency and
+               same_units(reported) and sourced(refs) and
+               (reported.get('actuals') or {}).get('revenue') == sales and
+               all(dates.get(k) and dates[k] == filed.get(k) for k in ('start_date', 'end_date')))
+    lines = ['## How sales become cash', '']
+    rows = []
+    if matched:
+        annual = dates['end_date']
+        segments = _segments(sources, refs, annual)
+        if segments:
+            lines += [segments, '']
+        reference = reported.get('operating_reference') or {}
+        if 'operating_reference' not in reported and sources:
+            # Earlier plans predate the reference. Read the same primary facts without repinning the plan.
+            from .inputs import canonical_reported_inputs
+            prior = canonical_reported_inputs(sources, currency=result['currency'], as_of=plan.get('valuation_date'))
+            if (prior.get('actuals') or {}).get('revenue') == sales:
+                reference = prior.get('operating_reference') or {}
+        income = (reference.get('lines') or {}).get('operating_income') or {}
+        actual = [annual + ' actual', style.amount(sales), '–', '–', '–', '–', '–']
+        if (not reference.get('conflicts') and reference.get('currency') == result['currency'] and
+                all((reference.get('period') or {}).get(k) == dates[k] for k in ('start_date', 'end_date')) and
+                same_units(reference) and same_units(income) and
+                income.get('basis') == 'reported' and sourced(income.get('source_refs')) and
+                _finite_number(income.get('value')) and _finite_number(reference.get('operating_margin')) and
+                math.isclose(reference['operating_margin'], income['value'] / sales)):
+            actual[2:4] = [style.amount(income['value']), _pct(reference['operating_margin'])]
+            refs = [*refs, *income['source_refs']]
+        actual[0] += ' ' + _refs(refs)
+        rows.append(actual)
+    else:
+        lines += [f'The model starts from {style.amount(sales)} in sales {_refs(refs)}.', '']
+    for i, f in enumerate(flows):
+        period = ends[i] if ends else f'Year {i + 1}'
+        rows.append([period + ' base', style.amount(f['revenue']), style.amount(f['ebit']),
+                     _pct(f['ebit_margin']), style.amount(f['nopat']), style.amount(f['net_reinvestment']),
+                     style.amount(f['fcff'])])
+    lines += _table(['Full year', 'Revenue', 'EBIT', 'EBIT margin', 'NOPAT', 'Net investment', 'FCFF'], rows)
+    periods = plan.get('forecast_periods')
+    basis = ''
+    if ends:
+        if not periods:
+            basis = 'Base dates are modeled year-end anniversaries. '
+        elif all(row.get('fiscal_year') for row in periods[:len(ends)]):
+            basis = 'Base dates follow the forecast fiscal calendar. '
+        else:
+            basis = 'Each base row covers the year ending on the date shown. '
+    lines += ['', basis + 'The base forecast subtracts net investment from after-tax operating profit (NOPAT) '
+              'to get free cash flow to the firm (FCFF), before payments to lenders and shareholders. '
+              'Neither measure represents net income.' + (' Dashes mark figures without a comparable reported basis.' if matched else '')]
+    if base.get('stub_years'):
+        lines += ['', f'The valuation includes only {_pct(1 - base["stub_years"])} of first-year cash flow. '
+                  'The debt balance stays at the reporting date.']
+    return lines
+
+
 def _economics(plan, result, style):
+    from .pipeline import _listed_investment_note
     base = result['scenarios']['base']
     flows = base['cashflows']
     n = base.get('explicit_forecast_years', len(flows))
     amount, share = style.amount, style.per_share
     dates, refs = plan.get('input_dates') or {}, result['source_refs']
-    annual = (dates.get('revenue') or {}).get('end_date', 'an unspecified date')
-    lines = ['## How sales become cash', '',
-             f'Reported sales for the year ended {annual} were {amount(plan["actuals"]["revenue"])} '
-             f'{_refs(refs["revenue"])}. The forecast deducts net investment from after-tax operating profit '
-             'to obtain free cash flow to the firm. The table shows full years.', '']
-    rows = []
-    for i in sorted({1, min(5, n), n}):
-        f = flows[i-1]
-        rows.append([str(i), amount(f['revenue']), _pct(f['ebit_margin']), amount(f['nopat']),
-                     amount(f['net_reinvestment']), amount(f['fcff'])])
-    lines += _table(['Year', 'Sales', 'EBIT margin', 'After-tax profit', 'Net investment', 'Free cash flow'], rows)
-    if base.get('stub_years'):
-        lines += ['', f'The valuation includes only {_pct(1 - base["stub_years"])} of first-year cash flow. '
-                  'The debt balance stays at the reporting date.']
+    lines = ['## From cash flow to value']
     wacc = result['computed_diagnostics']['base_wacc']['baseline_wacc']
     final = base.get('terminal_rate', wacc)
     g = base.get('terminal_growth', plan['scenarios']['base'].get('terminal_growth'))
@@ -284,15 +510,42 @@ def _economics(plan, result, style):
               f'of separate assets. Equity of {amount(base["equity_value"])} divided by '
               f'{ms.fixed(base["diluted_shares"], 0, commas=True)} model shares gives '
               f'{share(base["per_share_value"])} a share {sources}.']
+    listed = _listed_investment_note(plan.get('nonoperating_assets_bridge') or {}, base,
+                                     (dates.get('net_debt') or {}).get('instant'), style)
+    if listed:
+        lines += ['', listed]
     return lines
 
 
 def _monitoring(result, style, sources):
+    from . import strategy_effects
     from .pipeline import _case_words, _threshold_text
-    lines = ['## What would change the conclusion', '']
-    tests = sorted(result.get('monitoring') or [], key=lambda t: abs(t['value_change']['dollar_delta']), reverse=True)
+    tests = list(result.get('monitoring') or [])
+    # Keep the observation's dates when a threshold refers back to its comparison
+    # periods. Only the display copy changes, never the stored valuation trace.
+    effects = []
+    for effect in result.get('strategy_effects') or []:
+        if effect['status'] == 'measured':
+            test = next((t for t in tests if t['name'] == 'strategy_' + effect['method']
+                         and all(t.get(k) == effect[k] for k in ('counterfactual', 'review_by', 'threshold'))), None)
+            if test:
+                tests.remove(test)
+                year = r'(?<!\d)(?:19|20)\d{2}\b'
+                if re.search(year, test['observation']) and not re.search(year, effect['threshold']):
+                    context = test['observation'].strip().rstrip('.')
+                    effect = dict(effect, threshold=context + '. ' + effect['threshold'])
+        effects.append(effect)
+    lines = strategy_effects.lines({'strategy_effects': effects}, style)
+    if lines and not tests:
+        if result.get('monitoring'):
+            lines += ['', 'The review dates and thresholds are analyst judgments.']
+        return lines
+    if lines:
+        lines.append('')
+    lines += ['## What would change the conclusion', '']
     if not tests:
         return lines + ['No dated operating test was supplied. The timing of a revision remains unresolved.']
+    tests.sort(key=lambda t: abs(t['value_change']['dollar_delta']), reverse=True)
     # Cover both directions when supplied, and favor the most consequential operating test.
     tests.sort(key=lambda t: 'counterfactual' not in t)
     selected = []
@@ -316,9 +569,29 @@ def _monitoring(result, style, sources):
 
 
 def report_opening(body):
-    """Keep the report's checked abstract and debate. Dossier references live in the report ledger."""
-    return '\n\n'.join(text for section, kind, text, _ in quality.writer_units(body)
-                       if section == 'Opening' and kind == 'p')
+    """Preserve the author's argument verbatim. Never export orphan exhibit pointers.
+
+    The report ledger holds the dossier references. Only the opening paragraph
+    of each designated section is meant to stand alone in the companion memo.
+    """
+    sections = {'business', 'industry', 'advantage', 'management', 'key_variable', 'forecast', 'year'}
+    seen, paragraphs = set(), []
+    selected = False
+    for section, kind, text in quality.report_paragraphs(body):
+        if kind == 'heading':
+            tag = re.search(r'\{#([a-z_]+)\}\s*$', text)
+            selected = bool(tag and tag[1] in sections)
+        if kind != 'p' or (section != 'Opening' and not selected):
+            continue
+        selected = False
+        plain = quality.strip_citations(text).replace('**', '').strip()
+        if plain.casefold().rstrip(':') == 'key takeaways':
+            continue
+        if not plain or plain in seen or re.search(r'\b(?:exhibits?|table|figure)\s+(?:\d|\{)|\[\[|[{}]', plain, re.I):
+            continue
+        paragraphs.append(plain)
+        seen.add(plain)
+    return '\n\n'.join(paragraphs)
 
 
 def render(ticker, plan, result, sources, opening, *, historical=False):
@@ -330,10 +603,8 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
     quote = ((plan.get('input_dates') or {}).get('market_price') or {}).get('observed_at')
     lines = [f'# {ticker} · Investment memo', '']
     if historical:
-        lines += ['**Historical example.** Recalculated from saved public inputs. No fresh research or independent '
-                  'review was performed for this edition.', '']
-    else:
-        lines += ['The opening comes from the accompanying report. Its source ledger and exhibits document the argument.', '']
+        lines += ['**Historical example.** Recalculated from saved public inputs. The argument was edited separately. '
+                  'The evidence and quote retain their original dates.', '']
     lines += [f'**Base value {style.per_share(cases["base"]["per_share_value"])} per share** on {date}. '
               f'Bear {style.per_share(cases["bear"]["per_share_value"])}, bull {style.per_share(cases["bull"]["per_share_value"])}. '
               f'Amounts in {result["currency"]}.']
@@ -342,8 +613,20 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
                      f'{_refs(result["source_refs"].get("market_price", []))}.')
     if result.get('valuation_date_notice'):
         lines += ['', result['valuation_date_notice']]
+    if price:
+        values = [cases[k]['per_share_value'] for k in ('bear', 'base', 'bull')]
+        if price > max(values):
+            lines += ['', '**The quote exceeds all three scenario values.**']
+        elif price < min(values):
+            lines += ['', '**All three scenario values exceed the quote.**']
+        else:
+            lines += ['', '**The quote falls within the range of scenario values.**']
     if opening:
         lines += ['', opening]
+    lines += [''] + _outlook(plan, result, sources, style)
+    if result.get('remaining_year'):
+        lines += [''] + remaining_year(result)
+    lines += [''] + _monitoring(result, style, sources)
     if price:
         lines += ['', '## What the price requires', ''] + _price(plan, result, style) + [''] + joint_test(result)
         rates = rate_test(result)
@@ -353,7 +636,7 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
             lines += [''] + durable_returns(result)
     else:
         lines += ['', 'No quote is available for a price comparison.']
-    lines += [''] + _economics(plan, result, style) + [''] + _monitoring(result, style, sources)
+    lines += [''] + _economics(plan, result, style)
     body = _label_unverified('\n'.join(lines), sources)
     ids = _cited_ids(body)
     citations = []
@@ -368,6 +651,8 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
     missing = ids - {s.get('id') for s in sources}
     if missing:
         citations.append('Source records unavailable for ' + ', '.join(sorted(missing)) + '.')
+    if not historical:
+        citations.append('The accompanying report ledger maps the business analysis to the underlying filings.')
     return body + '\n\n## Sources\n\n' + '\n'.join(citations) + (
         '\n\nThe analysis uses [expectations investing](https://www.expectationsinvesting.com/), '
         '[competitive advantage periods](https://www.morganstanley.com/im/publication/insights/articles/article_theneglectedvaluedriver_ltr.pdf) '

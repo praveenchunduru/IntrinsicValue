@@ -20,6 +20,8 @@ import math
 import re
 import unicodedata
 
+from . import strategy
+
 SOURCE_ID = re.compile(r'S[1-9][0-9]*\Z')
 CITATION = re.compile(r'\[([^\]\n]{1,250})\]')
 SOURCE_IN_CITATION = re.compile(r'\bS[1-9][0-9]*\b')
@@ -391,6 +393,7 @@ RUBRIC_RULES = (
     ('M7', 'major', 'prose that contradicts the first page, a table, a method note or another section: a figure '
                     'that differs from its table, one name for two quantities, or a process or claim the method '
                     'notes rule out'),
+    ('M8', 'major', strategy.REVIEW),
     ('N1', 'minor', 'rounding within the last displayed digit'),
     ('N2', 'minor', 'wording, emphasis, structure or a figure repeated across sections'),
     ('N3', 'minor', 'an omission that does not change the conclusion'),
@@ -1171,8 +1174,8 @@ def prereview_checks(memo, sources, computed=()):
     brief = in_brief_problems(body)
     if brief:
         add('in-brief', 'minor', ' '.join(brief) + f' The In brief opens the prose in {IN_BRIEF_SENTENCES} sentences of '
-            f'at most {IN_BRIEF_WORDS} words in total.', 'Write three sentences: what the company does and earns, why '
-            'our value differs from the price, and the observation to watch first with the value our test of it gives.',
+            f'at most {IN_BRIEF_WORDS} words in total.', 'Open with a concrete decision facing a named actor. Explain '
+            'the disputed forecast assumption against the price. End with an observation that could overturn the argument.',
             [('', text) for text in brief])
     repeated = repeated_figures(body)
     if repeated:

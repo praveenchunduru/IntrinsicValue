@@ -130,7 +130,7 @@ from __future__ import annotations
 
 import copy
 import csv
-from datetime import date
+from datetime import date, timedelta
 import json
 import math
 from pathlib import Path
@@ -741,8 +741,8 @@ def _project(actuals, scenario, *, flat=None, shift=0.0, terminal=None):
     terminal_nopat = nopat_before_rnd + rnd_net
     terminal_reinvestment = terminal_nopat * growth_forever / roic
     terminal_fcff = terminal_nopat - terminal_reinvestment
-    # Under the steady state (return on new capital = r), NOPAT_T (1 - g/r) / (r - g) is
-    # NOPAT_T / r: computed directly so growth adds exactly no value, also at r = g.
+    # When new capital earns r and r > g, NOPAT_T (1 - g/r) / (r - g) simplifies
+    # to NOPAT_T / r. At r <= g this prices a flat stream of terminal earnings only.
     terminal_value = (terminal_nopat / terminal_rate if follows else
                       terminal_fcff / (terminal_rate - growth_forever))
     pv_terminal = terminal_value * roll / cumulative if versioned else terminal_value / (1 + rates[0]) ** len(rows)
@@ -1938,6 +1938,112 @@ def fiscal_value_notice(plan, format_date=str):
     return ''
 
 
+def _remaining_year_period(plan, reported, reference, ytd):
+    """Recheck the pinned duration against the editable plan and any fiscal calendar."""
+    try:
+        annual = plan['input_dates']['revenue']
+        filed = reported.get('input_dates', plan['input_dates'])['revenue']
+        if any(annual[key] != record[key] for record in (filed, reference['period'])
+               for key in ('start_date', 'end_date')):
+            return None
+        anchor = date.fromisoformat(annual['end_date'])
+        if not 320 <= (anchor - date.fromisoformat(annual['start_date'])).days <= 400:
+            return None  # Same annual duration test as inputs.canonical_reported_inputs.
+        if plan['_timing'].get('anchor_date', annual['end_date']) != annual['end_date']:
+            return None
+        start = date.fromisoformat(ytd['period']['start_date'])
+        through = date.fromisoformat(ytd['period']['end_date'])
+        if (start - anchor).days != 1 or not 0 < (through - start).days < 360:
+            return None
+        # An explicit 52/53-week calendar can differ from the DCF anniversary.
+        periods = plan.get('forecast_periods', [])
+        if not isinstance(periods, list):
+            return None
+        first = periods[0] if periods else {}
+        if not isinstance(first, dict) or first.get('year', 1) != 1:
+            return None
+        if any(first.get(key, start.isoformat()) != start.isoformat() for key in ('period_start', 'start_date')):
+            return None
+        if 'period_end' in first and 'end_date' in first and first['period_end'] != first['end_date']:
+            return None
+        if 'period_end' in first or 'end_date' in first:
+            end = date.fromisoformat(first.get('period_end', first.get('end_date')))
+            basis = 'forecast_periods'
+        else:
+            end = _one_year_after(anchor)
+            basis = 'model_anniversary'
+        if (end - anchor).days not in (364, 365, 366, 371):
+            return None
+        if 'weeks' in first and first['weeks'] != (end - anchor).days / 7:
+            return None
+        if not through <= date.fromisoformat(plan['valuation_date']) < end:
+            return None
+        return {'start_date': (through + timedelta(days=1)).isoformat(), 'end_date': end.isoformat(),
+                'end_basis': basis}
+    except (KeyError, TypeError, ValueError):
+        return None  # Missing or malformed optional evidence leaves the DCF intact.
+
+
+def _remaining_year(plan, scenarios):
+    """Operating results still needed after the last filing, independent of FCFF timing."""
+    reported = plan.get('reported_inputs')
+    reference = reported.get('operating_reference') if isinstance(reported, dict) else None
+    ytd = reference.get('year_to_date') if isinstance(reference, dict) else None
+    if not isinstance(ytd, dict) or reference.get('conflicts') or ytd.get('conflicts'):
+        return None
+    currency = plan['currency']
+    if reference.get('currency') != currency or any(
+            record.get('currency', currency) != currency or record.get('amount_unit', 'currency_units') != 'currency_units'
+            or record.get('unit', currency) not in (currency, 'iso4217:' + currency, 'currency_units')
+            for record in (reported, reference, ytd)):
+        return None
+    refs = ytd.get('source_refs')
+    if not isinstance(refs, list) or not refs or not all(isinstance(r, str) and re.fullmatch(r'S\d+', r) for r in refs):
+        return None
+    coverage = reported.get('coverage')
+    if isinstance(coverage, dict) and 'recognized_primary_source_ids' in coverage:
+        known = coverage['recognized_primary_source_ids']
+        if not isinstance(known, list) or any(r not in known for r in refs):
+            return None
+    period = _remaining_year_period(plan, reported, reference, ytd)
+    if not period:
+        return None
+    try:
+        if 'actuals' in reported:
+            if _number(reported['actuals']['revenue'], 'filed revenue') != plan['actuals']['revenue']:
+                return None
+        sales = _number(ytd.get('revenue'), 'year-to-date revenue')
+        income = _number(ytd.get('operating_income'), 'year-to-date operating income')
+        if sales <= 0 or not math.isfinite(income / sales):
+            return None
+        margin = income / sales
+        if 'operating_margin' in ytd and not math.isclose(margin, _number(ytd['operating_margin'], 'reported margin')):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    rows = {}
+    for name in SCENARIOS:
+        full = scenarios[name]['cashflows'][0]
+        revenue, ebit = full['revenue'] - sales, full['ebit'] - income
+        if not math.isfinite(revenue) or not math.isfinite(ebit):
+            return None
+        # A floating-point rounding difference on equal sales cannot support a margin.
+        if abs(revenue) <= math.ulp(full['revenue']):
+            revenue = 0.0
+        rows[name] = {'full_year_revenue': full['revenue'], 'full_year_ebit': full['ebit'],
+                      'revenue': revenue, 'ebit': ebit,
+                      'operating_margin': _finite_or_none(ebit / revenue) if revenue > 0 else None}
+    return {'period': period, 'currency': currency, 'amount_unit': 'currency_units',
+            'year_to_date': {'period': {key: ytd['period'][key] for key in ('start_date', 'end_date')},
+                             'revenue': sales, 'operating_income': income,
+                             'operating_margin': margin, 'source_refs': list(refs)},
+            'scenarios': rows,
+            'basis': 'First full fiscal year forecast less reported year-to-date revenue and operating income. '
+                     'Remaining EBIT divided by positive remaining revenue gives the implied operating margin. '
+                     'This check leaves DCF cash flows and discount timing unchanged.'}
+
+
 def evaluate(plan):
     """Recompute all scenarios, bridge enterprise to equity, and return results."""
     canonical_plan=copy.deepcopy(plan)
@@ -1988,6 +2094,9 @@ def evaluate(plan):
             result['effective_valuation_date'] = fiscal_value_date(plan)
             result['valuation_date_notice'] = fiscal_value_notice(plan)
             result['disclosures'].append(result['valuation_date_notice'])
+    remaining = _remaining_year(plan, scenarios)
+    if remaining:
+        result['remaining_year'] = remaining
     returns = forecast_return_on_capital(plan.get('invested_capital_reference'), scenarios)
     if returns:
         result['forecast_return_on_capital'] = returns
@@ -2296,6 +2405,36 @@ def _price_attribution(base, match, years):
             'continuing_delta_per_share': delta('pv_terminal_value')}
 
 
+def _advantage_duration(at_cost, lasting, rate, growth, market):
+    """Years of superior *new* investment after the forecast at the given sales path.
+
+    Funding each year's growth one year ahead makes the extra distributable cash
+    a growing annuity. Existing assets keep their earnings when new returns fall to
+    cost. The benchmark and stress must use the very same discount path and growth.
+    """
+    if not 0 < growth < rate or lasting <= at_cost:
+        return None
+    decay = math.log1p((growth - rate) / (1 + rate))
+    premium = lasting - at_cost
+    def value(n):
+        return at_cost - premium * math.expm1(n * decay)
+
+    # Solve for the fractional crossing, not a rounded number of whole years.
+    if market < at_cost:
+        status, years = 'below_at_cost', None
+    elif market > lasting:
+        status, years = 'above_perpetual', None
+    elif market == lasting:
+        status, years = 'perpetual_only', None
+    else:
+        status = 'finite'
+        years = (math.log(lasting - market) - math.log(premium)) / decay
+    return {'status': status, 'additional_years_at_price': years,
+            'half_premium_years': -math.log(2) / decay,
+            'at_cost': at_cost, 'perpetual': lasting,
+            'values': [{'additional_years': n, 'per_share': value(n)} for n in (10, 30)]}
+
+
 def _durable_returns_test(actuals, base, market):
     """Reprice the interaction of persistent low risk and persistent excess returns.
 
@@ -2333,6 +2472,18 @@ def _durable_returns_test(actuals, base, market):
                            narrow_spread=ret is not None and end_rate - base['terminal_growth'] < FRAGILE_TERMINAL_SPREAD)
             except (ValueError, ArithmeticError):
                 row.update(status='not_calculated')
+    for row in rows:
+        # Short plans include intervening, return-sensitive funding years on a
+        # varying rate path. The level-rate annuity formula does not apply.
+        if years < GLIDE_END_YEAR:
+            break
+        peer = next(r for r in rows if r['discount_path'] == row['discount_path'])
+        if ('per_share_value' in peer and 'per_share_value' in row
+                and row['terminal_return'] > row['terminal_rate']):
+            duration = _advantage_duration(peer['per_share_value'], row['per_share_value'],
+                                           row['terminal_rate'], base['terminal_growth'], market)
+            if duration:
+                row['duration'] = duration
     return {'years': years, 'initial_rate': base['initial_rate'], 'terminal_growth': base['terminal_growth'],
             'growth_search_range': [-.5, .5], 'rows': rows}
 
@@ -2393,9 +2544,9 @@ def _implied_return(actuals, definitions, scenarios, weighted, market, discounti
     The comparator is the flat rate that reproduces the house value from the same
     cash flows (the house rate path summarised as one number). A rate within two
     points of terminal growth is flagged: value is then very sensitive to it. Under
-    the steady state (terminal return follows the rate) the continuing value is
-    NOPAT / r, with no singularity at terminal growth, so the search starts at a
-    small positive floor below it. When no flat rate gives the price, the highest
+    the steady state (terminal return follows the rate) the search uses NOPAT / r
+    down to a small positive floor. At or below terminal growth this is solely a
+    no-growth equivalent. When no flat rate gives the price, the highest
     and lowest values any rate in the range gives are reported instead; a live Apple
     restatement (critique, 2026-11-26) dropped the summary sentence without saying why.
     """
@@ -2445,8 +2596,8 @@ def _implied_return(actuals, definitions, scenarios, weighted, market, discounti
         if implied is not None:
             spread = implied - inputs['terminal_growth']
             terminal_return = implied if follows else inputs['terminal_roic']
-            # A neutral-growth value is finite at and below g. The corresponding
-            # reinvestment burden can still make the implied path implausible.
+            # At or below g, this is the funding needed for the assumed growth
+            # path, separate from the flat earnings used to price the terminal value.
             row['terminal_reinvestment_at_implied_rate'] = inputs['terminal_growth'] / terminal_return
             # Under the steady state the spread is no denominator, so it makes nothing fragile.
             row.update(terminal_spread_at_implied_return=spread,
@@ -2469,10 +2620,11 @@ def _implied_return(actuals, definitions, scenarios, weighted, market, discounti
                  'The terminal return on new capital follows the tested rate where terminal_return_tracks_rate is true '
                  'and stays fixed otherwise. Terminal reinvestment equals growth divided by that return. The required '
                  'return reproduces the house value under the same rules. Where the terminal return '
-                 'follows the rate, rates from 0.5% are searched, below terminal growth, because the continuing value is then '
-                 'NOPAT over the rate; otherwise the search starts just above terminal growth. When no rate gives the price, '
-                 'price_bound reports the highest and lowest values in the range. This describes what the price implies; it '
-                 'is not a forecast of shareholder returns.'}
+                 'follows the rate, the search starts at 0.5% and uses terminal NOPAT divided by the rate. '
+                 'At or below terminal growth this is a no-growth equivalent only. It values flat earnings in '
+                 'perpetuity because the growing perpetuity requires a discount rate above growth. '
+                 'For fixed terminal returns the search starts just above terminal growth. When no rate gives the price, '
+                 'price_bound reports the highest and lowest values in the range. Shareholder returns remain uncertain.'}
     if discounting.get('convention') == GLIDE:
         output['context'] = {'initial_rate': discounting['initial'], 'terminal_rate': discounting['terminal'],
                              'risk_free_rate': discounting['risk_free_rate'],

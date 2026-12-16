@@ -1,0 +1,650 @@
+[
+  {
+    "id": "TH01",
+    "domain": "Decision and investment thesis",
+    "question": "What would the analyst do at the stated price?",
+    "pass": "The call identifies the security, dated reference price, currency and holding period. If the evidence precludes a call, it specifies what prevents one.",
+    "trap": "A reader could reasonably infer opposite actions from the headline and conclusion.",
+    "critical": true
+  },
+  {
+    "id": "TH02",
+    "domain": "Decision and investment thesis",
+    "question": "What single business judgment matters most to the decision?",
+    "pass": "The memo traces a disputed operating fact through future cash per share to the price a buyer could pay.",
+    "trap": "Swap the ticker for a rival. The thesis still works word for word.",
+    "critical": false
+  },
+  {
+    "id": "TH03",
+    "domain": "Decision and investment thesis",
+    "question": "Why might informed investors reasonably disagree?",
+    "pass": "The writer names an observable source of the disagreement, such as contract renewal timing or a different opportunity cost, and says where the available evidence runs out.",
+    "trap": "The argument depends on the market overlooking a widely disclosed fact without explaining why.",
+    "critical": false
+  },
+  {
+    "id": "TH04",
+    "domain": "Decision and investment thesis",
+    "question": "What makes this investment preferable to the next best use of capital?",
+    "pass": "The expected payoff clears a stated hurdle or compares favorably with a relevant alternative after allowing for time, risk and distributions. A pass explains the shortfall.",
+    "trap": "A discount to estimated value alone settles the decision regardless of when the investor gets paid.",
+    "critical": false
+  },
+  {
+    "id": "TH05",
+    "domain": "Decision and investment thesis",
+    "question": "How much error can the call absorb?",
+    "pass": "The memo gives a price or return range where action changes and relates the buffer to a specific source of uncertainty.",
+    "trap": "A round entry price sits just below fair value even though an ordinary forecast error erases the gap.",
+    "critical": false
+  },
+  {
+    "id": "EX01",
+    "domain": "Market expectations and re-rating",
+    "question": "What was the outside forecast when the decision was made?",
+    "pass": "Dated estimates identify the fiscal period, definitions and provider. Where coverage is thin, the memo distinguishes a named view or management guidance from a consensus.",
+    "trap": "A rolling data page updated after the valuation date supplies the apparent baseline.",
+    "critical": false
+  },
+  {
+    "id": "EX02",
+    "domain": "Market expectations and re-rating",
+    "question": "Where exactly does the analyst differ from outside estimates?",
+    "pass": "A comparison on matched definitions isolates the operating driver responsible for the earnings or cash difference, or demonstrates agreement over the observable years.",
+    "trap": "A difference between adjusted and reported earnings passes for a contrarian view.",
+    "critical": false
+  },
+  {
+    "id": "EX03",
+    "domain": "Market expectations and re-rating",
+    "question": "What is that forecast disagreement worth per share?",
+    "pass": "Substituting the comparable outside forecasts in the same model shows their contribution to the price gap and the residual under stated assumptions about persistence.",
+    "trap": "The thesis calls a short-lived earnings beat decisive even though it would explain little of the gap.",
+    "critical": false
+  },
+  {
+    "id": "EX04",
+    "domain": "Market expectations and re-rating",
+    "question": "What operating performance would justify the quote?",
+    "pass": "A reverse calculation reproduces the quote in business units with the other inputs specified, or bounds the shortfall at a credible limit.",
+    "trap": "A growth rate outside the tested range is called impossible without checking capacity, costs or capital needs.",
+    "critical": false
+  },
+  {
+    "id": "EX05",
+    "domain": "Market expectations and re-rating",
+    "question": "What other explanation of the price fits the evidence?",
+    "pass": "An alternative combination of risk, duration or economics also approaches the quote. The memo explains which explanation is more plausible and why.",
+    "trap": "A single solved input is presented as the belief of all shareholders.",
+    "critical": false
+  },
+  {
+    "id": "EX06",
+    "domain": "Market expectations and re-rating",
+    "question": "What explains a credible analyst's contrasting target or rating?",
+    "pass": "The memo traces a dated analyst argument or revision to evidence and reconciles as much of the target as possible through earnings, valuation basis and horizon. Inferred terms are labeled.",
+    "trap": "A ratings tally substitutes for engaging with the analyst's argument, or a reconstructed multiple is attributed to an unavailable report.",
+    "critical": false
+  },
+  {
+    "id": "EX07",
+    "domain": "Market expectations and re-rating",
+    "question": "How much of the prospective return depends on a re-rating?",
+    "pass": "The memo separates distributions and fundamental growth from the change in valuation at a common horizon. It shows a constant-valuation return and explains what could sustain or change the premium.",
+    "trap": "A higher target from rolling to next year's earnings at the same multiple is called multiple expansion.",
+    "critical": false
+  },
+  {
+    "id": "BR01",
+    "domain": "Outside view and base rates",
+    "question": "Which businesses or episodes provide a fair comparison for the pivotal assumption?",
+    "pass": "The reference set matches the relevant economics, maturity and starting position. The analyst explains consequential exclusions and uses different comparisons where drivers differ.",
+    "trap": "An industry label puts asset owners and royalty collectors in one margin comparison.",
+    "critical": false
+  },
+  {
+    "id": "BR02",
+    "domain": "Outside view and base rates",
+    "question": "How often have comparable businesses delivered the required outcome?",
+    "pass": "Observed outcomes give a count, denominator, horizon and spread or a bounded historical range when observations are scarce. Selection limits are explicit.",
+    "trap": "A list of surviving winners implies a success rate without counting failed or acquired firms.",
+    "critical": false
+  },
+  {
+    "id": "BR03",
+    "domain": "Outside view and base rates",
+    "question": "Where does the starting point sit in the cycle?",
+    "pass": "The analysis compares demand, profitability or losses across relevant phases and identifies structural breaks that limit the historical comparison.",
+    "trap": "One year of scarcity pricing becomes a normal margin merely because it is the latest year.",
+    "critical": false
+  },
+  {
+    "id": "BR04",
+    "domain": "Outside view and base rates",
+    "question": "Why should this business depart from the historical pattern?",
+    "pass": "A measurable difference in contracts, customer behavior, capacity or another driver supports the size and duration of the departure. A return to the reference outcome is priced.",
+    "trap": "A brand name or a superior historical return excuses every forecast above the peer range.",
+    "critical": false
+  },
+  {
+    "id": "BR05",
+    "domain": "Outside view and base rates",
+    "question": "Would a different defensible comparison change the conclusion?",
+    "pass": "The memo tests the effect of an alternative cohort, time window or normalization on the key estimate, especially where data are sparse.",
+    "trap": "The only period chosen starts at a trough and ends at a peak.",
+    "critical": false
+  },
+  {
+    "id": "UN01",
+    "domain": "Customers and unit economics",
+    "question": "What does a customer actually pay for?",
+    "pass": "A representative sale, loan, contract or project identifies the user, payer, purchase trigger, revenue basis and circumstances for renewal or substitution.",
+    "trap": "Usage rises while the paying customer has no reason to increase spending.",
+    "critical": false
+  },
+  {
+    "id": "UN02",
+    "domain": "Customers and unit economics",
+    "question": "How much of the customer's spending reaches this company?",
+    "pass": "The memo traces a transaction through intermediaries, rebates, taxes and revenue recognition where material. Estimates distinguish gross activity from retained revenue.",
+    "trap": "A marketplace's transaction value is treated as revenue, or a higher retail tax as supplier pricing power.",
+    "critical": false
+  },
+  {
+    "id": "UN03",
+    "domain": "Customers and unit economics",
+    "question": "What does the next unit contribute after the costs it causes?",
+    "pass": "A worked example links realized price to incremental service, acquisition, loss or delivery costs, including the capital tied up before payment.",
+    "trap": "Average gross margin stands in for the profit from serving a costlier new customer.",
+    "critical": false
+  },
+  {
+    "id": "UN04",
+    "domain": "Customers and unit economics",
+    "question": "Is growth coming from durable demand?",
+    "pass": "The analysis separates repeat activity from new customers, channel inventory, promotions or one-time orders using a relevant observable measure and a competing explanation.",
+    "trap": "Shipments rise ahead of a price increase while final demand is flat.",
+    "critical": false
+  },
+  {
+    "id": "UN05",
+    "domain": "Customers and unit economics",
+    "question": "Which mix shifts matter to profits?",
+    "pass": "Comparable segment, geography or cohort data show contributions in dollars as well as growth rates, with overlaps or undisclosed allocations called out.",
+    "trap": "The fastest-growing region receives the most attention despite contributing little incremental profit.",
+    "critical": false
+  },
+  {
+    "id": "UN06",
+    "domain": "Customers and unit economics",
+    "question": "Could two paths to the same revenue produce different owner cash flows?",
+    "pass": "At matched revenue, a change in price, volume, product or channel mix leads to distinct costs and capital requirements. The memo estimates the cash difference.",
+    "trap": "More volume uses capacity and working capital for free while price increases leave demand unchanged.",
+    "critical": false
+  },
+  {
+    "id": "ST01",
+    "domain": "Industry structure and competitive advantage",
+    "question": "Which alternatives constrain the company's economics?",
+    "pass": "The analysis defines the customer decision and market boundary, including substitutes, internal provision or doing nothing when relevant. Market shares use comparable units and channels.",
+    "trap": "An apparent lead over one competitor widens while both lose customers to an omitted substitute.",
+    "critical": false
+  },
+  {
+    "id": "ST02",
+    "domain": "Industry structure and competitive advantage",
+    "question": "Who has the bargaining power to keep the next dollar of profit?",
+    "pass": "Contract terms, realized prices or neighboring firms' margins show who can raise prices, withhold supply or redirect demand when terms reset.",
+    "trap": "A distributor's scale benefit is automatically credited to every supplier on its network.",
+    "critical": false
+  },
+  {
+    "id": "ST03",
+    "domain": "Industry structure and competitive advantage",
+    "question": "What prevents a competitor from copying the advantage?",
+    "pass": "The memo identifies an economic benefit and a specific obstacle to imitation, then tests both against an entrant, failed imitation or credible workaround.",
+    "trap": "A high return on capital serves as both the proof and the explanation of a durable advantage.",
+    "critical": false
+  },
+  {
+    "id": "ST04",
+    "domain": "Industry structure and competitive advantage",
+    "question": "What response would a profitable opportunity provoke?",
+    "pass": "A named rival's capacity, cost position, incentives or product roadmap supports an estimate of how fast it can erode the forecast gain.",
+    "trap": "Every incumbent gains share in a market with no corresponding loser.",
+    "critical": false
+  },
+  {
+    "id": "ST05",
+    "domain": "Industry structure and competitive advantage",
+    "question": "What evidence distinguishes the favored strategic explanation from its strongest rival?",
+    "pass": "An observed contrast across customers, contracts, markets or periods separates the explanations and identifies remaining confounders.",
+    "trap": "A proposed interview is offered as evidence that customers would refuse to switch.",
+    "critical": false
+  },
+  {
+    "id": "ST06",
+    "domain": "Industry structure and competitive advantage",
+    "question": "Which valuation assumption changes because of the strategic analysis?",
+    "pass": "The memo shows how specific competitive evidence changes or limits an input, quantifies the alternative and states what would justify switching paths.",
+    "trap": "Removing the entire strategy discussion leaves every forecast and scenario equally justified.",
+    "critical": false
+  },
+  {
+    "id": "MG01",
+    "domain": "Management, governance and capital allocation",
+    "question": "How well has management delivered on its commitments?",
+    "pass": "Original dated targets are compared with realized results on the original basis, separating revisions, changed definitions and factors outside management's control.",
+    "trap": "Beating the final reduced guidance is presented as meeting the original promise.",
+    "critical": false
+  },
+  {
+    "id": "MG02",
+    "domain": "Management, governance and capital allocation",
+    "question": "Which past decisions predict execution on the current plan?",
+    "pass": "The responsible leaders' record on analogous launches, integrations or retrenchments informs an explicit execution assumption. Changes of responsibility are dated.",
+    "trap": "A successor inherits credit for projects completed before taking charge.",
+    "critical": false
+  },
+  {
+    "id": "MG03",
+    "domain": "Management, governance and capital allocation",
+    "question": "What behavior do the compensation terms reward?",
+    "pass": "An incentive threshold, adjustment or holding requirement from the governing disclosure is tested against an outcome that might increase pay while reducing owner returns.",
+    "trap": "An equity award is treated as sufficient evidence of alignment despite a payout tied to an easily adjusted measure.",
+    "critical": false
+  },
+  {
+    "id": "MG04",
+    "domain": "Management, governance and capital allocation",
+    "question": "Who can restrain a decision that disadvantages minority owners?",
+    "pass": "Voting rights, board authority, conflicts or related-party terms are linked to a concrete decision and the protections or remedies available to owners.",
+    "trap": "Board independence by headcount obscures supervoting control over the challenged transaction.",
+    "critical": false
+  },
+  {
+    "id": "MG05",
+    "domain": "Management, governance and capital allocation",
+    "question": "What did prior investments earn on the full cost?",
+    "pass": "The analysis relates incremental cash or a break-even hurdle to all material consideration, follow-on spending and timing. It distinguishes measured returns from estimates.",
+    "trap": "Earnouts vanish from acquisition cost, or a later impairment gets charged twice.",
+    "critical": false
+  },
+  {
+    "id": "MG06",
+    "domain": "Management, governance and capital allocation",
+    "question": "Where should the next discretionary dollar go?",
+    "pass": "A comparison of feasible uses reflects project returns, repurchase prices, balance-sheet needs and any constraints on distributions. The forecast follows the expected choice.",
+    "trap": "Expanding capacity gets credit for orders transferred from an existing facility.",
+    "critical": false
+  },
+  {
+    "id": "OW01",
+    "domain": "Insiders and outside owners",
+    "question": "What changed in insiders' economic exposure?",
+    "pass": "A dated filing window distinguishes purchases and sales from grants, exercises, transfers and tax withholding. Material changes reconcile to beginning and ending holdings.",
+    "trap": "Option exercises and same-day sales are counted as independent directional bets.",
+    "critical": false
+  },
+  {
+    "id": "OW02",
+    "domain": "Insiders and outside owners",
+    "question": "How informative is the observed trading pattern?",
+    "pass": "The analysis sizes discretionary changes against prior stakes and normal activity, addresses overlapping plan flags or role changes, and states what could strengthen the signal.",
+    "trap": "An unflagged sale proves intent, or an incomplete filing search proves nobody bought.",
+    "critical": false
+  },
+  {
+    "id": "OW03",
+    "domain": "Insiders and outside owners",
+    "question": "Who owns the relevant shares and voting rights?",
+    "pass": "The memo dates holdings and filing lags, reconciles classes and denominators, and identifies any control or liquidity consequence of concentration.",
+    "trap": "Aggregating a parent manager and its affiliates counts the same position twice.",
+    "critical": false
+  },
+  {
+    "id": "OW04",
+    "domain": "Insiders and outside owners",
+    "question": "What can be inferred from a change in a large holder's position?",
+    "pass": "Comparable disclosures isolate changes in shares from price, mandate, index or reporting changes. A stated investment rationale is supported by the holder's own words.",
+    "trap": "A quarterly snapshot is treated as proof of a purchase at today's quote.",
+    "critical": false
+  },
+  {
+    "id": "OW05",
+    "domain": "Insiders and outside owners",
+    "question": "Does a respected owner's original argument still hold for a new buyer?",
+    "pass": "A documented entry thesis is tested against current economics, price and opportunity cost, with stale or unknown terms identified.",
+    "trap": "A long-time owner's dividend yield on historical cost is offered as the yield available today.",
+    "critical": false
+  },
+  {
+    "id": "EQ01",
+    "domain": "Earnings quality and financial history",
+    "question": "What is the reliable starting level of earnings?",
+    "pass": "Reported history reconciles to a comparable operating baseline, with major gains, losses, restatements and recurring exclusions treated consistently across periods.",
+    "trap": "A recovery is removed in one year and left in the comparison year.",
+    "critical": false
+  },
+  {
+    "id": "EQ02",
+    "domain": "Earnings quality and financial history",
+    "question": "What explains the difference between reported profit and available cash?",
+    "pass": "A reconciliation identifies the material noncash items, working capital movements, investment needs or required regulatory capital and shows what can reach owners.",
+    "trap": "Customer advances create an apparent cash surplus while the future delivery obligation is ignored.",
+    "critical": false
+  },
+  {
+    "id": "EQ03",
+    "domain": "Earnings quality and financial history",
+    "question": "Which accounting estimate could most distort the thesis?",
+    "pass": "The analysis tests a consequential choice such as useful life, reserve adequacy or revenue timing against operating evidence and shows the effect of a plausible correction.",
+    "trap": "A longer depreciation schedule boosts income and is assumed to reduce replacement spending.",
+    "critical": false
+  },
+  {
+    "id": "EQ04",
+    "domain": "Earnings quality and financial history",
+    "question": "How much did the underlying business actually grow?",
+    "pass": "A bridge separates core performance from changes in ownership, currency, fiscal days, accounting scope or other material distortions. Any unexplained remainder is visible.",
+    "trap": "Selling a low-margin subsidiary is credited to management as a productivity gain.",
+    "critical": false
+  },
+  {
+    "id": "EQ05",
+    "domain": "Earnings quality and financial history",
+    "question": "What did equity compensation and buybacks cost continuing owners?",
+    "pass": "Cash spent, issuance, award economics and net share changes are reconciled. The treatment of future compensation charges its cost once.",
+    "trap": "The model adds back stock compensation and assumes a flat share count without funding repurchases.",
+    "critical": false
+  },
+  {
+    "id": "EQ06",
+    "domain": "Earnings quality and financial history",
+    "question": "Can the company keep its promises through a weak period?",
+    "pass": "A dated comparison of usable resources with maturities, covenants, fixed commitments or capital floors shows where cuts, refinancing or dilution become necessary.",
+    "trap": "Restricted subsidiary cash funds a parent maturity or assumed refinancing ignores a breached covenant.",
+    "critical": false
+  },
+  {
+    "id": "FC01",
+    "domain": "Operating forecast and funding",
+    "question": "How does the forecast start from the latest results?",
+    "pass": "The current year reconciles reported periods to the implied remaining period, including seasonality, known changes and guidance where available.",
+    "trap": "A full-year forecast implies a record final quarter with no explanation of what changed.",
+    "critical": false
+  },
+  {
+    "id": "FC02",
+    "domain": "Operating forecast and funding",
+    "question": "Which observable drivers build the revenue or income forecast?",
+    "pass": "Material activities start from reported operating measures. Their volume, yield, retention or other relevant drivers combine to the total with residuals explained.",
+    "trap": "Segment growth rates are backed into a predetermined consolidated target.",
+    "critical": false
+  },
+  {
+    "id": "FC03",
+    "domain": "Operating forecast and funding",
+    "question": "Can the planned business physically or commercially deliver that growth?",
+    "pass": "The path fits attainable demand, productive capacity, deployment times and constraints on conversion from orders to realized sales. A bottleneck has a quantified consequence.",
+    "trap": "Announced capacity produces a full year's revenue before installation or customer qualification.",
+    "critical": false
+  },
+  {
+    "id": "FC04",
+    "domain": "Operating forecast and funding",
+    "question": "What must change in costs to deliver the projected profit?",
+    "pass": "The implied incremental margin is translated into specific cost, productivity or mix changes and tested against observed cost behavior.",
+    "trap": "The forecast holds overhead dollars fixed as the business doubles without specifying which costs can remain fixed.",
+    "critical": false
+  },
+  {
+    "id": "FC05",
+    "domain": "Operating forecast and funding",
+    "question": "How much funding does the growth path require and when?",
+    "pass": "Investment, working capital, replacements or capital retention follow the operating plan and its timing. A check against historical spending or project budgets explains changes in productivity.",
+    "trap": "A revenue decline after a divestiture generates an automatic cash release on top of the sale proceeds.",
+    "critical": false
+  },
+  {
+    "id": "FC06",
+    "domain": "Operating forecast and funding",
+    "question": "Which forecast assumptions carry most of the value?",
+    "pass": "Changes over evidence-based ranges rank the important inputs in common units and explain interactions or constraints that suppress sensitivity.",
+    "trap": "A large arbitrary shock makes a minor input look like the principal risk.",
+    "critical": false
+  },
+  {
+    "id": "VL01",
+    "domain": "Valuation method and equity bridge",
+    "question": "Does the valuation measure the economic claim an investor can buy?",
+    "pass": "The method matches the business and claim. Projected cash or asset proceeds and any required return belong to the same capital providers. If this cannot be established, the memo withholds a value.",
+    "trap": "An operating-company debt deduction treats a lender's funding deposits as a second claim against earnings already net of funding costs.",
+    "critical": true
+  },
+  {
+    "id": "VL02",
+    "domain": "Valuation method and equity bridge",
+    "question": "What supports the required return or comparable valuation benchmark?",
+    "pass": "Dated inputs match the currency, inflation basis, risk and financing of the claim. An alternative estimation window or relevant benchmark shows the effect of uncertainty.",
+    "trap": "An unusually favorable discount rate or multiple is chosen because it reproduces the desired answer.",
+    "critical": false
+  },
+  {
+    "id": "VL03",
+    "domain": "Valuation method and equity bridge",
+    "question": "How does the analysis handle time between the latest accounts, quote and cash receipts?",
+    "pass": "The calculation places cash flows and balance-sheet changes on a common timeline, including partial years and distributions already received.",
+    "trap": "A December buyer receives the full calendar year's cash flow as well as the accumulated cash balance.",
+    "critical": false
+  },
+  {
+    "id": "VL04",
+    "domain": "Valuation method and equity bridge",
+    "question": "Can a reviewer reconcile the headline amount to one unit of the quoted security?",
+    "pass": "A reproducible bridge from the chosen valuation basis includes material senior claims, nonoperating assets, ownership interests, share equivalents and currency conversions once, with unresolved items bounded.",
+    "trap": "The model values a whole subsidiary but leaves out the outside owners, or compares an ordinary share value with a depositary receipt for several shares.",
+    "critical": true
+  },
+  {
+    "id": "VL05",
+    "domain": "Valuation method and equity bridge",
+    "question": "How do pending or recently closed events change the bridge?",
+    "pass": "The memo distinguishes announcement from completion and traces consideration, transferred debt, tax, retained interests and lost cash flows where material. Estimates have an update plan.",
+    "trap": "The valuation adds the proceeds of a sale while keeping the entire sold earnings stream.",
+    "critical": false
+  },
+  {
+    "id": "VL06",
+    "domain": "Valuation method and equity bridge",
+    "question": "What is the net exposure to material contingent claims or optional assets?",
+    "pass": "The analysis separates payments already made, future obligations, recoveries and ongoing economic effects. It prices plausible resolutions or bounds their impact.",
+    "trap": "An optional project receives a separate premium although its success is already in the base forecast.",
+    "critical": false
+  },
+  {
+    "id": "VL07",
+    "domain": "Valuation method and equity bridge",
+    "question": "What independent valuation check could overturn the result?",
+    "pass": "A different economic anchor such as distributable earnings, replacement cost, transaction terms or comparable returns produces a range. The memo explains the consequential source of any difference.",
+    "trap": "The same discounted cash flows are rearranged into an implied multiple and described as independent confirmation.",
+    "critical": false
+  },
+  {
+    "id": "DR01",
+    "domain": "Duration and continuing value",
+    "question": "How much of the answer depends on events beyond the visible forecast?",
+    "pass": "The analysis separates near-term value from later cash flows or exit proceeds and explains why the explicit forecast ends where it does.",
+    "trap": "A large exit value hides the fact that the business is still loss-making at exit.",
+    "critical": false
+  },
+  {
+    "id": "DR02",
+    "domain": "Duration and continuing value",
+    "question": "What can earn exceptional returns after the current assets mature?",
+    "pass": "The analyst distinguishes returns on existing assets from opportunities for new capital, with evidence about reinvestment capacity, asset life and competitive erosion.",
+    "trap": "A legacy franchise's average return is assigned to every future expansion project.",
+    "critical": false
+  },
+  {
+    "id": "DR03",
+    "domain": "Duration and continuing value",
+    "question": "What investment sustains the mature business?",
+    "pass": "The first mature period shows replacement and growth funding consistent with the assumed return on incremental capital, or the costs and proceeds of a finite run-off.",
+    "trap": "A business earns growing profits in perpetuity while spending nothing on the assets that generate them.",
+    "critical": false
+  },
+  {
+    "id": "DR04",
+    "domain": "Duration and continuing value",
+    "question": "Does the transition into maturity make economic sense?",
+    "pass": "The final explicit period and first continuing period reconcile profit, tax, capital needs and cash. Any step in growth, risk or margin has a business explanation.",
+    "trap": "Cash jumps only because growth capital disappears one period before growth slows.",
+    "critical": false
+  },
+  {
+    "id": "DR05",
+    "domain": "Duration and continuing value",
+    "question": "How long must the advantage last for the price to work?",
+    "pass": "A duration or fade test links the required persistence to observable renewal, competitive or depletion evidence. The analysis shows the value if excess returns end sooner.",
+    "trap": "A ten-year forecast horizon doubles as the assumed life of a competitive advantage without evidence.",
+    "critical": false
+  },
+  {
+    "id": "DR06",
+    "domain": "Duration and continuing value",
+    "question": "Is the long-run endpoint economically feasible?",
+    "pass": "The mature scale, profitability, price level and capital cost fit the addressable market or remaining assets. Any perpetuity converges and any exit multiple implies supportable economics.",
+    "trap": "A small rate change produces an implausible terminal market share or an unbounded perpetuity.",
+    "critical": false
+  },
+  {
+    "id": "SC01",
+    "domain": "Scenarios, probabilities and model risk",
+    "question": "What distinct business outcomes drive the range of values?",
+    "pass": "Each material case follows a causal path from an identifiable event through linked operating and financing consequences to the common shareholder payoff.",
+    "trap": "The optimistic case mechanically improves every input without a reason they would move together.",
+    "critical": false
+  },
+  {
+    "id": "SC02",
+    "domain": "Scenarios, probabilities and model risk",
+    "question": "How much of the range comes from business outcomes versus valuation choices?",
+    "pass": "The memo compares operating paths on a common valuation basis before isolating changes in rates, accounting or method. Any link between the two is explicit.",
+    "trap": "The bear case changes sales, growth duration and the required return together and attributes the loss entirely to sales.",
+    "critical": false
+  },
+  {
+    "id": "SC03",
+    "domain": "Scenarios, probabilities and model risk",
+    "question": "How much conviction in a favorable outcome does the decision require?",
+    "pass": "Evidence supports the assigned probabilities, or a break-even probability or bound shows how much optimism the quote requires. The memo judges that hurdle against relevant observations.",
+    "trap": "Equal weights are called estimates of likelihood, or a two-outcome threshold is reported as a market forecast.",
+    "critical": false
+  },
+  {
+    "id": "SC04",
+    "domain": "Scenarios, probabilities and model risk",
+    "question": "Does the combined payoff follow from the outcomes described?",
+    "pass": "When aggregating, weights refer to distinct outcomes over a common horizon, cover the material alternatives and reconcile to the quoted result. Missing tails and rounding are disclosed.",
+    "trap": "A conditional probability is used as an unconditional weight or a nested success case gets counted twice.",
+    "critical": false
+  },
+  {
+    "id": "SC05",
+    "domain": "Scenarios, probabilities and model risk",
+    "question": "What could cause permanent loss despite a plausible central forecast?",
+    "pass": "A specific adverse event is traced across linked exposures, financing needs and recovery or dilution for common owners. The memo explains what could interrupt the loss.",
+    "trap": "The same counterparty supports revenue, receivables and an investment stake but fails in only one account during the stress.",
+    "critical": false
+  },
+  {
+    "id": "SC06",
+    "domain": "Scenarios, probabilities and model risk",
+    "question": "What if the valuation model itself is wrong?",
+    "pass": "The strongest credible challenge to the model's structure is evaluated by changing a disputed convention or mechanism while holding the operating story comparable. The decision is retested.",
+    "trap": "Every sensitivity changes a parameter while preserving a disputed assumption such as perpetual asset renewal at book depreciation.",
+    "critical": false
+  },
+  {
+    "id": "MO01",
+    "domain": "Catalysts and decision rules",
+    "question": "What could cause buyers to revise their expectations?",
+    "pass": "A dated event or observable process identifies what would be surprising relative to current expectations and why it could change earnings, risk or the valuation multiple. A slow realization case explains the wait.",
+    "trap": "The calendar lists earnings dates without specifying what the market might learn.",
+    "critical": false
+  },
+  {
+    "id": "MO02",
+    "domain": "Catalysts and decision rules",
+    "question": "What observable result would disprove the thesis?",
+    "pass": "A specific metric or event has a source, observation window and threshold that would favor the competing explanation. The test can actually be observed.",
+    "trap": "The only disproof requires private customer data the investor cannot obtain.",
+    "critical": false
+  },
+  {
+    "id": "MO03",
+    "domain": "Catalysts and decision rules",
+    "question": "How would new evidence change the decision in either direction?",
+    "pass": "The memo maps favorable and adverse signals to changes in operating assumptions, estimated payoff and action. It distinguishes a reason to investigate from an automatic forecast revision.",
+    "trap": "The watchlist says to monitor margins indefinitely without identifying a result that changes the call.",
+    "critical": false
+  },
+  {
+    "id": "MO04",
+    "domain": "Catalysts and decision rules",
+    "question": "What happens if the expected catalyst arrives late or never arrives?",
+    "pass": "A delayed or absent resolution is translated into a holding-period return, funding need or opportunity cost and a point for reassessment.",
+    "trap": "The target date rolls forward every year while stated annual upside stays constant.",
+    "critical": false
+  },
+  {
+    "id": "EV01",
+    "domain": "Evidence and writing",
+    "question": "Do the decisive factual claims survive checking against their sources?",
+    "pass": "The analyst supplies dated, locatable evidence for the facts that drive the call. The underlying passages or tables support the stated quantities, scope and interpretation as of the cutoff.",
+    "trap": "The cited filing contradicts the claim, the quoted passage cannot be found or the information became public only after the stated decision date.",
+    "critical": true
+  },
+  {
+    "id": "EV02",
+    "domain": "Evidence and writing",
+    "question": "Can readers tell observation from inference?",
+    "pass": "The memo distinguishes reported results, management aspirations, outside forecasts, analyst assumptions and calculated figures where each enters the argument.",
+    "trap": "A segment margin inferred from group economics is presented as a company disclosure.",
+    "critical": false
+  },
+  {
+    "id": "EV03",
+    "domain": "Evidence and writing",
+    "question": "What happened when sources disagreed or a key fact was unavailable?",
+    "pass": "The memo addresses the strongest conflicting evidence, explains source dependence, bounds what remains unknown and adjusts confidence or the forecast accordingly.",
+    "trap": "Three publications repeat one company statement and are treated as independent confirmation.",
+    "critical": false
+  },
+  {
+    "id": "EV04",
+    "domain": "Evidence and writing",
+    "question": "Can a reader reproduce the analysis that changed the call?",
+    "pass": "Inputs, definitions and calculation steps or linked model locations let a reviewer rerun the pivotal test and reconcile it to the text within stated precision.",
+    "trap": "A chart, workbook and headline use different cases or revisions without a reconciliation.",
+    "critical": false
+  },
+  {
+    "id": "EV05",
+    "domain": "Evidence and writing",
+    "question": "Does the opening give the reader enough to challenge the decision?",
+    "pass": "The opening states the decisive operating proposition, price implication, strongest objection and next test in plain language, with material caveats beside the claim.",
+    "trap": "The main qualification appears only in an appendix after the reader has been given an unconditional recommendation.",
+    "critical": false
+  },
+  {
+    "id": "EV06",
+    "domain": "Evidence and writing",
+    "question": "Does each major exhibit answer a question that matters to the investor?",
+    "pass": "The surrounding text interprets the evidence and its effect on the decision. Units, periods, bases and meaningful precision are legible where the comparison occurs.",
+    "trap": "A polished table mixes annual and interim figures or rounds away the gap that would change the decision.",
+    "critical": false
+  }
+]

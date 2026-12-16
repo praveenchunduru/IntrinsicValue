@@ -112,6 +112,16 @@ jobs:
             --wheel "$RUNNER_TEMP"/wheel/*.whl --revision "$GITHUB_SHA"
           cd "$RUNNER_TEMP/delivery"
           jq -r '.sha256 | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum --check --strict
+      - name: Exercise offline research checks and Jev previews on the installed wheel
+        run: |
+          for ticker in KO AAPL; do
+            python -I -m investmentideas.report_eval "$RUNNER_TEMP/delivery/$ticker" \
+              --family operating --jev-preview > "$RUNNER_TEMP/$ticker-preview.json"
+            jq -e '(.checks.math > 100) and (.checks.replay > 0)
+              and ([.issues[] | select(.area == "math" or .area == "replay" or .area == "model" or .area == "link")] | length == 0)
+              and (.judgment.status == "unreviewed") and (.decision == "hold")
+              and ([.jev_preview.packets[].ids[]] | unique | length >= 81)' "$RUNNER_TEMP/$ticker-preview.json"
+          done
       - name: Deliver wheel, historical research and checksums
         id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

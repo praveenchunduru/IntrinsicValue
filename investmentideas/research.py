@@ -19,7 +19,8 @@ from urllib.request import Request
 
 from .sec_directory import load_directory, snapshot_metadata
 from .sec_http import MAX_SOURCE_BYTES, open_http as urlopen, user_agent
-from .inputs import PLAN_TYPE_AXIS, PLAN_TYPE_CONCEPTS, PLAN_TYPE_MEMBERS, PRIMARY_INPUT_CONCEPTS
+from .inputs import (LISTED_EQUITY_DIMENSIONS, LISTED_EQUITY_FILTER, PLAN_TYPE_AXIS, PLAN_TYPE_CONCEPTS,
+                     PLAN_TYPE_MEMBERS, PRIMARY_INPUT_CONCEPTS)
 from .companyfacts import FINANCIAL_CONTEXT_CONCEPTS
 
 MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES
@@ -1007,6 +1008,7 @@ class _InlineFactParser(HTMLParser):
             self.unit = {'id': attrs.get('id'), 'simple': [], 'numerator': [], 'denominator': []}
         elif self.context is not None and local in {'explicitmember', 'typedmember'}:
             self.context['has_dimensions'] = True
+            self.context['dimension_count'] = self.context.get('dimension_count', 0) + 1
             if local == 'explicitmember' and isinstance(attrs.get('dimension'), str):
                 self.captures.append({'tag': tag, 'kind': 'member', 'dimension': attrs['dimension'],
                                       'target': self.context, 'parts': []})
@@ -1165,6 +1167,7 @@ def _class_cover_shares(name, context):
 
 # Two plan types, a handful of balance concepts and two or three dates.
 MAX_PLAN_TYPE_FACTS = 60
+MAX_LISTED_EQUITY_FACTS = 8
 
 
 def _plan_type_benefit(name, context):
@@ -1175,7 +1178,7 @@ def _plan_type_benefit(name, context):
 
 
 def inline_facts(document):
-    """Return at most 100 recent selected inline-XBRL facts, plus defined-benefit balances by plan type.
+    """Return up to 100 recent inline-XBRL facts plus bounded plan and listed investment balances.
 
     Values retain exact concepts, contexts, dates, units, transformations and raw
     locations; no concepts are aggregated and missing or nil values never become
@@ -1183,7 +1186,9 @@ def inline_facts(document):
     shares by share class, which keep their dimension and are marked
     ``class_of_stock_cover_shares``, and pension and other postretirement
     balances on the plan-type axis, marked ``defined_benefit_plan_type`` and
-    kept outside the 100-fact limit. A numeric zero is emitted
+    kept outside the 100-fact limit. The exchange-traded carrying amount of
+    equity-method investments is kept separately for comparison with quoted
+    stakes, never as a consolidated balance. A numeric zero is emitted
     only for a stated zero or an explicit XBRL zero transform. Offsets/columns are
     Unicode-character positions in the original decoded HTML, with 1-based lines.
     """
@@ -1194,7 +1199,7 @@ def inline_facts(document):
         raise ValueError('Inline XBRL document exceeds the 3 MB source limit')
     parser = _InlineFactParser(document)
     parser.feed(document)
-    result, plans, seen = [], [], set()
+    result, plans, listed, seen = [], [], [], set()
     for frame in parser.facts:
         attrs = frame['attrs']
         context = parser.contexts.get(attrs.get('contextref'))
@@ -1203,7 +1208,9 @@ def inline_facts(document):
             continue
         by_class = context['has_dimensions'] and _class_cover_shares(attrs.get('name'), context)
         by_plan = context['has_dimensions'] and not by_class and _plan_type_benefit(attrs.get('name'), context)
-        if context['has_dimensions'] and not by_class and not by_plan:
+        by_listing = (attrs.get('name') == 'us-gaap:EquityMethodInvestments' and
+                      context.get('dimension_count') == 1 and context['members'] == LISTED_EQUITY_DIMENSIONS)
+        if context['has_dimensions'] and not by_class and not by_plan and not by_listing:
             continue
         period = context['period']
         try:
@@ -1227,15 +1234,17 @@ def inline_facts(document):
         seen.add(unique)
         scale_raw = attrs.get('scale', '0')
         scale = int(scale_raw) if isinstance(scale_raw, str) and re.fullmatch(r'-?\d{1,2}', scale_raw) else None
-        (plans if by_plan else result).append({'concept': attrs['name'], 'context_ref': attrs.get('contextref'),
+        bucket = plans if by_plan else listed if by_listing else result
+        bucket.append({'concept': attrs['name'], 'context_ref': attrs.get('contextref'),
                        'instant': period.get('instant'), 'start_date': period.get('start_date'),
                        'end_date': period.get('end_date'), 'entity_identifier': context['entity_identifier'],
                        'unit_ref': attrs.get('unitref'), 'unit': unit_value,
                        'scale': scale, 'sign': attrs.get('sign'), 'decimals': attrs.get('decimals'),
                        'format': attrs.get('format'), 'normalized_value': value, 'normalized_decimal': exact,
                        'is_nil': is_nil, 'parse_status': status, 'raw_token': token,
-                       'dimensions': dict(context['members']) if by_class or by_plan else {},
+                       'dimensions': dict(context['members']),
                        'dimension_filter': ('class_of_stock_cover_shares' if by_class else
+                                            LISTED_EQUITY_FILTER if by_listing else
                                             'defined_benefit_plan_type' if by_plan else 'nondimensional_only'),
                        'location': {'fact_id': attrs.get('id'), 'start_char': frame['start_char'],
                                     'end_char': frame['end_char'], 'line': frame['line'], 'column': frame['column'],
@@ -1243,4 +1252,5 @@ def inline_facts(document):
     result.sort(key=lambda fact: (fact['instant'] or fact['end_date'] or '',
                                   fact['start_date'] or '', fact['concept'], fact['context_ref']), reverse=True)
     plans.sort(key=lambda fact: (fact['instant'] or '', fact['concept'], fact['context_ref']), reverse=True)
-    return result[:100] + plans[:MAX_PLAN_TYPE_FACTS]
+    # Never truncate away a conflicting observation and imply an unambiguous subtotal.
+    return result[:100] + plans[:MAX_PLAN_TYPE_FACTS] + (listed if len(listed) <= MAX_LISTED_EQUITY_FACTS else [])
