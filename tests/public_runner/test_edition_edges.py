@@ -42,6 +42,20 @@ class EditionEdges(unittest.TestCase):
         result = report_eval.evaluate(self.folder, 'operating', grade_sheet=first)
         self.assertEqual(result['decision'], 'hold')
 
+    def test_interrupted_update_cannot_reuse_previous_approval(self):
+        clear = dict(complete=True, quality_status='reviewed_draft', review_history=[dict(verdict='pass')])
+        self.package.save('state', clear)
+        saved = self.sheet()
+        self.assertEqual(self.review()['decision'], 'eligible for editorial review')
+        for change in [dict(review_invalidated=True), dict(artifact_blocked_observed_hashes=['private']),
+                       dict(pending_revision={'notes':'private'}), dict(external_notes_digest='private'),
+                       dict(external_notes_reviewed_digest='private')]:
+            with self.subTest(change=change):
+                self.package.save('state', dict(clear, **change))
+                self.assertNotEqual(self.sheet()['snapshot'], saved['snapshot'])
+                self.assertNotIn('private', json.dumps(report_eval._run_review(self.folder)))
+                self.assertIn('prior findings', {i['id'] for i in self.review()['issues']})
+
     def test_unfinished_checks_and_incomplete_reviews_cannot_clear_holds(self):
         previous = dict(verdict='revise', findings=[dict(severity='major')])
         for name, record in (

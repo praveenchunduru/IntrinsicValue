@@ -121,6 +121,9 @@ class InitiationTests(unittest.TestCase):
                     initiation._generate(self.folder, self.prepare(), 2)
             self.save('run-identity', self.marker)
             for challenge in ({}, dict(edition()['opposition'], opponent=' analyst a '),
+                              dict(edition()['opposition'], opponent='Analyst  A'),
+                              dict(edition()['opposition'], opponent='Analyst A\u200b'),
+                              dict(edition()['opposition'], opponent=core.MODELS['balanced'][1]+'\u200b'),
                               dict(edition()['opposition'], opponent=core.MODELS['balanced'][1])):
                 self.save('opposition', challenge)
                 with self.subTest(challenge=challenge), self.assertRaises(ValueError):

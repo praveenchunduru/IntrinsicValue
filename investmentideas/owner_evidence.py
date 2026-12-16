@@ -350,14 +350,16 @@ def verify_opening(body, record, result):
             chapter,=[r for r in record['studies']['studies'] if r['id']==path['study']]
             text=body.split('\n### '+chapter['title']+'\n',1)[1].split('\n### ',1)[0]
             original=body.split('\n## Evidence\n',1)[1].split('\n## Supporting studies\n',1)[0]
+            def printed_number(token):
+                return re.search(r'(?<![\w.,+−-])'+re.escape(token)+r'(?!\w|[.,]\d)',text) is not None
             table=study_returns(record['owner'],path)
             style=ms.Style(record['owner']['currency'])
             # The return arithmetic is checked here. Whether the study justifies
             # the earnings and multiple remains a separate reader judgement.
             return (lead.rstrip().endswith(table) and lead.count('| Annual return |')==1
                     and original.count(block)==1 and body.count(block)==1
-                    and all(style.price(x) in text for x in path['exit_price'].values())
-                    and all(f'{pe:g}×' in text for pe in path['exit_pe'].values())
+                    and all(printed_number(style.price(x)) for x in path['exit_price'].values())
+                    and all(printed_number(f'{pe:g}×') for pe in path['exit_pe'].values())
                     and '### Cash received by one shareholder' in original)
         return 'decision_path' not in record and lead.count(block)==1 and lead.rstrip().endswith(block) and lead.count('| Annual return |')==1
     except (AttributeError,IndexError,KeyError,ValueError,TypeError,ArithmeticError):

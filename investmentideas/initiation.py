@@ -395,11 +395,11 @@ def _generate(folder, data, budget):
     if marker.get('thesis_sha256') != report_eval._hash(thesis):
         raise ValueError('Missing or mismatched pre-research approval')
     started = datetime.fromisoformat(marker.get('started_at','').replace('Z','+00:00'))
-    agents = {data['opposition'].get(k,'').strip().casefold() for k in ('author','opponent')}
+    agents = {report_eval.reviewer_id(data['opposition'].get(k)) for k in ('author','opponent')}
     if (started.tzinfo is None or started>datetime.now(timezone.utc) or
             date.fromisoformat(thesis['approved_on'])>started.astimezone(timezone.utc).date()
             or len(agents)!=2 or '' in agents or not data['opposition']['text'].strip()
-            or data['opposition']['opponent'].strip().casefold()==core.MODELS['balanced'][1].casefold()):
+            or report_eval.reviewer_id(data['opposition']['opponent'])==report_eval.reviewer_id(core.MODELS['balanced'][1])):
         raise ValueError('A dated approval and independent challenge are required')
     if _snapshot(folder) != data['snapshot']:
         raise ValueError('The run changed before generation')

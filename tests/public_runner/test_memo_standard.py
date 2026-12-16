@@ -100,6 +100,12 @@ class StandardTests(unittest.TestCase):
             self.assertAlmostEqual(owner['buffered_entry'], 85)
         self.assertEqual([f['status'] for f in computed['forecasts'].values()], ['pending']*5)
 
+    def test_hidden_or_reformatted_opponent_does_not_count_as_independent(self):
+        for alias in ('Analyst A\u200b','Analyst   A','\u200b'):
+            data = edition()
+            data['opposition']['opponent'] = alias
+            self.assertHeld(data, 'opposing_case')
+
     def test_one_defect_holds_each_gate_independently(self):
         changes = {
             'thesis': lambda r: r['marker'].clear(),

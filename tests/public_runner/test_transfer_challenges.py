@@ -192,6 +192,9 @@ class TransferChallenges(unittest.TestCase):
         for old in ('$101.00', '12× earnings', owner_evidence.range_line(result), '### New evidence on customer'):
             self.assertIn(old, memo)
             self.assertFalse(owner_evidence.verify_opening(memo.replace(old, 'changed', 1), record, result))
+        for bad in ['114×', '1.14×', '-14×']:
+            self.assertFalse(owner_evidence.verify_opening(front+'## Evidence\n'+appendix.replace('14×',bad), record, result))
+        self.assertFalse(owner_evidence.verify_opening(front+'## Evidence\n'+appendix.replace('$101.00','$101.009'), record, result))
         for bad in [dict(record, study_topics={k:'customer' for k in fieldwork.CORE}),
                     {k:v for k,v in record.items() if k!='fieldwork_method'},dict(record,research='invalid')]:
             (folder/'standard.json').write_text(json.dumps(bad), encoding='utf-8')

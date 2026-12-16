@@ -86,6 +86,12 @@ def _run_review(folder):
     for key, history in (('memo_open',state.get('review_history')), ('report_open',report.get('reviews'))):
         if history:
             decisions[key]=not isinstance(history,list) or _open_review(history[-1])
+    # Invalidations win even when an interrupted save left a previous pass in
+    # the history. Do not carry the notes, hashes or revision into the export.
+    if (state.get('review_invalidated') or state.get('artifact_blocked_observed_hashes')
+            or state.get('pending_revision') or
+            state.get('external_notes_digest')!=state.get('external_notes_reviewed_digest')):
+        decisions['memo_open']=True
     return decisions
 
 
