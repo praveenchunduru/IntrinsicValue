@@ -151,7 +151,7 @@ as `## Supporting evidence`. Its first occurrence ends the argument.
 | 7. Opposing case | Copy `opposition_excerpt` from the independent challenge text and `opposition_response` from the manuscript. Address the strongest objection, including what it would change in the model. |
 | 8. Owner returns | Supply `owner` with a competing investment, probability rationale and both holding periods as described below. The evaluator recomputes each return and entry price. |
 | 9. Verdicts | Use four distinct manuscript passages in `verdicts` under `business`, `moat`, `management` and `price`. Judge the security at the quoted price separately from the business. |
-| 10. Forecasts | Record five to ten measurable `forecasts` issued on the valuation date. Keep the original targets for later scoring. |
+| 10. Forecasts | Record five to ten measurable `forecasts` on their actual issue date. Keep the original targets for later scoring. |
 
 A nonempty error list under any `standard.gates` key holds the edition.
 `standard.computed` includes unmapped pointers, argument word counts, owner
@@ -195,7 +195,10 @@ For example, one row of a fictional ledger might read as follows.
 {"id":"F0","metric":"Orders on route 1","target":100,"tolerance":2,"unit":"cases","issued":"2020-02-10","due":"2021-02-10","source":"Annual route report"}
 ```
 
-The edition audit uses `valuation_date` from `assumptions.json` as its cutoff. Later,
+The compiler sets `issued_on` to the UTC compilation date. It never backdates a
+new prediction to the model date. A later compilation makes a separate edition.
+Older records without this field use the valuation date and are held when the run
+started later. The edition audit uses this issue date as its cutoff. Later,
 call `investmentideas.memo_standard.score_forecasts(forecasts, as_of, observations)`
 with the original rows, an ISO cutoff date and separate observations containing
 `id`, `actual`, matching `unit`, `published` and `source`. Supply one observation

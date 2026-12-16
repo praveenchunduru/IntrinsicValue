@@ -93,9 +93,14 @@ def expected_owner_return(price, scenarios, *, hurdle, margin_of_safety):
     def mean(metric):
         return math.fsum(c['probability'] * metric(c) for c in cases.values())
 
+    def below_hurdle(case):
+        # Repeated discounting can put a break-even PV a few ULPs below price.
+        ceiling = case['entry_ceiling']
+        return ceiling < price and not math.isclose(ceiling, price, rel_tol=4 * years * math.ulp(1.0))
+
     dividends = [mean(lambda c: c['dividends'][t]) for t in range(years)]
     expected = owner_return(price, dividends, mean(lambda c: c['exit_price']),
                             hurdle=hurdle, margin_of_safety=margin_of_safety)
     return dict(cases=cases, expected_cashflow_return=expected,
                 mean_irr=mean(lambda c: c['irr']),
-                probability_below_hurdle=mean(lambda c: c['entry_ceiling'] < price))
+                probability_below_hurdle=mean(below_hurdle))

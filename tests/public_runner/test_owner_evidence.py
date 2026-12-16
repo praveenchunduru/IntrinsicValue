@@ -60,15 +60,31 @@ class OwnerEvidenceTests(unittest.TestCase):
             self.assertAlmostEqual(owner[h]['buffered_entry'], .85 * expected['entry_ceiling'])
             self.assertAlmostEqual(expected['alternative_wealth'], 100 * 1.10 ** int(h))
 
+    def test_consistent_returns_cannot_swap_the_case_weights(self):
+        plan,result,_=example((0,1,0))
+        alternative=build_owner_evidence(*example((0,0,1)))
+        gates=memo_standard.audit(alternative['markdown'],plan,result,
+                 dict(owner=alternative['owner']),{},{},{},{'S1','S2'})['gates']
+        self.assertEqual(len(gates['owner_returns']),2)
+
     def test_base_only_does_not_assign_odds_to_stresses(self):
         evidence = build_owner_evidence(*example((0, 1, 0)))
         self.assertIn('Zero-weight paths are stress tests', evidence['markdown'])
         for h in ('5', '10'):
             self.assertAlmostEqual(evidence['owner'][h]['irr'], .10)
+            self.assertEqual(evidence['computed'][h]['probability_below_hurdle'], 0)
             self.assertAlmostEqual(evidence['owner'][h]['buffered_entry'], 85)
             test = evidence['repricing'][h]['base']
             self.assertAlmostEqual(test['required_exit'], 100)
             self.assertAlmostEqual(test['break_even_pe'], 20)
+
+    def test_cash_flows_exactly_at_the_hurdle_do_not_count_as_misses(self):
+        plan, result, inputs = example()
+        for payout, probability in ((10, .25), (9.999999, .75)):
+            inputs['paths']['base']['dividends'] = payout
+            evidence = build_owner_evidence(plan, result, inputs)
+            for h in ('5', '10'):
+                self.assertEqual(evidence['computed'][h]['probability_below_hurdle'], probability)
 
     def test_missing_exit_only_permits_a_conditional_threshold(self):
         plan, result, inputs = example()

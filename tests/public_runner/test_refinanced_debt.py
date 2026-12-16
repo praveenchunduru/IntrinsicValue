@@ -80,3 +80,29 @@ class RefinancedDebtTests(unittest.TestCase):
             records[0]['data']['inline_facts'].append(fact('us-gaap:' + concept, 500000))
             with self.subTest(concept=concept):
                 self.assertNotIn('net_debt', canonical_reported_inputs(records)['actuals'])
+
+    def test_rejects_limited_scope_at_collection_and_archived_replay(self):
+        heading = 'Selected balance sheet data'
+        for old, new in (
+                (heading, heading + ' (excludes $3 million of current bank debt)'),
+                (heading, heading + ' for our U.S. operations only'),
+                (heading, 'International segment — ' + heading),
+                (heading, heading + '</td></tr><tr><td>Excluding short-term borrowings'),
+                ('4,321</td>', '4,321</td></tr><tr><td>Current bank debt is excluded.</td>'),
+                ('long-term basis.', 'long-term basis. This excludes our bank debt.')):
+            with self.subTest(scope=new):
+                document = DOCUMENT.replace(old, new)
+                self.assertFalse(classify(document)['classifications'])
+                # Replaying previously classified excerpts must apply the same scope test.
+                records = primary_sources()
+                data = records[0]['data']
+                declaration = data['reported_input_classifications']['financial_debt_total']
+                for i, key in enumerate(('source_excerpt', 'refinancing_excerpt')):
+                    text = html_to_text((SUMMARY, NOTE)[i].replace(old, new))
+                    data['excerpts'][i]['text'] = declaration[key] = text
+                self.assertNotIn('net_debt', canonical_reported_inputs(records)['actuals'])
+
+    def test_scope_allows_full_balance_sheet_and_cash_flow_heading(self):
+        document = DOCUMENT.replace('Selected balance sheet data',
+                                    'SELECT BALANCE SHEET AND CASH FLOW RELATED DATA:')
+        self.assertIn('financial_debt_total', classify(document)['classifications'])

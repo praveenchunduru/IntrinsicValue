@@ -5,6 +5,7 @@ import unittest
 
 from investmentideas import memo_standard, research_inputs, valuation
 from tests.public_runner.test_valuation import plan
+from tests.public_runner.test_workbook_no_operating_income import load as load_rok
 from tools.deliver_memos import load
 
 
@@ -104,6 +105,47 @@ class ResearchInputs(unittest.TestCase):
         self.assertEqual(t['history']['operating_margin']['missing_years'], ['2020'])
         h['cik'] = 1234
         self.assertEqual(len(research_inputs.trace(p, r, s, history=h)['history']['revenue_growth']['values']), 5)
+
+    def test_rok_rejected_segment_income_cannot_reenter_through_the_shorter_baseline(self):
+        p, r, s, h = [load_rok(k) for k in ('assumptions', 'valuation', 'sources', 'history')]
+        before = copy.deepcopy((s, h))
+        series = research_inputs.trace(p, r, s, history=h)['history']
+        self.assertFalse(series['operating_margin']['values'])
+        # The other two years use pretax income plus net interest expense.
+        self.assertEqual(set(series['return_on_invested_capital']['values']), {'2022', '2026'})
+        self.assertIn('2025', series['gross_margin']['values'])
+        self.assertEqual((s, h), before)
+
+    def test_rejections_require_matching_issuer_anchor_and_available_evidence(self):
+        for change in ('issuer', 'anchor', 'currency', 'future'):
+            p, r, s, h = [load_rok(k) for k in ('assumptions', 'valuation', 'sources', 'history')]
+            if change == 'issuer':
+                h['cik'] += 1
+            elif change == 'anchor':
+                h['annual']['lines']['revenue']['values']['2026'] += 1
+            elif change == 'currency':
+                h['annual']['lines']['operating_income']['unit'] = 'EUR'
+            else:
+                line = h['annual']['lines']['operating_income']
+                line['not_carried']['2025']['source']['filed'] = '2030-01-01'
+                line['face_rejected']['2025']['filed'] = '2030-01-01'
+            with self.subTest(change=change):
+                series = research_inputs.trace(p, r, s, history=h)['history']
+                self.assertIn('2025', series['operating_margin']['values'])
+
+    def test_face_replacement_is_preserved_when_fiscal_labels_differ(self):
+        p, r, s, h = [load_rok(k) for k in ('assumptions', 'valuation', 'sources', 'history')]
+        source = next(item for item in s if item.get('kind') == 'sec_facts')
+        baseline = source.get('historical_baseline') or source['data']['historical_baseline']
+        for row in baseline['rows']:
+            row['fiscal_year'] = int(row['fiscal_year_end'][:4]) - 1
+        line = h['annual']['lines']['operating_income']
+        line['not_carried'].clear()
+        line['values']['2025'] = 834200000
+        line['sources']['2025'] = dict(filed='2026-11-12', accession='replacement')
+        series = research_inputs.trace(p, r, s, history=h)['history']
+        self.assertEqual(series['operating_margin']['values'], {'2025': .1})
+        self.assertEqual(set(series['return_on_invested_capital']['values']), {'2021', '2025'})
 
     def test_revised_apple_ranks_rates_separately_from_operating_cases(self):
         p, r, s = [load('AAPL', k) for k in ('assumptions', 'valuation', 'sources')]

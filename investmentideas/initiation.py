@@ -12,7 +12,7 @@ import re
 import shutil
 import tempfile
 
-from . import core, memo_standard, owner_evidence, report_eval, research_inputs
+from . import core, inputs, memo_standard, owner_evidence, report_eval, research_inputs
 from .report_eval import load
 
 SPEC = """You are writing the investment argument for an owner who has never met the business.
@@ -23,7 +23,11 @@ over time, the counterparty's profit and the cost of winning another customer.
 Select the strategy test that best discriminates between competing explanations.
 Trace its first operating effect into a specific input, cash flow, duration and
 per-share impact. Hold other variables constant. Never add overlapping stresses.
-Explain what a holder on the opposite side gets right and where the cases part.
+Show two explanations that fit the same observed fact. Identify what would
+distinguish them and what the counterparties' records actually reveal. State how
+this changes the forecast. Grant the best opposing assumption. Does the decision
+change? If it survives, identify the second bet needed to change it. Quantify
+only what can be supported. A finding of no defensible edge is a valid result.
 Distinguish maintenance, scale, new categories, acquisitions, employee grants,
 buybacks, taxes and non-operating claims. Size any missing exposure. Address
 governance, actual capital allocation versus promises, net share count, open-market
@@ -97,6 +101,40 @@ def _snapshot(folder):
         hashlib.sha256(history.read_bytes()).hexdigest() if history.is_file() else None])
 
 
+def _issuer(data):
+    """Match the run, hypothesis, filing identity and the exact quoted share class."""
+    sources = data['sources']
+    tickers = {core.symbol(part['ticker']) for part in
+               (data['state'], data['thesis'], data['plan'], data['result']) if 'ticker' in part}
+    quote_ids = data['trace']['inputs'].get('/market_price', {}).get('sources', [])
+    quotes = [s for s in sources if s.get('kind') == 'market_snapshot' and s['id'] in quote_ids]
+    tickers.update(inputs.snapshot_entities(quotes)[0])
+    symbols, _, names = inputs.snapshot_entities(sources)
+    if not tickers:
+        tickers = symbols
+    if len(tickers) != 1:
+        raise ValueError('Missing or inconsistent ticker across the research and quote')
+    ticker = core.symbol(next(iter(tickers)))
+    if inputs.snapshot_entity_conflict(ticker, sources):
+        raise ValueError('The source register describes another issuer')
+    return ticker, next(iter(names)) if len(names) == 1 else ''
+
+
+def _preflight(folder, data):
+    """Reject broken model inputs before billing. Leave editorial questions open."""
+    ticker, _ = _issuer(data)
+    memo_standard.validate_thesis(data['thesis'], ticker)
+    quote = data['trace']['inputs'].get('/market_price', {})
+    if (quote.get('kind') != 'reported' or not report_eval._quote_day(data['plan'], data['result'])
+            or data['plan']['market_price'] <= 0):
+        raise ValueError('A verified positive quote on or before the effective DCF date is required')
+    checks = report_eval.evaluate(folder, 'operating')
+    if any(issue['area'] in ('model', 'math', 'replay', 'link') or
+           (issue['area'], issue['id']) in (('evidence', 'sources'), ('evidence', 'issuer'), ('strategy', 'source'))
+           for issue in checks['issues']):
+        raise ValueError('Resolve the model, source or strategy inconsistencies before paid generation')
+
+
 def prepare(folder, hurdle, margin):
     if not all(report_eval.finite(x) and 0 <= x < 1 for x in (hurdle, margin)):
         raise ValueError('Use explicit hurdle and buffer fractions in [0,1)')
@@ -155,13 +193,17 @@ def _opening(data, draft, owner):
     unit = plan['currency']
     cases = result['scenarios']
     prices = [v['per_share_value'] for v in cases.values()]
-    ticker = data['thesis'].get('ticker') or plan.get('ticker','')
+    ticker, issuer = _issuer(data)
+    name = ticker + (' · ' + _one(issuer) if issuer else '')
+    effective = result.get('effective_valuation_date') or result['valuation_date']
     record = dict(ticker=ticker, cruxes=[], findings=[], reported={}, evidence_heading='## Evidence',
                   owner=owner['owner'], verdicts={}, forecasts=[])
     lines = ['# '+_one(draft['headline']), '**Research draft · independent review pending**',
-             f"{ticker} · {unit} {plan['market_price']:,.2f} on {quote} · Model dated {plan['valuation_date']}",
-             f"Operating scenarios span {unit} {min(prices):,.0f} to {max(prices):,.0f} per share. "
-             f"The base case is {unit} {cases['base']['per_share_value']:,.0f}."]
+             f"{name} · {unit} {plan['market_price']:,.2f} on {quote} · DCF as of {effective} · Model dated {plan['valuation_date']}"]
+    if not report_eval._quote_day(plan, result):
+        lines.append('**The quote and DCF dates do not support a current price comparison.**')
+    lines.append(f"Operating scenarios span {unit} {min(prices):,.0f} to {max(prices):,.0f} per share. "
+                 f"The base case is {unit} {cases['base']['per_share_value']:,.0f}.")
     for key in ('thesis','market_belief','why_different','falsifier'):
         record[key] = _one(draft.get(key,''))
         lines.append(record[key])
@@ -226,9 +268,12 @@ def _evidence(data, draft, owner, record, lines):
              for key,case in scenarios.items()]
     lines.append('\n'.join(rows))
     lines.append('### What future results would settle')
-    dated = data['plan']['valuation_date']
+    dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
+    record['issued_on'] = dated
     rows = ['| Prediction | Target | Tolerance | Due | Public evidence |','|---|---:|---:|---|---|']
     for row in draft.get('forecasts',[]):
+        if 'issued' in row and row['issued'] != dated:
+            raise ValueError('The edition cannot backdate or replace a previous forecast')
         record['forecasts'].append(dict(row,issued=dated))
         cells = [row['metric'], str(row['target'])+' '+str(row['unit']),row['tolerance'],row['due'],row['source']]
         rows.append('| '+' | '.join(map(_cell,cells))+' |')
@@ -276,7 +321,7 @@ def _generate(folder, data, budget):
     if not data['thesis'] or not data['opposition'].get('text'):
         raise ValueError('Paid generation requires a pre-research thesis and challenge')
     thesis = data['thesis']
-    memo_standard.validate_thesis(thesis,thesis.get('ticker'))
+    _preflight(folder, data)
     marker = load(folder,'run-identity.json',{})
     if marker.get('thesis_sha256') != report_eval._hash(thesis):
         raise ValueError('Missing or mismatched pre-research approval')
@@ -319,10 +364,11 @@ def _generate(folder, data, budget):
 
 def build(folder, data, draft):
     from .initiation_charts import render
-    body, record, owner = compose(data,draft)
+    dated = datetime.now(timezone.utc).date().isoformat()
+    body, record, owner = compose(dict(data,issue_day=dated),draft)
     if data['snapshot'] != _snapshot(folder):
         raise ValueError('Research changed since the draft was prepared')
-    target = folder/('initiation-'+_hash(_encode([data['key'],draft]))[:16])
+    target = folder/('initiation-'+_hash(_encode([data['key'],draft,dated]))[:16])
     with tempfile.TemporaryDirectory(dir=folder) as name:
         tmp = Path(name)
         for item in report_eval.FILES+report_eval.REPORT_FILES:
@@ -332,7 +378,8 @@ def build(folder, data, draft):
         # prompts, ledger, contact information or API configuration.
         state = data['state']
         status = load(tmp,'review-status.json',{})
-        if report_eval._prior_open(folder,state) or not (state or status):
+        decisions = state.keys() - {'ticker', 'strategy_selection'}
+        if report_eval._prior_open(folder,state) or not (decisions or status):
             status['review_status'] = 'needs_review'
         core.save(tmp/'review-status.json',status)
         if state.get('strategy_selection'):

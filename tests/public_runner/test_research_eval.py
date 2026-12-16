@@ -75,6 +75,15 @@ class PackageTests(unittest.TestCase):
     def save(self,k,v):
         (self.folder/(k+'.json')).write_text(json.dumps(v),encoding='utf-8')
 
+    def test_issuer_checked_against_native_run_and_original_evidence(self):
+        self.save('state',dict(ticker='KO'))
+        baseline=ev.evaluate(self.folder,'operating')
+        self.assertFalse(any(it['id']=='issuer' for it in baseline['issues']))
+        self.save('state',dict(ticker='AAPL'))
+        switched=ev.evaluate(self.folder,'operating')
+        self.assertNotEqual(baseline['snapshot'],switched['snapshot'])
+        self.assertTrue(any(it['id']=='issuer' for it in switched['issues']))
+
     def test_trace_and_visible_change(self):
         row=self.result['strategy_effects'][0]
         self.assertEqual(row['status'],'measured')

@@ -175,12 +175,22 @@ def _report_rows(history, cutoff):
     for period in history.get('fiscal_years', []):
         year = str(period['fiscal_year'])
         row = dict(fiscal_year_start=period.get('start'), fiscal_year_end=period.get('end'),
-                   fiscal_year=year, currency=currency, filings={}, breaks=[])
+                   fiscal_year=year, currency=currency, filings={}, breaks=[], rejected=[])
         for field in ('revenue', *_RATIOS.values(), 'acquisitions'):
             line = annual['lines'].get(field, {})
+            if line.get('unit') != currency:
+                continue
+            for key in ('not_carried', 'face_rejected'):
+                decision = line.get(key, {}).get(year)
+                if not isinstance(decision, dict):
+                    continue
+                rejected_on = _date((decision.get('source') or decision).get('filed'))
+                if not rejected_on or rejected_on <= cutoff:
+                    row['rejected'].append(field)
+                    break
             source = line.get('sources', {}).get(year, {})
             filed = _date(source.get('filed'))
-            if line.get('unit') == currency and filed and filed <= cutoff:
+            if filed and filed <= cutoff:
                 row[field] = line.get('values', {}).get(year)
                 row['filings'][field] = source.get('accession')
             if int(year) in line.get('basis_breaks', []):
@@ -191,6 +201,23 @@ def _report_rows(history, cutoff):
             row['same_basis_growth'] = event.get('same_basis_growth')
             row['filings']['same_basis_growth'] = earlier.get('filing')
         yield row
+
+
+def _screen_baseline(row, rejected):
+    """A shorter companyfacts series cannot restore a rejected statement line or its ratios."""
+    if not rejected:
+        return row
+    row = row.copy()
+    for field in rejected:
+        row.pop(field, None)
+    for metric, numerator in _RATIOS.items():
+        if numerator in rejected or 'revenue' in rejected:
+            row.pop(metric, None)
+    if 'revenue' in rejected:
+        row.pop('revenue_growth', None)
+    if 'operating_income' in rejected and row.get('ebit_basis') != 'pretax income plus net interest expense':
+        row.pop('return_on_invested_capital', None)
+    return row
 
 
 def _history(plan, catalog, history, gaps):
@@ -206,14 +233,16 @@ def _history(plan, catalog, history, gaps):
         data = source.get('data') or {}
         if not isinstance(data, dict) or source.get('kind') not in ('sec_facts', 'regulatory_primary'):
             continue
+        # Check the filing history first. Only a matched report may constrain
+        # the baseline from this source, keyed by actual year-end, not FY label.
+        if (history and source.get('kind') == 'sec_facts' and history.get('cik') and
+                str(history['cik']) == str((data.get('metadata') or {}).get('cik')) and history.get('annual')):
+            candidates.append((sid, 'report-inputs/history.json', list(_report_rows(history, cutoff))))
         baseline = source.get('historical_baseline') or data.get('historical_baseline') or {}
         rows = baseline.get('rows') or []
         if rows and (_date((data.get('selection') or {}).get('as_of')) or cutoff) <= cutoff:
             candidates.append((sid, 'historical_baseline', rows))
-        if (history and source.get('kind') == 'sec_facts' and history.get('cik') and
-                str(history['cik']) == str((data.get('metadata') or {}).get('cik')) and history.get('annual')):
-            candidates.append((sid, 'report-inputs/history.json', list(_report_rows(history, cutoff))))
-    selected = {}
+    selected, rejected = {}, {}
     for sid, origin, rows in candidates:
         by_year = {}
         conflicts = set()
@@ -228,6 +257,8 @@ def _history(plan, catalog, history, gaps):
             if not re.fullmatch(r'[1-9][0-9]{3}', label) or abs(int(label) - end.year) > 1:
                 continue
             year = int(label)
+            if origin == 'historical_baseline':
+                row = _screen_baseline(row, rejected.get((sid, end.isoformat())))
             if year in by_year and row != by_year[year]:
                 conflicts.add(year)
             by_year[year] = row
@@ -240,6 +271,8 @@ def _history(plan, catalog, history, gaps):
         if (anchor and latest['fiscal_year_end'] != anchor or
                 _number(revenue) and latest.get('revenue') != revenue):
             continue
+        if origin == 'report-inputs/history.json':
+            rejected.update({(sid, row['fiscal_year_end']): row['rejected'] for row in by_year.values()})
         for metric in _METRICS:
             values, dates, filings, breaks = {}, {}, {}, []
             fields = {_RATIOS[metric], 'revenue'} if metric in _RATIOS else {metric}

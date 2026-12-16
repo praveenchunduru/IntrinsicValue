@@ -1,5 +1,6 @@
 """Offline initiation checks with a historical model and synthetic analyst decisions."""
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
 import math
@@ -37,12 +38,13 @@ class InitiationTests(unittest.TestCase):
             (self.folder / name).write_text(text, encoding='utf-8')
         self.stage = self.folder / 'initiation-stage.json'
         fixture = edition()
-        self.thesis = dict(fixture['thesis'], ticker='KO')
-        self.marker = dict(fixture['marker'], thesis_sha256=pipeline._digest(self.thesis))
+        started = datetime.now(timezone.utc)
+        self.thesis = dict(fixture['thesis'], ticker='KO', approved_on=(started.date()-timedelta(days=1)).isoformat())
+        self.marker = dict(started_at=started.isoformat(), thesis_sha256=pipeline._digest(self.thesis))
         self.save('thesis', self.thesis)
         self.save('run-identity', self.marker)
         self.save('opposition', fixture['opposition'])
-        self.save('state', dict(complete=True, quality_status='needs_review', ledger=['PRIVATE_SESSION']))
+        self.save('state', dict(ticker='KO', complete=True, quality_status='needs_review', ledger=['PRIVATE_SESSION']))
         transport = patch.object(core, 'request_json', side_effect=AssertionError('Unexpected provider request'))
         self.request = transport.start()
         self.addCleanup(transport.stop)
@@ -70,7 +72,7 @@ class InitiationTests(unittest.TestCase):
             path['basis'] = path['basis'].replace('[S1]', '[S2]')
         for forecast in draft['forecasts']:
             forecast.pop('issued')
-            forecast['due'] = '2027-02-10'
+            forecast['due'] = (datetime.now(timezone.utc).date() + timedelta(days=365)).isoformat()
         for key in ('reported', 'cruxes', 'evidence_heading', 'ticker'):
             draft.pop(key)
         cases = ('recurring_charges_margin', 'slower_volume_growth')
@@ -125,6 +127,58 @@ class InitiationTests(unittest.TestCase):
                     initiation._generate(self.folder, self.prepare(), 2)
             router.assert_not_called()
         self.assertFalse(self.stage.exists())
+
+    @patch.object(core, 'Router')
+    def test_inconsistent_issuer_blocks_billing_and_offline_mislabeling(self, router):
+        def rejected():
+            data = self.prepare()
+            with self.assertRaises(ValueError):
+                initiation._generate(self.folder, data, 2)
+            with self.assertRaises(ValueError):
+                initiation.compose(data, self.draft())
+        self.save('state', dict(ticker='AAPL', complete=True))
+        rejected()
+        wrong = dict(self.thesis, ticker='AAPL')
+        self.save('thesis', wrong)
+        self.save('run-identity', dict(self.marker, thesis_sha256=pipeline._digest(wrong)))
+        rejected()  # Even a matching run and signed thesis cannot relabel KO's sources.
+        router.assert_not_called()
+        self.assertFalse(self.stage.exists())
+
+    @patch.object(core, 'Router')
+    def test_broken_arithmetic_replay_or_quote_stops_before_provider_access(self, router):
+        for field in ('price', 'currency', 'quote'):
+            value = json.loads(self.original['valuation.json'])
+            plan = json.loads(self.original['assumptions.json'])
+            if field == 'price':
+                value['scenarios']['base']['per_share_value'] = 9999.99
+            elif field == 'currency':
+                value['currency'] = 'EUR'
+            else:
+                plan['input_dates']['market_price']['observed_at'] = '2026-11-24'
+            self.save('valuation', value)
+            self.save('assumptions', plan)
+            data = self.prepare()
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                initiation._generate(self.folder, data, 2)
+        router.assert_not_called()
+        self.assertFalse(self.stage.exists())
+
+    @patch.object(core, 'Router')
+    def test_fiscal_year_end_dcf_keeps_dates_visible_offline_and_stops_payment(self, router):
+        plan = json.loads(self.original['assumptions.json'])
+        plan.pop('valuation_timing')
+        self.save('assumptions', plan)
+        self.save('valuation', pipeline._evaluate(plan))
+        data = self.prepare()
+        with self.assertRaises(ValueError):
+            initiation._generate(self.folder, data, 2)
+        router.assert_not_called()
+        self.assertFalse(self.stage.exists())
+        body, _, _ = initiation.compose(data, self.draft())
+        self.assertIn('KO · COCA COLA CO', body)
+        self.assertIn('on 2026-11-25 · DCF as of 2025-12-31 · Model dated 2026-11-27', body)
+        self.assertIn('do not support a current price comparison', body)
 
     def provider(self, answer):
         """Exercise the real router, replacing only the two HTTP endpoints."""
@@ -217,7 +271,7 @@ class InitiationTests(unittest.TestCase):
         plan = read(folder / 'assumptions.json')
         record = read(folder / 'standard.json')
         self.assertEqual(record['forecasts'], read(folder / 'forecast-ledger.json'))
-        self.assertEqual({f['issued'] for f in record['forecasts']}, {plan['valuation_date']})
+        self.assertEqual({f['issued'] for f in record['forecasts']}, {datetime.now(timezone.utc).date().isoformat()})
         self.assertGreaterEqual(len(record['cruxes'][0]['history']), 10)
         self.assertEqual(record['reported']['/actuals/revenue']['value'], plan['actuals']['revenue'])
         rates = plan['scenarios']['base']['growth_rates']
@@ -244,6 +298,16 @@ class InitiationTests(unittest.TestCase):
         _, record, owner = initiation.compose(data, draft)
         self.assertIsNone(record['owner'])
         self.assertTrue(owner['gaps'])
+
+    def test_ticker_alone_is_not_review_and_forecasts_cannot_be_backdated(self):
+        self.save('state', dict(ticker='KO'))
+        data, draft = self.prepare(), self.draft()
+        folder, review = initiation.build(self.folder, data, draft)
+        self.assertEqual(read(folder / 'review-status.json')['review_status'], 'needs_review')
+        self.assertIn('review', {i['area'] for i in review['issues']})
+        draft['forecasts'][0]['issued'] = '2020-02-10'
+        with self.assertRaises(ValueError):
+            initiation.compose(data, draft)
 
     def test_unmatched_pointer_holds_even_when_every_number_is_covered(self):
         data, draft = self.prepare(), self.draft()

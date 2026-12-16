@@ -56,6 +56,8 @@ the package predates the current checks and has no independent grading sheet.
 python3 -m investmentideas.report_eval examples/AAPL-2026-11-06-revised --family operating
 ```
 
+Start with the [research charter](RESEARCH_CHARTER.md) for what a reader
+should understand and how an independent investor should challenge the argument.
 For a new research run, `--thesis FILE` records an approved hypothesis before research.
 The optional [initiation step](MEMO_STANDARD.md#build-an-initiation-from-a-saved-run)
 turns a completed operating-company model and analyst record into a layered draft

@@ -206,6 +206,20 @@ class StandardTests(unittest.TestCase):
                         del owner[horizon]
                     self.assertHeld(record, 'owner_returns')
 
+    def test_ledger_cannot_predate_research_or_claim_future_results(self):
+        record=edition()
+        record['marker']['started_at']='2021-02-10T08:00:00Z'
+        self.assertHeld(record,'forecasts')
+        record=edition()
+        record['marker']['started_at']='2999-02-10T08:00:00Z'
+        gates=standard.audit(**record)['gates']
+        self.assertTrue(gates['forecasts'] and gates['thesis'])
+        record=edition()
+        record['package']['issued_on']='2020-03-01'
+        for item in record['package']['forecasts']:
+            item['issued']='2020-03-01'
+        self.assertEqual(standard.audit(**record)['decision'],'review')
+
     def test_ledger_retains_targets_and_scores_only_available_observations(self):
         forecasts = edition()['package']['forecasts']
         before = copy.deepcopy(forecasts)

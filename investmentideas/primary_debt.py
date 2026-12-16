@@ -23,6 +23,10 @@ MAX_EXCERPT_CHARS = 12_000
 _NOTE = re.compile(r'Note\s+\d+[a-z]?\s*[\u2013\u2014.:-]\s*(?:Debt|Borrowings)', re.I)
 _TOTAL = re.compile(r'Total\s+(?:financial\s+)?debt', re.I)
 _SUMMARY_TOTAL = re.compile(r'Total\s+(?:financial\s+)?debt\s*\(\$\)', re.I)
+_BALANCE_HEADING = re.compile(r'select(?:ed)? balance sheet(?: and cash flow)?(?: related)? data:?', re.I)
+_LIMITED_SCOPE = re.compile(
+    r'\b(?:except|exclud(?:e[ds]?|ing)|excl|other than|apart from|only|limited to|separately|'
+    r'without|not includ(?:e[ds]?|ing))\b', re.I)
 _NONCURRENT = 'us-gaap:LongTermDebtNoncurrent'
 REFINANCED_SCOPE = 'annual_total_and_dated_commercial_paper_refinancing'
 _NARROW = re.compile(
@@ -206,7 +210,13 @@ def matches_refinanced_total(summary, note, anchor, value):
                           re.escape(dated) + ' ' + str(anchor.year) +
                           r'(?: and \d{4})?, as the Company has the ability and intent to refinance '
                           r'these Notes on a long-term basis\.', note, re.I) or
-            re.search(r'\b(?:except|excluding|other than|however|but|separately)\b', note, re.I)):
+            _LIMITED_SCOPE.search(note) or re.search(r'\b(?:however|but)\b', note, re.I)):
+        return False
+    # Check the whole heading before flattening table rows. A segment or
+    # geographic qualifier can otherwise be mistaken for consolidated scope.
+    headings = [' '.join(line.split()) for line in summary.splitlines()
+                if re.search(r'\bselect(?:ed)?\s+balance\s+sheet\b', line, re.I)]
+    if len(headings) != 1 or not _BALANCE_HEADING.fullmatch(headings[0]):
         return False
     # Only the first, explicitly dated annual column. The scale comes from
     # this table, independently of the scale used by the inline fact.
@@ -215,7 +225,8 @@ def matches_refinanced_total(summary, note, anchor, value):
                       r'(?: (?:19|20)\d{2})+ \(In (thousands|millions)(?:, except [^()]+)?\)', summary, re.I)
     totals = list(re.finditer(_SUMMARY_TOTAL.pattern + r' ([\d,]+)(?= |$)', summary, re.I))
     if (not header or re.search(r'\b(?:debt|borrowings)\b', header.group(), re.I) or len(totals) != 1 or
-            not re.search(r'\bselect(?:ed)? balance sheet\b', summary[:totals[0].start()], re.I)):
+            headings[0] not in summary[header.end():totals[0].start()] or
+            _LIMITED_SCOPE.search(summary, header.end())):
         return False
     from .research import _inline_number
     scale = '3' if header[1].lower() == 'thousands' else '6'

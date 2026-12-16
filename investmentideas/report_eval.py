@@ -60,7 +60,7 @@ def _run_review(folder):
     """Read only review and strategy decisions from native runs. Never export session data."""
     state = load(folder, 'state.json', {})
     report = state.get('report') or {}
-    decisions = {k: state[k] for k in ('strategy_selection', 'quality_status', 'report_final', 'complete')
+    decisions = {k: state[k] for k in ('ticker','strategy_selection', 'quality_status', 'report_final', 'complete')
                  if k in state}
     if report:
         decisions['report'] = {k: report[k] for k in ('status', 'final', 'open_findings') if k in report}
@@ -346,6 +346,13 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
     for key in sorted(set(_model_refs(plan))):
         check('evidence','assumptions/'+key,key in ids,'Model input reference missing from register')
     primary=strategy.source_ids(sources)
+    from .inputs import snapshot_entity_conflict
+    labels=[x['ticker'] for x in (state,plan,result,load(folder,'thesis.json',{}),
+                                load(folder,'standard.json',{})) if isinstance(x,dict) and 'ticker' in x]
+    if labels:
+        check('evidence','issuer',all(isinstance(k,str) and k.strip() and k==labels[0] for k in labels)
+              and not snapshot_entity_conflict(labels[0],sources),
+              'Ticker disagrees with the saved research, valuation or source identity')
     check('evidence','primary',bool((primary | documents) & refs),'No primary filing or issuer reference identified')
     check('model','plan',isinstance(plan,dict) and bool(plan),'Missing plan')
     check('model','calculation',isinstance(result,dict) and bool(result),'Missing model')

@@ -160,7 +160,7 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
         validate_thesis(thesis,package['ticker'])
         digest=hashlib.sha256(json.dumps(thesis,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         started=datetime.fromisoformat(marker['started_at'].replace('Z','+00:00'))
-        need('thesis',marker.get('thesis_sha256')==digest and started.tzinfo is not None
+        need('thesis',marker.get('thesis_sha256')==digest and started.tzinfo is not None and started<=datetime.now(timezone.utc)
              and date.fromisoformat(thesis['approved_on'])<=started.astimezone(timezone.utc).date(),
              'No matching pre-research approval')
         opening=re.split(r'^## ',body,maxsplit=1,flags=re.M)[0]
@@ -244,6 +244,14 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
              'Show the alternative investment and basis for joint scenario weights')
         for horizon in (5,10):
             item=owner[str(horizon)]
+            mix={row['name']:row['probability'] for row in item['scenarios']}
+            aligned=len(mix)==len(item['scenarios'])
+            for model in (plan,result):
+                paths=model.get('scenarios') or {}
+                if model.get('model') or any('probability' in p for p in paths.values()):
+                    expected={name:case['probability'] for name,case in paths.items()}
+                    aligned=aligned and mix==expected
+            need('owner_returns',aligned,'Reconcile '+str(horizon)+'-year shareholder probabilities with operating cases')
             r=expected_owner_return(plan['market_price'],item['scenarios'],hurdle=owner['hurdle'],
                                     margin_of_safety=owner['margin_of_safety'])
             calculated=r['expected_cashflow_return']
@@ -260,9 +268,15 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
          ('business','moat','management','price')})==4,
          'Give distinct judgments on business, moat, management and price')
     try:
-        computed['forecasts']=score_forecasts(package['forecasts'],plan['valuation_date'])
-        need('forecasts',all(r['issued']==plan['valuation_date'] for r in package['forecasts']),
+        issued=package.get('issued_on',plan['valuation_date'])
+        day=date.fromisoformat(issued)
+        computed['forecasts']=score_forecasts(package['forecasts'],issued)
+        need('forecasts',date.fromisoformat(plan['valuation_date'])<=day<=datetime.now(timezone.utc).date()
+             and all(r['issued']==issued for r in package['forecasts']),
              'Forecast ledger must use this edition date')
+        if isinstance(marker,dict) and marker.get('started_at'):
+            run=datetime.fromisoformat(marker['started_at'].replace('Z','+00:00'))
+            need('forecasts',day>=run.astimezone(timezone.utc).date(),'Forecast predates the research')
     except errors:
         gates['forecasts'].append('Five to ten dated, measurable predictions required')
     return dict(gates=gates,computed=computed,decision='hold' if any(gates.values()) else 'review')
