@@ -62,6 +62,9 @@ TOPICS = {
                        rf'\b(?:sells?|sold|sale of|transfer(?:red|s)?)\b{_NEAR}\breceivables?\b'),
     'trade_finance': (r'supplier (?:financ|credit)|reverse factor|supply.chain financ|'
                       r'vendor (?:allowance|financ|credit)|extended payment term|trade payable'),
+    'parent_cash': (r'holding company (?:dependent|with no operation)|structurally (?:junior|subordinat\w*)|'
+                    r'(?:subsidiar(?:y|ies)|affiliates?).{0,65}(?:pay dividends|transfer funds|make distributions)|'
+                    r'(?:trapped|restricted) cash|upstream (?:funds|payments|dividends)|subsidiary guarantees'),
     'funding': r'leverage ratio|fixed.charge coverage|springing covenant|undrawn|borrowing base|commercial paper|cross.default|letters? of credit|principal maturities|revolving credit',
     'ratings': r'credit rating|rating agenc|rating outlook|expected ratings|affirmed.{0,32}rating|moody.s|fitch ratings|standard . poor|spread to benchmark',
     'supply': (r'sole.source|single.source|supplier concentration|key supplier|principal supplier|'
@@ -79,6 +82,8 @@ Obligations: RPO maturity and conversion, cancellability and cash costs. Separat
 prepayments, deferred revenue and orders. If immaterial show why from revenue recognition.
 Commitments: quantify lease, take-or-pay, construction, litigation, tax, pension, restricted
 cash, guarantees or JV obligations that matter. Reconcile amounts already in the statements.
+Match debt to its actual obligor. Test transfer limits, guarantees and structural priority. Show the
+minimum transferable cash needed to meet obligations if parent liquidity is unknown.
 Private_credit: trace borrower, private lender or financed customer and counterparty channels.
 Check direct lending, funds, special entities, PIK, collateral, floating rate, redemption,
 related party, receivable and supplier financing risk as applicable. Bank or trade credit
@@ -267,7 +272,7 @@ def review(sources,credit,coverage,cutoff):
     scanned=set()
     fingerprints=set()
     for row in docs:
-        if not isinstance(row,dict) or not row.get('scanned') or row.get('duplicate'):
+        if not isinstance(row,dict) or row.get('scanned') is not True or row.get('duplicate'):
             continue
         sid=row.get('source')
         stamp=row.get('published')

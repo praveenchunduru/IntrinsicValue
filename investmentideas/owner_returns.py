@@ -27,13 +27,19 @@ def _irr(price, receipts):
         return 0.0
     # At gross >= 1 each receipt discounts at least once.
     low, high = 0., max(1., total / price)
-    for _ in range(80):
-        mid = (low + high) / 2
+    if not math.isfinite(high):
+        raise ValueError('Wealth to price ratio is outside the supported range.')
+    # Large payoffs late in the holding period can require more than 80
+    # halvings. Stop when the next midpoint is no longer representable.
+    for _ in range(1100):
+        mid = (low + high) / 2 if high <= 1e307 else low + (high-low)/2
+        if mid == low or mid == high:
+            break
         if _pv(receipts, mid) > price:
             low = mid
         else:
             high = mid
-    return (low + high) / 2 - 1
+    return ((low + high) / 2 if high <= 1e307 else low + (high-low)/2) - 1
 
 
 def owner_return(price, dividends, exit_price, *, hurdle, margin_of_safety):
@@ -53,9 +59,14 @@ def owner_return(price, dividends, exit_price, *, hurdle, margin_of_safety):
     years = len(dividends)
     receipts = list(dividends)
     receipts[-1] += exit_price
-    wealth = math.fsum(receipts)
-    ceiling = _pv(receipts, 1 + hurdle)
-    factor = (1 + hurdle)**years
+    try:
+        wealth = math.fsum(receipts)
+        ceiling = _pv(receipts, 1 + hurdle)
+        factor = (1 + hurdle)**years
+    except OverflowError as exc:
+        raise ValueError('Wealth exceeds the supported numerical range.') from exc
+    if not all(map(math.isfinite, (wealth, wealth/price, price*factor, ceiling*factor))):
+        raise ValueError('Wealth exceeds the supported numerical range.')
     return dict(years=years, price=price, dividends=list(dividends), exit_price=exit_price,
                 cashflows=[-price] + receipts, irr=_irr(price, receipts),
                 idle_wealth=wealth, idle_cagr=(wealth/price)**(1/years) - 1,

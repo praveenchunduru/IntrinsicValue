@@ -130,7 +130,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_cli_default_and_preview_cannot_spend(self):
         (self.folder/'memo.md').write_text('Public text. No outside calls.')
-        for args in [[],['--jev-preview']]:
+        for args in [[],['--jev-preview'],['--jev-prose','--jev-preview']]:
             stdout=io.StringIO()
             with patch('sys.argv',['report_eval',str(self.folder),'--require-ready']+args), \
                     patch('sys.stdout',stdout),patch.object(audit,'review') as live, \
@@ -138,4 +138,25 @@ class ReviewTests(unittest.TestCase):
                 ev.main()
             live.assert_not_called()
             self.assertEqual(exit_status.exception.code,2)
-            self.assertEqual('jev_preview' in json.loads(stdout.getvalue()),bool(args))
+            result=json.loads(stdout.getvalue())
+            self.assertEqual('jev_preview' in result,bool(args))
+            if '--jev-prose' in args:
+                self.assertEqual([len(p['ids']) for p in result['jev_preview']['packets']],[3,7])
+
+    def test_prose_public_example_is_two_independent_readings_even_in_cache(self):
+        from investmentideas import editorial
+        example=Path(__file__).resolve().parents[2]/'examples'/'AAPL-2026-11-06-revised'
+        self.bundle=editorial.preview((example/'memo.md').read_text(encoding='utf-8'), 'snap')
+        result=self.run_review()
+        self.assertEqual(len(result['rows']),10)
+        self.assertEqual(len(self.requests),2)
+        lead, argument = [r['state']['excerpts'] for r in self.requests]
+        opening=''.join(lead.values())
+        full=''.join(argument.values())
+        self.assertIn('House decision at the snapshot quote',opening)
+        self.assertNotIn('## Business economics',opening)
+        self.assertIn('## Business economics',full)
+        for heading in ('## Executable valuation','## Source register','## Review status'):
+            self.assertNotIn(heading,full)
+        self.assertEqual(self.run_review()['additional_usd'],0)
+        self.assertEqual(len(self.requests),2)

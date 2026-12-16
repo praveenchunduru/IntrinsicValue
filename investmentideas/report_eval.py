@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import re
+import unicodedata
 
 from . import strategy, strategy_effects
 from .memo_standard import audit, manuscript_text
@@ -50,10 +51,27 @@ def _hash(x):
     return hashlib.sha256(json.dumps(x,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
+def reviewer_id(name):
+    """Ignore formatting controls, composition, case and spacing in a reviewer identity."""
+    if not isinstance(name, str):
+        return ''
+    # Variation selectors and the combining grapheme joiner can be invisible
+    # without belonging to Cf. Keep visible accents and ordinary word breaks.
+    plain=re.sub('[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f'
+                 '\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]', '', name)
+    plain=''.join(c for c in plain if c.isspace() or unicodedata.category(c) not in ('Cf','Cc','Cs'))
+    return ' '.join(unicodedata.normalize('NFKC',plain).casefold().split())
+
+
 def _open_review(review):
-    return (review.get('verdict') in ('fail','revise') or any(
-        f.get('severity') in ('blocker','major')
-        for key in ('findings','computed_text_findings') for f in review.get(key,[])))
+    if not isinstance(review,dict) or review.get('verdict') != 'pass':
+        return True
+    for key in ('findings','computed_text_findings'):
+        fields = review.get(key, [])
+        if not isinstance(fields,list) or any(not isinstance(f,dict) or
+                reviewer_id(f.get('severity')) in ('blocker','major') for f in fields):
+            return True
+    return False
 
 
 def _run_review(folder):
@@ -62,13 +80,22 @@ def _run_review(folder):
     report = state.get('report') or {}
     decisions = {k: state[k] for k in ('ticker','strategy_selection', 'quality_status', 'report_final', 'complete')
                  if k in state}
+    if not isinstance(report,dict):
+        decisions['report_open']=True
+        report={}
     if report:
         decisions['report'] = {k: report[k] for k in ('status', 'final', 'open_findings') if k in report}
     # Older findings may have been resolved in a later iteration. A stale
     # summary must not conceal the latest review's outstanding findings.
     for key, history in (('memo_open',state.get('review_history')), ('report_open',report.get('reviews'))):
         if history:
-            decisions[key]=_open_review(history[-1])
+            decisions[key]=not isinstance(history,list) or _open_review(history[-1])
+    # Invalidations win even when an interrupted save left a previous pass in
+    # the history. Do not carry the notes, hashes or revision into the export.
+    if (state.get('review_invalidated') or state.get('artifact_blocked_observed_hashes')
+            or state.get('pending_revision') or
+            state.get('external_notes_digest')!=state.get('external_notes_reviewed_digest')):
+        decisions['memo_open']=True
     return decisions
 
 
@@ -193,7 +220,7 @@ def score(rows,body,grade_sheet,digest,check):
     if not isinstance(grade_sheet,dict) or grade_sheet.get('snapshot')!=digest:
         raise ValueError('Review does not match this frozen package, rubric, manuscript and model family')
     graders=[grade_sheet.get(k) for k in ('author','reviewer')]
-    names=[x.strip().casefold() for x in graders if isinstance(x,str) and x.strip()]
+    names=[reviewer_id(x) for x in graders if reviewer_id(x)]
     check('judge','independence',len(set(names))==2,'Record distinct author and reviewer identities')
     items=grade_sheet.get('grades')
     if not isinstance(items,list) or any(not isinstance(x,dict) for x in items):
@@ -214,15 +241,16 @@ def score(rows,body,grade_sheet,digest,check):
         if value is not None and not isinstance(value,str):
             raise ValueError('Expected a text grade for '+key)
         anchor,note=entry.get('anchor',''),entry.get('note','')
-        if not (value in ('met','partial','fail','na') and isinstance(note,str) and len(note.strip())>=12
-                and isinstance(anchor,str) and 10<=len(anchor.strip())<=200 and anchor in body):
+        if not (value in ('met','partial','fail','na') and isinstance(note,str) and len(reviewer_id(note))>=12
+                and isinstance(anchor,str) and 10<=len(reviewer_id(anchor)) and len(anchor.strip())<=200 and anchor in body):
             missing.append(key)
             value='unverified'
+        if value != 'unverified':
+            anchors.add(reviewer_id(anchor))
         if value in ('met','na'):
-            receipt = tuple(' '.join(x.casefold().split()) for x in (anchor, note))
+            receipt = tuple(reviewer_id(x) for x in (anchor, note))
             check('judge',key,receipt not in receipts,'Duplicate evidence and rationale. Explain this criterion separately.')
             receipts.add(receipt)
-            anchors.add(receipt[0])
         counts=domains.setdefault(r['domain'],Counter())
         counts[value]+=1
         if r['critical']:
@@ -292,16 +320,21 @@ def _prior_open(folder, state):
     record = load(folder, 'review-status.json', {})
     report = state.get('report') or {}
     checks = load(folder, 'report-checks.json', {})
-    return (record.get('memo_open') or record.get('report_open') or record.get('report_final') is False
-            or record.get('review_status') in ('unresolved_findings','needs_review','computed_text_open')
-            or any(_open_review(record.get(k) or {}) for k in ('memo','report'))
+    if (not isinstance(record,dict) or not isinstance(checks,dict)
+            or not isinstance(checks.get('checks',[]),list)):
+        return True
+    return (record.get('memo_open') or record.get('report_open') or record.get('report_final', True) is not True
+            or any(k in record and record[k] not in ('pass','reviewed','final','reviewed_draft')
+                   for k in ('review_status','report_status','memo_status','quality_status'))
+            or any(k in record and _open_review(record[k]) for k in ('memo','report'))
             or state.get('memo_open') or state.get('report_open')
-            or state.get('quality_status') in ('unresolved_findings','needs_review','in_progress','missing_valuation','budget_paused')
-            or state.get('report_final') is False or state.get('complete') is False
-            or report.get('open_findings') or report.get('final') is False
-            or report.get('status') in ('unresolved_findings','computed_text_open','needs_review','not_final','in_review')
-            or checks.get('status') in ('not_final','in_review')
-            or any(r.get('severity') in ('blocker','major') for r in checks.get('checks', [])))
+            or ('quality_status' in state and state['quality_status'] not in ('reviewed_draft','reviewed','final'))
+            or state.get('report_final', True) is not True or state.get('complete', True) is not True
+            or report.get('open_findings') or report.get('final', True) is not True
+            or ('status' in report and report['status'] not in ('reviewed','final'))
+            or ('status' in checks and checks['status'] not in ('final','pass'))
+            or any(not isinstance(r,dict) or reviewer_id(r.get('severity')) in ('blocker','major')
+                   for r in checks.get('checks', [])))
 
 
 def _model_refs(node, bound=False):
@@ -352,8 +385,28 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
         check('evidence',key,key in ids or key in documents,'Reference missing from register')
     for key in sorted(set(_model_refs(plan))):
         check('evidence','assumptions/'+key,key in ids,'Model input reference missing from register')
-    primary=strategy.source_ids(sources)
-    from .inputs import snapshot_entity_conflict
+    from .risk_review import _primary
+    try:
+        timely, primary = _primary(sources, plan['valuation_date'])
+    except (KeyError, ValueError, TypeError):
+        timely, primary = set(), set()
+    for key in sorted((refs | set(_model_refs(plan))) & set(ids) - timely):
+        check('evidence',key,False,'Evidence unavailable or ambiguously dated at the model cutoff')
+    from .inputs import snapshot_entity_conflict, operating_company_gate, snapshot_entities, _cik
+    _, registrants, _ = snapshot_entities(sources)
+    if registrants:
+        for source in sources:
+            if source.get('kind') not in ('filing_supplement','sec_filing','issuer_release'):
+                continue
+            match = re.match(r'https?://(?:www\.)?sec\.gov/archives/edgar/data/(\d+)/',
+                             str(source.get('url')),re.I)
+            if match and _cik(match[1]) not in registrants:
+                check('evidence','issuer',False,'The SEC archive path points to a different issuer')
+    if family=='operating':
+        gate=operating_company_gate(sources,{})
+        if gate['financial_institution'] or gate['sic']=='6798':
+            route={'bank':'bank','insurer':'insurance'}.get(gate['financial_institution'],'reit')
+            check('model','issuer family',False,FAMILIES[route])
     labels=[x['ticker'] for x in (state,plan,result,load(folder,'thesis.json',{}),
                                 load(folder,'standard.json',{})) if isinstance(x,dict) and 'ticker' in x]
     if labels:
@@ -402,11 +455,76 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
     assessment=score(rows,body,grade_sheet,digest,check)
     check('judge','complete',assessment['status']=='recorded','Missing evidence-backed independent grades')
     details={}
-    if require_ready or (folder/'standard.json').is_file():
+    from .complete_edition import HEADER, REVISION, verify, verify_revision
+    if require_ready or (folder/'standard.json').is_file() or HEADER in body or REVISION in body:
         record=load(folder,'standard.json',{})
+        if isinstance(record,dict) and any(k in record for k in ('studies','strategy_revision','asset_review')):
+            status = load(folder,'review-status.json',{})
+            check('review','parent receipt',isinstance(status,dict) and bool(
+                    set(status) & {'review_status','quality_status','memo','report','report_status','memo_status'}),
+                  'An assembled edition needs its parent review status')
+        if isinstance(record,dict) and ('studies' in record or HEADER in body):
+            check('evidence','supporting studies',verify(body,record.get('studies')),
+                  'Study text or order differs from the assembled edition')
+        manifest=record.get('studies') if isinstance(record,dict) else None
+        chapters=manifest.get('studies') if isinstance(manifest,dict) else None
+        generated=isinstance(chapters,list) and any(
+            isinstance(row,dict) and str(row.get('id','')).startswith(('model-','field-','cash-record'))
+            for row in chapters)
+        from . import fieldwork
+        if isinstance(record,dict) and (set(record)&{'research','fieldwork','operating_checks','fieldwork_method','activity'} or generated):
+            check('evidence','research replay',fieldwork.verify(folder,body,plan,result,sources,record),
+                  'Computed or attributed research differs from the verified evidence and model')
+        if isinstance(record,dict) and ('fieldwork_method' in record or 'research' in record or generated):
+            structured=record.get('fieldwork',{})
+            substantive={k for k,r in structured.items() if isinstance(r,dict) and 'case' in r} if isinstance(structured,dict) else set()
+            missing=set(fieldwork.CORE)-substantive
+            receipt=record.get('research')
+            computed=receipt.get('generated') if isinstance(receipt,dict) else None
+            supplied={c.get('id') for c in chapters if isinstance(c,dict) and isinstance(c.get('id'),str)
+                      and c['id'] not in computed} if isinstance(chapters,list) and isinstance(computed,list) else set()
+            mapping=record.get('study_topics')
+            method=record.get('fieldwork_method')
+            if method=='external studies':
+                missing={k for k in fieldwork.CORE if not isinstance(mapping,dict)
+                         or not isinstance(mapping.get(k),str) or mapping[k] not in supplied}
+            check('evidence','operating research',
+                  (method=='structured' and not missing) or
+                  (method=='external studies' and not missing and
+                   len({mapping[k] for k in fieldwork.CORE})==len(fieldwork.CORE)),
+                  'Use separate supported studies or sourced findings for the core topics. Missing: '+', '.join(sorted(missing)))
+        if isinstance(record,dict) and ('presentation' in record or 'research' in record or '| Annual return | Entry after ' in body):
+            from .owner_evidence import verify_opening
+            check('standard','decision table',record.get('presentation') in (2,3) and verify_opening(body,record,result),
+                  'Check the operating range and owner comparison on the decision page')
+        if isinstance(record,dict) and 'asset_review' in record:
+            from .research_inputs import nonoperating_bound
+            try:
+                a=record['asset_review']
+                replayed=nonoperating_bound(plan,result,sources,folder,analyst=a['analyst'],
+                                            rationale=a['rationale'],evidence=a['evidence'])
+                ok=(replayed==a and a['statement'] in body and any(
+                    set(a['inputs'])<=set(row['inputs']) and set(a['sources'])<=set(row['sources'])
+                    for row in record['findings']))
+            except (KeyError,TypeError,ValueError,OSError,AttributeError,ArithmeticError):
+                ok=False
+            check('evidence','asset sensitivity',ok,'Cannot reproduce the attributed asset assumption and its upper sensitivity')
+        if isinstance(record,dict) and ('strategy_revision' in record or REVISION in body):
+            check('strategy','later test',verify_revision(body,record,result,plan,load(folder,'selection.json',{})),
+                  'Later hypothesis, timing, monitoring or attribution differs from the edition')
+        if isinstance(record,dict) and isinstance(record.get('owner'),dict) and 'path_basis' in record['owner']:
+            from .owner_evidence import verify_table
+            # Pre-existing editions stored sale inputs only in the separate analyst record.
+            legacy = {}
+            if 'paths' not in record['owner']:
+                legacy = load(folder,'analyst.json',{})
+            check('standard','owner_returns',verify_table(body,record,primary,plan,result,timely,legacy),
+                  'Owner identity, assumptions or displayed receipts differ from the scenario paths')
         standard=audit(body,plan,result,record,load(folder,'thesis.json',{}),
                        load(folder,'run-identity.json',{}),load(folder,'opposition.json',{}),
                        {key for key in ids if isinstance(key,str) and key.strip()})
+        from . import editorial
+        details['editorial']=editorial.review(body)
         details['standard']=standard
         for gate,errors in standard['gates'].items():
             check('standard',gate,not errors,' '.join(errors))
@@ -425,6 +543,9 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
         groups=risk_package.analyze(plan,result,sources,record,texts)
         risks=risk_package.verify(body,record,groups,sources,plan.get('valuation_date') if isinstance(plan,dict) else None)
         details['risk']={'decision':'hold' if risks else 'review','issues':risks}
+        for name in ('competition','constraints'):
+            if groups[name].get('computed'):
+                details['risk'][name]=groups[name]['computed']
         check('risk','capital impairment',not risks,' '.join(risks))
     if digest!=snapshot(folder,family,manuscript):
         raise ValueError('Run changed during audit')
@@ -447,7 +568,7 @@ def main():
     args=p.parse_args()
     try:
         if args.sheet:
-            if args.jev_preview or args.jev_public_digest is not None or args.jev_cache or args.jev_budget is not None or args.require_ready or args.grades:
+            if args.jev_prose or args.jev_preview or args.jev_public_digest is not None or args.jev_cache or args.jev_budget is not None or args.require_ready or args.grades:
                 raise ValueError('Generate the blank sheet separately from evaluation')
             form=dict(snapshot=snapshot(args.folder,args.family,args.manuscript),author='',reviewer='',
                       grades=[dict(r,grade='',anchor='',note='') for r in criteria()])

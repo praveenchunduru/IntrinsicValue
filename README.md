@@ -66,6 +66,8 @@ For a saved run, the evaluator's `--sheet` prepares the independent review and
 `--require-ready` enforces ten additional checks and a separate capital impairment review.
 The [credit and supply-chain workflow](MEMO_STANDARD.md#trace-the-risk-to-one-share)
 collects recent SEC filings and accepts public presentations and rating records.
+Use the [complete research guide](docs/complete-research.md) for operating studies,
+the two prose reviews, checked PDF output and independent review of prior findings.
 See the [memo standard](MEMO_STANDARD.md)
 for the required analyst records, exit codes and optional Jev preview.
 

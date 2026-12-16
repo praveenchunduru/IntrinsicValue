@@ -2,7 +2,7 @@
 from __future__ import annotations
 import re
 
-from . import credit_files, owner_risk, risk_review, supply_chain
+from . import competition, constraints, credit_files, owner_risk, risk_review, supply_chain
 
 
 def analyze(plan,result,sources,record,texts=None):
@@ -14,6 +14,10 @@ def analyze(plan,result,sources,record,texts=None):
             sources,record.get('credit'),record.get('coverage'),plan['valuation_date'])),
         ('supply','Where delivery could break down',lambda:supply_chain.review(
             plan,result,sources,record.get('supply_chain'),texts,issued_on=issued)),
+        ('competition','Who could take the next order',lambda:competition.review(
+            plan,result,sources,record.get('competition'),issued_on=issued)),
+        ('constraints','What limits growth and who bears the cost',lambda:constraints.review(
+            plan,result,sources,record.get('constraints'),issued_on=issued)),
         ('owner','What an owner stands to lose',lambda:owner_risk.analyze(plan,result,record.get('owner')))):
         try:
             part=method()
@@ -21,6 +25,8 @@ def analyze(plan,result,sources,record,texts=None):
             if not part.get('markdown'):
                 problems=problems+['No risk evidence presented']
             groups[key]=dict(title=title,issues=problems,markdown=part.get('markdown',''))
+            if 'computed' in part:
+                groups[key]['computed']=part['computed']
         except (ArithmeticError,AttributeError,TypeError,KeyError,IndexError,ValueError):
             groups[key]=dict(title=title,issues=['Invalid risk evidence'],markdown='')
     return groups

@@ -7,8 +7,11 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date
+from decimal import Decimal, ROUND_CEILING
+import hashlib
 import json
 import math
+from pathlib import Path
 import re
 
 from . import inputs, memo_standard, strategy_effects
@@ -98,6 +101,138 @@ def _input_map(plan, catalog, monitors):
     return records
 
 
+def _other_assets(facts, filing, folder, pinned, cutoff):
+    """Reconcile the two 'other' lines to a classified balance sheet from one annual filing."""
+    from . import research
+
+    meta = filing['data']['metadata']
+    cik = inputs._cik(meta['cik'])
+    bridge = pinned['nonoperating_assets_bridge']
+    day, currency = bridge['as_of'], bridge['currency']
+    filed, accession = meta['filingDate'], meta['accessionNumber']
+    if (not cik or inputs._cik(facts['data']['metadata']['cik']) != cik or
+            facts['kind'] != 'sec_facts' or filing['kind'] != 'sec_filing' or
+            any(s.get('source_tier') != 'regulatory_primary' for s in (facts, filing)) or
+            meta['form'] not in inputs.ANNUAL_REPORT_FORMS or meta['reportDate'] != day or
+            not _date(day) <= _date(filed) <= cutoff or not re.fullmatch(r'\d{10}-\d\d-\d{6}', accession) or
+            filing['url'] != f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{meta['primaryDocument']}" or
+            facts['url'] != f'https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json'):
+        raise ValueError('Require SEC Companyfacts and the matching dated primary annual filing')
+    name = f"sources_raw/{facts['id']}.json"
+    path = folder / name
+    if (facts['archive'].replace('\\', '/') != name or path.is_symlink() or path.parent.is_symlink()
+            or not path.is_file() or path.stat().st_size > research.MAX_DOCUMENT_BYTES):
+        raise ValueError('Require the archived SEC Companyfacts payload')
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != facts['archive_sha256']:
+        raise ValueError('Companyfacts checksum mismatch')
+    payload = json.loads(raw)
+    canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    if (inputs._cik(payload['cik']) != cik or
+            hashlib.sha256(canonical).hexdigest() != facts['data']['canonical_payload_sha256']):
+        raise ValueError('Companyfacts issuer or normalized payload mismatch')
+    tags = payload['facts']['us-gaap']
+
+    def observations(tag):
+        return [r for r in tags.get(tag, {}).get('units', {}).get(currency, [])
+                if 'start' not in r and r['end'] == day and _date(r['filed']) <= cutoff]
+
+    # Search beyond the bounded fact selection. Do not override a reported
+    # investment, including an explicit zero or a conflicting later filing.
+    if any(observations(tag.split(':')[1]) for tag in bridge['concepts_looked_for']):
+        raise ValueError('Reconcile reported investment concepts before assuming a zero add-back')
+    current = ('CashAndCashEquivalentsAtCarryingValue', 'AccountsReceivableNetCurrent',
+               'NontradeReceivablesCurrent', 'InventoryNet', 'OtherAssetsCurrent')
+    long_term = ('PropertyPlantAndEquipmentNet', 'OperatingLeaseRightOfUseAsset', 'Goodwill', 'OtherAssetsNoncurrent')
+    values = {}
+    for tag in (*current, *long_term, 'AssetsCurrent', 'Assets', 'InvestmentsFairValueDisclosure'):
+        rows = observations(tag)
+        if not rows:
+            continue
+        value = rows[0]['val']
+        if (not any(r['accn'] == accession and r['filed'] == filed and r['form'] == meta['form'] for r in rows)
+                or any(type(r['val']) is not int or r['val'] != value or value < 0 for r in rows)):
+            raise ValueError('Missing or conflicting annual balance for ' + tag)
+        values[tag] = value
+    cash = pinned['net_debt_bridge']
+    if (set(cash['cash_components']) != {'cash_and_cash_equivalents'} or
+            values[current[0]] != cash['selected_cash_and_nonoperating_investments'] or
+            facts['id'] not in cash['cash_components']['cash_and_cash_equivalents']['source_refs'] or
+            sum(values[k] for k in current if k in values) != values['AssetsCurrent'] or
+            sum(values[k] for k in long_term if k in values) + values['AssetsCurrent'] != values['Assets']):
+        raise ValueError('Other assets do not reconcile to selected cash and the full balance sheet')
+    amount = values['OtherAssetsCurrent'] + values['OtherAssetsNoncurrent']
+    if amount <= 0 or values.get('InvestmentsFairValueDisclosure', 0) > amount:
+        raise ValueError('Other assets cannot support this carrying-value stress')
+    return values, amount
+
+
+def nonoperating_bound(plan, result, sources, folder, *, analyst, rationale, evidence):
+    """Support a finding about an assumed zero add-back without certifying a reported zero.
+
+    Supply the SEC Companyfacts and annual filing IDs as evidence['facts'] and
+    evidence['filing'], plus exact filing passages in evidence['excerpts']. The
+    analyst must explain why the balances are excluded. The sensitivity assumes
+    both other-asset lines are incremental at book value, with no offsetting
+    claim. A reviewer must judge the inference and scope of that bound.
+    """
+    from . import credit_files, risk_review, valuation
+
+    if (not isinstance(analyst, str) or not analyst.strip() or not isinstance(rationale, str)
+            or len(rationale.strip()) < 12):
+        raise ValueError('Name the analyst and explain the treatment of other assets')
+    if not isinstance(evidence, dict) or set(evidence) != {'facts', 'filing', 'excerpts'}:
+        raise ValueError('Supply both SEC source IDs and the supporting filing excerpts')
+    try:
+        cutoff = _date(plan['valuation_date'])
+        _, primary = risk_review._primary(sources, cutoff)
+        catalog = {s['id']: s for s in sources if s['id'] in primary}
+        facts, filing = catalog[evidence['facts']], catalog[evidence['filing']]
+        pinned = inputs.canonical_reported_inputs(sources, currency=plan['currency'], as_of=plan['valuation_date'])
+        keys = ('actuals', 'source_refs', 'input_dates', 'net_debt_bridge', 'nonoperating_assets_bridge', 'share_count_bridge')
+        if (not pinned['coverage']['complete'] or
+                pinned['nonoperating_assets_bridge']['basis'] != inputs.NONOPERATING_ABSENCE_POLICY or
+                any(root[key] != pinned[key] for root in (plan, plan['reported_inputs']) for key in keys) or
+                inputs.snapshot_entities(sources)[1] != {inputs._cik(filing['data']['metadata']['cik'])}):
+            raise ValueError('Require a matching dated model with a disclosed missing investment assumption')
+        pointers = {prefix + path: 0 for prefix in ('', '/reported_inputs')
+                    for path in ('/actuals/nonoperating_assets', '/nonoperating_assets_bridge/nonoperating_assets')}
+        numbers = dict(memo_standard.numeric_paths(plan))
+        if any(numbers.get(key) != 0 for key in pointers):
+            raise ValueError('Missing or stale zero add-back')
+        values, amount = _other_assets(facts, filing, Path(folder), pinned, cutoff)
+        text = ' '.join(credit_files._full_text(Path(folder), filing).split())
+        quotes = evidence['excerpts']
+        if (not isinstance(quotes, list) or not quotes or
+                any(not isinstance(q, str) or len(q.strip()) < 12 or ' '.join(q.split()) not in text for q in quotes)):
+            raise ValueError('Require exact supporting excerpts from the verified annual filing')
+        base = valuation.evaluate(plan)['scenarios']['base']
+        saved = result['scenarios']['base']
+        if (result['valuation_date'] != plan['valuation_date'] or result['currency'] != plan['currency'] or
+                any(not _number(saved[k]) or saved[k] != base[k] for k in
+                    ('nonoperating_assets', 'diluted_shares', 'equity_value', 'per_share_value'))):
+            raise ValueError('Saved base case differs from replay')
+        stress = dict(plan, actuals=dict(plan['actuals'], nonoperating_assets=amount))
+        high = valuation.evaluate(stress)['scenarios']['base']
+    except (KeyError, AttributeError, IndexError, OSError, TypeError) as exc:
+        raise ValueError('Incomplete model, balance sheet or archived evidence for the asset bound') from exc
+    shares = base['diluted_shares']
+    delta = Decimal(amount) / Decimal(str(shares))
+    if not math.isclose(high['per_share_value'] - base['per_share_value'], float(delta), abs_tol=1e-9):
+        raise ValueError('Asset stress does not reconcile to diluted shares')
+    ceiling = delta.quantize(Decimal('.01'), rounding=ROUND_CEILING)
+    day, currency = pinned['nonoperating_assets_bridge']['as_of'], plan['currency']
+    statement = (f"{analyst} assumes zero incremental investment value. {rationale.strip()} [{filing['id']}] "
+                 f"At {day}, adding all other current and noncurrent assets at book value "
+                 f"({currency} {amount:,}) with no offsetting claim would raise the base by at most "
+                 f"{currency} {ceiling} per diluted share. [{facts['id']}]")
+    return dict(kind='assumption', analyst=analyst, rationale=rationale, statement=statement,
+                evidence=dict(evidence, excerpts=quotes.copy()), inputs=pointers,
+                sources=[facts['id'], filing['id']], facts=values,
+                as_of=day, currency=currency, diluted_shares=shares, upper_amount=amount, upper_per_share=float(delta),
+                base_per_share=base['per_share_value'], stressed_per_share=high['per_share_value'])
+
+
 def _drivers(overrides):
     """Keep the actual component names instead of inferring drivers from case titles."""
     def fields(obj, prefix=''):
@@ -140,7 +275,7 @@ def _rank(plan, result, monitors, catalog, gaps):
                     category=category, drivers=_drivers(overrides), sources=_refs(watch.get('source_refs'), catalog),
                     basis='Conditional value per share minus the same base. Effects can overlap and cannot be added.',
                     changes=changed, first_effect=strategy_effects._differences(base, row))
-        for key in ('observation', 'threshold', 'review_by'):
+        for key in ('observation', 'threshold', 'review_by', 'observations'):
             if watch.get(key):
                 item[key] = watch[key]
         cases.append(item)
@@ -328,20 +463,47 @@ def _history(plan, catalog, history, gaps):
     return selected
 
 
-def trace(plan, result, sources, *, history=None):
-    """Create a JSON-ready evidence map. Never mutate the plan or call a provider."""
+def trace(plan, result, sources, *, history=None, asset_review=None):
+    """Create an offline evidence map without mutating the model.
+
+    An optional asset_review supplies the folder and analyst inputs to
+    nonoperating_bound. Never accept a previously computed bound as proof.
+    """
     counts = Counter(s.get('id') for s in sources if isinstance(s, dict) and isinstance(s.get('id'), str))
     catalog = {s['id']: s for s in sources if isinstance(s, dict) and isinstance(s.get('id'), str)
                and re.fullmatch(r'S\d+', s['id']) and counts[s['id']] == 1}
-    monitors = {m['counterfactual']: m for m in (result.get('monitoring') or plan.get('monitoring') or [])
-                if m.get('counterfactual')}
+    monitors = {}
+    for m in (result.get('monitoring') or plan.get('monitoring') or []):
+        case = m.get('counterfactual')
+        if not case:
+            continue
+        if case not in monitors:
+            monitors[case] = dict(m)
+        else:
+            # Keep the original observation as the headline. A later test
+            # of that case should add evidence without erasing the first one.
+            first = monitors[case]
+            first.setdefault('observations', [dict(first)]).append(dict(m))
+            first['source_refs'] = sorted(set(_refs(first.get('source_refs'), catalog)) |
+                                          set(_refs(m.get('source_refs'), catalog)))
     gaps = []
     records = _input_map(plan, catalog, monitors)
+    review = {}
+    if asset_review is not None:
+        if (not isinstance(asset_review, dict) or
+                set(asset_review) != {'folder', 'analyst', 'rationale', 'evidence'}):
+            raise ValueError('Supply only the archive folder, analyst, rationale and supporting evidence')
+        bound = nonoperating_bound(plan, result, sources, **asset_review)
+        for pointer, value in bound['inputs'].items():
+            if records.get(pointer) != dict(value=value, kind='unresolved', sources=[]):
+                raise ValueError('Only an unverified investment assumption may receive an analyst bound')
+            records[pointer] = dict(value=value, kind='assumption', sources=bound['sources'])
+        review['asset_review'] = bound
     unresolved = sorted(k for k, v in records.items() if v['kind'] == 'unresolved')
     if unresolved:
         gaps.append(f'{len(unresolved)} numerical inputs lack a verified anchor or explicit source link.')
     return dict(inputs=records, unresolved=unresolved, cruxes=_rank(plan, result, monitors, catalog, gaps),
-                history=_history(plan, catalog, history, gaps), gaps=gaps)
+                history=_history(plan, catalog, history, gaps), gaps=gaps, **review)
 
 
 def prompt_context(record):

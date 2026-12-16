@@ -7,12 +7,13 @@ A missing exit can still leave a calculable sale price required at the hurdle.
 from __future__ import annotations
 
 from calendar import monthrange
+from copy import deepcopy
 from datetime import date
 import json
 import math
 import re
 
-from . import memo_style as ms
+from . import memo_style as ms, owner_scenarios
 from .owner_returns import expected_owner_return, owner_return
 
 
@@ -152,10 +153,13 @@ def _render(owner, computed, repricing, intro, weights):
                          f"{money(math.fsum(row['dividends']))} | {formula} | {money(row['exit_price'])} | "
                          f"{money(test['required_exit'])} | {pct(row['irr'])} | {money(row['entry_ceiling'])} | "
                          f"{money(row['buffered_entry'])} |")
+        has_dividends = any(any(mix['cases'][name]['dividends']) for name in active)
+        proceeds = (f"Reinvesting dividends at {hurdle} produces " if has_dividends
+                    else "With no dividends, the sale alone produces ")
         owner[horizon]['excerpt'] = (
             f"{aggregate} over {horizon} years to {owner[horizon]['sale_date']} yield an annual IRR of "
             f"{pct(total['irr'])} and a buffered entry of {money(total['buffered_entry'])}. "
-            f"Reinvesting dividends at {hurdle} produces {money(total['reinvested_wealth'])} "
+            f"{proceeds}{money(total['reinvested_wealth'])} "
             f"against {money(total['alternative_wealth'])} in the alternative.")
     if len(active) == 1:
         lines += ['', 'Zero-weight paths are stress tests. Only the weighted case enters the calculation.']
@@ -163,6 +167,27 @@ def _render(owner, computed, repricing, intro, weights):
         lines += ['', 'The aggregate IRR uses the weighted cash receipts.']
     for horizon in computed:
         lines += ['', owner[horizon]['excerpt']]
+    if len(weights) > 1:
+        lines += ['', 'These two-outcome tests mix the lowest and highest present values of receipts. '
+                  'They include interim dividends and leave model probabilities unchanged.']
+        for horizon, mix in computed.items():
+            limits = owner_scenarios.hurdle_bounds(mix['cases'])
+            def requirement(value):
+                if value is None:
+                    return 'is unreachable even with the higher payoff alone'
+                if value == 0:
+                    return 'is met even with the lower payoff alone'
+                weight = pct(value)
+                if 0 < value < .0001:
+                    weight = 'under 0.01%'
+                elif .9999 < value < 1:
+                    weight = 'over 99.99%'
+                elif value < .001 or .999 < value < 1:
+                    weight = f'{value:.2%}'
+                return f"requires {weight} in the higher payoff"
+            lines += ['', f"Over {horizon} years ({limits['low']} to {limits['high']}), "
+                      f"the return hurdle {requirement(limits['raw'])} and the buffered test "
+                      f"{requirement(limits['buffered'])}."]
     for name, text in owner['path_basis'].items():
         lines += ['', f'**{name.title()}.** {text}']
     return '\n'.join(lines)
@@ -203,7 +228,7 @@ def build_owner_evidence(plan, result, inputs=None, *, source_ids=None):
             raise _Gap('Specify a safety margin from zero up to but excluding one.')
         policy = dict(hurdle=hurdle, margin_of_safety=margin)
         owner = dict(policy, currency=currency, market_price=price, quote_date=str(quoted), valuation_date=str(valued),
-                     alternative=alternative, path_basis=basis,
+                     alternative=alternative, path_basis=basis, paths=deepcopy(paths),
                      probability_basis=_passage(inputs.get('probability_basis'), 'scenario weights', source_ids))
         computed, repricing = {}, {}
         for horizon, target in required.items():
@@ -233,3 +258,115 @@ def build_owner_evidence(plan, result, inputs=None, *, source_ids=None):
             lines += ['', *threshold]
         return dict(status='incomplete', owner=None, computed={}, repricing={}, required_exit=required,
                     gaps=[reason], markdown='\n'.join(lines).strip())
+
+
+def verify_table(body, record, primary, plan=None, result=None, timely=None, legacy=None):
+    """Reprice and render the full shareholder exhibit, including every zero-weight path."""
+    try:
+        owner = record['owner']
+        if owner.get('ticker', record['ticker']) != record['ticker']:
+            return False
+        for basis in owner['path_basis'].values():
+            if not primary.intersection(re.findall(r'\[(S\d+)\]', basis)):
+                return False
+        if plan is None and result is None:
+            plan = result = dict(market_price=owner['market_price'], currency=owner['currency'],
+                                 valuation_date=owner['valuation_date'],
+                                 input_dates=dict(market_price=dict(observed_at=owner['quote_date'])),
+                                 scenarios={s['name']: dict(probability=s['probability'])
+                                            for s in owner['5']['scenarios']})
+        paths = owner['paths'] if 'paths' in owner else legacy['owner']['paths']
+        inputs = {k:owner[k] for k in ('hurdle','margin_of_safety','alternative','probability_basis')}
+        rebuilt = build_owner_evidence(plan, result, dict(inputs, paths=paths), source_ids=timely)
+        if rebuilt['status'] != 'computed':
+            return False
+        if 'paths' not in owner:
+            del rebuilt['owner']['paths']
+        expected = {k:v for k,v in owner.items() if k != 'ticker'}
+        header = '| Years | Case | Weight | Total dividends | EPS × P/E | Sale | Required sale | IRR | Ceiling | Buffered entry |'
+        return (json.dumps(rebuilt['owner'], sort_keys=True) == json.dumps(expected, sort_keys=True)
+                and body.count(header) == 1 and body.count(rebuilt['markdown']) == 1)
+    except (AttributeError,KeyError,ValueError,TypeError,IndexError,ArithmeticError):
+        return False
+
+def decision_table(owner):
+    """Separate the locked mix from any later sensitivity. Preserve precision in evidence."""
+    style = ms.Style(owner['currency'])
+    active = [case['name'] for case in owner['5']['scenarios'] if case['probability'] > 0]
+    label = active[0].title() if len(active) == 1 else 'Weighted'
+    lines = [f'| {label} cash flows | Annual return | Entry after {ms.stated(owner["margin_of_safety"])} discount |',
+             '|---|---:|---:|']
+    for horizon in ('5', '10'):
+        row = owner[horizon]
+        price = row['buffered_entry']
+        value = style.symbol + ms.fixed(price, commas=True) if abs(price) >= 10 else style.price(price)
+        basis = ''
+        if len(active)==1:
+            multiples=owner['paths'][active[0]].get('exit_pe',{})
+            if isinstance(multiples,dict) and horizon in multiples:
+                basis=f" at {multiples[horizon]:g}× earnings"
+        lines.append(f"| {horizon} years{basis} | {ms.stated(row['irr'])} | {value} |")
+    return '\n'.join(lines)
+
+
+def range_line(result):
+    cases=result['scenarios']
+    prices=[v['per_share_value'] for v in cases.values()]
+    unit=result['currency']
+    amounts=(min(prices),max(prices),cases['base']['per_share_value'])
+    places=0 if min(abs(p) for p in amounts)>=10 else 2
+    low,high,base=[ms.fixed(v,places,commas=True) for v in amounts]
+    return f"Operating scenarios range from {unit} {low} to {high} per share. Base value is {unit} {base}."
+
+
+def study_returns(owner, path):
+    """Use one explicitly identified later estimate. Retain the initial distribution separately."""
+    if (not isinstance(path,dict) or set(path)!={'study','dividends','exit_price','exit_pe'}
+            or not isinstance(path['study'],str) or not re.fullmatch('[a-z][a-z0-9_-]{1,59}',path['study'])
+            or not isinstance(path['dividends'],list) or len(path['dividends'])!=10
+            or any(not isinstance(path[k],dict) or set(path[k])!={'5','10'} for k in ('exit_price','exit_pe'))):
+        raise ValueError('Give the supporting study, payouts and both sale assumptions')
+    style=ms.Style(owner['currency'])
+    rows=[f'| My forecast | Sale price | Annual return | Entry after {ms.stated(owner["margin_of_safety"])} discount |',
+          '|---|---:|---:|---:|']
+    for h in ('5','10'):
+        pe=path['exit_pe'][h]
+        if type(pe) not in (int,float) or not math.isfinite(pe) or pe<=0:
+            raise ValueError('Use a positive resale multiple')
+        sale=path['exit_price'][h]
+        result=owner_return(owner['market_price'],path['dividends'][:int(h)],sale,
+                            hurdle=owner['hurdle'],margin_of_safety=owner['margin_of_safety'])
+        rows.append(f"| {h} years at {pe:g}× earnings | {style.price(sale)} | {ms.stated(result['irr'])} | "
+                    f"{style.price(result['buffered_entry'])} |")
+    return '\n'.join(rows)
+
+
+def verify_opening(body, record, result):
+    try:
+        lead=body.split('\n## ',1)[0]
+        block=range_line(result)+'\n\n'+decision_table(record['owner'])
+        if record.get('presentation')==3:
+            path=record['decision_path']
+            chapter,=[r for r in record['studies']['studies'] if r['id']==path['study']]
+            text=body.split('\n### '+chapter['title']+'\n',1)[1].split('\n### ',1)[0]
+            original=body.split('\n## Evidence\n',1)[1].split('\n## Supporting studies\n',1)[0]
+            from .report_eval import reviewer_id
+            # Compare visible tokens. Neither a source URL nor markup inserted
+            # between digits can supply the missing part of an exit multiple.
+            text=re.sub(r'\[([^\]\n]+)\]\(https?://[^)\n]+\)',r'\1',text)
+            text=reviewer_id(re.sub(r'https?://\S+|[*_~`]', '', text))
+            def printed_number(token):
+                return re.search(r'(?:^|[\s|(\[])'+re.escape(reviewer_id(token))
+                                 +r'(?=$|[\s|)\]]|[.!?,](?!\d))',text) is not None
+            table=study_returns(record['owner'],path)
+            style=ms.Style(record['owner']['currency'])
+            # The return arithmetic is checked here. Whether the study justifies
+            # the earnings and multiple remains a separate reader judgement.
+            return (lead.rstrip().endswith(table) and lead.count('| Annual return |')==1
+                    and original.count(block)==1 and body.count(block)==1
+                    and all(printed_number(style.price(x)) for x in path['exit_price'].values())
+                    and all(printed_number(f'{pe:g}×') for pe in path['exit_pe'].values())
+                    and '### Cash received by one shareholder' in original)
+        return 'decision_path' not in record and lead.count(block)==1 and lead.rstrip().endswith(block) and lead.count('| Annual return |')==1
+    except (AttributeError,IndexError,KeyError,ValueError,TypeError,ArithmeticError):
+        return False

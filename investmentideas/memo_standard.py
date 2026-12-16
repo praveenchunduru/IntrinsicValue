@@ -10,10 +10,11 @@ import json
 import math
 import re
 
+from . import editorial
 from .owner_returns import expected_owner_return
 from .strategy_effects import _threshold
 
-WRITING = """
+WRITING = editorial.GUIDE + """
 A decision page should stand alone. State the thesis, conflicting market belief,
 what would refute it, three biggest valuation disputes, and distinct conclusions
 on business quality, competitive advantage, management and price. Follow with
@@ -232,8 +233,9 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
         for k in ('findings','traceability','cruxes','history','decisive_number'):
             gates[k].append('Incomplete argument or unverified model links')
     try:
-        need('opposing_case',all(_text(opposition[k],1) for k in ('author','opponent'))
-             and opposition['author'].strip().casefold()!=opposition['opponent'].strip().casefold()
+        from .report_eval import reviewer_id
+        names={reviewer_id(opposition[k]) for k in ('author','opponent')}
+        need('opposing_case',len(names)==2 and '' not in names
              and anchor(package['opposition_excerpt'],opposition['text']) and anchor(package['opposition_response']),
              'Reconcile the independent opposing case in the manuscript')
     except errors:

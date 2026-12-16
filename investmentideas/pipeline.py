@@ -33,7 +33,7 @@ from .evidence_tables import (OUTSIDE_SCANNED, breakdown_markdown, breakdown_tab
                               quarterly_markdown, render_baseline, render_roic, render_breakdowns, render_quarterly)
 from .macro import gather_us_calibration
 from .roic import _consecutive as roic_consecutive
-from . import country_risk
+from . import country_risk, competition, competition_sources, constraints
 from .market_beta import gather_weekly_beta
 from .prompt_context import PROMPT_SIGNIFICANT_DIGITS, rounded as prompt_rounded, valuation_context as render_valuation_context
 from .primary_debt import classify_primary_debt
@@ -270,7 +270,7 @@ Findings are unresolved; use revise if any blocker/major exists. Use pass only w
 finding remains. memo_handles_it and gap_explained are recorded for the reader; raise a finding only
 for a defect under a named rule. Severity follows the computed value effect: blocker when it changes the conclusion or the
 main source of the difference between value and price; minor when under 2% of base value. Do not manufacture defects to fill a quota, and verify every accusation
-against the actual draft. Valid source IDs alone do not prove a claim is supported.'''
+against the actual draft. Valid source IDs alone do not prove a claim is supported.''' + competition.REVIEW + constraints.REVIEW
 
 
 # A second, fresh read of every blocker or major before it costs a revision.
@@ -1790,7 +1790,7 @@ def _register(folder, sources, source, *, _prepared=False):
 
 _DELIVERED_FILES=('memo.md','method-notes.md','assumptions.json','valuation.json','sources.json',
     'cashflows.csv','sensitivity.csv','source-ledger.json','usage.json','cost-summary.json',
-    'reported-inputs.json','budget-preflight.json','report.md','report-draft.json','report.html','report.pdf',
+    'research-studies.md','reported-inputs.json','budget-preflight.json','report.md','report-draft.json','report.html','report.pdf',
     'model.xlsx','model.xlsx.keys.json','report-checks.json','report-sources.json')
 
 
@@ -2051,7 +2051,8 @@ def _evidence_context(sources):
     pass an entire filing, private environment or credentials into a prompt.
     """
     computed, primary, unverified, _ = _evidence_rows(sources)
-    parts = []
+    outside = competition.context(sources,date.max.isoformat())  # As-of checked before preflight.
+    parts = [outside] if outside else []
     if computed:
         parts.append('COMPUTED FROM REPORTED FILINGS (Python tables; cite the bracketed source ID):\n' + '\n\n'.join(computed))
     parts.append('PRIMARY AND OFFICIAL SOURCES:\n' + json.dumps(primary, ensure_ascii=False))
@@ -2064,7 +2065,8 @@ def _evidence_context(sources):
 def _later_evidence(sources, unverified_used):
     """Sources added after the cached block, in the same tiers; the unverified budget continues from it."""
     computed, primary, unverified, _ = _evidence_rows(sources, unverified_used)
-    parts = []
+    outside = competition.context(sources,date.max.isoformat())
+    parts = [outside] if outside else []
     if computed:
         parts.append('COMPUTED FROM REPORTED FILINGS (Python tables; cite the bracketed source ID):\n' + '\n\n'.join(computed))
     if primary:
@@ -2079,6 +2081,8 @@ def _evidence_rows(sources, used=0):
     """(computed tables, primary rows, unverified rows, unverified characters used) for the evidence tiers."""
     computed, primary, unverified = [], [], []
     for source in sources:
+        if source.get('kind') == competition_sources.KIND:
+            continue  # Display separately from both financial facts and automated search results.
         row = {key: source[key] for key in ('id','title','url','kind','source_tier','retrieved_at','primary_focus_excerpts') if key in source}
         data = source.get('data')
         rendered = _computed_tables([source])
@@ -2126,7 +2130,9 @@ def _workflow_contract():
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py','credit_files.py',
-                             'macro.py','consensus.py','decision_memo.py','strategy.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
+                             'cash_record.py','investment_studies.py','fieldwork.py','editorial.py','owner_evidence.py',
+                             'owner_activity.py','operating_checks.py',
+                             'macro.py','consensus.py','decision_memo.py','strategy.py','competition.py','competition_sources.py','constraints.py','risk_package.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
                 if (root/name).is_file()})}
 
 
@@ -2277,7 +2283,7 @@ def _initial_budget_preflight(router, state, *, ticker, easy, strong, reviewer,
         for lane in ('business','challenge','expectations','claims'):
             independent = lane=='challenge' and state.get('research_thesis')
             add('web_'+lane,reviewer if independent else easy,f'Research {ticker}: {lane}.'+
-                state.get('research_thesis',''),WEB_RESEARCH_TOKENS,web=True)
+                state.get('research_thesis','')+competition.QUESTIONS[lane]+constraints.QUESTIONS[lane],WEB_RESEARCH_TOKENS,web=True)
     supplied_model = forecast_plan is not None or state.get('plan')
     supplied_memo = draft is not None or state.get('current_memo')
     outputs = outputs or {'memo': True, 'report': False}
@@ -7691,6 +7697,10 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         'version':VERSION,'ticker':ticker,'ledger':[],'stages':{},'sources':[], 'gaps':[],
         'iteration':0,'review_history':[],'quality_status':'in_progress','complete':False}
     marker=_saved_json(folder/'run-identity.json','marker')
+    cutoff = ((forecast_plan or state.get('plan') or {}).get('valuation_date') or state.get('research_day')
+              or (marker.get('started_at') or '')[:10] or datetime.now(timezone.utc).date().isoformat())
+    competition_sources.preflight(state['sources'],None if state.get('evidence_collected') else source_snapshot,
+                                  extra_sources,cutoff)
     if marker.get('thesis_sha256'):
         from .memo_standard import validate_thesis, brief
         approved=validate_thesis(_saved_json(folder/'thesis.json','thesis'),ticker)
@@ -8133,6 +8143,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             ('challenge','strongest credible named outside bull and bear economic arguments, original fund letters/research notes or attributable public reporting, dates, disclosed positions and access scope. When available find a valuation on the other side of the saved quote '+str(reported.get('market_price','unavailable'))+' '+str(reported.get('currency',''))+'; preserve its causal demand/supply/price/mix/margin/capital-allocation case as well as any target. Check key holders in current and prior filings. Use original dated investor commentary for entry, exits and rationale. Preserve manager changes separately from actual trades. Do not reconstruct an inaccessible broker model'),
             ('expectations','current fiscal-year consensus revenue, margins and earnings, exact fiscal/calendar and accounting basis, analyst counts/ranges and observation dates; compare like periods and definitions. Find the dated distribution of sell-side buy, hold and sell ratings, named changes, horizons and underlying disagreements. Distinguish already-known costs from a genuine house disagreement, and allow the honest conclusion that no differentiated operating view is supported'),
             ('claims','test an earlier management promise against subsequent expenditure and outcomes. Match acquisition consideration, earnouts, impairments and return on the capital paid. Check board independence, succession, proxy target definitions, exclusions and actual payouts. Reconcile dated insider purchases and sales with plan disclosures, same-day exercises and withholding by owner. Check net dilution, stock compensation, equity awards, debt/lease/tax/purchase commitments and actual repurchase prices. Match repurchase dollars and shares within the same disclosure/period; distinguish cash-flow payments, share retirements and EPS accretion from value creation. Identify changed operating drivers or claims without deducting ordinary procurement costs twice')]:
+            question+=competition.QUESTIONS[lane]+constraints.QUESTIONS[lane]
             independent=bool(state.get('research_thesis')) and lane=='challenge'
             brief_text=state.get('research_thesis','')
             if brief_text:
@@ -8182,7 +8193,12 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 'Default to the relevant base rate unless evidence supports a departure.\n'
                 +_prompt_json({key:{k:s[k] for k in ('values','unit','basis_breaks','sources')}
                                for key,s in annual.items() if s['values']})+'\n')
-        index=credit_files.inventory(folder,state['sources'],state['research_day'])
+        from . import fieldwork
+        documents={}
+        index=credit_files.inventory(folder,state['sources'],state['research_day'],texts=documents)
+        leads=fieldwork.leads(state['sources'],state['research_day'],documents)
+        research_history+='\n'+fieldwork.context(leads)+'\n'
+        del documents
         research_history+='\n'+credit_files.context(index)+'\n'+credit_files.STRESS+'\n'
     def evidence_above():
         competing = state.get('opposition',{}).get('text')
@@ -8276,7 +8292,14 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         _attach_consensus(state)
         save_valuation(folder,state['plan'],state['valuation'])
     plan,result=state['plan'],state.get('valuation')
-    valuation_context=_model_valuation_context(plan,result)
+    def research_context(plan,result):
+        context=_model_valuation_context(plan,result)
+        if state.get('research_thesis') and result:
+            rows,_=fieldwork.automatic(folder,plan,result,state['sources'])
+            if rows:
+                context+='\nSeparate sensitivity calculations. Explain any material differences.\n'+_prompt_json(rows)
+        return context
+    valuation_context=research_context(plan,result)
     if state.get('research_thesis'):
         from .memo_standard import WRITING
         valuation_context+=WRITING
@@ -8487,7 +8510,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 _attach_consensus(state,plan,result)
                 save_valuation(folder,plan,result)
                 state['plan'],state['valuation']=plan,result
-                valuation_context=_model_valuation_context(plan,result)
+                valuation_context=research_context(plan,result)
                 adjudication=dict(candidate,text_changed=text_changes)
             else:
                 if decision in ('unavailable','corrected'):
@@ -8533,7 +8556,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                                          'change named in these dispositions took effect; treat them as findings the memo '
                                          'must address in prose against the unchanged valuation.'}
                 state['plan']=plan
-                valuation_context=_model_valuation_context(plan,result)
+                valuation_context=research_context(plan,result)
             core.save(reviews/f'model-response-{iteration+1}.json',adjudication)
             return adjudication,decision
 
@@ -9060,6 +9083,11 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 state['quality_status']=('reviewed_draft' if reviewed else 'unresolved_findings'
                                          if record.get('status') in ('unresolved_findings','computed_text_open') else 'needs_review')
         checkpoint()
+    # Regenerate against the last revision, even if a writer's draft was already
+    # supplied. This private analysis never takes the original review's status.
+    if plan and result:
+        from . import fieldwork as research_fields
+        research_fields.write_notebook(folder,plan,result,state['sources'])
     if state.get('complete'):
         hashes=_delivered_artifact_hashes(folder,state)
         if (state.get('report') or {}).get('companion_memo'):
