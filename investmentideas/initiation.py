@@ -283,6 +283,8 @@ def _evidence(data, draft, owner, record, lines):
         record[k] = _one(draft.get(k,''))
         lines.append(('> ' if k.endswith('excerpt') else '')+record[k])
     lines.extend(['### Cash received by one shareholder', owner['markdown']])
+    dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
+    record['issued_on'] = dated
     for key in ('risk','credit','supply_chain'):
         record[key]=draft.get(key)
     record['coverage']={key:data.get('index',{}).get(key,[]) for key in ('documents','missing')}
@@ -295,8 +297,6 @@ def _evidence(data, draft, owner, record, lines):
              for key,case in scenarios.items()]
     lines.append('\n'.join(rows))
     lines.append('### What future results would settle')
-    dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
-    record['issued_on'] = dated
     rows = ['| Prediction | Target | Tolerance | Due | Public evidence |','|---|---:|---:|---|---|']
     for row in draft.get('forecasts',[]):
         if 'issued' in row and row['issued'] != dated:

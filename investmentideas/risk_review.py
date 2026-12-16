@@ -64,6 +64,10 @@ def _measured(text, field='indicator'):
     if field in ('liquidity', 'maturities'):
         return bool(_AMOUNT.search(clean) and
                     (field != 'maturities' or _HORIZON.search(_AMOUNT.sub(' ', clean))))
+    # The review schedule by itself is neither an exposure nor a threshold.
+    clean = re.sub(r'\b(?:next|past|previous|last|every|following|coming|after|in|for)'
+                   r'\s+(?:the\s+)?\d+[ -]+(?:calendar\s+|fiscal\s+|consecutive\s+)?'
+                   r'(?:days?|weeks?|months?|quarters?|years?)\b', ' ', clean, flags=re.I)
     return bool(_AMOUNT.search(clean) or _QUANTITY.search(clean))
 
 
@@ -192,6 +196,103 @@ def _drivers(plan, name, scenario, benchmark, case):
     return sorted(changed)
 
 
+_DRIVER_FIELDS = {
+    'sales growth': ('growth_rates',),
+    'margin': ('ebit_margins',),
+    'operating expenses': (),
+    'tax': ('tax_rate', 'terminal_tax_rate'),
+    'discount rate': ('wacc',),
+    'long-run growth': ('terminal_growth', 'terminal_growth_basis'),
+    'return on new capital': ('terminal_roic', 'terminal_roic_basis', 'terminal_roic_follows_rate'),
+    'capital efficiency': ('sales_to_capital', 'sales_to_capital_path'),
+    'research spending': ('rnd_share_path', 'rnd_basis'),
+}
+
+
+def _without_driver(plan, benchmark, name, driver):
+    """Reprice the same path with just one family of assumptions restored to base."""
+    from copy import deepcopy
+
+    trial = deepcopy(plan)
+    scenario = name in trial['scenarios']
+    row = trial['scenarios' if scenario else 'counterfactuals'][name]
+    base = trial['scenarios']['base']
+    model = trial.get('operating_model') or {}
+    operating = model.get('scenarios', {})
+    details = operating.get(name) if scenario else row.get('operating_overrides')
+
+    def restore(target, original, fields):
+        # An omitted counterfactual input inherits the base assumption.
+        for field in fields:
+            if scenario and field in original:
+                target[field] = original[field]
+            else:
+                target.pop(field, None)
+
+    restore(row, base, _DRIVER_FIELDS[driver])
+    if details and driver in ('sales growth', 'margin', 'operating expenses'):
+        old = operating['base']
+        if driver == 'operating expenses':
+            restore(details, old, ('expenses',))
+            # Remove a ratio shock while keeping the case's sales path. A
+            # change in dollars caused solely by lower sales is not a shock.
+            for key in details.get('expense_shares', {}):
+                details['expense_shares'][key] = [
+                    cost / step['revenue'] for cost, step in
+                    zip(old['expenses'][key], benchmark['cashflows'])]
+        else:
+            field = 'growth_rates' if driver == 'sales growth' else 'gross_margins'
+            components = details.get('components', {})
+            for key in list(components):
+                restore(components[key], old['components'][key], (field,))
+                if not components[key]:
+                    del components[key]
+            if not components:
+                details.pop('components', None)
+        if scenario:
+            # Rebuild derived totals, including any margin change caused by mix.
+            row.pop('growth_rates', None)
+            if model['earnings_mode'] == 'gross_profit_less_expenses':
+                row.pop('ebit_margins', None)
+        elif not details:
+            row.pop('operating_overrides')
+    if not scenario and not row:
+        return benchmark['per_share_value']
+    trial['counterfactuals'] = {} if scenario else {name: row}
+    prepared, _, _ = valuation.materialize(trial)
+    actuals, definitions, _ = valuation._validated(prepared)
+    if scenario:
+        result = valuation._project(actuals, definitions[name])
+    else:
+        result = valuation._counterfactuals(prepared, actuals, definitions)[name]
+    return result['per_share_value']
+
+
+def _joint_effects(plan, benchmark, case):
+    """Count a shock only if removing it improves the joint case's value.
+
+    These conditional comparisons are not additive. For example, a lower
+    turnover ratio releases cash on shrinking sales, but costs cash on growth.
+    """
+    adverse, offsets = [], []
+    for driver in case['drivers']:
+        try:
+            restored = _without_driver(plan, benchmark, case['case'], driver)
+        except (ArithmeticError, ValueError):
+            # A hybrid path may violate a horizon or terminal-value constraint.
+            continue
+        if _diff(restored, case['per_share_value']):
+            if restored > case['per_share_value']:
+                adverse.append(driver)
+            else:
+                offsets.append(driver)
+    return adverse, offsets
+
+
+def _driver_names(labels):
+    return ', '.join(labels[:-1]) + ' and ' + labels[-1] if len(labels) > 1 else labels[0]
+
+
 def _replay(plan, result):
     from .report_eval import _matches, _quote_day
     replay = valuation.evaluate(plan)
@@ -203,22 +304,30 @@ def _replay(plan, result):
     return replay
 
 
-def review(plan, result, sources, risk):
+def _review_date(replay, issued_on):
+    """A fresh edition can revisit an old price. Its triggers still need to be actionable."""
+    cutoff = replay['valuation_date']
+    return max(date.fromisoformat(cutoff),
+               date.fromisoformat(replay.get('effective_valuation_date') or cutoff),
+               date.fromisoformat(cutoff if issued_on is None else issued_on))
+
+
+def review(plan, result, sources, risk, *, issued_on=None):
     """Produce a loss comparison and blocking gaps. Never change the model."""
     if not isinstance(risk, dict) or not risk:
         gap = 'No documented impairment paths or funding assessment.'
         return dict(status='incomplete', markdown=gap, issues=[gap], cases=[])
     try:
-        return _review(plan, result, sources, risk)
+        return _review(plan, result, sources, risk, issued_on)
     except (ArithmeticError, KeyError, TypeError, ValueError, IndexError, AttributeError):
         gap = 'The impairment analysis requires a dated quote, matching valuation replay and valid evidence.'
         return dict(status='incomplete', markdown=gap, issues=[gap], cases=[])
 
 
-def _review(plan, result, sources, risk):
+def _review(plan, result, sources, risk, issued_on):
     replay = _replay(plan, result)
     cutoff = date.fromisoformat(replay['valuation_date'])
-    issued = max(cutoff, date.fromisoformat(replay.get('effective_valuation_date') or cutoff.isoformat()))
+    issued = _review_date(replay, issued_on)
     ids, primary = _primary(sources, cutoff)
     quote = replay['market_price']
     benchmark = _comparison_case(plan, replay, 'base', True)
@@ -330,16 +439,23 @@ def _review(plan, result, sources, risk):
                       item['recovery'], f"**Review by {item['review_by']}.** {item['indicator']}"]
     joint = risk.get('joint') or {}
     coupled = next((r for r in cases if r['case'] == joint.get('case')),None)
-    if (not coupled or len(coupled['drivers']) < 2 or not
-            set(coupled['drivers']) - {'discount rate', 'long-run growth', 'return on new capital'}):
-        issues.append('A combined stress needs two distinct changed inputs in the same downside path.')
+    losses, offsets = ([], [])
+    if coupled and len(coupled['drivers']) >= 2:
+        losses, offsets = _joint_effects(plan, benchmark, coupled)
+    operating = {'sales growth', 'margin', 'operating expenses', 'capital efficiency', 'research spending'}
+    if len(losses) < 2 or not operating.intersection(losses):
+        issues.append('A combined stress needs two distinct inputs that each reduce value in the same path, '
+                      'including an operating input.')
     else:
         mechanism = prose(joint, 'mechanism','Joint stress',cite=True)
         overlap = prose(joint,'overlap','Joint stress')
         if mechanism == coupled['mechanism'] or mechanism == overlap:
             issues.append('Explain the interaction and avoid counting the same loss twice.')
-        lines += [f"**Combined stress in {coupled['case']}.** Changed drivers include "
-                  f"{', '.join(coupled['drivers'])}. {mechanism} {overlap}"]
+        changes = 'Changed drivers include ' + ', '.join(losses) + '.'
+        if offsets:
+            changes = (f"Changes in {_driver_names(losses)} each reduce value. "
+                       f"Changes in {_driver_names(offsets)} offset part of the loss.")
+        lines += [f"**Combined stress in {coupled['case']}.** {changes} {mechanism} {overlap}"]
     funding = risk.get('funding') or {}
     parts = [prose(funding,k,'Funding',cite=True,measure=k!='refinancing')
              for k in ('liquidity','maturities','refinancing')]

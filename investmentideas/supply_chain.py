@@ -29,7 +29,7 @@ tools or power to customer buildouts and acceptance. Do not list every link.
 "case":"exact saved downside case name","driver":"revenue_growth|ebit_margin|sales_to_capital"}
 Cite the anchor's primary source inline for both dependency and impact. Distinguish assumptions,
 proxies and gaps. A joint case is a stress, never the isolated cost of a supplier.
-For low exposure bound the cost, disruption time or business lost. A supplier
+For low exposure state a maximum cost, disruption duration or business loss with units. A supplier
 count alone cannot establish a loss bound. Omit case and driver for low exposure.
 If evidence is missing mark unresolved. Never invent amounts, odds or a source."""
 
@@ -51,10 +51,24 @@ def _words(x):
     return ' '.join(x.split()) if isinstance(x,str) else ''
 
 
+def _limited_impact(text):
+    """Screen out unbounded descriptions and concentration statistics. A reader checks the bound."""
+    bound = re.search(r'\b(?:caps?|capped|maximum|at most|up to|no (?:more|longer) than|'
+                      r'below|less than|under|limits?|limited|worst[- ]case|ceiling|within|'
+                      r'cannot exceed|would not exceed|bounded)\b|[<≤]', text, re.I)
+    consequence = re.search(r'\b(?:costs?|fees?|premium|charge[s]?|delay[s]?|disruption|downtime|outage[s]?|'
+                            r'switch(?:ing)?|substitution|recovery|replacement|lost|loss(?:es)?|'
+                            r'foregone|forgone|at risk|exposure|interruption|shortfall|penalt(?:y|ies)|'
+                            r'margin|profit|earnings|cash|write[- ]?off|spend(?:ing)?)\b', text, re.I)
+    return bool(bound and consequence)
+
+
 def _quantity(text, *, impact=False):
     """An exhibit number, a node name and a reporting deadline are not economic magnitudes."""
     clean = re.sub(r'\b(?:note|item|section|page|table|exhibit|form)\s*\d[\w.-]*|'
                    r'\b(?:HBM|DDR|CoWoS|SKU)\d+[a-z]*\b','',text,flags=re.I)
+    if not impact:
+        clean = re.sub(r'\bwithin\s+\d+\s+(?:days?|weeks?|months?|quarters?|years?)\b','',clean,flags=re.I)
     if impact:
         clean = re.sub(r'\b\d[\d,]*\s+(?:suppliers?|vendors?)\b','',clean,flags=re.I)
     return risk_review._measured(clean)
@@ -159,16 +173,16 @@ def _effect(plan, replay, name, driver):
     return None
 
 
-def review(plan, result, sources, record, texts=None):
+def review(plan, result, sources, record, texts=None, *, issued_on=None):
     """Check provenance and pricing without treating a matched phrase as proof of causation."""
     try:
-        return _review(plan,result,sources,record,texts)
+        return _review(plan,result,sources,record,texts,issued_on)
     except _ERRORS:
         issue='Supply-chain review needs a matching operating model, dated quote and usable primary evidence.'
         return dict(status='incomplete',markdown=issue,issues=[issue],effect=None)
 
 
-def _review(plan,result,sources,record,texts):
+def _review(plan,result,sources,record,texts,issued_on):
     if not isinstance(record,dict) or not record:
         gap='The business’s critical operating dependency remains unassessed.'
         return dict(status='incomplete',markdown=gap,issues=[gap],effect=None)
@@ -202,6 +216,7 @@ def _review(plan,result,sources,record,texts):
                                 r'not relevant|unknown|no (?:known )?exposure)(?: (?:here|to this company))?',key)
                 or (field=='dependency' and source not in refs)
                 or (field=='impact' and source not in refs)
+                or (field=='impact' and materiality=='low' and not _limited_impact(plain))
                 or (field in ('indicator','impact') and not _quantity(line,impact=field=='impact'))):
             issues.append('The '+field+' needs distinct, verifiable support.')
             continue
@@ -209,8 +224,7 @@ def _review(plan,result,sources,record,texts):
         seen.add(key)
     deadline = risk_review._line(record.get('review_by'))
     try:
-        if date.fromisoformat(deadline)<=max(cutoff,date.fromisoformat(
-                replay.get('effective_valuation_date') or cutoff.isoformat())):
+        if date.fromisoformat(deadline)<=risk_review._review_date(replay,issued_on):
             raise ValueError
     except ValueError:
         issues.append('Identify a future date to review the public signal.')

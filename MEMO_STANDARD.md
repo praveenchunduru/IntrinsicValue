@@ -66,8 +66,19 @@ Start with the event that would permanently reduce what a shareholder can collec
 Identify a counterparty, the cash it can withdraw, what management could do in time
 and what it would give up. Write down the observable result that would change the
 judgment. Use a named downside alongside the bear case. At least one case must
-change an operating assumption and a second driver together. The reviewer must
-check whether the two changes belong together and whether their sizes are credible.
+combine an adverse operating assumption with a second adverse driver. Restore
+one driver at a time and reprice the joint case. If unwinding the driver makes
+the case worse, the driver cushions the loss and cannot count as a second shock.
+The reviewer checks whether the changes belong together and their sizes are
+credible. A review date must follow the valuation and the edition date.
+
+For each business, look past the first supplier. Two AI assemblers may rely
+on the same memory packaging line. In retail, one missing part can cost the
+entire order. Track alternative capacity, qualification time, prepaid orders,
+inventory funding and who absorbs cancellations. Connect the constraint to
+a saved sales, margin or reinvestment case. A claim of limited exposure needs
+a quantified bound on cost, time lost or business at risk. A supplier count
+or share alone leaves the question open.
 
 ### Collect the available record
 
@@ -83,7 +94,7 @@ python3 -m intrinsicvalue MSFT --memo --thesis thesis.json --sources credit/sour
 The collector checks recent submissions for the latest annual filing, subsequent
 quarters, proxy, bond terms, prospectuses and selected current reports for
 facility exhibits. The runner ordinarily retrieves the latest annual
-and quarterly filings, so \`--include-current\` also adds those to the supplement.
+and quarterly filings, so `--include-current` also adds those to the supplement.
 Read amendments separately. A foreign issuer can
 require different interim sources. The supplement fits up to 19 records within the
 runner's 3 MB limit. It retains excerpts when the entire text will not fit. Missing

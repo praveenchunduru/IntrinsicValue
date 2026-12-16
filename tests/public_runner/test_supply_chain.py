@@ -77,11 +77,38 @@ class SupplyChainTests(unittest.TestCase):
         self.assertIsNone(clean['effect'])
         for impact in ('No material risk for FY2027 [S21].','The maximum cost increase is 1%.',
                        'The company has 2 suppliers of ordinary printing paper [S21].',
+                       'Both sites rely on the same 100% concentrated source [S21].',
+                       'The supplier accounts for at most 90% of all components [S21].',
                        'All matters will be examined in the next 10-Q [S21].',
                        'See page 43 of the annual 10-K [S21].'):
             self.assertTrue(self.check(dict(item,impact=impact))['issues'])
+        limited = dict(item,impact='The alternate contract guarantees replacement within 2 days [S21].')
+        source = evidence()
+        source['data']['excerpts'][0]['text'] += ' The alternate guarantees replacement within 2 days.'
+        self.assertFalse(self.check(limited,sources=[source])['issues'])
         invalid = dict(item,indicator='Check the next 10-K for a supply disturbance.')
         self.assertTrue(self.check(invalid)['issues'])
+
+    def test_review_date_is_measured_from_this_edition_and_schedule_is_not_a_trigger(self):
+        from investmentideas import risk_package
+        from tests.public_runner.test_risk_review import risk
+        record = dict(issued_on='2027-03-15',supply_chain=hearing(),risk=risk())
+        sources = deliver_memos.load('KO','sources')
+        record['supply_chain']['source']='S91'
+        for k,v in list(record['supply_chain'].items()):
+            record['supply_chain'][k]=v.replace('[S21]','[S91]')
+        sources.append(dict(evidence(),id='S91'))
+        for issued, stale in (('2027-02-28',False), ('2027-03-15',True)):
+            groups = risk_package.analyze(self.plan,self.result,sources,dict(record,issued_on=issued))
+            for section in ('supply','impairment'):
+                errors = groups[section]['issues']
+                self.assertEqual(bool(errors),stale,errors)
+                if stale:
+                    self.assertTrue(any('future' in e for e in errors), errors)
+        for indicator in ('Check the next 2 quarters for updates.', 'Check the release within 2 days.'):
+            self.assertTrue(self.check(dict(hearing(),indicator=indicator))['issues'])
+        current = self.check(dict(hearing(),indicator='Reported inventory over 45 days of sales.'))
+        self.assertFalse(current['issues'],current['issues'])
 
     def test_receipt_must_match_a_dated_registered_primary_passage(self):
         self.assertIn(hearing()['anchor'], module.context([evidence()],self.plan['valuation_date']))
