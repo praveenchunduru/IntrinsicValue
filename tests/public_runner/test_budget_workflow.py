@@ -174,6 +174,21 @@ class FullContractTransport:
 
 
 class BudgetWorkflowTests(unittest.TestCase):
+    def test_low_provider_limit_stops_before_first_call_and_preserves_authorized_budget(self):
+        fixture=FullContractTransport()
+        with tempfile.TemporaryDirectory() as directory,fixture.installed():
+            with self.assertRaisesRegex(core.BudgetExceeded,'remaining OpenRouter key limit') as stopped:
+                pipeline.run('AAPL','synthetic-key',directory=directory,budget=20,provider_remaining=1.23456)
+            folder=stopped.exception.folder
+            before=(folder/'budget-preflight.json').read_text()
+            self.assertNotIn('1.23456',before)
+            preflight=json.loads(before)
+            self.assertFalse(preflight['passed'])
+            self.assertEqual(preflight['budget_usd'],20)
+            self.assertTrue(preflight['provider_limit_insufficient'])
+            self.assertEqual(fixture.requests,[])
+            self.assertEqual(json.loads((folder/'state.json').read_text())['ledger'],[])
+
     def test_two_dollars_is_rejected_after_free_collection_before_any_paid_research(self):
         fixture=FullContractTransport()
         with tempfile.TemporaryDirectory() as directory,fixture.installed() as collected:

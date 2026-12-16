@@ -7477,7 +7477,7 @@ def _coverage_stop_text(coverage, gate, gaps, snapshot):
 def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='research-output', evidence='',
         easy_model=None, strong_model=None, progress=lambda message: None, max_revisions=DEFAULT_MAX_REVISIONS, review_notes='', extra_sources=None, counterfactuals=None, draft=None, review_model=None,
         source_snapshot=None, forecast_plan=None, plan_samples=None, memo=None, report=None, report_collector=None,
-        report_draft=None, pdf=True, resume=None, research_thesis=None):
+        report_draft=None, pdf=True, resume=None, research_thesis=None, provider_remaining=None):
     """One full run. ``report`` (default DEFAULT_OUTPUTS) writes the long-form research report and its Excel
     model; ``memo`` also writes the older memo for comparison. ``report_collector`` replaces the free
     collection (report_stage.SavedCollector for offline runs), ``report_draft`` supplies the writer's text
@@ -7631,7 +7631,8 @@ def run(ticker, key, *, profile='balanced', budget=DEFAULT_BUDGET, directory='re
         core.save(marker_path,marker)
         default_reviewer=_default_reviewer(profile,strong)
         return _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources or [],counterfactuals,draft,review_model,source_snapshot,forecast_plan,default_reviewer=default_reviewer,plan_samples=plan_samples,
-                    outputs=outputs,report_collector=report_collector,report_draft=report_draft,pdf=pdf)
+                    outputs=outputs,report_collector=report_collector,report_draft=report_draft,pdf=pdf,
+                    provider_remaining=provider_remaining)
 
 
 # What a run writes by default: the long-form research report and its workbook. The memo stays
@@ -7649,7 +7650,7 @@ def _outputs(memo=None, report=None):
 
 
 def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,review_notes,extra_sources,counterfactuals,draft,review_model,source_snapshot=None,forecast_plan=None,default_reviewer=None,plan_samples=1,
-         outputs=None,report_collector=None,report_draft=None,pdf=True):
+         outputs=None,report_collector=None,report_draft=None,pdf=True,provider_remaining=None):
     outputs=outputs or _outputs()
     default_reviewer=default_reviewer or strong
     if isinstance(plan_samples,bool) or not isinstance(plan_samples,int) or not 1<=plan_samples<=MAX_PLAN_SAMPLES:
@@ -7997,6 +7998,12 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         preflight=_initial_budget_preflight(router,state,ticker=ticker,easy=easy,strong=strong,
             reviewer=reviewer,forecast_plan=forecast_plan,draft=draft,max_revisions=max_revisions,plan_samples=plan_samples,
             outputs=outputs,report_bytes=_report_prompt_bytes(folder,state) if outputs['report'] else 0)
+        # Use only a fresh provider reading. Never include account balances
+        # in run artifacts, change the approved budget or reset a paid ledger.
+        shortfall=(preflight['passed'] and provider_remaining is not None and
+                   provider_remaining < preflight['known_context_reservation_floor_usd'])
+        if shortfall:
+            preflight.update(passed=False,provider_limit_insufficient=True)
         state['budget_preflight']=preflight
         core.save(folder/'budget-preflight.json',preflight)
         progress(f'Initial budget preflight: ${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
@@ -8005,6 +8012,14 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
         if not preflight['passed']:
             state['quality_status']='budget_paused'
             checkpoint()
+            if shortfall:
+                error=core.BudgetExceeded(
+                    'The remaining OpenRouter key limit is below the '
+                    f'${memo_style.fmt(preflight["known_context_reservation_floor_usd"],memo_style.F2)} '
+                    'planning reserve for the first draft and review. Check the provider spending limit '
+                    'or wait for its reset. No paid requests were started.')
+                error.folder=folder
+                raise error
             suggested=preflight['suggested_total_allowance_usd']
             action=(f'Rerun the same settings with --budget {suggested:g} '
                 '(a planning allowance; the run can cost less), or choose --quick. '

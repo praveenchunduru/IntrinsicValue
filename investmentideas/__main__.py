@@ -426,6 +426,8 @@ def preflight_checks(args, environ=None, key_check=None):
     key = preflight.check_key_format(environ.get('OPENROUTER_API_KEY', ''))
     info = (key_check or preflight.check_key)(key)
     remaining = info.get('limit_remaining') if isinstance(info, dict) else None
+    if not args.quick and args.require_final and remaining is not None:
+        args.provider_remaining = remaining
     note = f' It has ${remaining:,.2f} of its spending limit left.' if remaining is not None else ''
     say(f'Checked: {ticker} is in the SEC company list, the SEC email is set and OpenRouter accepted the key.{note}')
     if remaining is not None and remaining < 0.5:
@@ -442,6 +444,8 @@ def _research(args):
     try:
         evidence, extra = _inputs(args)
         ticker, key = preflight_checks(args)
+        if getattr(args,'provider_remaining',None) is not None:
+            extra['provider_remaining']=args.provider_remaining
     except PreflightError as exc:
         warn(f'Stopped before starting: {exc}')
         sys.exit(1)

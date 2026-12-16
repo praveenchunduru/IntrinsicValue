@@ -15,6 +15,12 @@ The best result is **eligible for editorial review**. An editor still checks the
 evidence, judgments and publication decision. The evaluator reads local files and
 prints JSON. It stays offline unless you explicitly enable paid Jev review.
 
+For a new full CLI run with `--require-final`, the free key check also compares
+the available key limit with the planning reserve for the first draft and
+review. A shortfall pauses before the first paid call. Later revisions may
+still exceed the remaining allowance. HTTP 403 can indicate a provider
+budget or access restriction. Preserve the existing run and ledger.
+
 ## Record the hypothesis before research
 
 The following fictional `thesis.json` shows all eight keys. Replace the example
