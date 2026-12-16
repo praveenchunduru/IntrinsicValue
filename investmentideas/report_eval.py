@@ -396,12 +396,19 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
     check('judge','complete',assessment['status']=='recorded','Missing evidence-backed independent grades')
     details={}
     if require_ready or (folder/'standard.json').is_file():
-        standard=audit(body,plan,result,load(folder,'standard.json',{}),load(folder,'thesis.json',{}),
+        record=load(folder,'standard.json',{})
+        standard=audit(body,plan,result,record,load(folder,'thesis.json',{}),
                        load(folder,'run-identity.json',{}),load(folder,'opposition.json',{}),
                        {key for key in ids if isinstance(key,str) and key.strip()})
         details['standard']=standard
         for gate,errors in standard['gates'].items():
             check('standard',gate,not errors,' '.join(errors))
+        from . import risk_package
+        record=record if isinstance(record,dict) else {}
+        groups=risk_package.analyze(plan,result,sources,record)
+        risks=risk_package.verify(body,record,groups,sources,plan.get('valuation_date') if isinstance(plan,dict) else None)
+        details['risk']={'decision':'hold' if risks else 'review','issues':risks}
+        check('risk','capital impairment',not risks,' '.join(risks))
     if digest!=snapshot(folder,family,manuscript):
         raise ValueError('Run changed during audit')
     return dict(snapshot=digest, manuscript=manuscript, family=family, route=FAMILIES[family],

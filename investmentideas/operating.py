@@ -122,9 +122,28 @@ def _sum(values, context):
     return _number(total, context)
 
 
+def _cost_shares(item, horizon, field):
+    """Resolve one explicit cost ratio for each year of the changed revenue path."""
+    if isinstance(item, list):
+        return _array(item, field, horizon, 0, 100)
+    if isinstance(item, dict):
+        _fields(item, {'year1', 'target', 'target_year'}, {'year1'}, field)
+        first = _number(item['year1'], field)
+        last = _number(item.get('target', first), field)
+        reach = item.get('target_year', horizon)
+        if (type(reach) is not int or not 1 <= reach <= horizon
+                or reach == 1 and first != last):
+            raise ValueError(f'{field} needs an unambiguous target year within the forecast')
+        path = [last if i >= reach else first + (last-first)*(i-1)/(reach-1)
+                for i in range(1, horizon+1)]
+    else:
+        path = [_number(item, field)] * horizon
+    return _array(path, field, horizon, 0, 100)
+
+
 def _validated_operating_overrides(model, overrides):
     """Validate partial changes to existing base forward drivers only."""
-    allowed = {'components', 'expenses'} if model['earnings_mode'] == 'gross_profit_less_expenses' else {'components'}
+    allowed = {'components', 'expenses', 'expense_shares'} if model['earnings_mode'] == 'gross_profit_less_expenses' else {'components'}
     _fields(overrides, allowed, set(), 'operating_overrides')
     if not overrides:
         raise ValueError('operating_overrides must change at least one existing forward driver')
@@ -153,6 +172,14 @@ def _validated_operating_overrides(model, overrides):
             raise ValueError('operating_overrides.expenses cannot be empty')
         result['expenses'] = {name: _array(values, f'operating_overrides.expenses.{name}', model['horizon'], 0)
                               for name, values in expenses.items()}
+    if 'expense_shares' in overrides:
+        shares = overrides['expense_shares']
+        existing = model['scenarios']['base']['expenses']
+        _fields(shares, set(existing), set(), 'operating_overrides.expense_shares')
+        if not shares or shares.keys() & result.get('expenses', {}).keys():
+            raise ValueError('Specify each existing expense once in dollars or as a share of sales')
+        result['expense_shares'] = {name: _cost_shares(item, model['horizon'], 'operating_overrides.expense_shares.'+name)
+                                    for name, item in shares.items()}
     return result
 
 
@@ -267,6 +294,7 @@ def validate(plan):
             operating = _validated_operating_overrides(model_inputs, overrides['operating_overrides'])
             changed_fields = [f'components.{component}.{field}' for component, fields in operating.get('components', {}).items() for field in fields]
             changed_fields.extend(f'expenses.{expense}' for expense in operating.get('expenses', {}))
+            changed_fields.extend(f'expense_shares.{expense}' for expense in operating.get('expense_shares', {}))
             counterfactual_basis[name] = {
                 'forecast_basis': 'component_operating_override', 'component_breakdown_derived': True,
                 'overridden_operating_fields': sorted(changed_fields),
@@ -393,6 +421,19 @@ def derive_counterfactual(plan, operating_overrides):
             base_model['components'][component][field] = list(values)
     for expense, values in overrides.get('expenses', {}).items():
         base_model['expenses'][expense] = list(values)
+    if 'expense_shares' in overrides:
+        # Rebuild sales before expenses. An intermediate trial using the old
+        # dollar costs can cross the EBIT floor and is not an economic case.
+        amounts = {item['name']: item['base_revenue'] for item in model['components']}
+        sales = []
+        for year in range(model['horizon']):
+            for name, component in base_model['components'].items():
+                growth = component['growth_rates'][year]
+                amounts[name] = _number(amounts[name] * (1 + growth), f'counterfactual.{name}.revenue')
+            sales.append(_sum(amounts.values(), 'counterfactual.revenue'))
+        for expense, shares in overrides['expense_shares'].items():
+            base_model['expenses'][expense] = [_number(ratio * revenue, expense)
+                                                for ratio, revenue in zip(shares, sales)]
     trial['scenarios']['base'].pop('growth_rates', None)
     if model['earnings_mode'] == 'gross_profit_less_expenses':
         trial['scenarios']['base'].pop('ebit_margins', None)

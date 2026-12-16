@@ -9,7 +9,7 @@ changes per share and name the next public result that would reverse the decisio
 | Research | `python3 -m intrinsicvalue TICKER --memo --thesis FILE` | A full run starts from an approved hypothesis and asks a different model to challenge it. This can incur model fees. |
 | Existing review | Add `--require-final` to the research command | An unfinished native review returns exit code 2. This workflow remains available without a thesis. |
 | Offline evaluation | `python3 -m investmentideas.report_eval RUN --family operating` | Rechecks the saved model, sources, strategy, prior findings and independent grades. Runs the ten gates when `standard.json` is present. |
-| Strict evaluation | Add `--require-ready` to the evaluator | Always runs the ten gates. A hold returns exit code 2 even when the native review passed. |
+| Strict evaluation | Add `--require-ready` to the evaluator | Always runs the ten gates and the capital impairment review. A hold returns exit code 2 even when the native review passed. |
 
 The best result is **eligible for editorial review**. An editor still checks the
 evidence, judgments and publication decision. The evaluator reads local files and
@@ -53,6 +53,78 @@ date. The challenge stage uses a reviewer model distinct from the writer and sav
 to check. A different model ID alone cannot establish independent judgment.
 Keep the original files and spending ledger for retries. Changing the thesis or
 review model changes the run identity.
+
+## Trace the risk to one share
+
+Start with the event that would permanently reduce what a shareholder can collect.
+Identify a counterparty, the cash it can withdraw, what management could do in time
+and what it would give up. Write down the observable result that would change the
+judgment. Use a named downside alongside the bear case. At least one case must
+change an operating assumption and a second driver together. The reviewer must
+check whether the two changes belong together and whether their sizes are credible.
+
+### Collect the available record
+
+Set `SEC_CONTACT_EMAIL` privately for SEC access. The following example makes no
+model calls. Choose a fresh output directory. Read `coverage.json` before deciding
+whether to rely on the archive.
+
+```sh
+python3 -m investmentideas.credit_archive MSFT --out credit --include-current --include-events
+python3 -m intrinsicvalue MSFT --memo --thesis thesis.json --sources credit/sources.json --dry-run
+```
+
+The collector checks recent submissions for the latest annual filing, subsequent
+quarters, proxy, bond terms, prospectuses and selected current reports for
+facility exhibits. The runner ordinarily retrieves the latest annual
+and quarterly filings, so \`--include-current\` also adds those to the supplement.
+Read amendments separately. A foreign issuer can
+require different interim sources. The supplement fits up to 19 records within the
+runner's 3 MB limit. It retains excerpts when the entire text will not fit. Missing
+documents and the search limits are recorded. Review the quarter sequence, rating
+actions, event calendar, subsequent filings and exhibits against the issuer's record.
+
+With `--include-events`, the collector also looks for presentations and transcripts
+in up to eight recent Item 7.01 or 8.01 filings within 548 days. It checks linked
+EX-99 exhibits in the same accession and dates them by filing date. A press
+announcement, image-only slides and a PDF without accessible filing text leave
+gaps. Check the issuer's event site for those and for unfiled appearances.
+
+Add `--manifest events.json` to include public text from investor days, conference
+presentations, earnings calls, annual meetings or credit records. Add `--local-only`
+to work entirely offline. Each entry names a UTF-8 text file under the manifest's
+directory. Verify the issuer, publication date, public URL and attribution before
+supplying the file. Use only public text you can share with the research provider.
+
+```json
+[
+  {"category":"conference","published_on":"2025-05-07","title":"Fictional conference",
+   "file":"remarks.txt","url":"https://example.com/remarks","source_tier":"issuer_primary"},
+  {"category":"rating_action","published_on":"2025-05-09","title":"Fictional rating action",
+   "file":"rating.txt","url":"https://example.com/rating","source_tier":"agency_primary"}
+]
+```
+
+### What must reach the decision
+
+| Question | Evidence and judgment |
+| --- | --- |
+| What breaks first? | Name the binding supplier, distribution, technology or service dependency. Check common upstream facilities, qualification time, inventory cover, prepayments, capacity and cancellations. For AI infrastructure, follow the constraint from yields, memory, packaging, tools or power to customer acceptance. |
+| Who funds the shortfall? | Align unrestricted liquidity, maturities and covenants by date and legal entity. Reconcile commercial paper with its backstop, trade finance with payables and guarantees with recorded debt. Check indirect exposure to private lenders through financed customers and suppliers. |
+| What is enforceable? | Reconcile remaining performance obligations with recognized revenue, collection, cancellation rights and costs to serve. Bound purchase commitments, tax, litigation, leases and contingent claims. A silent search cannot establish zero exposure. |
+| What did creditors and management say? | Separate issuer from issue ratings, expected grades from assigned grades, withdrawals from downgrades, and original spreads from current yields. Date the agency evidence. Test a measurable management promise against subsequent filings and cash. |
+| How much is at stake? | Tie a material bottleneck to a lower sales, margin or capital-efficiency path. Show its modeled cash flow and the full case value. Separate the combined stress from any isolated supplier cost. For low exposure, support a numerical bound. |
+| Can the owner recover? | Compare distributions and resale proceeds over five and ten years. Separate a loss of principal from missing a return hurdle. A conditional loss does not imply odds. With a single weighted case the engine withholds loss probabilities. |
+
+The [author instructions](investmentideas/initiation.py) incorporate the
+[risk](investmentideas/risk_review.py), [credit](investmentideas/credit_files.py)
+and [supply-chain](investmentideas/supply_chain.py) records. The compiler creates
+the coverage receipt from local archives. It searches verified text and sends
+selected passages for analysis. An independent reader still needs to test the
+contracts, completeness of the source set, claims, substitutions and loss mechanism.
+The strict evaluator replays the cases, checks the evidence identifiers and saved
+digests, and requires the exhibits in the actual manuscript. It leaves the decision
+on hold when materiality is unresolved or required support is missing.
 
 ## Build an initiation from a saved run
 

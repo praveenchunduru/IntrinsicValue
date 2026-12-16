@@ -33,15 +33,23 @@ SELECTION = (
     + '\n'.join(f'{name}: {question}' for name, question in LENSES.items()) +
     '\nConsider these more specific tests only where they separate the two explanations.\n'
     + strategy_library.menu() +
-    '\nEnd the synthesis with one compact JSON object on its own line, prefixed by STRATEGY . '
-    'Keys: primary, alternative (distinct IDs from the first menu), question (specific disputed future outcome), '
+    '\nEnd the synthesis with one line beginning STRATEGY followed by a space and one compact JSON object. '
+    'Use no heading or code fence. For primary and alternative, copy two distinct lowercase IDs exactly '
+    'as printed before the colons in the first menu. Never use A/B, numbers or invented labels. '
+    'Include question (specific disputed future outcome), '
     'reason (why the primary explains this company better than the alternative), driver (the affected '
     'forecast input and direction), switch (specific future evidence that would favor the alternative, including what would reject each chosen test), '
-    'sources (one or more supporting primary S IDs as a JSON array). Optionally include methods '
-    '(one or two distinct IDs from the second menu only). Choose only if each can support a numerical threshold in public disclosures. Identify the '
+    'sources (one or more supporting primary S IDs as a JSON array). For methods, copy one or two '
+    'distinct IDs exactly from the second menu into a JSON array. Choose only if each can support a numerical threshold in public disclosures. Identify the '
     'observation, competing explanation and affected input. Otherwise omit methods. The four text fields after the IDs '
     'are research hypotheses. Keep each text under 350 characters. If primary evidence is missing, omit '
-    'the object and describe the missing evidence. Never cite a search snippet as primary.'
+    'the object and describe the missing evidence. Never cite a search snippet as primary.\n'
+    'Example of formatting only. Replace every value, including the citation, using this issuer’s evidence.\n'
+    'STRATEGY {"primary":"brand","alternative":"distribution","question":"Can the maker sustain its net price premium?",'
+    '"reason":"At equal shelf space and service, buyers kept paying more for the same benefit.",'
+    '"driver":"Sustained pricing raises gross margin.",'
+    '"switch":"A premium below 2% in matched stores next quarter with growth confined to new outlets favors distribution.",'
+    '"sources":["S987"],"methods":["premium"]}'
 )
 
 INITIATION = (
@@ -94,14 +102,59 @@ REVIEW = (
 )
 
 
+def _split_strategy(synthesis):
+    """Separate only explicitly marked records. Keep prose on either side."""
+    lines = synthesis.splitlines()
+    body, records = [], []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        marker = re.match(r'\s*(?:#{1,6}[ \t]+)?STRATEGY(?:[ \t]|:|$)', line)
+        if not marker:
+            body.append(line)
+            continue
+        first = line[marker.end():]
+        end = i
+        while not first.strip() and end < len(lines):
+            first = lines[end]
+            end += 1
+        fenced = first.strip().lower() in ('```', '```json')
+        if not fenced and not first.lstrip().startswith(('{', '[]', '[{')):
+            body.append(line)
+            continue
+        block = [first]
+        if fenced or first.strip() == '{':
+            closing = '```' if fenced else '}'
+            while end < len(lines):
+                if not fenced and not lines[end].strip().startswith(('"', '}', ']')) and lines[end].strip():
+                    break
+                block.append(lines[end])
+                end += 1
+                if block[-1].strip() == closing:
+                    break
+        # A second object cannot be silently treated as part of the evidence.
+        next_line = end
+        while next_line < len(lines) and not lines[next_line].strip():
+            next_line += 1
+        if next_line < len(lines) and lines[next_line].lstrip().startswith('{'):
+            block.append(lines[next_line])
+            end = next_line + 1
+        records.append('\n'.join(block))
+        i = end
+    return '\n'.join(body), records[0] if len(records) == 1 else ''
+
+
 def selection(synthesis, primary_ids):
     """Pass only a single well-formed, source-linked hypothesis to the report writer."""
-    blocks = [x.lstrip()[9:] for x in synthesis.splitlines() if x.lstrip().startswith('STRATEGY ')]
-    if len(blocks) != 1 or len(blocks[0]) > 4096:
+    from .quality import parse_json
+
+    _, block = _split_strategy(synthesis)
+    if not block or len(block) > 4096:
         return None
     try:
-        item = json.loads(blocks[0])
-    except (ValueError, RecursionError):
+        item = parse_json(block)
+    except ValueError:
         return None
     fields = {'primary', 'alternative', 'question', 'reason', 'driver', 'switch'}
     if not isinstance(item, dict) or set(item) - {'methods'} != fields | {'sources'}:
@@ -125,7 +178,7 @@ def selection(synthesis, primary_ids):
 
 def brief(synthesis, item):
     """Exclude discarded metadata, including unsupported and duplicate choices."""
-    body = '\n'.join(x for x in synthesis.splitlines() if not x.lstrip().startswith('STRATEGY '))
+    body, _ = _split_strategy(synthesis)
     return body + '\n' + handoff(item)
 
 

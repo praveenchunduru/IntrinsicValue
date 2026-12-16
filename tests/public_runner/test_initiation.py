@@ -264,7 +264,9 @@ class InitiationTests(unittest.TestCase):
         self.assertEqual(report, report_eval.evaluate(folder, 'operating', require_ready=True))
         self.assertEqual(report['decision'], 'hold')
         self.assertEqual(result['open_items'], len(report['issues']))
-        self.assertTrue({'review', 'judge'} <= {i['area'] for i in report['issues']})
+        self.assertTrue({'review', 'judge','risk'} <= {i['area'] for i in report['issues']})
+        self.assertEqual(report['risk']['decision'],'hold')
+        self.assertTrue(any(i.startswith('supply') for i in report['risk']['issues']))
         self.assertTrue(report['standard']['gates']['cruxes'])
         for gate in ('history', 'thesis', 'owner_returns', 'forecasts', 'opposing_case'):
             self.assertFalse(report['standard']['gates'][gate], gate)

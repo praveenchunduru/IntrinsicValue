@@ -221,7 +221,9 @@ complete dated discount-rate input record. At most eight cases; replace Treasury
 These keep base operating cash flows fixed and are not probability-weighted scenarios.
 Without supported category/rate data retain an explicit consolidated house model and identify the gap.
 Optional counterfactuals may use operating_overrides with existing component growth_rates/gross_margins
-or existing expense arrays. Never mix these with aggregate growth/EBIT overrides. Maximum eight cases.
+or existing expense lines. Within operating_overrides use expenses for dollar arrays or expense_shares
+for shares of that case's sales. Each changed cost has only one basis. Unspecified expenses retain base
+dollars. Never mix these with aggregate growth/EBIT overrides. Maximum eight cases.
 Where evidence permits, include dated operating tests in both directions. Pick an observable
 that separates demand from price, mix or timing. Tie each threshold to a plausible path for
 reinvestment as well as profit. Do not force a second test the evidence cannot support.
@@ -2123,7 +2125,7 @@ def _workflow_contract():
             'report':_report_contract(),
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
-                             'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py',
+                             'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py','credit_files.py',
                              'macro.py','consensus.py','decision_memo.py','strategy.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
                 if (root/name).is_file()})}
 
@@ -8088,6 +8090,9 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             ('claims','test an earlier management promise against subsequent expenditure and outcomes. Match acquisition consideration, earnouts, impairments and return on the capital paid. Check board independence, succession, proxy target definitions, exclusions and actual payouts. Reconcile dated insider purchases and sales with plan disclosures, same-day exercises and withholding by owner. Check net dilution, stock compensation, equity awards, debt/lease/tax/purchase commitments and actual repurchase prices. Match repurchase dollars and shares within the same disclosure/period; distinguish cash-flow payments, share retirements and EPS accretion from value creation. Identify changed operating drivers or claims without deducting ordinary procurement costs twice')]:
             independent=bool(state.get('research_thesis')) and lane=='challenge'
             brief_text=state.get('research_thesis','')
+            if brief_text:
+                from . import credit_files
+                question+=credit_files.QUESTIONS.get(lane,'')
             if independent:
                 brief_text+=' Write the strongest opposing holder case in its own voice, including the price, cash path, precedent and falsifier. '
             answer=call('web_'+lane,reviewer if independent else easy,
@@ -8122,7 +8127,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
     context,later=_evidence_blocks(state)
     research_history=''
     if state.get('research_thesis'):
-        from . import research_inputs
+        from . import credit_files, research_inputs
         history_path=folder/'report-inputs'/'history.json'
         history=_saved_json(history_path,'history') if history_path.is_file() else None
         annual=research_inputs.trace(dict(reported,valuation_date=state['research_day']),{},
@@ -8132,6 +8137,8 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                 'Default to the relevant base rate unless evidence supports a departure.\n'
                 +_prompt_json({key:{k:s[k] for k in ('values','unit','basis_breaks','sources')}
                                for key,s in annual.items() if s['values']})+'\n')
+        index=credit_files.inventory(folder,state['sources'],state['research_day'])
+        research_history+='\n'+credit_files.context(index)+'\n'+credit_files.STRESS+'\n'
     def evidence_above():
         competing = state.get('opposition',{}).get('text')
         return (EVIDENCE_ABOVE+(LATER_EVIDENCE+later if later else '')+state.get('research_thesis','')
