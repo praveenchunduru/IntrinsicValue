@@ -44,11 +44,34 @@ class JointEconomicsTests(unittest.TestCase):
         first = pipeline.computed_summary(p, r)
         self.assertIn('terminal growth stays fixed', first)
         self.assertIn('new capital earns the tested discount rate', first)
+        self.assertIn('4.0% (no-growth equivalent)', first)
+        self.assertIn('below the 4.94% terminal growth assumption', memo.rate_test(r))
+        self.assertIn('no-growth equivalent', r['implied_return_at_price']['basis'])
+        detail, _ = pipeline._requirement_detail(r, pipeline._style(p, r))
+        self.assertIn('bear, base and bull cases', '\n'.join(detail))
+        self.assertIn('no-growth equivalent', '\n'.join(detail))
         p = plan()
         p['market_price'] = 23
         self.assertNotIn('earns the tested discount rate', pipeline.computed_summary(p, pipeline._evaluate(p)))
         p['scenarios']['bear']['terminal_roic_basis'] = 'terminal_rate'
         self.assertIn('only in the scenarios', pipeline.computed_summary(p, pipeline._evaluate(p)))
+
+    def test_no_growth_equivalent_includes_equality_without_claiming_outside_funding(self):
+        p = plan()
+        p['actuals']['net_debt'] = 0
+        for name, scenario in p['scenarios'].items():
+            scenario.update(growth_rates=[0]*5, ebit_margins=[.2]*5, probability=float(name == 'base'),
+                            terminal_roic_basis='terminal_rate', terminal_growth=.02)
+        # $1.50 of annual operating profit per share gives a known rate at each quote.
+        for price, rate in ((150, .01), (75, .02), (50, .03)):
+            with self.subTest(rate=rate):
+                p['market_price'] = price
+                r = pipeline._evaluate(p)
+                row = r['implied_return_at_price']['scenarios']['base']
+                self.assertAlmostEqual(row['implied_return'], rate)
+                for text in (memo.rate_test(r), memo.rate_test(r, warning_only=True), pipeline.computed_summary(p, r)):
+                    self.assertEqual('no-growth equivalent' in text, rate <= .02)
+                self.assertEqual('outside funding indefinitely' in memo.rate_test(r), rate < .02)
 
     def test_benefit_label_describes_what_was_deducted(self):
         for types, expected in [
@@ -190,6 +213,118 @@ class JointEconomicsTests(unittest.TestCase):
         self.assertEqual('', memo.rate_test(r, warning_only=True))
 
 
+class OperatingOutlookTests(unittest.TestCase):
+    def test_annual_operating_results_precede_three_full_years_and_revision_tests(self):
+        for ticker, rows in {
+                'KO': ['2025-12-31 actual [S2] [S4] | $47.9B | $13.8B | 28.7% | – | – | –',
+                       '2026-12-31 base | $51.4B | $16.2B | 31.5% | $13.1B | $3.3B | $9.8B',
+                       '2027-12-31 base', '2028-12-31 base'],
+                'AAPL': ['2026-09-26 actual [S4] | $479B | $158B | 33.0% | – | – | –',
+                         '2027-09-25 base', '2028-09-30 base', '2029-09-29 base']}.items():
+            with self.subTest(ticker=ticker):
+                p, r, body = deliver_memos.example(ticker)
+                markers = ['How sales become cash', *rows, 'What would change the conclusion',
+                           'What the price requires', 'From cash flow to value']
+                positions = [body.index(m) for m in markers]
+                self.assertEqual(positions, sorted(positions))
+                self.assertIn('Neither measure represents net income', body)
+                pools = quality.trace_pools(deliver_memos.load(ticker, 'sources'), (p, r))
+                self.assertEqual(quality.untraced_figures(body[positions[0]:body.index('## Sources')], pools), [])
+                if ticker == 'AAPL':
+                    self.assertIn('iPhone growth', body)
+                    self.assertNotIn('IPhone', body)
+                    self.assertNotIn('operating margins ranged', body)
+                else:
+                    self.assertIn('7.4% in Bottling Investments to 59.1% in Latin America', body)
+                    self.assertIn('9.3% of first-year cash flow', body)
+
+    def test_broken_calendar_does_not_silently_become_an_anniversary(self):
+        p, r, _ = deliver_memos.example('AAPL')
+        p['forecast_periods'][1]['weeks'] = 52
+        before = copy.deepcopy(p)
+        body = memo.render('AAPL', p, r, deliver_memos.load('AAPL', 'sources'), '')
+        self.assertIn('Year 2 base', body)
+        self.assertNotIn('2028-09-30 base', body)
+        self.assertIn('2026-09-26 actual [S4]', body)
+        self.assertEqual(p, before)
+
+    def test_matching_nonannual_dates_cannot_label_an_actual_as_a_full_year(self):
+        p, r, _ = deliver_memos.example('KO')
+        sources = deliver_memos.load('KO', 'sources')
+        reported = p['reported_inputs']
+        for start in ('2025-10-01', '2024-01-01', 'invalid'):
+            with self.subTest(start=start):
+                for period in (p['input_dates']['revenue'], reported['input_dates']['revenue'],
+                               reported['operating_reference']['period']):
+                    period['start_date'] = start
+                body = memo.render('KO', p, r, sources, '')
+                self.assertNotIn('2025-12-31 actual', body)
+                self.assertNotIn('operating margins ranged', body)
+                self.assertIn('The model starts from $47.9B in sales', body)
+                self.assertIn('Year 1 base', body)
+
+    def test_malformed_segment_series_are_skipped_without_losing_valid_members(self):
+        source = next(s for s in deliver_memos.load('KO', 'sources') if s.get('breakdown_tables'))
+        table = source['breakdown_tables']['segment']
+        members = table['members']
+        refs = [source['id']]
+        expected = memo._segments([source], refs, '2025-12-31')
+        self.assertIn('operating margins ranged', expected)
+        for field, invalid in (('operating_margin', .4), ('revenue', {'value': 50}), ('operating_income', [])):
+            with self.subTest(field=field):
+                malformed = dict(members[0], **{field: invalid})
+                table['members'] = [None, malformed, *members]
+                self.assertEqual(memo._segments([source], refs, '2025-12-31'), expected)
+                table['members'] = [malformed, members[1]]
+                self.assertEqual(memo._segments([source], refs, '2025-12-31'), '')
+        for key, invalid in (('members', None), ('fiscal_year_ends', 2025)):
+            source['breakdown_tables']['segment'] = dict(table, members=members)
+            source['breakdown_tables']['segment'][key] = invalid
+            self.assertEqual(memo._segments([source], refs, '2025-12-31'), '')
+
+    def test_mismatched_operating_details_and_segments_do_not_leak_into_actuals(self):
+        p, r, _ = deliver_memos.example('KO')
+        sources = deliver_memos.load('KO', 'sources')
+        filing = next(s for s in sources if s.get('breakdown_tables'))
+        filing['data']['metadata']['reportDate'] = '2024-12-31'
+        ref = p['reported_inputs']['operating_reference']
+        for mismatch in ({'conflicts': ['OperatingIncomeLoss']}, {'currency': 'EUR'},
+                         {'period': {'start_date': '2025-05-01', 'end_date': '2025-12-31'}},
+                         {'operating_margin': .99}, {'amount_unit': 'millions'}, {'unit': 'iso4217:GBP'},
+                         {'lines': {'operating_income': dict(ref['lines']['operating_income'], source_refs=['S1'])}}):
+            p['reported_inputs']['operating_reference'] = dict(ref, **mismatch)
+            body = memo.render('KO', p, r, sources, '')
+            self.assertNotIn('operating margins ranged', body)
+            self.assertIn('2025-12-31 actual [S2] [S4] | $47.9B | – | –', body)
+        p['reported_inputs']['actuals']['revenue'] += 1
+        self.assertNotIn('2025-12-31 actual', memo.render('KO', p, r, sources, ''))
+
+    def test_companion_preserves_forecast_and_opposing_evidence_without_pointers(self):
+        body = """## 1. Results {#year}
+
+Demand rose more slowly than shipments [D2].
+
+## 2. Key issue {#key_variable}
+
+The distributor carried less inventory despite the surge [S6].
+
+## 3. Outlook {#forecast}
+
+The forecast assumes the retailer cancels its order.
+
+Exhibit {demand} gives the detail.
+
+## 4. More {#forecast}
+
+See Figure 12 for regional results."""
+        opening = memo.report_opening(body)
+        self.assertIn('Demand rose', opening)
+        self.assertIn('less inventory', opening)
+        self.assertIn('retailer cancels', opening)
+        self.assertNotIn('Figure', opening)
+        self.assertNotIn('Exhibit', opening)
+
+
 class DeliveryTests(unittest.TestCase):
     def test_expected_coverage_and_numbers_from_public_evidence(self):
         for ticker, value, growth, rank, deadline in (
@@ -267,7 +402,7 @@ class DeliveryTests(unittest.TestCase):
             for ticker in ('AAPL', 'KO'):
                 html = (out / ticker / 'memo.html').read_text()
                 self.assertIn('Year 10 margin at price', html)
-                self.assertEqual(html.count('<table>'), 3 if ticker == 'KO' else 2)
+                self.assertEqual(html.count('<table>'), 4 if ticker == 'KO' else 2)
                 self.assertEqual('business risk and excess returns persist' in html, ticker == 'KO')
                 self.assertIn('https://www.sec.gov/Archives/', html)
                 self.assertIn('Content-Security-Policy', html)

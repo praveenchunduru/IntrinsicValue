@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import unittest
 
-from investmentideas import pipeline, roic
+from investmentideas import decision_memo, memo_style, pipeline, quality, research, roic
 from investmentideas.companyfacts import normalize_companyfacts
 from investmentideas.inputs import (DILUTION_ABSENCE_POLICY, NONOPERATING_ABSENCE_POLICY, PENSION_POLICY,
                                     RESTRICTED_CASH_POLICY, canonical_reported_inputs, pin_reported_inputs)
@@ -181,6 +181,94 @@ class NonOperatingAssetTests(unittest.TestCase):
         self.assertEqual(result['coverage']['fields']['nonoperating_assets'], 'pinned_with_disclosed_assumption')
         self.assertTrue(result['source_refs']['nonoperating_assets'][0].startswith('assumption:'))
         self.assertIn(NONOPERATING_ABSENCE_POLICY, result['notes'])
+
+
+class ListedInvestmentTests(unittest.TestCase):
+    """The quoted and book amounts must describe exactly the same set of stakes."""
+    MEMBER = ('<xbrldi:explicitMember dimension="us-gaap:TransactionTypeAxis">'
+              'us-gaap:ExchangeTradedMember</xbrldi:explicitMember>')
+
+    def sources(self, *, quoted=150, books=(90,), member=MEMBER):
+        subtotal = ''.join(f'<ix:nonFraction name="us-gaap:EquityMethodInvestments" '
+                           f'contextRef="listed" unitRef="usd">{book}</ix:nonFraction>' for book in books)
+        context = f"""<xbrli:context id="listed"><xbrli:entity><xbrli:identifier>123456</xbrli:identifier>
+            <xbrli:segment>{member}</xbrli:segment></xbrli:entity>
+            <xbrli:period><xbrli:instant>{END}</xbrli:instant></xbrli:period></xbrli:context>
+            <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>"""
+        api = facts_source({**TERM, **LEASES, 'EquityMethodInvestments': 120,
+                            'EquityMethodInvestmentQuotedMarketValue': quoted},
+                           shares=250, periods={'WeightedAverageNumberOfDilutedSharesOutstanding': 300,
+                                               'WeightedAverageNumberOfSharesOutstandingBasic': 250})
+        filing = inline_source(('EquityMethodInvestments', 120, '0'),
+                               ('EquityMethodInvestmentQuotedMarketValue', quoted, '0'))
+        filing['data']['inline_facts'].extend(research.inline_facts(context + subtotal))
+        return [api, filing]
+
+    def test_only_listed_book_is_replaced_and_only_as_a_sensitivity(self):
+        for quote, change in ((150, '+$0.20'), (60, '-$0.10'), (174, '+$0.28')):
+            sources = self.sources(quoted=quote)
+            locked, _ = pin_reported_inputs(plan({}), sources)
+            comparison = locked['nonoperating_assets_bridge']['reported_quoted_market_value_not_used']['listed_comparison']
+            self.assertEqual((comparison['carrying_value'], comparison['quoted_less_carrying_value']), (90, quote-90))
+            self.assertEqual(comparison['quoted_less_carrying_value_per_diluted_share'], (quote-90)/300)
+            self.assertEqual(comparison['source_refs'], ['S4'])
+            self.assertEqual(comparison['facts'][0]['context_ref'], 'listed')
+            self.assertEqual(locked['actuals']['nonoperating_assets'], 120)
+            original, _ = pin_reported_inputs(plan({}), self.sources(quoted=quote, books=()))
+            result = evaluate(locked)
+            self.assertEqual(result, evaluate(original))
+            notes = pipeline._equity_bridge_parts(locked, result, memo_style.Style('USD'))[1]
+            note = next(line for line in notes if 'listed stakes alone' in line)
+            self.assertIn(f'On {END}', note)
+            self.assertIn(f'quoted value of ${quote} [S4]', note)
+            self.assertIn(change + ' per diluted share) before taxes and costs', note)
+            self.assertEqual(quality.untraced_figures(note, quality.trace_pools(sources, (locked, result))), [])
+            memo = decision_memo.render('TEST', locked, result, sources, '')
+            self.assertEqual(memo.count(note), 1)
+
+    def test_companion_cites_the_quote_without_a_sensitivity_when_book_cannot_be_matched(self):
+        for books in ((), (90,)):
+            sources = self.sources(books=books)
+            locked, _ = pin_reported_inputs(plan({}), sources)
+            if books:
+                # Even a matched subtotal cannot reprice a bridge with a different date.
+                locked['input_dates']['net_debt']['instant'] = '2025-06-30'
+            result = evaluate(locked)
+            notes = pipeline._equity_bridge_parts(locked, result, memo_style.Style('USD'))[1]
+            note = next(line for line in notes if 'could not match' in line)
+            self.assertIn('quoted value of $150 [S2] [S4]', note)
+            memo = decision_memo.render('TEST', locked, result, sources, '')
+            body, citations = memo.split('## Sources')
+            self.assertEqual(body.count(note), 1)
+            self.assertNotIn('Replacing only that subtotal', body)
+            self.assertIn('- [S4]', citations)
+
+    def test_reject_nonmatching_or_conflicting_subtotals_without_affecting_the_total(self):
+        def unmatched(sources):
+            data = canonical_reported_inputs(sources, as_of='2026-11-06')
+            self.assertEqual(data['actuals']['nonoperating_assets'], 120)
+            self.assertFalse(data['coverage']['conflicts'])
+            self.assertNotIn('listed_comparison', data['nonoperating_assets_bridge']['reported_quoted_market_value_not_used'])
+        unmatched(self.sources(books=(91, 90)))
+        unmatched(self.sources(books=(121,)))
+        unmatched(self.sources(books=(-5,)))
+        unmatched(self.sources(books=()))
+        for edit in [dict(unit='iso4217:EUR'), dict(instant='2025-06-30'), dict(entity_identifier='789'),
+                     dict(dimensions={'other': 'subset'}), dict(dimension_filter='unknown'), dict(is_nil=True)]:
+            with self.subTest(edit=edit):
+                sources = self.sources()
+                sources[1]['data']['inline_facts'][-1].update(edit)
+                unmatched(sources)
+        # A quoted value from a different filing cannot establish the match.
+        sources = self.sources()
+        del sources[1]['data']['inline_facts'][1]
+        unmatched(sources)
+
+    def test_parser_does_not_admit_a_second_axis_or_truncate_an_ambiguous_set(self):
+        segment = '<xbrldi:explicitMember dimension="example:RegionAxis">example:EastMember</xbrldi:explicitMember>'
+        for kw in [dict(member=self.MEMBER + segment), dict(member=self.MEMBER * 2),
+                   dict(member=segment), dict(books=range(research.MAX_LISTED_EQUITY_FACTS + 1))]:
+            self.assertEqual(len(self.sources(**kw)[1]['data']['inline_facts']), 2)
 
 
 class ClaimTests(unittest.TestCase):

@@ -1,0 +1,443 @@
+"""Independent, offline acceptance checks on a frozen research package.
+
+An exact calculation is necessary but cannot approve the investment argument.
+Use a separate, blind reviewer for the evidence rubric. Never writes a run.
+"""
+from __future__ import annotations
+import argparse
+from collections import Counter
+from datetime import date
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+from . import strategy, strategy_effects
+from .memo_standard import audit, manuscript_text
+
+FAMILIES = {
+    'operating': 'Operating company. Check maintenance investment, tax and net operating assets.',
+    'bank': 'Bank. Underwrite loan cohorts, deposits, regulatory capital and distributable common equity.',
+    'insurance': 'Insurer. Test underwriting reserves, float, capital requirements and subsidiary distributions.',
+    'reit': 'Property. Use asset NAV, lease rolls, recurring capex, leverage and AFFO.',
+    'commodity': 'Resource producer. Use reserves, cost curves, sustaining capital and cycle-normal prices.',
+    'biotech': 'Development portfolio. Use milestone probabilities, cash runway, financing and dilution.',
+    'holding': 'Holding company. Use look-through NAV, trapped cash, taxes and parent liabilities.',
+    'distress': 'Distressed equity. Model liquidity runway, refinancing, claim priority and recovery.',
+    'unclassified': 'Analyst must select and justify the business model.',
+}
+FILES = ('memo.md','report.md','assumptions.json','valuation.json','sources.json','review-status.json','selection.json','report-checks.json')
+FILES += ('standard.json','thesis.json','opposition.json','run-identity.json')
+REPORT_FILES = ('report-ledger.json','report-sources.json')
+
+
+def criteria():
+    rows = json.loads(Path(__file__).with_name('research_criteria.json').read_text(encoding='utf-8'))
+    seen = set()
+    for r in rows:
+        if (set(r) != {'id','domain','question','pass','trap','critical'} or r['id'] in seen
+                or not all(isinstance(r[k],str) and r[k].strip() for k in ('id','domain','question','pass','trap'))
+                or type(r['critical']) is not bool):
+            raise ValueError('Invalid or duplicate research criterion')
+        seen.add(r['id'])
+    if not rows:
+        raise ValueError('Empty rubric')
+    return rows
+
+
+def _hash(x):
+    return hashlib.sha256(json.dumps(x,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def _open_review(review):
+    return (review.get('verdict') in ('fail','revise') or any(
+        f.get('severity') in ('blocker','major')
+        for key in ('findings','computed_text_findings') for f in review.get(key,[])))
+
+
+def _run_review(folder):
+    """Read only review and strategy decisions from native runs. Never export session data."""
+    state = load(folder, 'state.json', {})
+    report = state.get('report') or {}
+    decisions = {k: state[k] for k in ('ticker','strategy_selection', 'quality_status', 'report_final', 'complete')
+                 if k in state}
+    if report:
+        decisions['report'] = {k: report[k] for k in ('status', 'final', 'open_findings') if k in report}
+    # Older findings may have been resolved in a later iteration. A stale
+    # summary must not conceal the latest review's outstanding findings.
+    for key, history in (('memo_open',state.get('review_history')), ('report_open',report.get('reviews'))):
+        if history:
+            decisions[key]=_open_review(history[-1])
+    return decisions
+
+
+def snapshot(folder, family, manuscript):
+    folder = Path(folder)
+    names = FILES + (REPORT_FILES if manuscript == 'report.md' else ())
+    files = [(name, hashlib.sha256((folder / name).read_bytes()).hexdigest())
+             for name in names if (folder / name).is_file()]
+    if (folder / 'state.json').is_file():
+        files.append(('run decisions', _hash(_run_review(folder))))
+    return _hash([family, manuscript, criteria(), files])
+
+
+def load(folder,name,default):
+    path=folder/name
+    return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else default
+
+
+def finite(x):
+    return type(x) in (int,float) and math.isfinite(x)
+
+
+def close(a,b):
+    return finite(a) and finite(b) and math.isclose(a,b,rel_tol=1e-8,abs_tol=1e-7)
+
+
+def arithmetic(result,check,plan=None):
+    """Re-derive each saved flow without calling the forecast engine."""
+    base = result['scenarios']['base']
+    plan = plan or {}
+    scenarios = result['scenarios']
+    weights = [case['probability'] for case in scenarios.values()]
+    check('math', 'probabilities', all(finite(w) and 0 <= w <= 1 for w in weights)
+          and close(math.fsum(weights), 1), 'Scenario probabilities must sum to one')
+    weighted = math.fsum(case['probability'] * case['per_share_value'] for case in scenarios.values())
+    check('math', 'weighted value', close(weighted, result.get('weighted_per_share_value')),
+          'The headline does not match the probability-weighted scenario values')
+    if result.get('market_price'):
+        check('math', 'weighted ratio', close(weighted / result['market_price'], result.get('weighted_value_to_price')),
+              'The probability-weighted value to price ratio does not reconcile')
+    cases = list(scenarios.items())
+    cases += [('alternative/'+k,v) for k,v in result.get('counterfactuals',{}).items()]
+    for name,case in cases:
+        def tie(key,a,b):
+            check('math',name+'/'+key,close(a,b),f'Saved {a} versus reconstructed {b}')
+        flows = case['cashflows']
+        check('math',name+'/years',bool(flows),'Missing cash flows')
+        pv=0
+        factor=1
+        prior=plan.get('actuals',{}).get('revenue')
+        # Original integer-year, constant-rate projections omit the rate and growth fields.
+        inputs = case.get('effective_inputs') or plan.get('scenarios',{}).get(name,{})
+        rate = case.get('terminal_rate', inputs.get('wacc', (result.get('discount_rate_calculation') or {}).get('applied_wacc')))
+        growth = case.get('terminal_growth', inputs.get('terminal_growth'))
+        for i,row in enumerate(flows):
+            key=str(i+1)+'/'
+            tie(key+'period',row['year'],i+1)
+            tie(key+'margin',row['ebit'],row['revenue']*row['ebit_margin'])
+            if prior is not None:
+                tie(key+'sales',row['revenue'],prior*(1+row['revenue_growth']))
+            prior=row['revenue']
+            if 'nopat_before_rnd_addback' in row:
+                tie(key+'tax',row['nopat_before_rnd_addback'],row['ebit']-row['cash_operating_tax'])
+            else:
+                tie(key+'tax',row['nopat'],row['ebit']-row['cash_operating_tax'])
+            cash=row['nopat']-row['net_reinvestment']
+            tie(key+'cash',row['fcff'],cash)
+            part=row.get('counted_fraction',1)
+            check('math',name+'/'+key+'stub',0<=part<=1 and (i==0 or part==1),'Check partial year')
+            factor/=(1+row.get('discount_rate',rate))**part
+            tie(key+'discount',row['discount_factor'],factor)
+            pv+=cash*part*factor
+            tie(key+'pv',row['pv_fcff'],cash*part*factor)
+        tie('explicit',case['pv_forecast_fcff'],pv)
+        tie('terminal profit',case['terminal_nopat'],
+            case['terminal_nopat_before_rnd_addback'] + case['terminal_rnd_net_investment'])
+        roic = case['terminal_roic_applied']
+        check('math',name+'/terminal return',finite(roic) and roic > 0,'Invalid terminal return on capital')
+        if roic > 0:
+            tie('terminal investment',case['terminal_reinvestment'],case['terminal_nopat'] * growth / roic)
+        tie('terminal cash',case['terminal_fcff'],case['terminal_nopat'] - case['terminal_reinvestment'])
+        spread=rate-growth
+        check('math',name+'/convergence',spread>0,'Growth must be less than terminal cost')
+        if spread<=0:
+            continue
+        tail=case['terminal_fcff']/spread*factor
+        tie('tail',case['pv_terminal_value'],tail)
+        tie('enterprise',case['enterprise_value'],pv+tail)
+        equity=pv+tail-case['net_debt']-case['other_equity_claims']+case['nonoperating_assets']
+        tie('net claims',case['equity_value'],equity)
+        tie('dilution',case['diluted_shares'],case['shares_outstanding']+case['dilutive_shares'])
+        check('math',name+'/shares',case['diluted_shares']>0,'Invalid share count')
+        if case['diluted_shares']>0:
+            tie('per share',case['per_share_value'],equity/case['diluted_shares'])
+    for i,row in enumerate(result.get('monitoring',[])):
+        if 'counterfactual' in row:
+            case = result.get('counterfactuals',{}).get(row['counterfactual'],{})
+            delta=row['conditional_per_share_value']-base['per_share_value']
+            check('link',str(i)+'/reprice',close(row['conditional_per_share_value'],case.get('per_share_value'))
+                  and close(row.get('base_per_share_value'),base['per_share_value'])
+                  and close(row['value_change']['dollar_delta'],delta),'Monitoring does not reproduce the named case')
+            # Legacy monitoring has no directional assertion. Verify its sign
+            # from the linked prices. The stricter strategy test requires an
+            # explicit direction even when the generic schema omits it.
+            direction='raises_value' if delta>0 else 'lowers_value'
+            check('link',str(i)+'/direction',row.get('direction',direction)==direction
+                  and delta!=0 and (row['value_change']['dollar_delta']>0)==(delta>0),
+                  'No effect or incorrect direction')
+
+
+def score(rows,body,grade_sheet,digest,check):
+    """Never infer a grade from a keyword. Hold omissions and weak evidence open."""
+    if grade_sheet is None:
+        return {'status':'unreviewed','missing':[r['id'] for r in rows]}
+    if not isinstance(grade_sheet,dict) or grade_sheet.get('snapshot')!=digest:
+        raise ValueError('Review does not match this frozen package, rubric, manuscript and model family')
+    graders=[grade_sheet.get(k) for k in ('author','reviewer')]
+    names=[x.strip().casefold() for x in graders if isinstance(x,str) and x.strip()]
+    check('judge','independence',len(set(names))==2,'Record distinct author and reviewer identities')
+    items=grade_sheet.get('grades')
+    if not isinstance(items,list) or any(not isinstance(x,dict) for x in items):
+        raise ValueError('Expected grades as a list of records')
+    by_id={x.get('id'):x for x in items}
+    if len(items)!=len(by_id) or not set(by_id)<={r['id'] for r in rows}:
+        raise ValueError('Duplicate or unknown grade ID')
+    domains={}
+    missing=[]
+    receipts=set()
+    anchors=set()
+    for r in rows:
+        key=r['id']
+        entry=by_id.get(key,{})
+        if any(k in entry and (type(entry[k]) is not type(v) or entry[k]!=v) for k,v in r.items()):
+            raise ValueError('Review altered the rubric for '+key)
+        value=entry.get('grade')
+        if value is not None and not isinstance(value,str):
+            raise ValueError('Expected a text grade for '+key)
+        anchor,note=entry.get('anchor',''),entry.get('note','')
+        if not (value in ('met','partial','fail','na') and isinstance(note,str) and len(note.strip())>=12
+                and isinstance(anchor,str) and 10<=len(anchor.strip())<=200 and anchor in body):
+            missing.append(key)
+            value='unverified'
+        if value in ('met','na'):
+            receipt = tuple(' '.join(x.casefold().split()) for x in (anchor, note))
+            check('judge',key,receipt not in receipts,'Duplicate evidence and rationale. Explain this criterion separately.')
+            receipts.add(receipt)
+            anchors.add(receipt[0])
+        counts=domains.setdefault(r['domain'],Counter())
+        counts[value]+=1
+        if r['critical']:
+            check('critical',key,value=='met','Material criterion requires a supported pass. '+r['question'])
+        elif value in ('fail','partial','unverified'):
+            check('judgment',key,False,r['question'])
+    check('judge','passages',len(anchors)>1 or len(domains)==1,
+          'A single passage cannot support an entire multi-domain review')
+    for domain,counts in domains.items():
+        check('judge',domain,counts['met']>0,'A domain cannot be waived in full')
+    return {'status':'partial' if missing else 'recorded','missing':missing,
+            'distribution':dict(sum(domains.values(),Counter())),'domains':domains}
+
+
+def _matches(saved, rebuilt):
+    """Compare replayed schedules as well as totals, allowing numeric round-off."""
+    if isinstance(rebuilt, dict):
+        return (isinstance(saved, dict) and saved.keys() == rebuilt.keys()
+                and all(_matches(saved[k], v) for k, v in rebuilt.items()))
+    if isinstance(rebuilt, (tuple, list)):
+        return (isinstance(saved, list) and len(saved) == len(rebuilt)
+                and all(_matches(a, b) for a, b in zip(saved, rebuilt)))
+    if finite(rebuilt):
+        return close(saved, rebuilt)
+    return type(saved) is type(rebuilt) and saved == rebuilt
+
+
+def _quote_day(plan, result):
+    observed = (plan.get('input_dates', {}).get('market_price') or {}).get('observed_at')
+    at = result.get('effective_valuation_date') or result.get('valuation_date')
+    try:
+        return date.fromisoformat(observed[:10]) <= date.fromisoformat(at)
+    except (TypeError, ValueError):
+        return False
+
+
+def _ledger_refs(folder, body, check):
+    """Native report copy replaces the ledger's exhibit keys with printed numbers."""
+    ledger = load(folder, 'report-ledger.json', [])
+    register = load(folder, 'report-sources.json', [])
+    if not isinstance(ledger, list) or not isinstance(register, list):
+        raise ValueError('Invalid report ledger or source list')
+    documents = set()
+    for group in register:
+        for item in group.get('items', []):
+            if re.match(r'https?://', item.get('url') or '') and item['url'] in body:
+                documents.update(re.findall(r'\bD[1-9]\d*\b', item.get('text', '')))
+    text = ' '.join(body.split())
+    refs = set()
+    for index, entry in enumerate(ledger):
+        keys = entry.get('sources')
+        if not keys:
+            continue
+        if not isinstance(keys, list) or not all(isinstance(k,str) for k in keys):
+            raise ValueError('Invalid report source identifiers')
+        passage = ' '.join(entry.get('text', '').split())
+        parts = re.split(r'\{[a-zA-Z0-9_.-]+\}', passage)
+        pattern = r'\d+'.join(re.escape(part) for part in parts)
+        present = bool(passage and re.search(pattern, text))
+        check('evidence', 'ledger/'+str(index), present, 'Cited report passage missing from the manuscript')
+        if present:
+            refs.update(keys)
+    return refs, documents
+
+
+def _prior_open(folder, state):
+    record = load(folder, 'review-status.json', {})
+    report = state.get('report') or {}
+    checks = load(folder, 'report-checks.json', {})
+    return (record.get('memo_open') or record.get('report_open') or record.get('report_final') is False
+            or record.get('review_status') in ('unresolved_findings','needs_review','computed_text_open')
+            or any(_open_review(record.get(k) or {}) for k in ('memo','report'))
+            or state.get('memo_open') or state.get('report_open')
+            or state.get('quality_status') in ('unresolved_findings','needs_review','in_progress','missing_valuation','budget_paused')
+            or state.get('report_final') is False or state.get('complete') is False
+            or report.get('open_findings') or report.get('final') is False
+            or report.get('status') in ('unresolved_findings','computed_text_open','needs_review','not_final','in_review')
+            or checks.get('status') in ('not_final','in_review')
+            or any(r.get('severity') in ('blocker','major') for r in checks.get('checks', [])))
+
+
+def _model_refs(node, bound=False):
+    if isinstance(node,dict):
+        for key,value in node.items():
+            yield from _model_refs(value,bound or key in ('source_ref','source_refs'))
+    elif isinstance(node,list):
+        for value in node:
+            yield from _model_refs(value,bound)
+    elif bound and isinstance(node,str) and re.fullmatch(r'S\d+',node):
+        yield node
+
+
+def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,*,require_ready=False):
+    """The decision applies only to the files read here. No threshold averaging."""
+    folder=Path(folder)
+    if family not in FAMILIES or manuscript not in ('memo.md','report.md'):
+        raise ValueError('Unknown model family or manuscript')
+    rows=criteria()
+    digest=snapshot(folder,family,manuscript)
+    checks=Counter()
+    findings=[]
+    def check(area,key,ok,reason):
+        checks[area]+=1
+        if not ok:
+            findings.append(dict(area=area,id=key,reason=reason))
+    check('model','scope',family=='operating',FAMILIES[family])
+    body=(folder/manuscript).read_text(encoding='utf-8') if (folder/manuscript).is_file() else ''
+    body=manuscript_text(body)
+    check('evidence','manuscript',bool(body.strip()),'Missing manuscript')
+    state=_run_review(folder)
+    plan=load(folder,'assumptions.json',{})
+    result=load(folder,'valuation.json',{})
+    sources=load(folder,'sources.json',[])
+    if not isinstance(sources,list) or not all(isinstance(s,dict) for s in sources):
+        raise ValueError('Invalid source register')
+    ids=[s.get('id') for s in sources]
+    check('evidence','sources',bool(ids) and all(isinstance(k,str) and k.strip() for k in ids)
+          and len(ids)==len(set(ids)),
+          'Missing or duplicate source identifiers')
+    refs=set(re.findall(r'\[(S\d+)(?:#[^\]]+)?\]',body))
+    documents=set()
+    if manuscript=='report.md' and (folder/'report-ledger.json').is_file():
+        linked,documents=_ledger_refs(folder,body,check)
+        refs.update(linked)
+    check('evidence','references',bool(refs),'No inline or linked source IDs in this manuscript')
+    for key in sorted(refs):
+        check('evidence',key,key in ids or key in documents,'Reference missing from register')
+    for key in sorted(set(_model_refs(plan))):
+        check('evidence','assumptions/'+key,key in ids,'Model input reference missing from register')
+    primary=strategy.source_ids(sources)
+    from .inputs import snapshot_entity_conflict
+    labels=[x['ticker'] for x in (state,plan,result,load(folder,'thesis.json',{}),
+                                load(folder,'standard.json',{})) if isinstance(x,dict) and 'ticker' in x]
+    if labels:
+        check('evidence','issuer',all(isinstance(k,str) and k.strip() and k==labels[0] for k in labels)
+              and not snapshot_entity_conflict(labels[0],sources),
+              'Ticker disagrees with the saved research, valuation or source identity')
+    check('evidence','primary',bool((primary | documents) & refs),'No primary filing or issuer reference identified')
+    check('model','plan',isinstance(plan,dict) and bool(plan),'Missing plan')
+    check('model','calculation',isinstance(result,dict) and bool(result),'Missing model')
+    if result:
+        try:
+            check('model','cases',{'base','bear','bull'}<=set(result['scenarios']),'Need opposing operating cases')
+            arithmetic(result,check,plan)
+            if plan:
+                from .valuation import evaluate as calculate
+                rebuilt=calculate(plan)
+                for group in ('scenarios','counterfactuals'):
+                    check('replay',group,set(rebuilt.get(group,{}))==set(result.get(group,{})),'Case inventory differs')
+                    for key,item in rebuilt.get(group,{}).items():
+                        actual=result.get(group,{}).get(key,{})
+                        check('replay',group+'/'+key,_matches(actual,item),
+                              'Saved case or cash flow schedule differs from saved assumptions')
+                # The manuscript may rely on a reverse DCF, sensitivity or
+                # discount-rate calculation even when scenario values agree.
+                fields=set(rebuilt) | {'valuation_date','effective_valuation_date','monitoring','weighted_value_to_price'}
+                for key in sorted(fields-{'scenarios','counterfactuals'}):
+                    check('replay',key,_matches(result.get(key),rebuilt.get(key)),
+                          'Saved model field differs from replayed assumptions')
+                check('replay','quote',close(result.get('market_price'),plan.get('market_price')),'Quote mismatch')
+                check('evidence','quote day',_quote_day(plan,result),'Check quote after valuation date or missing date')
+            selected=load(folder,'selection.json',state.get('strategy_selection'))
+            if state.get('strategy_selection') is not None:
+                check('strategy','source',selected==state['strategy_selection'],'Exported choice disagrees with the run')
+            valid=strategy.selection('STRATEGY '+json.dumps(selected),primary)
+            check('strategy','choice',bool(valid),'No primary-evidence-linked choice and competing explanation')
+            effects=strategy_effects.trace(valid,result,primary)
+            check('strategy','tests',bool(effects),'No measurable strategic test. Keep the investment question open.')
+            for row in effects:
+                check('strategy',row['method'],row['status']=='measured',row.get('reason','unresolved'))
+            if result.get('strategy_effects') is not None:
+                check('strategy','binding',result['strategy_effects']==effects,'Stored strategic effects are stale')
+        except (KeyError,IndexError,TypeError,ValueError,ArithmeticError,AttributeError) as e:
+            check('model','schema',False,'Model cannot be verified. '+str(e)[:250])
+    check('review','prior findings',not _prior_open(folder,state),
+          'Prior review has open findings. A companion pass cannot clear them.')
+    assessment=score(rows,body,grade_sheet,digest,check)
+    check('judge','complete',assessment['status']=='recorded','Missing evidence-backed independent grades')
+    details={}
+    if require_ready or (folder/'standard.json').is_file():
+        standard=audit(body,plan,result,load(folder,'standard.json',{}),load(folder,'thesis.json',{}),
+                       load(folder,'run-identity.json',{}),load(folder,'opposition.json',{}),
+                       {key for key in ids if isinstance(key,str) and key.strip()})
+        details['standard']=standard
+        for gate,errors in standard['gates'].items():
+            check('standard',gate,not errors,' '.join(errors))
+    if digest!=snapshot(folder,family,manuscript):
+        raise ValueError('Run changed during audit')
+    return dict(snapshot=digest, manuscript=manuscript, family=family, route=FAMILIES[family],
+                decision='hold' if findings else 'eligible for editorial review',
+                checks=checks,issues=findings,judgment=assessment,**details,
+                scope='Offline checks and reviewer attestations. No assertion of investment accuracy or release approval.')
+
+
+def main():
+    from . import jev_review
+    p=argparse.ArgumentParser(description=__doc__)
+    jev_review.options(p)
+    p.add_argument('folder',type=Path)
+    p.add_argument('--family',choices=FAMILIES,default='unclassified')
+    p.add_argument('--manuscript',choices=['memo.md','report.md'],default='memo.md')
+    p.add_argument('--grades',type=Path)
+    p.add_argument('--sheet',action='store_true',help='Create a blank anchored review form on stdout')
+    p.add_argument('--require-ready',action='store_true',help='Return 2 when any item remains open')
+    args=p.parse_args()
+    try:
+        if args.sheet:
+            if args.jev_preview or args.jev_public_digest is not None or args.jev_cache or args.jev_budget is not None or args.require_ready or args.grades:
+                raise ValueError('Generate the blank sheet separately from evaluation')
+            form=dict(snapshot=snapshot(args.folder,args.family,args.manuscript),author='',reviewer='',
+                      grades=[dict(r,grade='',anchor='',note='') for r in criteria()])
+            print(json.dumps(form,indent=2,ensure_ascii=False))
+            return
+        sheet=json.loads(args.grades.read_text(encoding='utf-8')) if args.grades else None
+        out=evaluate(args.folder,args.family,args.manuscript,sheet,require_ready=args.require_ready)
+        jev_review.run(args,out,criteria(),sheet,snapshot)
+    except (OSError,ValueError,TypeError,AttributeError) as e:
+        p.error(str(e))
+    print(json.dumps(out,indent=2,ensure_ascii=False))
+    if args.require_ready and out['decision']=='hold':
+        raise SystemExit(2)
+
+
+if __name__=='__main__':
+    main()

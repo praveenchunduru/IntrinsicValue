@@ -1230,6 +1230,21 @@ class KOCatalogTests(unittest.TestCase):
         self.assertAlmostEqual(brief['scenarios']['base']['per_share_value'], load('valuation')['scenarios']['base']['per_share_value'], 3)
         self.assertTrue(brief['conventions'])
 
+    def test_memo_tests_are_qualitative_context_even_without_a_price_test(self):
+        remaining = {'remaining_year': {'scenarios': {'base': {'revenue': 1200}}}}
+        durable = {'durable_returns_test': {'rows': [{'per_share_value': 45}]}}
+        for result in (remaining, durable, {**remaining, **durable, 'growth_margin_test': {'years': 10}}):
+            with self.subTest(tests=list(result)):
+                brief = json.loads(R.valuation_text({}, result))
+                for name, value in result.items():
+                    self.assertNotIn(name, brief)
+                    self.assertEqual(brief['memo_only_tests'][name], value)
+                rule = brief['memo_only_tests']['use']
+                self.assertIn('qualitative interpretation', rule)
+                self.assertIn('independently supports', rule)
+                self.assertIn(rule, W.VALUATION_RULES)
+        self.assertNotIn('memo_only_tests', json.loads(R.valuation_text({}, {})))
+
     def test_adapter_hands_the_claim_to_the_exhibits_composer(self):
         seen = []
 

@@ -47,6 +47,25 @@ when configured.
 - **Revalue:** edit `assumptions.json` and recompute offline at no cost with `--revalue`.
 - **Update:** `git pull`. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
+## Review a saved memo
+
+Try the offline evaluator on a historical example. It should return `hold` because
+the package predates the current checks and has no independent grading sheet.
+
+```bash
+python3 -m investmentideas.report_eval examples/AAPL-2026-11-06-revised --family operating
+```
+
+Start with the [research charter](RESEARCH_CHARTER.md) for what a reader
+should understand and how an independent investor should challenge the argument.
+For a new research run, `--thesis FILE` records an approved hypothesis before research.
+The optional [initiation step](MEMO_STANDARD.md#build-an-initiation-from-a-saved-run)
+turns a completed operating-company model and analyst record into a layered draft
+with annual charts, sensitivity rankings, shareholder returns and a forecast ledger.
+For a saved run, the evaluator's `--sheet` prepares the independent review and
+`--require-ready` enforces ten additional checks. See the [memo standard](MEMO_STANDARD.md)
+for the required analyst records, exit codes and optional Jev preview.
+
 ## Methodology
 
 The rules follow best practice from leading investors and valuation experts.

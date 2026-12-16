@@ -98,6 +98,8 @@ def build_parser(prog=None):
     parser.add_argument('--revalue', type=Path, metavar='ASSUMPTIONS',
                         help='Recompute an edited assumptions.json with no key or model calls; prints the new values')
     advanced = parser.add_argument_group('advanced options')
+    advanced.add_argument('--thesis',type=Path,metavar='FILE',
+                          help='Approved research hypothesis JSON. Adds an independent opposing case to a live run.')
     advanced.add_argument('--evidence', type=Path, metavar='FILE', help='Extra filing or research text to include (UTF-8, up to 100 KB)')
     advanced.add_argument('--plan-samples', type=int, choices=range(1, 6), metavar='N',
                           help='Forecasts written from the same evidence, 1 to 5, combined input by input '
@@ -310,7 +312,7 @@ def main(prog=None):
     if args.revalue:
         research_only = [flag for flag, used in (
             ('a ticker', args.ticker is not None), ('--quick', args.quick), ('--dry-run', args.dry_run),
-            ('--evidence', args.evidence), ('--counterfactuals', args.counterfactuals), ('--draft', args.draft),
+            ('--thesis', getattr(args,'thesis',None)), ('--evidence', args.evidence), ('--counterfactuals', args.counterfactuals), ('--draft', args.draft),
             ('--snapshot', args.snapshot), ('--forecast-plan', args.forecast_plan), ('--sources', args.sources),
             ('--review-notes', args.review_notes), ('--review-model', args.review_model), ('--budget', args.budget is not None),
             ('--profile', args.profile != 'balanced'), ('--plan-samples', args.plan_samples),
@@ -361,6 +363,8 @@ def _inputs(args):
     if len(evidence.encode()) > 100_000:
         raise ValueError(f'--evidence: {args.evidence} is larger than 100 KB; provide a focused excerpt')
     extra = {}
+    if getattr(args,'thesis',None) and args.quick:
+        raise ValueError('--thesis requires full research')
     if not args.quick:
         notes = read_text(args.review_notes, 30_000, '--review-notes') if args.review_notes else ''
         sources = _read_json(args.sources, 3_000_000, 'supplemental sources', '--sources') if args.sources else None
@@ -368,6 +372,10 @@ def _inputs(args):
                  'extra_sources': sources, 'plan_samples': args.plan_samples}
         if getattr(args, 'resume', None) is not None:
             extra['resume'] = args.resume
+        if getattr(args,'thesis',None):
+            from .memo_standard import validate_thesis
+            extra['research_thesis']=validate_thesis(
+                _read_json(args.thesis,12_000,'an approved research thesis','--thesis'),args.ticker.upper())
         if args.snapshot:
             extra['source_snapshot'] = _read_json(args.snapshot, 3_000_000, 'a source snapshot', '--snapshot')
         if args.forecast_plan:

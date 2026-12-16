@@ -2,7 +2,7 @@
 
 Data boundary
 -------------
-Only public SEC-derived filing text may be sent through this module: the opening
+Only public SEC-derived filing text may be sent through the filing client: the opening
 of a 10-K Item 1 business description for scope classification, and public XBRL
 face-statement titles, section headings, row labels, concept names, row
 positions and first reported values for statement line mapping. Never send
@@ -300,8 +300,13 @@ def _sanitize_response(raw: Any, questions: Mapping[str, Mapping[str, Any]]) -> 
     }
 
 
-class JevClient:
-    """Optional, disk-cached, spend-capped client for Jev 1.14 decisions."""
+class _DecisionTransport:
+    """Shared billing and response validation. Each client pins its own route."""
+
+    _endpoint = DECISIONS_URL
+    _sanitize = staticmethod(_sanitize_response)
+    _reserve = staticmethod(_estimate_cost)
+    _max_state_bytes = MAX_STATE_BYTES
 
     def __init__(
         self,
@@ -429,7 +434,7 @@ class JevClient:
         url: str = DECISIONS_URL,
     ) -> dict[str, Any] | None:
         """Run one Jev decisions request; return sanitized response or None."""
-        if model != MODEL or url != DECISIONS_URL:
+        if model != MODEL or url != self._endpoint:
             self._record_refusal('endpoint_refused')
             return None
         if self.offline:
@@ -445,7 +450,7 @@ class JevClient:
         except (TypeError, ValueError, UnicodeEncodeError):
             self._record_refusal('invalid_input')
             return None
-        if len(state_bytes) > MAX_STATE_BYTES:
+        if len(state_bytes) > self._max_state_bytes:
             self._record_refusal('size_refused')
             return None
 
@@ -471,14 +476,14 @@ class JevClient:
                 try:
                     if cache_path.stat().st_size <= MAX_RESPONSE_BYTES:
                         cached_raw = json.loads(cache_path.read_text(encoding='utf-8'))
-                        cached = _sanitize_response(cached_raw, questions)
+                        cached = self._sanitize(cached_raw, questions)
                         if cached is not None:
                             self.last_status = 'cache_hit'
                             return cached
                 except (OSError, ValueError):
                     pass
 
-            reserve = _estimate_cost(len(body_bytes))
+            reserve = self._reserve(len(body_bytes))
             if self._spent_locked() + reserve > self.spend_cap:
                 self._stopped = True
                 self.last_status = 'cap_exceeded'
@@ -501,7 +506,7 @@ class JevClient:
                 return None
 
         request = Request(
-            DECISIONS_URL,
+            self._endpoint,
             data=body_bytes,
             method='POST',
             headers={
@@ -568,7 +573,7 @@ class JevClient:
                 self.last_status = 'invalid_response'
             return None
 
-        cleaned = _sanitize_response(decoded, questions)
+        cleaned = self._sanitize(decoded, questions)
         raw_usage = decoded.get('usage') if isinstance(decoded, dict) else None
         reported_cost = raw_usage.get('cost') if isinstance(raw_usage, dict) else None
         in_tokens = raw_usage.get('input_tokens') if isinstance(raw_usage, dict) else None
@@ -606,6 +611,10 @@ class JevClient:
                 pass
             self.last_status = 'ok'
             return cleaned
+
+
+class JevClient(_DecisionTransport):
+    """Filing checks on public Item 1 and statement rows only."""
 
 
 Client = JevClient

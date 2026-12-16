@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import exhibits, report_trace
+from . import exhibits, report_trace, strategy
 from . import quality
 from .quality import (citations, parse_json, report_paragraphs, strip_citations, style_problems,
                       REPORT_BANNED, REPORT_DASHES, REPORT_NOTICE_REMOVED, VOICE_FAIL, VOICE_BANNED, writer_units)
@@ -243,6 +243,10 @@ REPORT_WRITING_STANDARD = (
     'ratio, sales-to-capital, net reinvestment, a median, a percentile, an interim margin) is "computed from reported figures", '
     'never "reported"; no em dashes.')
 
+MEMO_ONLY_RULE = (
+    'Use memo_only_tests only for qualitative interpretation. Quote a figure from these tests only if a workbook '
+    'case or exhibit independently supports the same figure on the same basis.')
+
 VALUATION_RULES = (
     'Valuation research only: no rating, price target, upside or downside, entry level, position advice or '
     'probabilities on scenarios; write value against price. The headline value is the standard method\'s, with the range '
@@ -251,7 +255,9 @@ VALUATION_RULES = (
     'name that case; "the value per share", "the standard method" and "the base case" mean the base scenario only. Take values '
     'only from the exhibits\' facts, the model\'s case list '
     'and the valuation summary below, at the precision they show. Calculate no new figure; if a figure you need is not '
-    'there, make the point without it. Never write "initiating coverage".')
+    'there, make the point without it. Never write "initiating coverage". '
+    'The remaining fiscal period (remaining_year) and persistent excess returns (durable_returns_test) are memo '
+    'diagnostics. ' + MEMO_ONLY_RULE)
 
 WRITER_FORMAT = '''The writer's dialect. Return the body between the markers <<<REPORT and REPORT>>>, then one JSON object
 between <<<DATA and DATA>>>. The body is Markdown, in this order.
@@ -385,6 +391,7 @@ REPORT_RUBRIC_RULES = (
     ('RM13', 'major', 'the first person ("I", "my", "we", "our", "us", "let\'s"), a label standing in for the conclusion ("the read", '
                       '"bottom line", "net", "key point", "all told"), a coined method term, recommendation wording, an author or '
                       'holdings line, or a section, case or version number inside a sentence'),
+    ('RM14', 'major', strategy.REVIEW),
     ('RN1', 'minor', 'rounding within the last digit shown'),
     ('RN2', 'minor', 'a sentence against the voice rules (rule 12), bold in the body, or a figure repeated'),
     ('RN3', 'minor', 'an omission that does not change the view'),
@@ -894,7 +901,14 @@ def sources_block(sources, dossier):
     return '\n'.join(lines)
 
 
-OPERATING_TESTS = (
+OPERATING_TESTS = (strategy.ARGUMENT + '\n' + strategy.INITIATION + '\n' +
+    'Begin the business, year so far, industry, advantage, key variable, forecast and management sections '
+    'with a short self-contained paragraph. Open the key variable with the strongest disconfirming observation '
+    'and the forecast with the next operating decision and its effect on cash. Make each opening '
+    'suitable for the investment memo. Name the actor in each, attach citations, and keep exhibit pointers '
+    'and tables in subsequent paragraphs. Distinguish a contract right from the incentive to exercise it. '
+    'Trace the use of capital and the response of the party that must also invest. Describe what the '
+    'next reporting period must deliver and what one would see if the alternative were right. '
     'Explain what would have to happen between a customer purchase and cash reaching shareholders. '
     'When ownership changes, separate volume on a comparable basis, reported revenue, mix, transferred capital and '
     'transaction proceeds. Identify which business lines are modeled estimates and which are disclosed segments. '

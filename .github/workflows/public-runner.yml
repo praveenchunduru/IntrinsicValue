@@ -57,7 +57,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
+      - name: Install Calc from the signed Ubuntu archives
+        run: |
+          # This image also lists unrelated third-party repositories.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends libreoffice-calc
       - run: python -m pip install .
       - run: python -m unittest tests.public_runner.test_workbook -v
         env:
@@ -71,7 +77,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc fonts-liberation
+      - name: Install Calc and fonts from the signed Ubuntu archives
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends libreoffice-calc fonts-liberation
       - run: google-chrome --version && libreoffice --version
       - name: Verify recovery after a research process exits
         run: python -m unittest tests.public_runner.test_worker_recovery -v
@@ -112,6 +123,16 @@ jobs:
             --wheel "$RUNNER_TEMP"/wheel/*.whl --revision "$GITHUB_SHA"
           cd "$RUNNER_TEMP/delivery"
           jq -r '.sha256 | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum --check --strict
+      - name: Exercise offline research checks and Jev previews on the installed wheel
+        run: |
+          for ticker in KO AAPL; do
+            python -I -m investmentideas.report_eval "$RUNNER_TEMP/delivery/$ticker" \
+              --family operating --jev-preview > "$RUNNER_TEMP/$ticker-preview.json"
+            jq -e '(.checks.math > 100) and (.checks.replay > 0)
+              and ([.issues[] | select(.area == "math" or .area == "replay" or .area == "model" or .area == "link")] | length == 0)
+              and (.judgment.status == "unreviewed") and (.decision == "hold")
+              and ([.jev_preview.packets[].ids[]] | unique | length >= 81)' "$RUNNER_TEMP/$ticker-preview.json"
+          done
       - name: Deliver wheel, historical research and checksums
         id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -18,4 +18,4 @@ investmentideas = "investmentideas.__main__:main"
 include = ["investmentideas*", "intrinsicvalue*"]
 
 [tool.setuptools.package-data]
-investmentideas = ["company_tickers.json"]
+investmentideas = ["company_tickers.json", "strategy_library.json", "research_criteria.json"]

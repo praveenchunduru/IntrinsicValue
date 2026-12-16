@@ -1,17 +1,57 @@
 # KO · Investment memo
 
-**Historical example.** Recalculated from saved public inputs. No fresh research or independent review was performed for this edition.
+**Historical example.** Recalculated from saved public inputs. The argument was edited separately. The evidence and quote retain their original dates.
 
 **Base value $42.9 per share** on 2026-11-27. Bear $29.3, bull $50.5. Amounts in USD.
 The quote was $97.59 on 2026-11-25 [S1].
 
-## Coca-Cola needs more than a good quarter
+**The quote exceeds all three scenario values.**
 
-Coca-Cola can ship concentrate to a bottler one quarter and sell the finished drink to a consumer the next. In the third quarter of 2026, concentrate sales grew 7% while unit case volume grew 5%. Coca-Cola attributed the two-point lead to shipment timing. In North America, net revenue rose 3% on flat volume [S6]. Treating the shipment lead as lasting demand would overstate the pace consumers can sustain.
+## Why a bottler would pay for the next route
 
-The strongest argument for a higher value is the strength of the brand at the point of sale. Global volume grew even as price and mix contributed another point. The reported operating margin reached 33.4%, up from 32.0%, with help from currency [S6]. If bottlers keep expanding distribution and the company can protect shelf space without spending away the extra profit, the base assumption that new investment earns only its cost after year ten could be too harsh.
+Coca-Cola sells concentrate to bottlers and sells finished drinks. In 2025 those businesses generated $28.5B and $19.5B of revenue respectively [S4]. The strongest case for paying a premium is that bottlers can keep financing distribution while Coca-Cola earns more on each route. Latin America gives that view some support. The evidence elsewhere leaves me unwilling to assume those returns last indefinitely.
 
-**The real dispute is how long Coca-Cola can earn exceptional returns on a growing pool of capital.** Let new investments earn 25% indefinitely and the model gives $64.1 per share. That still leaves a substantial gap to the quote. The next useful evidence would be growth in case volume after shipment timing normalizes, alongside margins after marketing costs. A sustained gain on both measures would challenge the forecast more than another quarter of strong concentrate orders.
+Coca-Cola reported a 7% rise in concentrate sales on an adjusted basis in the third quarter of 2026. The system’s average daily unit case volume grew 5%. Coca-Cola attributed the difference to shipment timing [S6]. I would start with the cases and ask how much cash each extra delivery leaves the bottler.
+
+The regions make a poor case for a single answer about pricing power. In Latin America, unit cases grew 6%, price and mix contributed 7% and Coca-Cola gained value share. Across Europe, the Middle East and Africa, cases grew 5% and price and mix added 1%, yet Coca-Cola lost value share [S6]. Package size, channel and local inflation can change those comparisons. The figures tell us little about what a shopper paid for the same bottle.
+
+Coca-Cola sold its finished product operations in Nigeria in late 2025. The effect of that sale offset growth in fairlife, Maaza and Minute Maid in the third-quarter comparison [S6]. Bottling Investments earned a 7.4% operating margin in 2025 [S4]. That segment margin tells us little about Nigeria alone. Selling a low-margin business can lift the group margin while cash profit falls. I would judge the sale by the proceeds, capital saved and concentrate profit kept after supporting the new operator.
+
+When the bottler pays for a new cooler, Coca-Cola can sell more concentrate with little additional capital of its own. If the new outlet mainly takes sales from a nearby store, the bottler has another stop to service and little extra cash to show for it. Coca-Cola may have to help fund the next installation. I would compare sales through existing outlets after a price change with sales from newly opened outlets, then look at delivery costs and promotional support per case. The filings in this example do not settle that question.
+
+The distinction matters more over decades than over the next quarter. Slowing sales growth from 7.25% to 5.5% in the first year and using 3.5% in years two through ten gives $40.8 per share. Keeping forecast sales and allowing new investment to earn 25% indefinitely after year ten gives $64.1 at the planned discount rates. I would give that second case more weight if the bottlers kept expanding profitably without asking Coca-Cola to bear more of the cost.
+
+## How sales become cash
+
+For the year ended 2025-12-31, operating margins ranged from 7.4% in Bottling Investments to 59.1% in Latin America among the disclosed lines with both sales and operating income [S4]. These lines can overlap and may exclude corporate costs.
+
+| Full year | Revenue | EBIT | EBIT margin | NOPAT | Net investment | FCFF |
+|---|---:|---:|---:|---:|---:|---:|
+| 2025-12-31 actual [S2] [S4] | $47.9B | $13.8B | 28.7% | – | – | – |
+| 2026-12-31 base | $51.4B | $16.2B | 31.5% | $13.1B | $3.3B | $9.8B |
+| 2027-12-31 base | $53.6B | $16.6B | 31.0% | $13.5B | $2.0B | $11.4B |
+| 2028-12-31 base | $56.0B | $17.4B | 31.1% | $14.1B | $2.2B | $11.9B |
+
+Base dates are modeled year-end anniversaries. The base forecast subtracts net investment from after-tax operating profit (NOPAT) to get free cash flow to the firm (FCFF), before payments to lenders and shareholders. Neither measure represents net income. Dashes mark figures without a comparable reported basis.
+
+The valuation includes only 9.3% of first-year cash flow. The debt balance stays at the reporting date.
+
+### What must the rest of the fiscal year deliver?
+
+From 2026-01-01 through 2026-10-02, the company reported $39.2B in sales and $13.5B in operating income (34.4% margin) [S2] [S5]. Subtracting the unrounded results from each full-year forecast gives the sales and EBIT needed from 2026-10-03 through the modeled year-end of 2026-12-31. The DCF separately prorates first-year cash flow from the valuation date.
+
+| Case | Full-year sales | Full-year EBIT | Remaining sales | Remaining EBIT | Implied margin |
+|---|---:|---:|---:|---:|---:|
+| Bear | $50.6B | $15.2B | $11.3B | $1.7B | 14.8% |
+| Base | $51.4B | $16.2B | $12.2B | $2.7B | 22.2% |
+| Bull | $51.9B | $16.7B | $12.7B | $3.2B | 25.6% |
+
+## What would change the conclusion
+
+- **2027-02-28** · FY2026 other operating charges above $2.0B [S4] [S6]. EBIT margin 29% in year 1, moving to 28% by year 3. The conditional value is $37.6 a share (-$5.22 versus base).
+- **2027-05-15** · Q1 2027 organic revenue growth below 3% [S6]. Revenue growth 5.5% in year 1, then 3.5%. The conditional value is $40.8 a share (-$2.10 versus base).
+
+The review dates and thresholds are analyst judgments. Each test changes its own assumptions. The effects can overlap.
 
 ## What the price requires
 
@@ -34,7 +74,7 @@ The base operating margin ends at 31.5%. First change sales alone, funding each 
 The bear and bull rows borrow only sales from those scenarios. Investment sums full years before discounting. Each margin is a conditional solution, with no claim that the business can earn it.
 The highest reported annual margin in the comparison was 28.7% [S2].
 
-**Could the cost of capital explain the price?** With the base operating forecast, a flat 8.24% discount rate reproduces base value. A flat 4.00% matches the quote. In each test, new investment eventually earns the tested rate. These rates price the business. Shareholder returns remain uncertain. At the price-implied rate of 4.00%, the base growth assumption requires reinvesting 123.5% of steady-state after-tax operating profit. That would require outside funding indefinitely, which makes this explanation hard to sustain.
+**Could the cost of capital explain the price?** With the base operating forecast, a flat 8.24% discount rate reproduces base value. In each test, new investment eventually earns the tested rate. A flat 4.00% matches the quote, below the 4.94% terminal growth assumption. The match uses a no-growth equivalent that holds after-tax operating profit flat forever. Sustaining the assumed growth would require reinvesting 123.5% of steady-state after-tax operating profit and raising outside funding indefinitely. Shareholder returns remain uncertain.
 
 ### What if business risk and excess returns persist?
 
@@ -51,17 +91,9 @@ Keep forecast sales and try two discount paths. On each path, vary what new capi
 
 A lower discount rate raises the value of each future dollar. A higher return lets the business keep more of those dollars at the same growth rate. The effects interact. Returns above cost require an advantage that survives competition indefinitely. The growth search covers −50% to 50% a year.
 
-## How sales become cash
+At a flat 7.37%, suppose new projects earn 25.00% after year 10. If that advantage lasts another 10 years, the value is $58.0 per share. Extending it to 30 years gives $71.0. New projects then earn their cost while earlier projects keep their earnings. Even permanent excess returns fall short of the quote on this sales path.
 
-Reported sales for the year ended 2025-12-31 were $47.9B [S2] [S4]. The forecast deducts net investment from after-tax operating profit to obtain free cash flow to the firm. The table shows full years.
-
-| Year | Sales | EBIT margin | After-tax profit | Net investment | Free cash flow |
-|---|---:|---:|---:|---:|---:|
-| 1 | $51.4B | 31.5% | $13.1B | $3.3B | $9.8B |
-| 5 | $60.9B | 31.3% | $15.4B | $2.0B | $13.4B |
-| 10 | $73.5B | 31.5% | $18.8B | $2.2B | $16.5B |
-
-The valuation includes only 9.3% of first-year cash flow. The debt balance stays at the reporting date.
+## From cash flow to value
 
 Over the last three explicit years, the forecast adds $2.0B of annual after-tax profit on $6.4B of net investment. That implies a 30.6% incremental return against a year 10 cost of capital of 8.74%. Margin changes on existing sales can also move that return.
 
@@ -75,12 +107,7 @@ Moving discount rates down one point gives $49.6. Moving them up one point gives
 
 **From operations to equity.** Forecast cash flows are worth $87.4B and continuing value contributes $108B (55.3% of enterprise value). From $196B of enterprise value, subtract net debt of $31.6B, deduct $2.1B of other claims and add $22.9B of separate assets. Equity of $185B divided by 4,310,723,069 model shares gives $42.9 a share [S2] [S4] [S5].
 
-## What would change the conclusion
-
-- **2027-02-28** · FY2026 other operating charges above $2.0B [S4] [S6]. EBIT margin 29% in year 1, moving to 28% by year 3. The conditional value is $37.6 a share (-$5.22 versus base).
-- **2027-05-15** · Q1 2027 organic revenue growth below 3% [S6]. Revenue growth 5.5% in year 1, then 3.5%. The conditional value is $40.8 a share (-$2.10 versus base).
-
-The review dates and thresholds are analyst judgments. Each test changes its own assumptions. The effects can overlap.
+The listed equity-method stakes had a quoted value of $34.3B [S2] [S4]. This calculation could not match that group to a separate book value in the equity bridge.
 
 ## Sources
 

@@ -1,8 +1,23 @@
 # From a stock price to a testable investment case
 
 The default run writes `memo.md` with the report. The reviewer sees each revision
-of both in the same call. The memo uses the abstract and debate from the report,
-then draws its tables from the unrounded DCF. A material finding in either keeps
+of both in the same call. The memo uses the opening and standalone first
+paragraphs on the business, year so far, industry, advantage, key variable,
+forecast and management. It omits unresolved exhibit references. The writer
+must distinguish independent estimates for matching periods and definitions
+from a single analyst, company guidance and a scenario that fits the price.
+
+The operating table shows annual revenue and, when the period, currency and
+sources agree, operating income and margin. It then shows up to three full
+years from the unrounded base forecast. Dates follow the supplied fiscal
+calendar or, absent one, anniversaries of the last reported year-end. An
+inconsistent calendar falls back to numbered model years. After-tax operating
+profit less net investment gives FCFF. Neither figure measures shareholder
+earnings. The valuation can count less than a full first year. The memo keeps
+that fraction separate from the operating forecast and the remaining-year
+test. The dated conditions for revising the forecast precede the price tests.
+
+A material finding in either document keeps
 the package from finishing review. The CLI renders the memo as self-contained
 HTML. The local browser serves the same view from the checked Markdown.
 
@@ -22,6 +37,55 @@ The complete draft still goes through the exhibit checks and independent
 review. An earlier or structurally ambiguous cutoff uses the existing single
 larger retry. An analyst can supply a complete edited manuscript with
 `--report-draft` on the same named run.
+
+## Choosing the analysis
+
+The [strategy studies](strategy/README.md) trace the available tests to primary
+works and explain how to add an investor. Keep the [dated analyst record](street-record.md)
+alongside the research when one is available. The valuation report can address
+the economic argument while keeping recommendations in the separate record.
+
+The existing evidence synthesis can return one proposed explanation, a competing
+explanation, the disputed forecast driver, the reason for choosing it, primary
+source IDs and the observation that would favor the rival. See
+[strategy.py](../investmentideas/strategy.py). A missing or invalid selection
+falls back to the evidence. The writer can overturn a valid one. Passing the
+format and source checks does not establish that the reasoning is sound.
+
+For example, a bottler selling more cases may be serving more outlets, shipping
+larger packages or winning repeat customers. Ask which predicts the observed
+profit after delivery costs and who must invest in another route. A hardware
+maker selling more services presents a different problem. Separate new fees
+from earlier device payments and compare renewal economics after service costs.
+Write down the assumption that changes, quantify its effect and name the next
+observation that would make you reverse the change. The reviewer can raise a
+major finding under M8 or RM14 for an unsupported mechanism. A documented
+unknown with bounded consequences is a legitimate result.
+
+The examples use edited arguments with recalculated values. Offline tests
+verify the data transfer, model and rendering. They cannot judge the quality
+of a new model-generated argument.
+
+## Three checks on the interpretation
+
+- A compatible interim period in the same fiscal year lets the runner subtract
+  reported sales and operating income from the full-year forecast. Compare
+  the implied remainder with seasonality, reporting days and one-time charges.
+  The cash flow discounting stub is a different period.
+- On eligible ten-year or longer paths, the duration test starts **after**
+  the forecast and holds the rest of the operating forecast fixed. If the
+  at-cost value is A, the perpetual high-return value is B and the discount
+  rate k exceeds growth g, another n years of high returns give
+  A + (B − A) × [1 − ((1 + g)/(1 + k))^n]. Earlier projects keep earning.
+  The quote may have no finite crossing. A flat implied rate at or below
+  growth with returns equal to cost describes a level-earnings equivalent.
+  A growing perpetuity would not converge there. Compare the authors’
+  [market-implied period exercise](https://www.expectationsinvesting.com/online-tutorial-8)
+  and [Mauboussin and Callahan on duration](https://www.morganstanley.com/im/publication/insights/articles/article_theneglectedvaluedriver_ltr.pdf#page=37).
+- When the filing identifies a same-date exchange-traded subtotal, compare
+  quoted stakes only with that subtotal. The note shows the pre-tax difference
+  per diluted share. The base keeps carrying values and never adds the same
+  assets twice. Older saved runs may lack the dimensional facts.
 
 ## Reading the evidence
 
