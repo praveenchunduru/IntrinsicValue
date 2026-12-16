@@ -122,6 +122,9 @@ and [supply-chain](investmentideas/supply_chain.py) records. The compiler create
 the coverage receipt from local archives. It searches verified text and sends
 selected passages for analysis. An independent reader still needs to test the
 contracts, completeness of the source set, claims, substitutions and loss mechanism.
+When the supply analysis cites an archived document, the local edition retains
+its verified text in `supply-evidence.txt`. Keep that file private with the model.
+The offline audit checks its digest and looks up the exact passage again.
 The strict evaluator replays the cases, checks the evidence identifiers and saved
 digests, and requires the exhibits in the actual manuscript. It leaves the decision
 on hold when materiality is unresolved or required support is missing.

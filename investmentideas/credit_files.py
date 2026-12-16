@@ -35,14 +35,42 @@ _KINDS = {'10-K':'annual', '20-F':'annual', '40-F':'annual','10-Q':'quarterly',
 EVENTS = ('investor_day','conference','earnings_call','annual_meeting')
 CREDIT = ('bond_terms','bond_prospectus','rating_action','credit_agreement')
 CATEGORIES = ('annual','quarterly','proxy',*EVENTS,*CREDIT)
+# Keep ambiguous terms near their economic context, in either order. Bound
+# the distance so boilerplate elsewhere in a long filing cannot supply it.
+_NEAR = r'(?:[^.;]|\.(?=\d)){0,72}'
+_CANCEL = r'\b(?:(?:non[- ]?)?cancel(?:s|l?(?:ed|ing|ations?|able|ability))?|terminat(?:e[ds]?|ion))\b'
+_ORDER = r'\b(?:customers?|buyers?|orders?|bookings?|contracts?|penalt(?:y|ies)|refunds?)\b'
+_GUARANTEE = r'\bguarant(?:ee(?:s|d|ing)?|ors?|y|ies)\b'
+_CLAIM = (r'(?:[$€£¥]|\b(?:financial|performance|payment|debt|indebtedness|borrowings?|borrowed|'
+          r'loans?|obligations?|leases?|credit|facilit(?:y|ies)|subsidiar(?:y|ies)|liabilities)\b)')
+_ADVANCE = r'\b(?:pre[- ]?pa(?:y(?:ments?|s|ing)?|id)|advance payments?|deposits?)\b'
+_INPUT = r'\b(?:suppliers?|vendors?|manufacturers?|capacity|inventory|components?|wafers?|packaging)\b'
 TOPICS = {
-    'obligations': r'\b(?:remaining performance obligation|RPOs?\b|contract liabilities|deferred revenue|backlog|termination for convenience|cancellable orders)',
-    'commitments': r'purchase (?:obligation|commitment)|construction contract commitment|off.balance.sheet|take.or.pay|not yet commenced|recourse (?:to|against)|unconsolidated|contingent (?:payment|liabilit)|indemnification',
-    'private_credit': r'private (?:credit|debt|placement)|non.bank lender|direct lend|payment.in.kind|unitranche|warehouse (?:facility|line)|factoring|asset.backed|receivables financing|securitiz|special purpose entit',
-    'trade_finance': r'supplier financ|reverse factor|supply.chain financ|vendor (?:allowance|financ)|extended payment term|trade payable',
+    'obligations': (r'\b(?:remaining performance obligation|RPOs?\b|contract liabilities|deferred revenue|'
+                    r'backlog|termination for convenience|customer pre[- ]?payment)|'
+                    rf'{_CANCEL}{_NEAR}{_ORDER}|{_ORDER}{_NEAR}{_CANCEL}'),
+    'commitments': (r'purchase (?:obligation|commitment)|construction contract commitment|off.balance.sheet|'
+                    r'take.or.pay|not yet commenced|recourse (?:to|against)|unconsolidated|'
+                    r'contingent (?:payment|liabilit)|indemnification|joint[- ]venture|\b(?:JVs?|VIEs?)\b|'
+                    r'variable[- ]interest entit|equity[- ]method invest|'
+                    rf'{_GUARANTEE}{_NEAR}{_CLAIM}|{_CLAIM}{_NEAR}{_GUARANTEE}'),
+    'private_credit': (r'private[- ](?:credit|debt|placement|lend)|non[- ]?bank lend|\bdirect[- ](?:lend|credit|loan)|'
+                       r'\b(?:credit|debt) funds?|payment.in.kind|\bPIK\b|unitranche|warehouse (?:facility|line)|'
+                       r'factoring|asset.backed|securiti[sz]|special[- ]purpose (?:entit|vehicle)|\bSPVs?\b|'
+                       r'customer financ|financing (?:provided )?to (?:our )?customers?|'
+                       r'receivables?[- ](?:financ|sale|purchase|transfer|facilit)|'
+                       rf'\b(?:sells?|sold|sale of|transfer(?:red|s)?)\b{_NEAR}\breceivables?\b'),
+    'trade_finance': (r'supplier (?:financ|credit)|reverse factor|supply.chain financ|'
+                      r'vendor (?:allowance|financ|credit)|extended payment term|trade payable'),
     'funding': r'leverage ratio|fixed.charge coverage|springing covenant|undrawn|borrowing base|commercial paper|cross.default|letters? of credit|principal maturities|revolving credit',
     'ratings': r'credit rating|rating agenc|rating outlook|expected ratings|affirmed.{0,32}rating|moody.s|fitch ratings|standard . poor|spread to benchmark',
-    'supply': r'sole.source|single.source|supplier concentration|key supplier|principal supplier|alternate supplier|lead time|supply disruption|foundr|advanced packaging|high.bandwidth memory|capacity reservation|minimum volume|shortage of',
+    'supply': (r'sole.source|single.source|supplier concentration|key supplier|principal supplier|'
+               r'alternate supplier|lead time|supply disruption|foundr(?:y|ies)|advanced packaging|'
+               r'high.bandwidth memory|\b(?:HBM(?:\d+[a-z]*)?|CoWoS)\b|wafer (?:yield|capacity|fab|supply)|'
+               r'(?:power|electricity|grid)[- ](?:supply|capacity|availability|constraint|outage|'
+               r'connection|interconnection|shortage|curtailment)|(?:access to|availability of) (?:electric )?power|'
+               r'capacity reservation|minimum volume|shortage of|'
+               rf'{_ADVANCE}{_NEAR}{_INPUT}|{_INPUT}{_NEAR}{_ADVANCE}'),
 }
 SPEC = """Add credit as an object of single-paragraph findings keyed obligations, commitments,
 private_credit, ratings and management_record. Each needs an inline primary [S#] and an owner consequence.
@@ -88,8 +116,13 @@ def _support(sources,cutoff):
 def _fingerprint(src):
     name=src.get('archive')
     sha=src.get('archive_sha256')
-    if not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}',sha):
+    if (not isinstance(src.get('id'),str) or not re.fullmatch(r'S[1-9]\d*',src['id'])
+            or not isinstance(name,str) or not isinstance(sha,str)
+            or not re.fullmatch(r'[a-f0-9]{64}',sha)):
         return None
+    # The register stores str(path.relative_to(folder)) on the originating OS.
+    # Change only separators. Do not normalize away traversal or extra segments.
+    name=name.replace('\\','/')
     if name=='sources_raw/'+src['id']+'.html':
         clean=src['data'].get('cleaned_text_sha256')
         if isinstance(clean,str) and re.fullmatch(r'[a-f0-9]{64}',clean):
@@ -100,10 +133,9 @@ def _fingerprint(src):
 
 
 def _full_text(folder, source):
-    name = source.get('archive')
     if not _fingerprint(source):
         return ''
-    file = folder/name
+    file = folder/source['archive'].replace('\\','/')
     if (file.is_symlink() or file.parent.is_symlink() or not file.is_file()
             or file.stat().st_size>research.MAX_DOCUMENT_BYTES):
         return ''
@@ -118,8 +150,8 @@ def _full_text(folder, source):
     return decoded
 
 
-def inventory(folder,sources,cutoff):
-    """Full-text scans are separate from reading and verification by an analyst."""
+def inventory(folder,sources,cutoff,*,texts=None):
+    """Optionally return verified source text by ID outside the bounded inventory."""
     day=date.fromisoformat(cutoff)
     rows=[]
     hits={k:[] for k in TOPICS}
@@ -152,6 +184,8 @@ def inventory(folder,sources,cutoff):
             row['gap']='Complete text unavailable or digest differs'
             continue
         fingerprint=hashlib.sha256(text.encode()).hexdigest()
+        if texts is not None:
+            texts[ident]=text
         row.update(scanned=True,characters=len(text),sha256=fingerprint,counts={})
         if fingerprint in seen:
             row['duplicate']=True

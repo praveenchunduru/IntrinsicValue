@@ -6,11 +6,12 @@ relevance, the size of the operating shock and the feasibility of substitution.
 from __future__ import annotations
 
 from datetime import date
+import hashlib
 import json
 import math
 import re
 
-from . import memo_style, risk_review, valuation
+from . import credit_files, memo_style, risk_review, valuation
 
 
 SPEC = """Add "supply_chain" as one object, all single-line strings. Select the
@@ -26,9 +27,10 @@ tools or power to customer buildouts and acceptance. Do not list every link.
 "impact":"quantify the operating exposure and explain how the disruption changes the selected driver or bound why it is immaterial",
 "indicator":"a public measure and numeric threshold to change the judgment","review_by":"YYYY-MM-DD",
 "case":"exact saved downside case name","driver":"revenue_growth|ebit_margin|sales_to_capital"}
-Cite primary evidence inline for dependency and impact. Distinguish assumptions,
+Cite the anchor's primary source inline for both dependency and impact. Distinguish assumptions,
 proxies and gaps. A joint case is a stress, never the isolated cost of a supplier.
-For low exposure give a supported numerical bound and omit case and driver.
+For low exposure bound the cost, disruption time or business lost. A supplier
+count alone cannot establish a loss bound. Omit case and driver for low exposure.
 If evidence is missing mark unresolved. Never invent amounts, odds or a source."""
 
 
@@ -49,14 +51,16 @@ def _words(x):
     return ' '.join(x.split()) if isinstance(x,str) else ''
 
 
-def _quantity(text):
+def _quantity(text, *, impact=False):
     """An exhibit number, a node name and a reporting deadline are not economic magnitudes."""
     clean = re.sub(r'\b(?:note|item|section|page|table|exhibit|form)\s*\d[\w.-]*|'
                    r'\b(?:HBM|DDR|CoWoS|SKU)\d+[a-z]*\b','',text,flags=re.I)
+    if impact:
+        clean = re.sub(r'\b\d[\d,]*\s+(?:suppliers?|vendors?)\b','',clean,flags=re.I)
     return risk_review._measured(clean)
 
 
-def _evidence(sources, cutoff):
+def _evidence(sources, cutoff, texts=None):
     """Require a real publication date. The retrieval date cannot substitute."""
     ids, primary = risk_review._primary(sources,cutoff)
     receipts = {}
@@ -75,17 +79,23 @@ def _evidence(sources, cutoff):
             ids.discard(sid)
         if not dates or sid not in ids.intersection(primary):
             continue
-        passages = [_words(item.get('text')) for item in data.get('excerpts') or ()
-                    if isinstance(item,dict) and _words(item.get('text'))]
+        if source.get('archive') or source.get('archive_sha256'):
+            text = (texts or {}).get(sid,'')
+            if not text or hashlib.sha256(text.encode()).hexdigest()!=credit_files._fingerprint(source):
+                continue
+            passages = [_words(text)]
+        else:
+            passages = [_words(item.get('text')) for item in data.get('excerpts') or ()
+                        if isinstance(item,dict) and _words(item.get('text'))]
         if passages:
             receipts[sid] = (max(dates),passages)
     return ids, receipts
 
 
-def context(sources, cutoff):
+def context(sources, cutoff, texts=None):
     """Extract a bounded selection of source text for the author. No external retrieval."""
     try:
-        _, receipts = _evidence(sources,date.fromisoformat(cutoff))
+        _, receipts = _evidence(sources,date.fromisoformat(cutoff),texts)
     except _ERRORS:
         return ''
     options = []
@@ -149,22 +159,22 @@ def _effect(plan, replay, name, driver):
     return None
 
 
-def review(plan, result, sources, record):
+def review(plan, result, sources, record, texts=None):
     """Check provenance and pricing without treating a matched phrase as proof of causation."""
     try:
-        return _review(plan,result,sources,record)
+        return _review(plan,result,sources,record,texts)
     except _ERRORS:
         issue='Supply-chain review needs a matching operating model, dated quote and usable primary evidence.'
         return dict(status='incomplete',markdown=issue,issues=[issue],effect=None)
 
 
-def _review(plan,result,sources,record):
+def _review(plan,result,sources,record,texts):
     if not isinstance(record,dict) or not record:
         gap='The business’s critical operating dependency remains unassessed.'
         return dict(status='incomplete',markdown=gap,issues=[gap],effect=None)
     replay = risk_review._replay(plan,result)
     cutoff = date.fromisoformat(replay['valuation_date'])
-    ids, receipts = _evidence(sources,cutoff)
+    ids, receipts = _evidence(sources,cutoff,texts)
     issues = []
     materiality = record.get('materiality')
     if materiality not in ('low','material'):
@@ -191,8 +201,8 @@ def _review(plan,result,sources,record):
                 or re.fullmatch(r'(?:this (?:risk|item) is )?(?:not applicable|no material (?:risk|impact)|'
                                 r'not relevant|unknown|no (?:known )?exposure)(?: (?:here|to this company))?',key)
                 or (field=='dependency' and source not in refs)
-                or (field=='impact' and not refs.intersection(receipts))
-                or (field in ('indicator','impact') and not _quantity(line))):
+                or (field=='impact' and source not in refs)
+                or (field in ('indicator','impact') and not _quantity(line,impact=field=='impact'))):
             issues.append('The '+field+' needs distinct, verifiable support.')
             continue
         text[field] = line

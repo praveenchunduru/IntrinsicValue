@@ -76,6 +76,7 @@ class SupplyChainTests(unittest.TestCase):
         self.assertFalse(clean['issues'],clean['issues'])
         self.assertIsNone(clean['effect'])
         for impact in ('No material risk for FY2027 [S21].','The maximum cost increase is 1%.',
+                       'The company has 2 suppliers of ordinary printing paper [S21].',
                        'All matters will be examined in the next 10-Q [S21].',
                        'See page 43 of the annual 10-K [S21].'):
             self.assertTrue(self.check(dict(item,impact=impact))['issues'])
@@ -84,6 +85,10 @@ class SupplyChainTests(unittest.TestCase):
 
     def test_receipt_must_match_a_dated_registered_primary_passage(self):
         self.assertIn(hearing()['anchor'], module.context([evidence()],self.plan['valuation_date']))
+        # An excerpt alone cannot override a registered archive receipt.
+        forged = dict(evidence(),archive='sources_raw/S21.txt',archive_sha256='0'*64)
+        self.assertTrue(self.check(hearing(),[forged])['issues'])
+        self.assertEqual(module.context([forged],self.plan['valuation_date']),'')
         for sources in ([], [evidence(),evidence()], [dict(evidence(),source_tier='secondary')],
                         [dict(evidence(),published_at='2027-04-15')]):
             self.assertTrue(self.check(hearing(),sources)['issues'])

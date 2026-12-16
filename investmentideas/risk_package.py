@@ -5,14 +5,14 @@ import re
 from . import credit_files, owner_risk, risk_review, supply_chain
 
 
-def analyze(plan,result,sources,record):
+def analyze(plan,result,sources,record,texts=None):
     groups={}
     for key, title, method in (
         ('impairment','How capital could be lost',lambda:risk_review.review(plan,result,sources,record.get('risk'))),
         ('credit','What the balance sheet leaves out',lambda:credit_files.review(
             sources,record.get('credit'),record.get('coverage'),plan['valuation_date'])),
         ('supply','Where delivery could break down',lambda:supply_chain.review(
-            plan,result,sources,record.get('supply_chain'))),
+            plan,result,sources,record.get('supply_chain'),texts)),
         ('owner','What an owner stands to lose',lambda:owner_risk.analyze(plan,result,record.get('owner')))):
         try:
             part=method()
