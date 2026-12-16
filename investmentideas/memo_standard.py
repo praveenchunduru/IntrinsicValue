@@ -10,10 +10,11 @@ import json
 import math
 import re
 
+from . import editorial
 from .owner_returns import expected_owner_return
 from .strategy_effects import _threshold
 
-WRITING = """
+WRITING = editorial.GUIDE + """
 A decision page should stand alone. State the thesis, conflicting market belief,
 what would refute it, three biggest valuation disputes, and distinct conclusions
 on business quality, competitive advantage, management and price. Follow with

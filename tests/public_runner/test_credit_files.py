@@ -25,7 +25,8 @@ class ArchiveTests(unittest.TestCase):
                      'Supplier financing is part of trade payables. Construction contract commitments '
                      'total $100 million. A single-source supplier faces a shortage of components. '
                      'We disclose remaining performance obligations and private credit fund loans. '
-                     'Our leverage ratio is 2.0 times. An expected ratings table follows.')
+                     'Our leverage ratio is 2.0 times. An expected ratings table follows. '
+                     'The notes are structurally junior to claims at operating companies.')
         self.annual = self.source('S1', self.text)
         self.sources = [self.annual]
         self.credit = {key:'A simulated '+key+' passage supported by an annual report [S1].' for key in cf.FIELDS}
@@ -45,6 +46,19 @@ class ArchiveTests(unittest.TestCase):
     def check(self, **updates):
         return cf.review(self.sources,self.credit,dict(self.scan(),**updates),DAY)
 
+    def test_only_boolean_success_and_timely_sources_count(self):
+        control = self.scan()
+        self.assertFalse(self.check()['issues'])
+        for scanned in ('false', 'true', 1, None, False):
+            docs = deepcopy(control['documents'])
+            docs[0]['scanned'] = scanned
+            self.assertTrue(self.check(documents=docs)['issues'])
+        for stamp in ('2026-10-01invalid', '2026-10-01T25:00:00Z','2026-10-02T10:00:00Z'):
+            source = deepcopy(self.annual)
+            source['data']['metadata'] = dict(acceptanceDateTime=stamp)
+            result = cf.review([source],self.credit,control,DAY)
+            self.assertTrue(result['issues'])
+
     def test_scans_to_end_and_preserves_locators(self):
         index = self.scan()
         for topic, hits in index['passages'].items():
@@ -58,6 +72,15 @@ class ArchiveTests(unittest.TestCase):
         self.assertLess(len(cf.context(index)),12000)
         self.assertEqual(self.check()['issues'],[])
         self.assertIn('lacks verified text',self.check()['markdown'])
+
+    def test_consolidated_cash_is_not_automatically_parent_liquidity(self):
+        text = 'We are a holding company with no operations. Subsidiaries cannot pay dividends freely.'
+        self.sources = [self.source('S1',text)]
+        index = self.scan()
+        self.assertEqual(index['passages']['parent_cash'][0]['text'],text)
+        self.assertIn(text,cf.context(index))
+        self.sources = [self.source('S1','The largest investor is a holding company.')]
+        self.assertFalse(self.scan()['passages']['parent_cash'])
 
     def test_alias_does_not_prove_two_documents(self):
         self.sources.append(self.source('S2',self.text,'quarterly'))

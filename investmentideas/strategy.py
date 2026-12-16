@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import strategy_library
+from . import competition, constraints, strategy_library
 
 # A menu of rival causal explanations, not a ticker-to-template lookup. The questions
 # deliberately specify both the unit of analysis and what would discredit the story.
@@ -26,7 +26,7 @@ LENSES = {
     'other': 'Specify a better causal test, the unit it measures and a contrary observation.',
 }
 
-SELECTION = (
+SELECTION = (competition.FRAME + constraints.FRAME +
     'Start with the disputed cash flow. Choose by observed behavior, source coverage and ability to '
     'change a forecast. Do not choose by sector or use all these tools. Treat physical distribution, '
     'services and replicable intellectual property separately when they coexist.\n'
@@ -88,7 +88,7 @@ ARGUMENT = (
     'dated observation that would force a different estimate. If no differentiated view survives, say why. '
     'Use the economic argument in prose. Put method attribution next to the computed test. '
     'Lead with an actor, a decision and its consequence. Cut table narration, lists of generic threats '
-    'and sentences that would survive a ticker swap.'
+    'and sentences that would survive a ticker swap.' + competition.ARGUMENT + constraints.ARGUMENT
 )
 
 REVIEW = (
@@ -98,7 +98,7 @@ REVIEW = (
     'unsupported pay alignment, or an advantage with no credible impediment to imitation. Challenge missing links from selected tests to forecast changes, arbitrary economic life, reliance on inaccessible data, or a single rate of reinvestment for growth from pricing and for projects that require new plants or acquisitions. Check dates, scope and accounting basis before accepting an earnings comparison. Name the disputed assumption and the rival mechanism or '
     'capital allocation choice it ignores, cite a specific passage and say what evidence could tell them '
     'apart. Accept an explicit unresolved question with bounded consequences. Do not grade framework '
-    'names, demand every framework or assume unavailable data exist'
+    'names, demand every framework or assume unavailable data exist.' + competition.REVIEW + constraints.REVIEW
 )
 
 

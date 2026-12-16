@@ -146,6 +146,42 @@ The strict evaluator replays the cases, checks the evidence identifiers and save
 digests, and requires the exhibits in the actual manuscript. It leaves the decision
 on hold when materiality is unresolved or required support is missing.
 
+### Identify who can redirect the next sale
+
+Start from the customer's job and budget, including doing nothing or doing the work internally. Follow one unit of customer spend from the scarce input to the party that chooses the supplier. Include a distributor, gatekeeper, complementary service or capital provider wherever it controls access. A trading partner can compete for one step while supplying another.
+
+For each important layer, define the market by product, geography, unit, period and qualification requirements. Compare the alternatives each side could actually use within the time available. Show evidence from prices, rebates, lead times, switching costs, tender results or contract terms. A large account can have a weak negotiating position if no substitute can deliver in time. Numerous vendors can depend on one upstream facility or license.
+
+Use concentration figures only on compatible denominators. Customer exposure, site counts, product mix, design wins and sector revenue share answer different questions. If individual shares are comparable, report the Herfindahl lower and upper bounds. With shares measured in percentage points, square and sum named shares for the lower bound. Add the square of the entire residual for the upper bound. Reviewers must check the market definition, common ownership, period and numerical attribution. Omit the calculation when shares are unavailable.
+
+Test five routes to losing business. Cover direct competition, expansion from another layer, focused new entrants, AI or automation, and substitutes. Identify who controls the default, what has already shipped, what customers do with it, what costs fall and who keeps the savings. Trace capital commitments, hiring, pricing changes and regulatory filings for evidence of intent. Check withdrawals, failed launches and facts favoring the incumbent. For an unproven route, give the evidence searched, remaining uncertainty and what would settle it. Name the leading challenge and explain why it outranks the others.
+
+The analyst's `competition` record links dated actions to a finite incremental shock. A discount applies to retained sales, diversion to sales lost at their contribution after avoided cost, and a fee to newly taxed or intermediated transactions. Select one for the stress. Explain the coincidence of exposure, uptake, loss per affected sales dollar and duration, what is already priced, and the evidence required to change the main forecast. The engine discounts each period's lost profit at its saved cash tax, fraction of year owned and discount factor, then divides by diluted shares. It solves for the penetration needed to cut archived base value by 5% if that is feasible. A separate operating case is necessary for tax losses, material changes in investment or persistent impairment. Never add two losses on one order.
+
+### Find the constraint on incremental output
+
+Keep the existing supply, credit, impairment and owner reviews. Add a `constraints` record for one economically important target. Capacity can be scarce even when suppliers have no physical goods to ship. Consider staffing, approvals, rights, financing, operating hours, fulfillment, customer acceptance and the customer's ability to put the product to work. Track common bottlenecks beyond immediate suppliers. For each, distinguish promised resources from local, usable, qualified capacity on the dates revenue can start. Give the conversion to one comparable unit of output and account for resource consumption, redundancy and yield. Separate current work from incremental capacity. Cite the issuer and look for an independent contradiction.
+
+- Use `average` for throughput available over the inclusive period. At each change date use the minimum of demand and the simultaneous ceilings. Weight each interval by its days. Use `deadline` only for units that can be supplied by a point in time. Rate and timing assumptions must reconcile to sales per output unit for that period.
+- Use `committed` additions only from a defensible in-service date. Conditional and announced additions appear in a separate sensitivity. A promised or permitted project can still face construction, qualification, financing or customer delays. Never pool incompatible sites or use a later resource to close an earlier gap.
+- Check the regulator, jurisdiction, docket and subsequent changes. Separate proposals, adoption, effectiveness, stays, appeals and repeal. Explain coverage, exemptions, compliance timing and effects on rivals. Show the gross operating cost under an adverse assumption, customer recovery and net amount already embedded. A one-time recovery, tax deposit, fine, financing cost or asset write-down belongs in its own bridge.
+- An operating sensitivity is a bound. Distinguish revenue postponed from permanent destruction. Show cancellation rights, stranded costs, funding needs, prepayments and the cost of delay as relevant. State whether a bottleneck protects incumbents. Never automatically sum losses or change the base on the strength of a simulated shortage.
+
+### Supply evidence and check the replay
+
+The [scout guide](docs/competition-scout.md) describes local files, optional SEC retrieval and how to turn reviewed passages into dated records. The ordinary search lanes ask these questions without increasing the number of paid calls. Search snippets stay unverified. The new checks require reviewed external disclosures. A normal web run alone cannot clear them. A publication receipt protects record integrity and cannot independently authenticate a quotation, its legal effect or the writer's interpretation.
+
+For an offline edition, `moves.json` contains the six-field records from the guide. A prior saved parent stays intact. Supply existing asset, study or revision options again when rebuilding an edition that uses them.
+
+```sh
+python3 -m investmentideas.initiation "$run" --hurdle .09 --buffer .15 \
+  --competition-sources moves.json --dry-run
+python3 -m investmentideas.initiation "$run" --hurdle .09 --buffer .15 \
+  --competition-sources moves.json --record analyst.json
+```
+
+Check `competition.gaps` in the free dry run before considering an author call. At least two outside actors, one observed activity or released product, and a dated authority document are needed. Use the converted `--sources` format for the main runner. The local attachment option belongs to offline preparation and compilation. Examine `investmentideas.competition.SPEC` and `investmentideas.constraints.SPEC` for the analyst fields. The two modules recalculate the exhibits and expose the underlying numbers under `risk.competition` and `risk.constraints` in the evaluation. Missing or inconsistent evidence holds a strict edition. Preserve earlier review findings. The independent 81-question rubric remains separate.
+
 ## Build an initiation from a saved run
 
 The thesis workflow now uses available annual history before selecting a strategy
@@ -189,6 +225,82 @@ evaluation. Keep the parent directory for the original memo, full report,
 workbook, source files and reviews. The compiler returns 2 on a hold, including
 the normal first pass awaiting independent grades. Use that new directory for
 the review sheet. Never promote the generated record to independent grades.
+
+## Review the whole edition
+
+Keep the short decision brief as a separate reading option. Grade the complete
+manuscript with all the studies on which the decision rests. A source link alone
+does not put a study in front of the reader. Supply `--studies studies/index.json`
+with `--record` to append up to 64 local Markdown files, in order, to the
+printable HTML and the graded Markdown. A one-study index looks like this.
+
+```json
+[{"id":"delivery","title":"A new route requires another shift","file":"delivery.md"}]
+```
+
+Use simple filenames next to the index. Cite the register inline or use external
+source links. Reference definitions resolve within each file. The compiler rejects
+symlinks, unprinted passages and duplicate studies. A change to a chapter, order
+or heading requires a fresh review. Rebuild from the original parent.
+
+Two optional, attributed offline inputs preserve the original research record.
+
+- `--asset-review assets.json` takes `analyst`, `rationale` and an `evidence`
+  object with `facts` and `filing` register IDs and an `excerpts` array. It covers
+  a narrow unresolved nonoperating asset question. The archived SEC Companyfacts
+  file and corresponding annual filing must reconcile. The manuscript identifies
+  the assumption and quantifies the effect of assigning the entire other-asset
+  balance to shareholders. This is a sensitivity, never a reported zero.
+- `--strategy-revision revision.json` takes `analyst`, `reason`, `choice` and
+  `tests`. Use the strategy choice and monitoring fields below, in the same
+  order as the selected methods. It can supply a missing hypothesis only. The
+  reprice must preserve original operations, scenarios and monitoring, measure
+  each new comparison and print its economic effect. The new tests carry their
+  own date. They cannot close a prior review.
+
+For offline verification, select the actual records a reader needs. Include
+the note behind a disaggregated sales claim, for example, and the company
+facts behind a peer comparison. Use the saved parent as the archive. The
+following commands use example source IDs and a peer file cited in the memo.
+
+```sh
+receipt=$(python3 -m investmentideas.review_evidence "$edition" packet \
+  --archive "$run" --source S2 --source S4 --peer-facts peer.json)
+python3 -m investmentideas.review_evidence "$edition" packet --verify "$receipt"
+python3 -m investmentideas.report_eval "$edition" --family operating --sheet > blank.json
+```
+
+Give each reader a blank form, the same edition and the same private packet.
+Keep the checksum separately with the instructions. The packet pins the cited
+register files and the selected peer bytes to the edition. A peer file requires
+a matching SEC Companyfacts URL in the manuscript. Check filing dates, issuer,
+units and management claims yourself. The checksum cannot establish truth,
+completeness or the provenance of a locally supplied peer file.
+
+Use separate readers who cannot see one another’s judgments. Collect an anchor
+and a specific reason for each grade. Compare successive editions locally.
+
+```sh
+python3 -m investmentideas.complete_edition "$edition" first.json second.json > panel.json
+python3 -m investmentideas.review_changes earlier.json panel.json > comparison.html
+```
+
+The first command emits the full receipt on a hold and returns 2. Only unanimous
+passes earn a point. A split remains open, even with a majority. Nonapplicable
+criteria never add points. The comparison checks the common rubric and shows
+all judgments, original issues and reopened questions. Identity and repetition
+checks cannot prove that reviewers worked independently. A panel cannot erase
+an earlier hold or authorize publication.
+
+The owner exhibit records raw exit inputs for both horizons. The evaluator
+recomputes the table, all stress paths, proceeds and hurdle weights from them.
+Older records require their matching analyst input. For two extreme outcomes
+the minimum favorable weight uses present values of dividends plus resale,
+with and without the safety allowance. It measures the odds required under
+those assumptions. It does not forecast those odds. The offline
+`investmentideas.owner_scenarios` helpers also allow testing self-funded
+repurchases, the persistence of an earnings difference and annual returns on
+new investment as they converge to the cost of capital.
 
 ## Assemble the review package
 

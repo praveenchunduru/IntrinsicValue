@@ -2226,9 +2226,12 @@ def run(ctx):
     continuity = reporting_continuity_note(inputs.records.get('history'))
     if continuity:
         reading += '\n\nHistorical comparability: ' + continuity
-    from . import strategy
+    from . import competition, strategy
+    outside = competition.context(inputs.records.get('sources') or [],ctx['plan'].get('valuation_date'))
     reading += _model_evidence(material)
     reading += strategy.evidence_windows(inputs.records.get('sources'))
+    if outside:
+        reading += '\n' + outside
     gaps = [f'{name}: {entry.get("reason")}' for name, entry in record['inputs'].items() if entry.get('status') != 'ok']
     gaps += [' '.join(str(part) for part in (g.get('ticker'), g.get('role'), g.get('section')) if part) + ': ' + str(g.get('reason'))
              if isinstance(g, dict) else str(g) for g in (dossier or {}).get('gaps', [])[:10] if g]

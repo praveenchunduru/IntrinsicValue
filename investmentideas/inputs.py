@@ -2349,9 +2349,18 @@ def operating_company_gate(sources, reported=None):
             continue
         data = source.get('data') if isinstance(source.get('data'), dict) else {}
         metadata = data.get('metadata') if isinstance(data.get('metadata'), dict) else {}
-        if isinstance(metadata.get('sic'), str) and re.fullmatch(r'\d{4}', metadata['sic']):
-            sic = metadata['sic']
+        raw = metadata.get('sic')
+        code = str(raw).strip() if type(raw) in (int, str) else ''
+        if not re.fullmatch(r'[0-9]{4}', code):
+            continue
+        # A first operating-company code must not mask a disqualifying
+        # filing later in an imported source register.
+        regulated = (code not in OPERATING_SIC_EXCEPTIONS and
+                     (int(code) in BANK_SIC or int(code) in INSURER_SIC))
+        if sic is None or regulated or code == '6798':
+            sic = code
             description = metadata.get('sicDescription') if isinstance(metadata.get('sicDescription'), str) else None
+        if regulated:
             break
     if reported is None:
         reported = canonical_reported_inputs(sources)

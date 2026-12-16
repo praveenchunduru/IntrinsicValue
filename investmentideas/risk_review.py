@@ -5,7 +5,7 @@ supports the causal claim, the size of the shock and the proposed response.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 import math
 import re
 
@@ -40,15 +40,16 @@ def _line(value):
     return value.strip()
 
 
-_NUMBER = r'(?:\d[\d,]*(?:\.\d+)?|\.\d+)'
+_NUMBER = r'(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)'
 _CURRENCY = r'(?:[$€£¥₹₩]|\b(?:USD|CAD|EUR|GBP|JPY|CNY|RMB|HKD|TWD|AUD|INR|CHF|KRW|BRL|MXN))'
 _AMOUNT = re.compile(
-    rf'{_CURRENCY}\s*{_NUMBER}|(?<![\w.]){_NUMBER}\s*(?:{_CURRENCY}|thousand|million|billion|'
+    rf'{_CURRENCY}\s*{_NUMBER}|(?<![\w.]){_NUMBER}\s*(?:{_CURRENCY}(?!\s*\d)|thousand|million|billion|'
     r'trillion|mn|mm|bn|[kmbt]|dollars?|euros?|pounds?|yen|yuan)\b', re.I)
 _QUANTITY = re.compile(
     rf'(?<![\w.]){_NUMBER}\s*(?:%|×|(?:x|times|percent(?:age points?)?|bps?|basis points?|'
     r'points?|hours?|days?|weeks?|months?|quarters?|years?|units?|orders?|customers?|suppliers?|'
     r'vendors?|sites?|plants?|stores?|deliveries|shipments?|wafers?|chips?|boards?|cases?|'
+    r'(?:service )?slots?|square (?:feet|meters?)|vehicles?|tonnes?|barrels?|licenses?|permits?|'
     r'ton(?:ne)?s?|[kmg]?wh?)\b)', re.I)
 _HORIZON = re.compile(
     r'\b(?:20\d{2}|FY\s*(?:20)?\d\d|Q[1-4]|H[12]|(?:next|this|current|coming|following)\s+'
@@ -62,8 +63,17 @@ def _measured(text, field='indicator'):
                    r'\b(?:note|item|section|page|table|exhibit|form)\s*\d[\w.-]*|'
                    r'\b(?:10-[KQ]|8-K|20-F|40-F|6-K|13[DFG])\b', ' ', text, flags=re.I)
     if field in ('liquidity', 'maturities'):
-        return bool(_AMOUNT.search(clean) and
-                    (field != 'maturities' or _HORIZON.search(_AMOUNT.sub(' ', clean))))
+        # Prefer explicit currency. Bare scales need either a cash context
+        # or a sentence boundary, so counts cannot masquerade as funding.
+        unit = r'(?:thousand|million|billion|trillion|mn|mm|bn|[kmbt])'
+        money = re.compile(
+            rf'{_CURRENCY}\s*{_NUMBER}|(?<![\w.]){_NUMBER}\s*'
+            rf'(?:(?:{unit}\s*)?(?:{_CURRENCY}(?!\s*\d)|(?:dollars?|euros?|pounds?|yen|yuan)\b)'
+            rf'|{unit}\b(?=\s*(?:$|[.,;)]|(?:due|matur\w*|outstanding|available|is|was|are|'
+            r'of|by|in|within|falls?|comes?|cash|debt|loan|bonds?|principal|facility|credit|'
+            r'notes?|revolver|payment|balance)\b)))', re.I)
+        return bool(money.search(clean) and
+                    (field != 'maturities' or _HORIZON.search(money.sub(' ', clean))))
     # The review schedule by itself is neither an exposure nor a threshold.
     clean = re.sub(r'\b(?:next|past|previous|last|every|following|coming|after|in|for)'
                    r'\s+(?:the\s+)?\d+[ -]+(?:calendar\s+|fiscal\s+|consecutive\s+)?'
@@ -91,11 +101,13 @@ def _primary(sources, available):
             ids.discard(source['id'])
             continue
         for stamp in (source.get('published_at'), source.get('published_on'),
-                      data.get('published_at'), data.get('published_on'), metadata.get('filingDate')):
+                      data.get('published_at'), data.get('published_on'), metadata.get('filingDate'),
+                      metadata.get('acceptanceDateTime')):
             if not stamp:
                 continue
             try:
-                if date.fromisoformat(stamp[:10]) <= available:
+                if (isinstance(stamp,str) and re.match(r'^\d{4}-\d{2}-\d{2}(?:$|[T ])',stamp)
+                        and datetime.fromisoformat(stamp.removesuffix('Z')).date() <= available):
                     continue
             except (TypeError,ValueError):
                 pass
@@ -419,7 +431,7 @@ def _review(plan, result, sources, risk, issued_on):
         table = ['| Stress | Value | Change from base | Gap to quote | Gap as % of quote |',
                  '|---|---:|---:|---:|---:|']
         for item in cases:
-            table.append(f"| {item['case']} | {style.per_share(item['per_share_value'])} | "
+            table.append(f"| {item['case'].replace('_',' ')} | {style.per_share(item['per_share_value'])} | "
                          f"{style.per_share(item['change_from_base'], True)} | "
                          f"{style.per_share(item['gap_to_quote'], True)} | "
                          f"{memo_style.fmt(item['fraction_to_quote'],'+.1%')} |")
@@ -430,7 +442,7 @@ def _review(plan, result, sources, risk, issued_on):
             lines.append('A negative equity value flags a funding gap. A shareholder without leverage '
                          'can lose at most the amount invested.')
         for item in cases:
-            lines += [f"**{item['case']} · {item['kind']} · {item['impairment']}**",
+            lines += [f"**{item['case'].replace('_',' ')} · {item['kind']} · {item['impairment']}**",
                       item['mechanism'],
                       f"**Present value change per share.** Forecast cash flows "
                       f"{style.per_share(item['forecast_change'], True)}, later years "
@@ -455,7 +467,7 @@ def _review(plan, result, sources, risk, issued_on):
         if offsets:
             changes = (f"Changes in {_driver_names(losses)} each reduce value. "
                        f"Changes in {_driver_names(offsets)} offset part of the loss.")
-        lines += [f"**Combined stress in {coupled['case']}.** {changes} {mechanism} {overlap}"]
+        lines += [f"**Combined stress in {coupled['case'].replace('_',' ')}.** {changes} {mechanism} {overlap}"]
     funding = risk.get('funding') or {}
     parts = [prose(funding,k,'Funding',cite=True,measure=k!='refinancing')
              for k in ('liquidity','maturities','refinancing')]

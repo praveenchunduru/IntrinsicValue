@@ -39,6 +39,7 @@ def _threshold(value):
     """Dates and reporting periods alone are not measured outcomes."""
     if not isinstance(value, str):
         return False
+    value = re.sub(r'https?://\S+|\[S\d+(?:#[^\]]+)?\]', '', value, flags=re.I)
     value = re.sub(r'\b(?:19|20)\d{2}-\d{2}-\d{2}\b', '', value)
     value = re.sub(r'\b(?:Q[1-4]|H[12]|FY)\s*(?:20)?\d{0,2}\b', '', value, flags=re.I)
     value = re.sub(r'\b(?:19|20)\d{2}\b(?!%|[.,]\d)', '', value)
@@ -120,10 +121,10 @@ def attach(state, result):
         result['strategy_effects'] = rows
 
 
-def lines(result, style):
+def lines(result, style, *, adaptive=True):
     """Use saved computed figures in the companion memo and detailed memo."""
     from .strategy_library import catalog
-    from .memo_style import pct
+    from .memo_style import pct, fixed
     rows = result.get('strategy_effects') or []
     if not rows:
         return []
@@ -144,9 +145,18 @@ def lines(result, style):
         fmt = pct if field in ('revenue_growth','ebit_margin','terminal_roic_applied') else style.amount
         a, b = row['changes'][field]
         refs = ' '.join('['+key+']' for key in row['source_refs'])
+        before, after = row['cash']
+        old_cash, new_cash = style.amount(before), style.amount(after)
+        if adaptive and before != after and old_cash == new_cash:
+            # Report the actual change when the level would round it away.
+            old_cash, new_cash = [style.symbol+fixed(x, 2, True) for x in (before, after)]
+            for scale, suffix in ((1e9,'B'), (1e6,'M'), (1e3,'K')):
+                if abs(after-before) >= scale*.01:
+                    old_cash, new_cash = [style.symbol+fixed(x/scale, 2, True)+suffix for x in (before, after)]
+                    break
         out += [f"Review by {row['review_by']} · {row['threshold'].rstrip('.')} {refs}. "
                 f"{labels[field]} moves from {fmt(a)} to {fmt(b)} in {year}. "
-                f"Cash flow to the firm moves from {style.amount(row['cash'][0])} to "
-                f"{style.amount(row['cash'][1])}. Value moves from {style.per_share(row['base'])} "
+                f"Cash flow to the firm moves from {old_cash} to "
+                f"{new_cash}. Value moves from {style.per_share(row['base'])} "
                 f"to {style.per_share(row['alternative'])} per share.",'']
     return out + ['Each alternative starts from the same forecast. Do not add the changes together.']
