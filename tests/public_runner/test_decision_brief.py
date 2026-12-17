@@ -16,6 +16,11 @@ class DecisionPageTests(unittest.TestCase):
         cls.model = draft['owner_model']
         cls.link = decision_link.derive(cls.plan,cls.result,cls.owner,draft['owner_model'])
 
+    def test_inclusive_hurdle_allows_irr_solver_noise_only(self):
+        self.assertTrue(brief._meets(.08999999999999986,.09))
+        self.assertFalse(brief._meets(.08999999,.09))
+        self.assertTrue(brief._meets(.09,.09))
+
     def test_solved_sale_exactly_covers_hurdle_after_actual_distributions(self):
         price = self.plan['market_price']
         for n in (5,10):

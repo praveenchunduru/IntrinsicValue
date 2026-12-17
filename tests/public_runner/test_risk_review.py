@@ -290,7 +290,8 @@ class RiskReviewTests(unittest.TestCase):
                                  basis='Collect receivables after the contractual delay [S4].')])
 
     def test_interim_gap_can_precede_positive_closing_headroom(self):
-        record = risk()
+        record=risk()
+        record['funding']['maturities']='USD 10 due 2027-08-31 [S4]'
         record['cases'][0]['kind']='financing'
         self.assertIn('funding calendar',' '.join(self.check(record)['issues']))
         record['funding']['calendar']=self.calendar()
@@ -310,6 +311,7 @@ class RiskReviewTests(unittest.TestCase):
 
     def test_credit_is_reserved_once_and_expires_even_between_events(self):
         record=risk()
+        record['funding']['maturities']='USD 10 due 2027-08-31 [S4]'
         cal=record['funding']['calendar']=self.calendar()
         cal['events'][0].update(inflow=10,outflow=80)
         self.assertEqual(self.check(record)['issues'],[])
@@ -327,6 +329,7 @@ class RiskReviewTests(unittest.TestCase):
 
     def test_calendar_rejects_missing_provenance_order_and_impossible_amounts(self):
         record=risk()
+        record['funding']['maturities']='USD 10 due 2027-08-31 [S4]'
         original=self.calendar()
         a,b=original['events']
         for delta in (dict(as_of='2027-01-01'),dict(currency='EUR'),dict(blocked=111),
@@ -348,13 +351,61 @@ class RiskReviewTests(unittest.TestCase):
 
     def test_without_credit_due_before_receipts_and_fractional_settlements(self):
         record=risk()
+        record['funding']['maturities']='USD 10 due 2027-08-31 [S4]'
         cal=record['funding']['calendar']=self.calendar()
+        record['funding']['maturities']='USD 0.30 due 2027-08-31 [S4]'
         cal.update(cash=.1,blocked=0,undrawn=0,reserved=0,expires=None)
         cal['events'][0].update(inflow=.2,outflow=0)
         cal['events'][1].update(inflow=0,outflow=.3)
         self.assertEqual(self.check(record)['issues'],[])
         cal['events'][1]['outflow']=.31
         self.assertIn('$0.01',self.check(record)['issues'][0])
+
+    def test_calendar_must_include_principal_on_its_actual_due_date(self):
+        record=risk()
+        record['cases'][0]['kind']='financing'
+        funding=record['funding']
+        cal=funding['calendar']=self.calendar()
+        cal['events'][0].update(outflow=100,backed=80)
+        funding['maturities']='USD 40 due 2027-03-31 [S4], USD 60 due 2027-03-31 [S5]'
+        report=self.check(record)
+        self.assertEqual(report['issues'],[])
+        self.assertIn('$80 of the previously reserved line',report['markdown'])
+        self.assertIn('$275 at the end',report['markdown'])
+        for text in ('USD 100 due 2027-09-01 [S5]','USD 101 due 2027-03-31 [S5]',
+                     'Principal of $100 million due on 2027-03-31 [S5].','USD 79 due 2027-03-31 [S5]',
+                     'USD 0 due 2027-03-31 [S5]','USD 100 due 2027-03-31 [S99]'):
+            with self.subTest(text=text),self.assertRaises(ValueError):
+                risk_review._calendar(cal,date(2026,11,27),risk_review.memo_style.Style('USD'),
+                                      {'S4','S5'},{'S4','S5'},maturities=text)
+        funding['maturities']='USD 100 due 2027-09-01 [S5]'
+        self.assertIn('dated maturity',' '.join(self.check(record)['issues']))
+
+    def test_last_day_draw_needs_a_repayment_schedule(self):
+        record=risk()
+        cal=record['funding']['calendar']=self.calendar()
+        record['funding']['maturities']='USD 100 due 2027-08-31 [S5]'
+        cal['events'][0].update(inflow=5,outflow=0)
+        cal['events'][1].update(inflow=0,outflow=100)
+        report=self.check(record)
+        self.assertIn('Unpaid draw of $45',report['issues'][0])
+        cal['events'].append(dict(date='2027-10-01',inflow=45,outflow=0,
+                                   basis='Receivables contractually settle before the line expires [S5].'))
+        self.assertEqual(self.check(record)['issues'],[])
+
+    def test_loss_labels_reflect_the_actual_margin(self):
+        plan=deepcopy(self.plan)
+        entry=plan['counterfactuals'].pop('recurring_charges_margin')
+        plan['counterfactuals']['same_margin']=entry
+        for monitor in plan['monitoring']:
+            if monitor.get('counterfactual')=='recurring_charges_margin':
+                monitor['counterfactual']='same_margin'
+        record=risk()
+        record['cases'][0]['case']='same_margin'
+        report=self.check(record,plan=plan,result=valuation.evaluate(plan))
+        self.assertEqual(report['issues'],[])
+        self.assertNotIn('| same margin |',report['markdown'])
+        self.assertEqual(report['markdown'].count('changed operating margin'),2)
 
     def test_funding_requires_amounts_and_a_maturity_window(self):
         record = risk()

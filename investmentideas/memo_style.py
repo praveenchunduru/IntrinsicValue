@@ -281,7 +281,7 @@ def dispute_name(key, result):
     """Keep the immutable case ID in the ledger, never assert a false invariant."""
     label = key.replace('_',' ').replace('|',' ')
     base = result['scenarios']['base'].get('cashflows',[])
-    case = (result.get('counterfactuals') or {}).get(key,{}).get('cashflows',[])
+    case = (result.get('counterfactuals') or {}).get(key,result['scenarios'].get(key,{})).get('cashflows',[])
     if not base or not case:
         return label
     for metric,phrase in (('ebit_margin',r'(?:(?:operating|ebit) )?margins?'),

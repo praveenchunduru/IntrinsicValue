@@ -8,6 +8,11 @@ from . import balance_roll, growth_sources, memo_style, owner_cash, owner_eviden
 from .owner_returns import owner_return
 
 
+def _meets(rate, hurdle):
+    """Include mathematical equality despite the numerical IRR solver's last bits."""
+    return rate>=hurdle or math.isclose(rate,hurdle,rel_tol=0,abs_tol=1e-12)
+
+
 def _money(currency, value):
     symbol = memo_style.SYMBOLS.get(currency,currency+' ')
     return symbol+memo_style.fixed(value,0 if abs(value)>=10 else 2,commas=True)
@@ -115,8 +120,8 @@ def _strategy(result,link,check,currency):
             lines.append(heading+' The shareholder return is unresolved.')
             continue
         rate = scenario['horizons'][str(check['years'])]['irr']
-        moves = (rate>=check['hurdle']) != (check['irr']>=check['hurdle'])
-        relation = 'clears' if rate>=check['hurdle'] else 'falls short of'
+        moves = (_meets(rate,check['hurdle'])) != (_meets(check['irr'],check['hurdle']))
+        relation = 'clears' if _meets(rate,check['hurdle']) else 'falls short of'
         warning = ' This case requires financing.' if scenario['funding'] or scenario['interim'] else ''
         if r.get('year')==1 and result['scenarios']['base'].get('stub_years'):
             warning += (' This scenario already changes the partly elapsed first fiscal year. '
@@ -128,7 +133,7 @@ def _strategy(result,link,check,currency):
                      f"That {relation} the {check['hurdle']:.2%} hurdle.{warning}")
     message = ''
     if effects:
-        upward = check['irr']<check['hurdle']
+        upward = not _meets(check['irr'],check['hurdle'])
         extreme = (max if upward else min)(effects,key=lambda row:row['annual_return'])
         rate = extreme['annual_return']
         if extreme['crosses_hurdle']:
@@ -258,7 +263,7 @@ def multiple_recovery(plan,result,record):
                 if stress is None:
                     break
                 row[key] = dict(market,buffered_sale=stress['sale'],buffered_irr=stress['irr'],
-                                covers_buffer=stress['irr']>=owner['hurdle'])
+                                covers_buffer=_meets(stress['irr'],owner['hurdle']))
             if 'recovery' in row:
                 tests.append(row)
         except (ValueError,ArithmeticError):
@@ -367,10 +372,10 @@ def layers(plan, result, record, summary, *, comparable):
         if recovery:
             facts['multiple_recovery'] = recovery
             appendix.extend(_recovery_text(recovery))
-            if check['years']==10 and check['irr']<check['hurdle']:
-                best = next((r for r in recovery if r['case']=='base' and r['recovery']['irr']>=check['hurdle']),
+            if check['years']==10 and not _meets(check['irr'],check['hurdle']):
+                best = next((r for r in recovery if r['case']=='base' and _meets(r['recovery']['irr'],check['hurdle'])),
                             max(recovery,key=lambda r:r['recovery']['irr']))
-                if best['recovery']['irr']>=check['hurdle']:
+                if _meets(best['recovery']['irr'],check['hurdle']):
                     lead.append(f"With {best['case']} operations, a different resale path earns {best['recovery']['irr']:.1%} a year if the company "
                                 f"repurchases shares as the P/E moves to {best['middle']:.1f}× in year five and "
                                 f"back to {best['opening']:.1f}× at sale. "
