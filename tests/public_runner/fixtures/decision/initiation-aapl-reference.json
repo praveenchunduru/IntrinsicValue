@@ -66,14 +66,54 @@
       "reason": "Provide a bull rationale citing timely primary evidence."
     },
     {
+      "area": "forecast",
+      "id": "terminal return",
+      "reason": "The model assumes new capital earns 50.00% in perpetuity. Earning its 10.02% cost instead changes value from 159.53 to 137.96 per share. Reconcile applied_roic and primary evidence in forecast_evidence.terminal_return."
+    },
+    {
       "area": "judge",
       "id": "complete",
       "reason": "Missing evidence-backed independent grades"
     },
     {
       "area": "owner",
+      "id": "buyer evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
       "id": "opening balance",
       "reason": "A full first forecast year starts from an earlier balance. Reconcile the elapsed period or model a stub."
+    },
+    {
+      "area": "owner",
+      "id": "path/base evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "path/base rationale",
+      "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
+    },
+    {
+      "area": "owner",
+      "id": "path/bear evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "path/bear rationale",
+      "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
+    },
+    {
+      "area": "owner",
+      "id": "path/bull evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "path/bull rationale",
+      "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
     },
     {
       "area": "review",

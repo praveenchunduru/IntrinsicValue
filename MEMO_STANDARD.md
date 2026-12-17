@@ -389,6 +389,21 @@ Discount expected receipts at the hurdle and multiply by one minus the safety
 margin to get the buffered entry. Justify distributions, exit values and weights
 from evidence. The supplied paths are analyst inputs.
 
+For an initiation, include a measured financial observation in every
+`owner.paths.<case>.basis`, including zero-weight cases, and in
+`owner_model.basis`. Use double quotes around at least 30 characters copied
+from one dated primary excerpt, immediately followed by its `[S#]` identifier.
+Only whitespace can change. The evaluator checks the excerpt in that
+source's `data.excerpts` against its saved data checksum. A date, page
+number or citation alone supplies no measurement.
+
+Use at least seven distinct words outside the quote to explain how the
+observation bears on dividends and the eventual sale in each path. In the
+buyer illustration, explain the growth, return on equity and required hurdle
+and give all three percentages outside the quotation. Unsupported assumptions
+remain open findings even when the calculations reproduce. A reader still
+has to assess the source, the proposed mechanism and the size of the effect.
+
 For separate sensitivities, [capital_paths.py](investmentideas/capital_paths.py)
 provides `continuing` to vary investment per unit of incremental after-tax profit
 and its duration by growth source. `equity_cases` combines signed adjustments,
@@ -437,8 +452,20 @@ python3 -m investmentideas.report_eval "$run" --family operating --sheet > revie
 Have a separate reader assess the manuscript before seeing any classifier output.
 Enter distinct `author` and `reviewer` names. For each of the
 [81 criteria across 14 domains](investmentideas/research_criteria.json), fill in
-`grade` (`met`, `partial`, `fail` or `na`), a distinct, exact `anchor` of 40–200 characters
-from the manuscript and a specific `note` with at least 12 characters of independent reasoning.
+`grade` (`met`, `partial`, `fail` or `na`), `section`, `anchor` and `note`.
+Use the enclosing Markdown heading without its leading hashes for `section`,
+or `Opening` for the lead before the first subsection. EV05 must cite the lead.
+Quote a distinct, exact passage of 40–200 characters at word boundaries from
+that section in `anchor`. Avoid headings, links and source lists.
+
+Use the `note` to connect a specific detail in the quotation to the question
+or pass standard and explain your judgment. The offline check looks for at
+least one substantive term from the question or pass standard in each of the
+anchor and note, two such terms across both, and a shared term between them.
+Write at least 12 characters of independent reasoning and include two content
+words of your own beyond the quote and standard. The check uses words of at
+least four letters and ignores common words, numbers and IDs. It can miss
+synonyms and cannot establish the truth of a claim.
 Substantially overlapping passages, numbered templates and copied rubric text cannot supply the evidence.
 Leave any sealed `rebuild` and `commitment` intact. Explain
 inapplicability with evidence. All critical criteria require `met`, each domain

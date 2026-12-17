@@ -98,7 +98,7 @@ class CompleteEdition(unittest.TestCase):
             initiation.build(self.folder, data, self.draft(), revision=self.revision)
 
     def test_panel_preserves_dissent_and_holds(self):
-        folder, _ = initiation.build(self.folder, self.prepare(), self.draft(), studies=[self.study])
+        folder, _ = initiation.build(self.folder, self.prepare(), rubric_fixture.add_sections(self.draft()), studies=[self.study])
         def sheet(name):
             memo = (folder/'memo.md').read_text(encoding='utf-8')
             rows = rubric_fixture.grades(memo, f"Reader {name}. ")
@@ -107,6 +107,7 @@ class CompleteEdition(unittest.TestCase):
         one, two = sheet('A'), sheet('B')
         two['grades'][0]['grade'] = 'partial'
         result = ce.panel(folder, [one, two])
+        self.assertEqual(result['criteria'][0]['judgments'][0]['section'], 'Opening')
         self.assertEqual(result['counts'], dict(disputed=1, met=len(one['grades'])-1))
         self.assertEqual(result['decision'], 'hold')
         self.assertTrue(any(item['area']=='review' for item in result['holds']))
@@ -116,6 +117,11 @@ class CompleteEdition(unittest.TestCase):
         self.assertEqual(markup.count('<details '), len(one['grades']))
         self.assertIn('&lt;img', markup)
         self.assertNotIn('<img', markup)
+        self.assertIn('a · Opening', markup)
+        unlocated = deepcopy(result)
+        del unlocated['criteria'][0]['judgments'][0]['section']
+        with self.assertRaisesRegex(ValueError, 'section'):
+            review_changes.render(unlocated, result, 'Title')
         self.assertIn('Company &lt;test&gt;', markup)
         for field, value in (('outcome','met'), ('question','Rubric changed')):
             invalid = deepcopy(result)

@@ -21,6 +21,9 @@ GROWTH_PERCENTILE = 75
 PEAK = 'base_margin_held_at_reported_peak'
 COUNTRY = valuation.COUNTRY_RISK_ROW
 EVIDENCE = {
+    'terminal_return': r'\b(?:roic|roiic|roce|returns? on (?:(?:new|incremental|invested) )?capital|reinvestment|invested capital)\b',
+    'terminal_fade': r'\b(?:roic|roiic|roce|returns? on (?:(?:new|incremental|invested) )?capital|reinvestment|invested capital)\b',
+    'margin_decline': r'\b(?:margins?|profit|costs?|expenses?|mix|efficiency)\b',
     'peak_margin': r'\b(?:margins?|profit|costs?|expenses?|mix|efficiency)\b',
     'country_risk': r'\b(?:countries|country|currency|foreign|international|geograph\w*|regional|domestic)\b',
     'growth': r'\b(?:sales|revenue|volume|growth|units|prices?|pricing)\b',
@@ -72,7 +75,7 @@ def _digests(plan, sources):
         if name == 'base':
             payload['disputes'] = plan.get('counterfactuals')
             payload['references'] = {k: plan.get(k) for k in
-                                     ('cost_path_reference', 'reinvestment_reference', 'country_risk_reference')}
+                                     ('cost_path_reference', 'reinvestment_reference', 'country_risk_reference','terminal_return_reference')}
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
         digests[name] = hashlib.sha256(raw.encode()).hexdigest()
     return digests
@@ -172,6 +175,22 @@ def _continuity(plan, result, timely, primary, supported):
         if high > peak + 1e-9 and 'peak_margin' not in supported:
             yield 'peak evidence', (f'Base margin reaches {high:.2%} against a reported peak of {peak:.2%}. '
                                     'Supply a primary passage and mechanism in forecast_evidence.peak_margin.')
+        recent = _mapping(plan.get('cost_path_reference'))
+        trough = recent.get('min_operating_margin')
+        latest = _mapping(recent.get('latest_run_rate')).get('operating_margin')
+        low = min(row['ebit_margin'] for row in result['scenarios']['base']['cashflows']
+                  if row.get('phase','explicit') == 'explicit')
+        if _finite(trough) and low < trough-1e-9 and 'margin_decline' not in supported:
+            yield 'trough evidence', (f'Base margin falls to {low:.2%}, below the reported low of {trough:.2%}. '
+                                      'Support the deterioration in forecast_evidence.margin_decline.')
+        if _finite(latest):
+            # The three-point test also applies to a drop that stays above
+            # a historic trough, and to recoveries below a former peak.
+            for level, key, label in ((high, 'peak_margin', 'expansion'), (low, 'margin_decline', 'decline')):
+                change = (level-latest)*(1 if label=='expansion' else -1)
+                if change >= .03-1e-9 and key not in supported:
+                    yield 'margin '+label, (f'Base margin of {level:.2%} differs from the recent {latest:.2%} '
+                                           f'by at least three points. Support the change in forecast_evidence.{key}.')
     for key, diagnostic, message in (
         ('margin continuity', pipeline.forecast_continuity, 'Year-one base margin leaves the reported band'),
         ('capital continuity', pipeline.reinvestment_continuity, 'Base reinvestment leaves the reported band'),
@@ -198,6 +217,69 @@ def _panel(result):
     if len(rows) != len(panel):
         raise ValueError('Duplicate sensitivity in the valuation panel')
     return panel
+
+
+def reprice_return(base, target, terminal_value):
+    """Reprice all investment after the explicit forecast, including late funding."""
+    change = (terminal_value - base['terminal_enterprise_value'])*base['cashflows'][-1]['discount_factor']
+    # Some forecasts end before the glide path. Investment in the intervening
+    # years is proportional to 1/ROIC, including catch-up and financing cost.
+    change += math.fsum(row['net_reinvestment'] * (1-base['terminal_roic_applied']/target)
+                        * row['discount_factor'] for row in base['cashflows']
+                        if row.get('phase') == 'steady_state')
+    value = base['per_share_value'] + change/base['diluted_shares']
+    return value if math.isfinite(value) else None
+
+
+def _steady_state(base):
+    """Hold the tax, profit, timing and growth path fixed. Change only terminal ROIC."""
+    rate = base.get('terminal_rate')
+    if rate is None:
+        # Unversioned DCFs have one rate and no stub. Infer it from the ledger.
+        rate = 1/base['cashflows'][0]['discount_factor'] - 1
+    applied = base['terminal_roic_applied']
+    if not _finite(rate) or rate <= 0 or not _finite(applied):
+        raise ValueError('Check terminal return and cost of capital')
+    return applied, rate, reprice_return(base,rate,base['terminal_nopat']/rate)
+
+
+def _return_bridge(record, applied):
+    """Require both ends of the analyst's bridge to appear in the explanation."""
+    def percentages(key):
+        pattern = r'(?<![\d.])([+-]?\d+(?:\.\d+)?)\s*(?:%|percent\b)'
+        return {float(rate)/100 for rate in re.findall(pattern,record.get(key,''),re.I)}
+    observed = percentages('observation')
+    discussed = percentages('mechanism')
+    return (bool(observed & discussed) and
+            any(math.isclose(x,applied,rel_tol=0,abs_tol=.00005) for x in discussed))
+
+
+def _terminal_issue(plan, result, supported):
+    base = result['scenarios']['base']
+    applied, rate, neutral = _steady_state(base)
+    value = base['per_share_value']
+    if neutral is None:
+        yield 'terminal return', 'Resolve the nonfinite cost-of-capital sensitivity before relying on the base value.'
+        return
+    history = _mapping(plan.get('terminal_return_reference'))
+    median = history.get('median_return_on_capital')
+    fade = _mapping(_mapping(plan.get('forecast_evidence')).get('terminal_fade'))
+    if (_finite(median) and abs(median-applied) >= .03-1e-9 and
+            not ('terminal_fade' in supported and _return_bridge(fade,applied)
+                 and f'{median:.2%}' in fade['mechanism'])):
+        yield 'terminal fade', (f'The reported median return on capital is {median:.2%}. The model assumes '
+                                f'{applied:.2%} on new capital after the forecast. Explain the duration and '
+                                'competitive mechanism in forecast_evidence.terminal_fade with primary evidence.')
+    if abs(value-neutral) <= abs(value)*VALUE_TOLERANCE + 1e-9:
+        return
+    record = _mapping(_mapping(plan.get('forecast_evidence')).get('terminal_return'))
+    roic = record.get('applied_roic')
+    if ('terminal_return' in supported and _finite(roic)
+            and math.isclose(roic,applied,rel_tol=0,abs_tol=1e-8) and _return_bridge(record,applied)):
+        return
+    yield 'terminal return', (f'The model assumes new capital earns {applied:.2%} in perpetuity. Earning its {rate:.2%} cost '
+                              f'instead changes value from {value:,.2f} to {neutral:,.2f} per share. '
+                              'Reconcile applied_roic and primary evidence in forecast_evidence.terminal_return.')
 
 
 def _policies(plan, result, supported):
@@ -247,6 +329,7 @@ def issues(plan, result, sources):
         findings.extend(_ranges(plan, result))
         findings.extend(_continuity(plan, result, timely, primary, supported))
         findings.extend(_policies(plan, result, supported))
+        findings.extend(_terminal_issue(plan, result, supported))
     except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError, IndexError):
         findings.append(('inputs', 'Cannot reconcile forecast inputs, reference data and scenario paths.'))
     return findings
@@ -280,6 +363,12 @@ def lines(plan, result, sources):
     else:
         policies.append('No reported peak sets a final margin ceiling.')
     tests = []
+    applied, rate, neutral = _steady_state(base)
+    if neutral is None:
+        tests.append('The return-at-cost sensitivity has no reliable estimate.')
+    elif abs(applied-rate) > 1e-8:
+        tests.append(f'The model assumes new capital earns {applied:.2%} in perpetuity. At its {rate:.2%} cost, '
+                     f'value would be {money(neutral)}.')
     for name, label in ((COUNTRY, 'Adding the revenue-weighted country premium'),
                         (PEAK, 'Capping margins at the reported peak'),
                         ('constant_initial_rate', 'Holding the initial discount rate'),

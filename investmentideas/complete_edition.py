@@ -276,7 +276,7 @@ def panel(folder, sheets, family='operating'):
         label=grades[0] if len(set(grades))==1 else 'disputed'
         outcomes.append(dict(id=r['id'],domain=r['domain'],critical=r['critical'],question=r['question'],
                              standard=r['pass'],outcome=label,
-                             judgments=[{k:e[k] for k in ('grade','anchor','note')} for e in entries]))
+                             judgments=[{k:e[k] for k in ('grade','section','anchor','note')} for e in entries]))
     if report_eval.snapshot(folder,family,'memo.md')!=snap:
         raise ValueError('Research changed during panel review')
     eligible=all(d=='eligible for editorial review' for d in decisions) and all(

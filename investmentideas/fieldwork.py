@@ -345,6 +345,10 @@ def automatic(folder, plan, result, sources, owner=None, gaps=None):
 def assemble(folder, plan, result, sources, record, supplied):
     withheld=[] if 'market_price' in plan else None
     automatic_rows, archive=automatic(folder,plan,result,sources,record.get('owner'),withheld)
+    if 'open_at_build' in record:
+        from .owner_evidence import hold_prices
+        for row in automatic_rows:
+            row['text'] = hold_prices(row['text'])
     responses=record.get('fieldwork')
     field,gaps=compile_topics(responses,sources,plan,result) if responses is not None else ([],[])
     gaps.extend(withheld or [])

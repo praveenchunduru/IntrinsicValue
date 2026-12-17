@@ -14,6 +14,8 @@ class EditionEdges(unittest.TestCase):
         self.addCleanup(self.package.doCleanups)
         self.package.setUp()
         self.folder = self.package.folder
+        self.package.memo = rubric_fixture.illustrate(self.package.memo)
+        (self.folder/'memo.md').write_text(self.package.memo, encoding='utf-8')
 
     def sheet(self, reviewer='Lee', reason='Checked the source for '):
         grades = rubric_fixture.grades(self.package.memo, reason)

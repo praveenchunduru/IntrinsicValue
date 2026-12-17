@@ -100,6 +100,54 @@ class TaggedClaims(unittest.TestCase):
     def issues(self):
         return funding.claim_issues(self.plan, self.result, [self.source])
 
+    def test_distinct_latest_claims_cross_the_threshold_without_changing_equity(self):
+        concepts = ('GuaranteeObligations', 'PurchaseObligation', 'ContingentConsideration')
+        facts = [dict(self.tag, concept=name, value=58.8) for name in concepts]
+        self.source['data']['reported_facts'] = facts
+        self.plan['reported_inputs'] = [dict(row, unit='USD') for row in facts]
+        before = copy.deepcopy((self.plan, self.result, self.source))
+        issue, = self.issues()
+        self.assertIn('USD 176.40', issue)
+        self.assertIn('overlap', issue)
+        for name in concepts:
+            self.assertIn(name, issue)
+        self.assertEqual(before, (self.plan, self.result, self.source))
+
+    def test_competing_amounts_aliases_totals_and_bridge_items_are_not_additive(self):
+        facts = self.source['data']['reported_facts'] = [
+            dict(self.tag, concept='OperatingLeaseLiabilityCurrent', value=10),
+            dict(self.tag, concept='OperatingLeaseLiabilityNoncurrent', value=20),
+            dict(self.tag, concept='OperatingLeaseLiability', value=30),
+            dict(self.tag, concept='GuaranteeObligations', value=29),
+            dict(self.tag, concept='GuaranteeObligations', value=28),
+            dict(self.tag, concept='MaximumPotentialAmountOfFuturePaymentsUnderGuarantees', value=29),
+            dict(self.tag, concept='UnrecognizedTaxBenefits', value=20),
+            dict(self.tag, concept='UnrecognizedTaxBenefitsIncreases', value=100,
+                 instant=None, start_date='2025-01-01', end_date='2025-12-31')]
+        self.plan['actuals']['other_equity_claims'] = 20
+        self.plan['other_claims_bridge'] = dict(
+            currency='USD', as_of='2025-12-31', other_equity_claims=20,
+            components=dict(tax=dict(concept='UnrecognizedTaxBenefits', value=20)))
+        self.assertFalse(self.issues())
+        del facts[2]
+        facts.append(dict(self.tag, concept='LossContingencyEstimateOfPossibleLoss', value=1,
+                          instant=None, start_date='2025-01-01', end_date='2025-12-31'))
+        issue, = self.issues()
+        self.assertIn('USD 60.00', issue)
+        self.assertNotIn('UnrecognizedTaxBenefits', issue)
+
+    def test_dated_inline_balances_count_once_and_cannot_exceed_the_filing_date(self):
+        row = dict(concept='us-gaap:LitigationAccrual', unit='USD', instant='2025-12-31', normalized_value=60)
+        filing = dict(id='S5', kind='sec_filing', source_tier='regulatory_primary',
+                      data=dict(metadata=dict(filingDate='2026-02-20'), inline_facts=[
+                          row, dict(row, instant='2026-03-04', normalized_value=90)]))
+        issue, = funding.claim_issues(self.plan, self.result, [filing])
+        self.assertIn('LitigationAccrual on 2025-12-31 (USD 60.00)', issue)
+        self.source['data']['reported_facts'] = [dict(row, unit='iso4217:USD')]
+        self.assertEqual([issue], funding.claim_issues(self.plan, self.result, [filing, self.source]))
+        filing['data']['metadata']['filingDate'] = '2026-04-02'
+        self.assertFalse(funding.claim_issues(self.plan, self.result, [filing]))
+
     def test_latest_amounts_separate_units_overlap_and_publication_cutoff(self):
         self.source['data']['reported_facts'] += [
             dict(self.tag, instant='2024-12-31', value=500),

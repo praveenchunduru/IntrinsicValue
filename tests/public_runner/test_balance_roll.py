@@ -46,6 +46,20 @@ class BalanceRoll(unittest.TestCase):
         self.assertIn('exhausts', balance_roll.issues(self.plan, self.case)[0])
         self.assertIn('200 basis points', ' '.join(balance_roll.lines(self.plan, self.case)))
 
+    def test_investment_yield_offsets_burn_without_liquidating_the_stake(self):
+        case = dict(self.case, nonoperating_assets=100, cashflows=[dict(fcff=-95.2)])
+        r = balance_roll.estimate(self.plan, case)
+        self.assertEqual((r['investments'], r['investment_rate'], r['investment_income']), (100, .03, 3))
+        self.assertEqual((r['elapsed_cash'], r['cash'], r['incremental_debt']), (-48.5, 0, 8.5))
+        self.assertAlmostEqual(r['interest'], 108.5*.06)
+        stress = balance_roll.estimate(self.plan, case, zero_yield=True)
+        self.assertEqual((stress['investments'], stress['investment_income']), (100, 0))
+        self.assertAlmostEqual(stress['incremental_debt'], 10)
+        self.assertAlmostEqual(stress['interest'], 110*.06)
+        for invalid in (-1, True, float('nan')):
+            with self.assertRaises(ValueError):
+                balance_roll.estimate(self.plan, dict(case, nonoperating_assets=invalid))
+
     def test_finance_lease_in_combined_debt_is_charged_only_once(self):
         self.plan['net_debt_bridge']['finance_leases_included_in_net_debt'] = True
         self.plan['discount_rate'].update(financial_debt=dict(value=90), finance_lease_debt=dict(value=10))
@@ -86,11 +100,11 @@ class BalanceRoll(unittest.TestCase):
         before = copy.deepcopy(result)
         r = balance_roll.estimate(p, case)
         self.assertAlmostEqual(case['per_share_value'], 38.70, places=2)
-        self.assertAlmostEqual(r['per_share_value'], 37.51, places=2)
-        self.assertAlmostEqual(r['elapsed_cash'], (case['cashflows'][0]['fcff'] - 1_406_942_100) * 331 / 365,
+        self.assertAlmostEqual(r['per_share_value'], 37.69, places=2)
+        self.assertAlmostEqual(r['elapsed_cash'], (case['cashflows'][0]['fcff'] - 1_406_942_100 + 847_259_400) * 331 / 365,
                                places=4)
         self.assertIn('deficit', balance_roll.issues(p, case)[0])
         reader = ' '.join(balance_roll.lines(p, case))
-        for value in ('$37.51', '$38.70', '2025-12-31', '2026-11-27'):
+        for value in ('$37.69', '$38.70', '$847M', '2025-12-31', '2026-11-27'):
             self.assertIn(value, reader)
         self.assertEqual(before, result)

@@ -217,6 +217,47 @@ def arithmetic(result,check,plan=None):
                   'No effect or incorrect direction')
 
 
+_COMMON = set("""
+about above after again all also among analysis analyst another available because below both business call
+could company compared decision does each enough even every evidence explain explains first from give gives
+have into identifies important including instead investment investor latest makes material memo most much
+must other over question reader relevant review reviewer same should show shows specific stated such than
+that their them these they this those through under using what when where whether which while with would
+""".split())
+
+
+def _terms(text):
+    """Use visible content words only. Numbers, links and criterion IDs cannot make the connection."""
+    plain = re.sub(r'https?://\S+|\[[SD]\d+[^\]]*\]', ' ', text)
+    terms = set(re.findall(r'\b[^\W\d_]{4,}\b', reviewer_id(plain))) - _COMMON
+    return {word[:-1] if len(word)>4 and word.endswith('s') else word for word in terms}
+
+
+def _sections(body):
+    """The title belongs to the opening. Source registers and headings are not supporting prose."""
+    sections = {}
+    title = 'Opening'
+    start = 0
+    for heading in re.finditer(r'(?m)^ {0,3}(#{1,6})[ \t]+([^\n]+)$',body):
+        sections.setdefault(title,[]).append(body[start:heading.start()])
+        if len(heading[1])>1 or start:
+            title = heading[2].strip()
+            if title=='Opening':
+                title = None  # Reserve Opening for the actual lead, even if a later heading repeats it.
+        start = heading.end()
+    sections.setdefault(title,[]).append(body[start:])
+    return sections
+
+
+def _located(sections, section, anchor, key):
+    if (not isinstance(section,str) or section.casefold() in ('sources','underlying research','references')
+            or key=='EV05' and section!='Opening' or re.search(r'https?://|\]\(',anchor)):
+        return False
+    # A mid-word slice or a passage straddling a heading is not a quotation.
+    pattern = re.compile(r'(?<!\w)' + re.escape(anchor) + r'(?!\w)')
+    return sum(bool(pattern.search(part)) for part in sections.get(section,())) == 1
+
+
 def score(rows,body,grade_sheet,digest,check):
     """Never infer a grade from a keyword. Hold omissions and weak evidence open."""
     if grade_sheet is None:
@@ -234,13 +275,14 @@ def score(rows,body,grade_sheet,digest,check):
         raise ValueError('Duplicate or unknown grade ID')
     def words(text):
         # Ignore serial numbers, source IDs, punctuation and invisible characters.
-        text=re.sub(r'\b[a-z]{1,4}\d+\b',' ',reviewer_id(text))
+        text=re.sub(r'https?://\S+|\b[a-z]{1,4}\d+\b',' ',reviewer_id(text))
         return ' '.join(re.findall(r'[^\W\d_]+',text))
 
     domains={}
     missing=[]
     anchors=[]
     templates=set()
+    sections=_sections(body)
     for r in rows:
         key=r['id']
         entry=by_id.get(key,{})
@@ -251,8 +293,11 @@ def score(rows,body,grade_sheet,digest,check):
             raise ValueError('Expected a text grade for '+key)
         anchor,note=entry.get('anchor',''),entry.get('note','')
         excerpt=reviewer_id(anchor)
+        topic=_terms(r['question']+' '+r['pass'])
+        quoted=_terms(anchor) if isinstance(anchor,str) and len(anchor)<=200 else set()
         supported=(value in ('met','partial','fail','na') and isinstance(anchor,str)
-                   and 40<=len(excerpt) and len(anchor)<=200 and anchor in body)
+                   and 40<=len(excerpt) and len(anchor)<=200 and bool(quoted & topic)
+                   and _located(sections,entry.get('section'),anchor,key))
         if supported:
             # A sliding window over one passage is still one piece of evidence.
             # Compare runs of eight characters to catch copies elsewhere, too.
@@ -260,14 +305,19 @@ def score(rows,body,grade_sheet,digest,check):
             supported=all(3*len(runs & prior)<2*min(len(runs),len(prior)) for prior in anchors)
             if supported:
                 anchors.append(runs)
-        check('judge',key,supported,'Quote a distinct 40–200 character passage from the manuscript')
+        check('judge',key,supported,'Give the enclosing heading or Opening and a distinct 40–200 character '
+              'passage addressing this question or pass standard.')
         # Repeating the prompt or the quotation is not an independent explanation.
         template=' '+words(note)+' '
         for copied in (r['question'],r['pass'],r['trap'],r['domain'],anchor):
             template=template.replace(' '+words(copied)+' ',' ')
         template=template.strip()
-        explained=len(template)>=12 and template not in templates
-        check('judge',key,explained,'Explain this criterion in your own words without reusing a template')
+        discussed=_terms(template)
+        explained=(len(template)>=12 and template not in templates and bool(discussed & quoted)
+                   and bool(discussed & topic) and len((quoted | discussed) & topic)>=2
+                   and len(discussed - quoted - topic)>=2)
+        check('judge',key,explained,'Connect a detail of the passage to this criterion and explain your '
+              'judgment in your own words without reusing a template.')
         templates.add(template)
         if not supported or not explained:
             missing.append(key)
@@ -451,12 +501,15 @@ def _reader_checks(folder, plan, result, sources, record, check):
               and _printed_evidence(raw,forecast_lines),
               'Reconcile the printed scenarios and forecasts with the valuation and dated ledger')
         owner = load(folder,'owner.json',{})
+        if not isinstance(record.get('owner'),dict):
+            raise ValueError('Supply complete supported shareholder paths before calculating a decision')
         policy = {k:record['owner'][k] for k in ('hurdle','margin_of_safety')}
         data = dict(plan=plan,result=result,sources=sources,policy=policy,trace=trace,
                     state={'ticker':record['ticker']},thesis=load(folder,'thesis.json',{}))
         rebuilt = initiation._owner(data,draft,{s['id'] for s in sources})
         if owner!=rebuilt or owner['owner']!=record['owner']:
             raise ValueError('Owner path or policy differs from its source')
+        data['open_at_build'] = record.get('open_at_build')
         expected, lines = initiation._opening(data,draft,rebuilt)
         for row in trace['cruxes']:
             case = result['counterfactuals'][row['case']]
@@ -646,6 +699,10 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
             from . import operating_checks
             for issue in operating_checks.issues(record['operating_checks'],sources,plan['valuation_date'],folder=folder,currency=plan['currency']):
                 check('evidence','operating inputs',False,issue)
+        if isinstance(record,dict):
+            from .owner_evidence import basis_issues
+            for key, reason in basis_issues(record, primary, sources):
+                check('owner',key,False,reason)
         if isinstance(record,dict) and (owner_edition or '| Annual return | Entry after ' in body):
             from .owner_evidence import verify_opening
             from . import investment_studies
@@ -657,10 +714,16 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
             if isinstance(receipt,dict) and receipt.get('gaps'):
                 check('evidence','withheld studies',False,'Resolve the omissions listed under limits of the operating evidence')
             from . import decision_link, forecast_binding, funding_scope
+            if 'open_at_build' in record and decision_link.entry_claim(body):
+                check('standard','withheld prices',False,'Remove trading thresholds from the entire held edition')
             for key, reason in forecast_binding.issues(plan,result,sources):
                 check('forecast',key,False,reason)
             for reason in funding_scope.claim_issues(plan,result,sources):
                 check('risk','unreconciled claim',False,reason)
+            if family == 'operating':
+                from .risk_review import filing_issues
+                for key, reason in filing_issues(dict(plan,ticker=record.get('ticker') or plan.get('ticker')),sources,primary):
+                    check('evidence',key,False,reason)
             linked = _reader_checks(folder,plan,result,sources,record,check)
             if linked:
                 for key, reason in decision_link.issues(plan,result,record):
@@ -716,6 +779,10 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
             if groups[name].get('computed'):
                 details['risk'][name]=groups[name]['computed']
         check('risk','capital impairment',not risks,' '.join(risks))
+    if owner_edition and isinstance(record,dict) and grade_sheet is None and manuscript=='memo.md':
+        count = record.get('open_at_build')
+        check('evidence','issue count',type(count) is int and count==len(findings),
+              'The number of open findings on the draft differs from the ungraded evaluation')
     if digest!=snapshot(folder,family,manuscript):
         raise ValueError('Run changed during audit')
     return dict(snapshot=digest, manuscript=manuscript, family=family, route=FAMILIES[family],
@@ -741,7 +808,7 @@ def main():
             if args.jev_prose or args.jev_preview or args.jev_public_digest is not None or args.jev_cache or args.jev_budget is not None or args.require_ready or args.grades:
                 raise ValueError('Generate the blank sheet separately from evaluation')
             form=dict(snapshot=snapshot(args.folder,args.family,args.manuscript),author='',reviewer='',
-                      grades=[dict(r,grade='',anchor='',note='') for r in criteria()])
+                      grades=[dict(r,grade='',section='',anchor='',note='') for r in criteria()])
             record = load(args.folder,'standard.json',{})
             if record.get('economic_link'):
                 from . import blind_review

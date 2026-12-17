@@ -44,7 +44,8 @@ class OwnerCrossCheck(unittest.TestCase):
         claims, stakes, shares = 30., 50., 10.
         plan = dict(valuation_date=(start+timedelta(days=days)).isoformat(),
                     valuation_timing=dict(convention='stub_v1', anchor_date=start.isoformat()),
-                    market_price=quote, actuals=dict(net_debt=debt-cash, other_equity_claims=claims),
+                    market_price=quote, actuals=dict(net_debt=debt-cash, other_equity_claims=claims,
+                                                    nonoperating_assets=stakes),
                     net_debt_bridge=dict(as_of=start.isoformat(), debt=debt,
                                          selected_cash_and_nonoperating_investments=cash),
                     discount_rate=dict(financial_debt=debt, finance_lease_debt=15.,
@@ -52,21 +53,33 @@ class OwnerCrossCheck(unittest.TestCase):
         case = dict(enterprise_value=remaining_business(0), terminal_nopat=150., terminal_fcff=105.,
                     terminal_reinvestment=45., terminal_enterprise_value=1500.,
                     terminal_growth=.02, terminal_rate=.09, diluted_shares=shares, stub_years=stub,
+                    nonoperating_assets=stakes,
                     per_share_value=(remaining_business(0)+cash-debt+stakes-claims)/shares,
                     cashflows=[dict(fcff=cf, nopat=income, net_reinvestment=income-cf, discount_rate=rate)
                                for cf, income, rate in zip(cashflow, incomes, rates)])
         owner = dict(hurdle=rng.uniform(.08, .14), margin_of_safety=.15)
         # The lease principal is already included in other claims.
-        burn = max(0., (((debt+15)*.07-cash*.04)*.80-cashflow[0])*stub)
+        burn = max(0., (((debt+15)*.07-(cash+stakes)*.04)*.80-cashflow[0])*stub)
         cash, debt = max(0., cash-burn), debt+max(0., burn-cash)
         interest = ((debt+15)*.07-cash*.04)*.80
+        yield_income = stakes*.04*.80
         adjustment = stakes-claims-debt+cash
         mark = (remaining_business(0)+adjustment)/shares
         inputs = owner_cash.assumptions(plan, case)
         self.assertAlmostEqual(inputs['adjustment'], adjustment)
         self.assertAlmostEqual(inputs['bridge']['interest'], interest)
+        self.assertAlmostEqual(inputs['bridge']['investment_income'], yield_income)
         model = owner_cash.price(inputs, owner)
+        self.check_prices(model, owner, remaining_business, cashflow, stub, adjustment,
+                          interest-yield_income, shares, quote)
+        if model['funding']:
+            stressed = owner_cash.price(inputs, owner, capped_issue=True)
+            self.check_prices(stressed, owner, remaining_business, cashflow, stub, adjustment,
+                              interest-yield_income, shares, quote, mark)
+        return dict(model, bridge=inputs['bridge'])
 
+    def check_prices(self, model, owner, remaining_business, cashflow, stub, adjustment,
+                     net_cost, shares, quote, cap=None):
         for horizon in (5, 10):
             row = model['horizons'][str(horizon)]
             self.assertAlmostEqual(row['entry'], .85*row['ceiling'])
@@ -75,13 +88,15 @@ class OwnerCrossCheck(unittest.TestCase):
                 stock, receipts = shares, 0.
                 for j in range(horizon):
                     equity = remaining_business(j+1)+adjustment
-                    free = cashflow[j] + stub*(cashflow[j+1]-cashflow[j]) - interest
+                    free = cashflow[j] + stub*(cashflow[j+1]-cashflow[j]) - net_cost
                     if free < 0:
-                        stock += max(-free/price, -free/quote, -free/mark, -free*stock/(equity+free))
+                        new_shares = -free*stock/(equity+free)
+                        if cap is not None:
+                            new_shares = max(-free/price, -free/quote, -free/cap, new_shares)
+                        stock += new_shares
                     else:
                         receipts += free/stock/(1+rate)**(j+1)
                     if price == quote:
                         self.assertAlmostEqual(model['years'][j]['sale'], equity/stock)
                         self.assertAlmostEqual(model['years'][j]['closing'], stock)
                 self.assertAlmostEqual(price, receipts+equity/stock/(1+rate)**horizon)
-        return dict(model, bridge=inputs['bridge'])

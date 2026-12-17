@@ -158,7 +158,10 @@ class TransferChallenges(unittest.TestCase):
         owner = historical.read(target / 'standard.json')['owner']
         path = target / 'memo.md'
         body = path.read_text(encoding='utf-8')
-        table = owner_evidence.decision_table(owner)
+        raw = owner_evidence.decision_table(owner)
+        table = owner_evidence.hold_prices(raw)
+        self.assertNotIn(raw, body)
+        self.assertIn('Withheld', table)
         for before, after in ((table, table.splitlines()[0] + '\n|---|---:|---:|\n| 10 years | 9999% | $99,999 |'),
                               (owner_evidence.range_line(result), 'Base value is USD 999.')):
             with self.subTest(before=before):

@@ -1,5 +1,6 @@
 """Frozen model, fictional exposures. Nothing in this test is an issuer claim."""
 from copy import deepcopy
+from datetime import date, timedelta
 import unittest
 
 from investmentideas import risk_review, valuation
@@ -27,6 +28,61 @@ def risk():
                      maturities='Principal of $1 billion comes due in the next twelve months [S4].',
                      refinancing='A new facility would tighten leverage covenants and constrain payouts [S4].'),
         limits='The credit agreement does not disclose supplier collateral calls during a downgrade.')
+
+
+class FilingCoverageTests(unittest.TestCase):
+    cutoff = date(2022, 8, 1)
+
+    def filing(self, sid, form, age, lag=30):
+        period = self.cutoff - timedelta(days=age)
+        metadata = dict(ticker='KO', form=form, reportDate=period.isoformat(),
+                        filingDate=(period + timedelta(days=lag)).isoformat())
+        return dict(id=sid, kind='sec_filing', source_tier='regulatory_primary', data=dict(metadata=metadata))
+
+    def issues(self, *sources):
+        primary = risk_review._primary(sources, self.cutoff)[1]
+        plan = {'ticker': 'KO', 'valuation_date': self.cutoff.isoformat()}
+        return [key for key, _ in risk_review.filing_issues(plan, sources, primary)]
+
+    def test_another_registrants_filing_cannot_fill_a_coverage_gap(self):
+        import json
+        ko = [s for s in json.loads(deliver_memos.public_register('KO')) if s['id'] != 'S5']
+        apple = next(s for s in json.loads(deliver_memos.public_register('AAPL')) if s['id']=='S4')
+        plan = deliver_memos.load('KO','assumptions')
+        records = ko + [dict(apple,id='S999')]
+        primary = risk_review._primary(records,plan['valuation_date'])[1]
+        self.assertIn('S999',primary)
+        self.assertEqual(['interim filing'], [key for key,_ in risk_review.filing_issues(plan,records,primary)])
+        annual = self.filing('S1','10-K',90)
+        annual['data']['metadata']['cik'] = '0000021344'
+        self.assertFalse(self.issues(annual))
+        annual['url'] = 'https://www.sec.gov/Archives/edgar/data/320193/example'
+        self.assertEqual(['annual filing'],self.issues(annual))
+        annual.pop('url')
+        annual['data']['metadata'].pop('ticker')
+        annual['data']['metadata'].pop('cik')
+        self.assertEqual(['annual filing'],self.issues(annual))
+
+    def test_annual_and_interim_windows_use_the_valuation_date(self):
+        annual = self.filing('S1', '10-K', 460)
+        interim = self.filing('S2', '10-Q', 150)
+        self.assertFalse(self.issues(annual, interim))
+        self.assertEqual(self.issues(annual, self.filing('S2', '10-Q', 151)), ['interim filing'])
+        self.assertEqual(self.issues(annual, self.filing('S2', '8-K', 45)), ['interim filing'])
+        self.assertEqual(self.issues(self.filing('S1', '10-K', 461), interim), ['annual filing'])
+        self.assertFalse(self.issues(self.filing('S1', '10-K', 150)))
+        for form in ('20-F', '40-F'):
+            self.assertFalse(self.issues(self.filing('S1', form, 460)))
+
+    def test_old_records_are_usable_for_history_and_cannot_refresh_the_annual_period(self):
+        history = self.filing('S1', '10-K', 5000)
+        self.assertIn('S1', risk_review._primary([history], self.cutoff)[1])
+        self.assertEqual(self.issues(history, self.filing('S2', '10-Q', 60)), ['annual filing'])
+        self.assertFalse(self.issues(history, self.filing('S3', '10-K', 90)))
+        for bad in [self.filing('S2', '10-K', 5000, 4999), self.filing('S2', '10-K', 40, -1),
+                    self.filing('S2', '10-K', 40, 41), dict(self.filing('S2', '10-K', 40), source_tier='secondary')]:
+            self.assertEqual(self.issues(history, bad), ['annual filing'])
+        self.assertEqual(self.issues(), ['annual filing'])
 
 
 class RiskReviewTests(unittest.TestCase):

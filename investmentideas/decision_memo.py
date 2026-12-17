@@ -603,8 +603,17 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
     quote = ((plan.get('input_dates') or {}).get('market_price') or {}).get('observed_at')
     lines = [f'# {ticker} · Investment memo', '']
     if historical:
-        lines += ['**Historical example.** Recalculated from saved public inputs. The argument was edited separately. '
+        lines += ['**Historical example. On hold for independent review.** Recalculated from saved public inputs. The argument was edited separately. '
                   'The evidence and quote retain their original dates.', '']
+        from .forecast_binding import _steady_state
+        applied, rate, neutral = _steady_state(cases['base'])
+        path = 'a changing discount rate' if 'initial_rate' in cases['base'] else 'a flat discount rate'
+        weights = '/'.join(f"{cases[k]['probability']:.0%}" for k in ('bear','base','bull'))
+        contrast = (f" At its {rate:.2%} cost of capital, the same business would be worth "
+                    f"{style.price(neutral)} per share." if neutral is not None and abs(applied-rate) > 1e-8 else '')
+        lines += [f"This edition uses {path} and {weights} bear/base/bull weights. "
+                  f"It assumes new capital earns {applied:.2%} after the forecast.{contrast} "
+                  "Compare examples only after aligning these assumptions.", '']
     lines += [f'**Base value {style.per_share(cases["base"]["per_share_value"])} per share** on {date}. '
               f'Bear {style.per_share(cases["bear"]["per_share_value"])}, bull {style.per_share(cases["bull"]["per_share_value"])}. '
               f'Amounts in {result["currency"]}.']

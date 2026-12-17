@@ -1,6 +1,8 @@
 # KO · Investment memo
 
-**Historical example.** Recalculated from saved public inputs. The argument was edited separately. The evidence and quote retain their original dates.
+**Historical example. On hold for independent review.** Recalculated from saved public inputs. The argument was edited separately. The evidence and quote retain their original dates.
+
+This edition uses a changing discount rate and 0%/100%/0% bear/base/bull weights. It assumes new capital earns 8.74% after the forecast. Compare examples only after aligning these assumptions.
 
 **Base value $42.9 per share** on 2026-11-27. Bear $29.3, bull $50.5. Amounts in USD.
 The quote was $97.59 on 2026-11-25 [S1].

@@ -4,8 +4,8 @@ import json
 import math
 import unittest
 
-from investmentideas import memo_standard
-from investmentideas.owner_evidence import build_owner_evidence
+from investmentideas import memo_standard, pipeline, risk_review
+from investmentideas.owner_evidence import basis_issues, build_owner_evidence
 from investmentideas.owner_returns import owner_return
 
 
@@ -31,6 +31,54 @@ def example(weights=(.25, .5, .25)):
 
 
 class OwnerEvidenceTests(unittest.TestCase):
+    def test_each_assumption_requires_its_own_verified_primary_observation(self):
+        fact = 'Cash dividends reached $5 million after new deliveries.'
+        quote = f'“{fact}” [S1] '
+        def source(key, excerpt):
+            data = dict(excerpts=[excerpt], metadata=dict(filingDate='2024-02-25', ticker='KO'))
+            return dict(id=key, kind='sec_filing', source_tier='regulatory_primary',
+                        evidence_sha256=pipeline._digest(data), data=data)
+        sources = [source('S1',dict(text='Annual report. '+fact.replace(' ', '  '))),
+                   source('S2','The holding company issued additional shares.')]
+        plan, result, inputs = example((0,1,0))
+        for path in inputs['paths'].values():
+            path['basis'] = quote+'Lower volumes limit dividend growth and the sale multiple.'
+        model = dict(buyer_growth=.03, buyer_roe=.14,
+                     basis=quote+'Use 3% growth at 14% ROE with a 10% hurdle for this market.')
+        def findings():
+            evidence = build_owner_evidence(plan,result,inputs,source_ids={'S1','S2'})
+            self.assertEqual('computed',evidence['status'])
+            record = dict(ticker='KO',owner=evidence['owner'],owner_model=model)
+            primary = risk_review._primary(sources, plan['valuation_date'])[1]
+            return set(dict(basis_issues(record,primary,sources)))
+        self.assertEqual(set(),findings())
+        first = sources[0]
+        peer = copy.deepcopy(first)
+        peer['data']['metadata'].update(ticker='AAPL', cik=320193)
+        peer['evidence_sha256'] = pipeline._digest(peer['data'])
+        sources[0] = peer
+        self.assertEqual({'buyer evidence','path/base evidence','path/bear evidence','path/bull evidence'},
+                         findings())
+        sources[0] = first
+        path = inputs['paths']['bear']
+        before = path['basis']
+        for changed in (before.replace('[S1]','[S2]'),before.replace('$5','$7'),
+                        before.replace(quote,'[S1] ')):
+            path['basis'] = changed
+            self.assertEqual({'path/bear evidence'},findings())
+        path['basis'] = before
+        for change in (dict(evidence_sha256='stale'),dict(source_tier='secondary'),
+                       dict(published_on='2024-04-01')):
+            original = sources[0]
+            sources[0] = dict(original,**change)
+            self.assertEqual({'buyer evidence','path/base evidence','path/bear evidence','path/bull evidence'},
+                             findings())
+            sources[0] = original
+        model['basis'] = quote+'Clouds shifted 3% as 14% of the valley reached 10% humidity.'
+        self.assertEqual({'buyer rationale'},findings())
+        model['basis'] = model['basis'].replace(quote,'[S1] ')
+        self.assertEqual({'buyer rationale','buyer evidence'},findings())
+
     def test_owner_anchors_replay_in_both_horizons(self):
         plan, result, inputs = example()
         before = copy.deepcopy((plan, result, inputs))

@@ -38,7 +38,7 @@ from .market_beta import gather_weekly_beta
 from .prompt_context import PROMPT_SIGNIFICANT_DIGITS, rounded as prompt_rounded, valuation_context as render_valuation_context
 from .primary_debt import classify_primary_debt
 from .operating import derive as derive_operating
-from .valuation import (_timing as _valuation_timing, evaluate, materialize, sales_to_capital_path, save_valuation,
+from .valuation import (FORECAST_FIELDS, _timing as _valuation_timing, evaluate, materialize, sales_to_capital_path, save_valuation,
                         terminal_rates)
 from .companyfacts import CONCEPT_SELECTION_SHA256
 
@@ -119,7 +119,11 @@ growth, margin, inventory and deferred revenue, the run-rate the first forecast 
 Initiation review flags base drivers outside the bear and bull range. Update the rationale on revision.
 For base margins above the reported annual peak, base sales growth above the 75th percentile at
 3, 5 or 10 years, or material exposure to country risk, include the applicable forecast_evidence
-records keyed by peak_margin, growth or country_risk. Each record has source_ref (S#), observation
+records keyed by peak_margin, growth or country_risk. Use margin_decline below the five-year trough.
+A move of at least three percentage points from the latest margin in either direction also needs
+peak_margin or margin_decline as appropriate. When historical median ROIC differs from terminal
+ROIC by at least three points, use terminal_fade to explain how long competition takes to close
+the gap. State both rates to two decimal places as percentages, plus the cited observed rate. Each record has source_ref (S#), observation
 (an exact passage of at least 30 characters from a primary excerpt, with the metric, number and unit)
 and mechanism (at least 40 characters and seven distinct words on that metric, explaining why the
 forecast or the exclusion of a separate country premium is warranted). Leave unsupported records
@@ -1254,7 +1258,7 @@ def cost_path_reference(sources, operating_reference=None, anchor_revenue=None):
         if len(margins)<3:
             continue
         reference={'fiscal_year_end':rows[-1].get('fiscal_year_end'),'years':len(margins),
-                   'max_operating_margin':max(margins),'average_operating_margin':sum(margins)/len(margins),
+                   'max_operating_margin':max(margins),'min_operating_margin':min(margins),'average_operating_margin':sum(margins)/len(margins),
                    'source_refs':[sid],
                    'basis':'Reported operating margins over the last five fiscal years in the reported history; the base '
                            'and bull peak also includes the latest twelve-month operating margin, or a year to date of at '
@@ -7240,6 +7244,95 @@ def _sample_of_stage(name):
     return (int(match.group(1)) if match.group(1) else 1) if match else None
 
 
+def _forecast_numbers(plan, valuation=None):
+    """Only numerical drivers. Even a rejected proposal may contain arbitrary text and keys."""
+    def mapping(value):
+        return value if isinstance(value, dict) else {}
+
+    def label(name):
+        # Keep a stable join key without copying model-written segment or sector names.
+        return hashlib.sha256(name.encode('utf-8', 'surrogatepass')).hexdigest()[:12]
+
+    def number(value):
+        try:
+            return value if _finite_number(value) else None
+        except OverflowError:  # A rejected JSON integer can exceed float range.
+            return None
+
+    numbers = {}
+    def add(path, value):
+        if isinstance(value, list):
+            value = [number(item) for item in value]
+            if any(item is not None for item in value):
+                numbers[path] = value
+        elif isinstance(value, dict):
+            spec = {key: value[key] for key in ('year1', 'target', 'target_year')
+                    if number(value.get(key)) is not None}
+            if spec:
+                numbers[path] = spec
+        elif number(value) is not None:
+            numbers[path] = value
+
+    scenarios = mapping(plan.get('scenarios'))
+    operating = mapping(mapping(plan.get('operating_model')).get('scenarios'))
+    for name in SCENARIO_NAMES:
+        scenario = mapping(scenarios.get(name))
+        prefix = f'scenarios.{name}.'
+        for field in FORECAST_FIELDS + ('terminal_tax_rate', 'probability', 'working_capital_ratio'):
+            add(prefix + field, scenario.get(field))
+        drivers = mapping(operating.get(name))
+        for component, item in mapping(drivers.get('components')).items():
+            for field in ('growth_rates', 'gross_margins'):
+                add(f'operating_model.{prefix}components.{label(component)}.{field}', mapping(item).get(field))
+        for field in ('expense_shares', 'expenses'):
+            for line, value in mapping(drivers.get(field)).items():
+                key = line if line in ('research_and_development', 'selling_general_administrative') else label(line)
+                add(f'operating_model.{prefix}{field}.{key}', value)
+        if valuation:
+            # Use the already-valued paths, including derived margins and the applied terminal return.
+            result = mapping(mapping(valuation.get('scenarios')).get(name))
+            rows = result.get('cashflows', [])[:result.get('explicit_forecast_years')]
+            add(prefix + 'growth_rates', [row.get('revenue_growth') for row in rows])
+            add(prefix + 'ebit_margins', [row.get('ebit_margin') for row in rows])
+            add(prefix + 'terminal_roic', result.get('terminal_roic_applied'))
+            add(prefix + 'wacc', result.get('initial_rate'))
+            for field in ('terminal_growth', 'terminal_rate', 'per_share_value'):
+                add(prefix + field, result.get(field))
+    rate = mapping(plan.get('discount_rate'))
+    for field in ('risk_free_rate', 'equity_risk_premium', 'marginal_tax_rate', 'pretax_cost_of_debt', 'unlevered_beta'):
+        add('discount_rate.' + field, mapping(rate.get(field)).get('value'))
+    beta = mapping(rate.get('unlevered_beta'))
+    add('discount_rate.unlevered_beta.historical_equity_beta', beta.get('historical_equity_beta'))
+    if isinstance(beta.get('sectors'), list):
+        for sector in beta['sectors']:
+            if isinstance(mapping(sector).get('sector'), str):
+                add('discount_rate.unlevered_beta.sectors.' + label(sector['sector']) + '.weight', sector.get('weight'))
+    return numbers
+
+
+def _record_forecast_repair(state, stage, sample, outcome, before, after, *, effective=None):
+    """Record proposal deltas separately from a review's net change to the valuation."""
+    def changes(left, right):
+        return {key: {'before': left.get(key), 'after': right.get(key)} for key in sorted(left.keys() | right.keys())
+                if left.get(key) != right.get(key)}
+
+    row = {'stage': stage, 'sample': sample, 'outcome': outcome, 'changes': None}
+    # A fresh paid attempt after discarded stages can yield the same numbers. A replay reuses the entry.
+    ledger = state.get('ledger', [])
+    for index in range(len(ledger) - 1, -1, -1):
+        if ledger[index].get('stage') in (stage, stage + core.WITHOUT_REASONING):
+            row['ledger_entry'] = index + 1
+            break
+    if all(isinstance(value, dict) and isinstance(value.get('scenarios'), dict) for value in (before, after)):
+        row['changes'] = changes(_forecast_numbers(before), _forecast_numbers(after))
+    if effective:
+        prior, current = effective
+        row['effective_changes'] = changes(_forecast_numbers(*prior) if prior else {}, _forecast_numbers(*current))
+    history = state.setdefault('forecast_repair_history', [])
+    if row not in history:
+        history.append(row)
+
+
 def _draft_plan(state, call, prompt, prefix, strong, sample, single):
     """One forecast plan with the normal repair loop.
 
@@ -7252,6 +7345,7 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
     text = call(_plan_stage_name(sample), strong, prompt, tokens=FORECAST_TOKENS, prefix=prefix, reserve_cached=later)
     failures = []
     for repair in range(PLAN_REPAIRS+1):
+        plan = None
         try:
             # A valid plan behind a line of analysis was rejected live
             # (2026-11-14) and cost a paid repair; accept exactly one
@@ -7265,28 +7359,36 @@ def _draft_plan(state, call, prompt, prefix, strong, sample, single):
             if not isinstance(plan, dict):
                 raise ValueError('Valuation plan must be an object')
             if plan.get('unavailable'):
+                if repair:
+                    _record_forecast_repair(state, stage, sample, 'unavailable', previous, plan)
                 return {'status': 'unavailable', 'plan': plan}
             # The peers are the report's input, not the valuation's: kept beside the plan, never valued.
             plan, peers = _split_peers(plan)
             (locked, changes, result), omitted = _omit_invalid_optional_sections(
                 plan, lambda candidate: _lock_and_value(candidate, state))
+            if repair:
+                _record_forecast_repair(state, stage, sample, 'accepted', previous, plan)
             return {'status': 'valid', 'proposal': plan, 'plan': locked, 'changes': changes, 'result': result,
                     'omitted': omitted, 'repair_reasons': failures, 'peers': peers}
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            if repair:
+                _record_forecast_repair(state, stage, sample, 'rejected', previous, plan)
             failures.append(str(exc))
             if single:
                 state['plan_repair_reasons'] = list(failures)
             if repair == PLAN_REPAIRS:
                 return {'status': 'failed', 'repair_reasons': failures,
                         'reason': f'Valuation plan remains invalid after {PLAN_REPAIRS} repairs: '+str(exc)}
-            rejected = text
-            text = call(_plan_stage_name(sample, repair), strong, prompt+'\nRejected JSON:\n'+text+
+            rejected, previous = text, plan
+            stage = _plan_stage_name(sample, repair)
+            text = call(stage, strong, prompt+'\nRejected JSON:\n'+text+
                         '\nRepair this precise validation failure without inventing actuals: '+str(exc)+
                         ('\nEarlier attempts were rejected for these reasons; do not reintroduce them: '+
                          ' | '.join(failures[:-1]) if failures[:-1] else '')+
                         '\nReturn only the complete corrected JSON object, with no analysis before or after it.'+PLAN_FIELD_RULES,
                         tokens=FORECAST_TOKENS, prefix=prefix, reserve_cached=later)
             if text.strip() == rejected.strip():
+                _record_forecast_repair(state, stage, sample, 'rejected', previous, previous)
                 # A repair that returns the rejected plan unchanged will not
                 # pass on a further paid attempt (Microsoft replay, 2026-11-15).
                 failures.append('the repair returned the rejected plan unchanged')
@@ -8447,13 +8549,17 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                     if recovery not in state.setdefault('response_normalizations',[]):
                         state['response_normalizations'].append(recovery)
                 return value,None
-            candidate,parse_error=parsed(model_response,f'model_response_{iteration+1}')
+            previous=sent_view
+            stage=f'model_response_{iteration+1}'
+            candidate,parse_error=parsed(model_response,stage)
             if parse_error:
-                model_response=call(f'model_response_format_{iteration+1}',easy,
+                _record_forecast_repair(state,stage,None,'rejected',previous,candidate)
+                stage=f'model_response_format_{iteration+1}'
+                model_response=call(stage,easy,
                     'Reformat this existing model response as exactly ONE compact JSON value. Remove analysis and '
                     'Markdown outside the proposal. Preserve every field, number, forecast and finding disposition; '
                     'do not add facts or change the proposal. Return JSON only.\nResponse:\n'+model_response,tokens=FORECAST_TOKENS)
-                candidate,parse_error=parsed(model_response,f'model_response_format_{iteration+1}')
+                candidate,parse_error=parsed(model_response,stage)
             # Every malformed or invalid correction goes through the same bounded
             # repair as the first plan. If none validates, the prior valuation
             # stands and the run says so, rather than ending after a paid draft
@@ -8482,9 +8588,11 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                     decision='corrected'
                     break
                 except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                    _record_forecast_repair(state,stage,None,'rejected',previous,candidate)
                     failures.append(str(exc))
                     if repair==PLAN_REPAIRS:
                         break
+                    previous=candidate
                     stage=f'model_response_repair_{iteration+1}'+('' if repair==0 else f'_{repair+1}')
                     correction=call(stage,strong,
                         'Repair this corrected valuation plan. Return only the complete corrected JSON object, keeping '
@@ -8501,6 +8609,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             # "Corrected" counts only when a forecast input changed (consensus.fingerprint).
             # A response that rewrote text alone keeps the valuation: no rewrite of the
             # memo, and no new valuation for the reviewer unless model-owned text changed.
+            submitted=candidate
             text_changes=[]
             if (decision=='corrected' and result is not None and isinstance(plan,dict) and
                     consensus.fingerprint(locked)==consensus.fingerprint(plan)):
@@ -8568,6 +8677,9 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                                          'must address in prose against the unchanged valuation.'}
                 state['plan']=plan
                 valuation_context=research_context(plan,result)
+            if decision!='rejected':
+                _record_forecast_repair(state,stage,None,'accepted' if decision=='corrected' else decision,
+                                        previous,submitted,effective=(prior_valuation,(plan,result)) if decision=='corrected' else None)
             core.save(reviews/f'model-response-{iteration+1}.json',adjudication)
             return adjudication,decision
 

@@ -4,9 +4,16 @@ from datetime import date
 
 from . import memo_style
 
-CLAIMS = ('OperatingLeaseLiability', 'UnrecordedUnconditionalPurchaseObligation',
-          'PurchaseObligation', 'GuaranteeObligations', 'SupplierFinance', 'RestrictedCash',
-          'ContingentConsideration', 'MaximumPotentialAmountOfFuturePaymentsUnderGuarantees')
+# Totals, competing measurements and aliases in the same family may overlap.
+CLAIM_FAMILIES = (
+    ('OperatingLeaseLiability',),
+    ('UnrecordedUnconditionalPurchaseObligation', 'PurchaseObligation'),
+    ('GuaranteeObligations', 'MaximumPotentialAmountOfFuturePaymentsUnderGuarantees'),
+    ('SupplierFinance',), ('RestrictedCash',), ('ContingentConsideration',),
+    ('UnrecognizedTaxBenefits', 'UncertainTaxPosition'),
+    ('LossContingency', 'LitigationAccrual', 'LitigationLoss'),
+)
+CLAIMS = tuple(prefix for family in CLAIM_FAMILIES for prefix in family)
 ISSUE_DISCOUNT = .20
 CLAIM_MATERIALITY = .05
 
@@ -94,14 +101,16 @@ def claims(plan, sources=()):
     from .risk_review import _primary
     primary = _primary(sources, cutoff)[1]
 
-    def collect(value, sid=''):
+    def collect(value, sid='', available=cutoff):
         if isinstance(value, list):
             for item in value:
-                collect(item,sid)
+                collect(item, sid, available)
         if not isinstance(value,dict):
             return
         k = str(value.get('concept','')).split(':')[-1]
-        if k.startswith(CLAIMS):
+        # Keep dated estimates but exclude flows such as annual additions to a tax reserve.
+        estimate = k.startswith(('LossContingencyEstimate', 'LossContingencyRange'))
+        if k.startswith(CLAIMS) and (not value.get('start_date') or estimate):
             try:
                 stamp = date.fromisoformat(value.get('instant') or value.get('end_date'))
                 stamps = [date.fromisoformat(value[t][:10]) for t in
@@ -111,25 +120,32 @@ def claims(plan, sources=()):
             unit = str(value.get('unit') or 'check unit')
             amount = value.get('value',value.get('normalized_value'))
             ref = sid or value.get('source_id', '')
-            if (stamp <= cutoff and all(stamp <= d <= cutoff for d in stamps) and k.isalnum() and
+            if (stamp <= available and all(stamp <= d <= available for d in stamps) and k.isalnum() and
                     all(c.isalnum() or c in ' :_./-' for c in unit) and type(amount) in (int,float)
                     and math.isfinite(amount)):
-                found.add((k, stamp.isoformat(),unit,amount,ref if ref in primary else ''))
+                found.add((k, stamp.isoformat(), unit, amount, ref if isinstance(ref, str) and ref in primary else ''))
         for item in value.values():
-            collect(item,sid)
+            collect(item, sid, available)
 
     collect(plan)
     for source in sources:
-        if source['id'] not in primary or source.get('kind') != 'sec_facts':
+        data = source.get('data')
+        if source['id'] not in primary or not isinstance(data, dict):
             continue
-        data = source.get('data') or {}
-        as_of = (data.get('selection') or {}).get('as_of')
         try:
-            if as_of is not None and date.fromisoformat(as_of) > cutoff:
-                continue
+            if source.get('kind') in ('sec_filing', 'regulatory_primary'):
+                filed = date.fromisoformat((data.get('metadata') or {}).get('filingDate'))
+                if filed <= cutoff:
+                    collect(data.get('inline_facts'), source['id'], filed)
+            elif source.get('kind') == 'sec_facts':
+                selection = data.get('selection') or {}
+                if not isinstance(selection, dict):
+                    continue
+                as_of = selection.get('as_of')
+                if as_of is None or date.fromisoformat(as_of) <= cutoff:
+                    collect(data.get('reported_facts'), source['id'])
         except (TypeError, ValueError):
             continue
-        collect(data.get('reported_facts'),source['id'])
     return sorted(found)
 
 
@@ -152,8 +168,29 @@ def _allocated_claims(plan):
             for item in components}
 
 
+def _smaller_balances(families, threshold):
+    """Use one measure per unflagged family, pairing only matching current/noncurrent parts."""
+    for rows in families.values():
+        latest = max(day for day, _, _ in rows)
+        balances = {}
+        for day, concept, amount in rows:
+            if day == latest:
+                balances[concept] = max(balances.get(concept, 0), abs(amount))
+        if max(balances.values()) >= threshold:
+            continue
+        choices = [(amount, concept) for concept, amount in balances.items()]
+        for concept, amount in balances.items():
+            if concept.endswith('Current'):
+                other = concept.removesuffix('Current') + 'Noncurrent'
+                if other in balances:
+                    choices.append((amount + balances[other], concept + ' + ' + other))
+        amount, label = max(choices)
+        if amount:
+            yield amount, f'{label} on {latest}'
+
+
 def claim_issues(plan, result, sources=()):
-    """Screen each latest balance separately. Never sum overlapping tags or deduct a face amount."""
+    """Screen individual exposures and groups of smaller claims. Never deduct a face amount."""
     latest = {}
     for concept, day, unit, amount, _ in claims(plan, sources):
         key = (concept, unit.removeprefix('iso4217:'))
@@ -163,21 +200,33 @@ def claim_issues(plan, result, sources=()):
             latest[key][1].add(amount)
     if not latest:
         return []
-    equity = result['scenarios']['base']['equity_value']
+    threshold = CLAIM_MATERIALITY * result['scenarios']['base']['equity_value']
     allocated = _allocated_claims(plan)
+    families = {}
     issues = []
     for (concept, unit), (day, amounts) in latest.items():
+        family = next(group for group in CLAIM_FAMILIES if concept.startswith(group))
         for amount in sorted(amounts):
-            if not amount:
-                continue
             if unit != plan.get('currency'):
+                if not amount:
+                    continue
                 reason = 'Confirm the units before assessing materiality.'
-            elif abs(amount) < CLAIM_MATERIALITY * equity or (concept, day, unit, amount) in allocated:
-                continue
             else:
+                if (concept, day, unit, amount) in allocated:
+                    continue
+                families.setdefault(family, []).append((day, concept, amount))
+                if not amount or abs(amount) < threshold:
+                    continue
                 reason = ('Reconcile this amount to the equity bridge or cash forecast. '
                           'Check for overlap before any deduction.')
             issues.append(f'{concept} on {day} ({unit} {amount:,.2f}). {reason}')
+    smaller = list(_smaller_balances(families, threshold))
+    total = sum(value for value, _ in smaller)
+    if smaller and total >= threshold:
+        labels = ', '.join(label for _, label in smaller)
+        issues.append(f"Combined claims reach {plan['currency']} {total:,.2f} ({labels}). "
+                      'Reconcile potential overlap with each other, the equity bridge and cash forecasts '
+                      'before any deduction.')
     return issues
 
 
@@ -216,7 +265,8 @@ def scope_lines(plan, result, sources=()):
     tagged = claims(plan,sources)
     if tagged:
         rows = ['**Other claims to reconcile before any further deduction.** The screen flags unmatched latest '
-                f'balances of at least {CLAIM_MATERIALITY:.0%} of base equity. Reported balances may overlap.',
+                f'balances reaching {CLAIM_MATERIALITY:.0%} of base equity individually or together. '
+                'Reported balances may overlap.',
                 '| Reported tag | Date | Units | Amount |', '|---|---|---|---:|']
         for k,day,unit,amount,sid in tagged:
             ref = f' [{sid}]' if sid else ''

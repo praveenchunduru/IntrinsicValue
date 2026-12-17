@@ -43,7 +43,9 @@ class Attacks(unittest.TestCase):
             self.assertNotIn('$243.33',front)
             self.assertIn('illustrations only',evidence)
             if 'decision_path' in draft:
-                self.assertIn('$243.33',evidence)
+                self.assertNotIn('$243.33',evidence)
+                self.assertIn('Withheld',evidence)
+                self.assertIn(f"On hold · {len(report['issues'])} open findings",front)
 
     def test_derived_exit_passes_then_stale_cash_and_multiples_fail(self):
         data = self.t.prepare()

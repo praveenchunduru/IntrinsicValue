@@ -134,15 +134,20 @@ def check_reference(evaluation, link, body, *, ticker='KO'):
     if (link['governing_years']!=10 or link['governing']!=link['horizons']['10']
             or set(link['horizons'])!=set(expected)):
         raise ValueError('The assigned holding period or its decision changed.')
+    from investmentideas import decision_link
+    if decision_link.entry_claim(body):
+        raise ValueError(f'{ticker} reader table or narrative discloses a trading threshold.')
     lead = body.split('\n## ',1)[0]
+    if initiation._hold_line(len(findings)) not in lead:
+        raise ValueError(f'{ticker} reader table must state the hold and issue count.')
     for h, fields in expected.items():
         row = link['horizons'][h]
         for k, value in fields.items():
             if type(row[k]) not in (int,float) or not math.isclose(row[k],value,rel_tol=0.,abs_tol=1e-8):
                 raise ValueError(f'{ticker} {h}y {k} changed. Inspect the cash ledger before updating the fixture.')
         visible = [line for line in lead.splitlines() if line.startswith(f'| {h} years at ')]
-        expected_tail = [f"${fields['sale']:.2f}", f"{fields['irr']:.2%}", f"${fields['ceiling']:.2f}",
-                         f"${fields['entry']:.2f}", f"{fields['held_irr']:.2%}"]
+        expected_tail = [f"${fields['sale']:.2f}", f"{fields['irr']:.2%}", 'Withheld',
+                         'Withheld', f"{fields['held_irr']:.2%}"]
         if len(visible)!=1 or [cell.strip() for cell in visible[0].split('|')[3:-1]]!=expected_tail:
             raise ValueError(f'{ticker} {h}y reader table changed.')
 

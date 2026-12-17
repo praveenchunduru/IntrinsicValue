@@ -75,6 +75,10 @@ target (number), unit, tolerance (absolute number), due (YYYY-MM-DD after valuat
 and source (specific future disclosure). Do not pretend these have been scored.
 Owner object contains only alternative, probability_basis and paths in the following
 format. Ignore the two policy fields in the format, which are supplied separately.
+In each path basis, quote a measured earnings, sales, capital or payout observation
+of at least 30 characters from a primary excerpt in double quotes followed by [S#].
+Use at least seven distinct words outside the quote to explain dividends and sale
+proceeds for that path. Leave unsupported assumptions open if the evidence is missing.
 Do not give entry prices, safety margins or recommendations. Use the stated hurdle
 as an illustrative comparison, never as a fact about a reader or a promised return.
 """
@@ -169,6 +173,8 @@ def prepare(folder, hurdle, margin, *, asset_review=None, competition_sources=No
     plan = load(folder, 'assumptions.json', {})
     result = load(folder, 'valuation.json', {})
     sources = load(folder, 'sources.json', [])
+    if len({s.get('id') for s in sources}) != len(sources):
+        raise ValueError('Duplicate source identifiers in the research register')
     thesis = load(folder, 'thesis.json', {})
     opposition = load(folder, 'opposition.json', {})
     state = report_eval._run_review(folder)
@@ -243,6 +249,11 @@ def _owner(data, draft, ids):
                                                 {**proposed, **data['policy']}, source_ids=ids & timely)
 
 
+def _hold_line(count):
+    return (f"**On hold · {count} open findings at issuance.** Experimental initiation. "
+            "Entry prices are withheld pending independent review.")
+
+
 def _opening(data, draft, owner):
     plan, result = data['plan'], data['result']
     quote = plan['input_dates']['market_price']['observed_at'][:10]
@@ -252,7 +263,8 @@ def _opening(data, draft, owner):
     effective = result.get('effective_valuation_date') or result['valuation_date']
     record = dict(ticker=ticker, presentation=2, cruxes=[], findings=[], reported={}, evidence_heading='## Evidence',
                   owner=owner['owner'], verdicts={}, forecasts=[])
-    lines = ['# '+_one(draft['headline']), '**Research draft · experimental initiation · independent review pending**',
+    record['open_at_build'] = data.get('open_at_build',0)
+    lines = ['# '+_one(draft['headline']), _hold_line(record['open_at_build']),
              f"{name} · {unit} {plan['market_price']:,.2f} on {quote} · DCF as of {effective} · Model dated {plan['valuation_date']}"]
     if not report_eval._quote_day(plan, result):
         lines.append('**The quote and DCF dates do not support a current price comparison.**')
@@ -289,7 +301,7 @@ def _opening(data, draft, owner):
     summary, record['economic_link'] = decision_link.render(plan, result, record, primary, data['sources'])
     if record['economic_link']:
         record['payout_comparison'] = decision_link.payout_comparison(plan,result,data['trace']['history'],record)
-    lines.append(summary)
+    lines.append(owner_evidence.hold_prices(summary))
     return record, lines
 
 
@@ -339,7 +351,7 @@ def _sale_evidence(plan, record):
     for row in record['economic_link']['years']:
         rows.append(f"| {row['year']} | {row['income']:,.0f} | {row['investment']:,.0f} | "
                     f"{row['dividend']:,.2f} | {row['funding']:,.0f} | {row['closing']:,.0f} | {row['eps']:,.2f} |")
-    return decision_link.appendix(plan,record) + [
+    return [owner_evidence.hold_prices(part) for part in decision_link.appendix(plan,record)] + [
         '### The operating forecast behind the sale',
         'Amounts use whole currency units. Net income deducts after-tax interest from operating '
         'profit after tax. Each annual dividend uses the opening share count. '
@@ -381,11 +393,11 @@ def _evidence(data, draft, owner, record, lines):
     if owner['owner']:
         lines.extend(['### The original forecast for comparison', decision_link.illustration(owner['owner'], data['result']),
                       owner_evidence.range_line(data['result']),
-                      owner_evidence.decision_table(owner['owner'])])
+                      owner_evidence.hold_prices(owner_evidence.decision_table(owner['owner']))])
     if 'decision_path' in record:
         lines.extend(['**Unverified analyst illustration.** The proposed sale and payouts are shown for comparison.',
-                      owner_evidence.study_returns(owner['owner'],record['decision_path'])])
-    lines.extend(['### Cash received by one shareholder', owner['markdown']])
+                      owner_evidence.hold_prices(owner_evidence.study_returns(owner['owner'],record['decision_path']))])
+    lines.extend(['### Cash received by one shareholder', owner_evidence.hold_prices(owner['markdown'])])
     dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
     record['issued_on'] = dated
     for key in ('risk','credit','supply_chain','competition','constraints'):
@@ -507,7 +519,7 @@ def build(folder, data, draft, *, studies=None, revision=None):
     if any(key in parent_record for key in ('strategy_revision','asset_review','studies')):
         raise ValueError('Rebuild from the original parent and supply all attributed evidence again')
     # A schema change must never collide with an earlier frozen edition.
-    identity=['initiation/7',data['key'],draft,dated]
+    identity=['initiation/8',data['key'],draft,dated]
     if revision is not None:
         if data['state'].get('strategy_selection') or (folder/'selection.json').exists():
             raise ValueError('A revision cannot replace an existing hypothesis')
@@ -557,6 +569,8 @@ def build(folder, data, draft, *, studies=None, revision=None):
     if studies:
         body,record['studies']=complete_edition.attach(body,studies)
         identity.append(record['studies'])
+    if decision_link.entry_claim(body):
+        raise ValueError('Remove entry prices and trading instructions from the draft and supporting studies')
     identity.extend((_hash(body),_hash(_encode(record))))
     if data['snapshot'] != _snapshot(folder):
         raise ValueError('Research changed since the draft was prepared')
@@ -622,6 +636,18 @@ def build(folder, data, draft, *, studies=None, revision=None):
                           ('forecast-ledger',record['forecasts']), ('input-map',data['trace'])]:
             core.save(tmp/(stem+'.json'),obj)
         evaluation = report_eval.evaluate(tmp,'operating',require_ready=True)
+        # Freeze the number of findings at issuance, before any panel grade.
+        # The preliminary evaluation has one count mismatch while the header is blank.
+        count = sum((i['area'],i['id']) != ('evidence','issue count') for i in evaluation['issues'])
+        record['open_at_build'] = count
+        body = body.replace(_hold_line(0),_hold_line(count),1)
+        core.save(tmp/'standard.json',record)
+        (tmp/'memo.md').write_text(body,encoding='utf-8')
+        (tmp/'memo.html').write_text(render(body,data['trace'],data['result'],draft['sections']),encoding='utf-8')
+        evaluation = report_eval.evaluate(tmp,'operating',require_ready=True)
+        if count != len(evaluation['issues']):
+            raise ValueError('The issuance findings changed during assembly')
+        target = folder/('initiation-'+_hash(_encode(identity+[count]))[:16])
         core.save(tmp/'evaluation.json',evaluation)
         if _snapshot(folder)!=data['snapshot']:
             raise ValueError('Research changed while compiling')

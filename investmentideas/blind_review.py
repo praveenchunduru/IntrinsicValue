@@ -42,11 +42,12 @@ CONVENTIONS = {
               'year, or zero without a stub. Count only 1 - s of first-year cash and discount it for '
               '1 - s years. Each purchase anniversary blends fiscal cash flows with weights 1 - s for '
               'the current year and s for the next, including the continuing stream.',
-    'owners': 'Apply the marginal tax rate to net interest on gross debt including finance leases less the risk-free '
-              'yield on cash. Pay elapsed surplus to prior holders and cover elapsed losses from cash '
-              'then debt. Distribute residual cash after reinvestment and net interest per share each '
-              'anniversary. Cover each shortfall by issuing shares at the lowest of the quote, trial price, '
-              'rolled DCF per share and pre-issue equity mark per opening share. Reprice at each trial.',
+    'owners': 'Apply marginal tax to interest on gross debt including finance leases less risk-free interest on selected cash. '
+              'Credit separate nonoperating investments at the same after-tax cash rate, outside operating profit. '
+              'Pay elapsed surplus to prior holders and fund elapsed losses from cash then debt. Distribute residual '
+              'cash after investment, net interest and the investment income credit on each anniversary. '
+              'Finance a deficit at the remaining equity mark less the deficit, divided by opening shares. '
+              'The flat issue price cap and zero investment yield are separate stresses.',
     'sale': 'After the last distribution, value the remaining enterprise cash flows at that anniversary. '
             'Subtract rolled net debt and other claims, add nonoperating assets and divide by closing shares. '
             'Count each lease claim once.',

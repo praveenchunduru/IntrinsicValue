@@ -31,6 +31,11 @@ dated financial inputs, forecasts, named dispute overrides and a blank
 `rebuild`. Keep the manuscript, valuation outputs, reviewer grades, docket
 and classifier results back until the calculation is sealed.
 
+For an independent assessment of the assumptions, ask the reader to record
+their own prior estimates and reasons before seeing even the assignment.
+Keep that dated record separately. The supplied conventions constrain the
+rebuild, so two matching answers can still reflect the same mistaken premise.
+
 ## 2. Calculate and seal
 
 The reader returns a copy named `calculation-a.json`, filling only `rebuild`.
@@ -73,6 +78,11 @@ each additional reader.
 After collecting the commitments, give each reader their own form and the
 same frozen memo and evidence. Leave the sealed fields unchanged. Complete
 the [anchored review](../MEMO_STANDARD.md#obtain-an-independent-reading).
+For each criterion, identify the section, quote the passage and explain how
+it supports the grade. Check the underlying documents for the buyer and
+every owner path, including the assumptions behind extrapolating a measured
+fact. The automated checks can detect misplaced quotations and unrelated
+wording but cannot establish whether a passage supports the proposed inference.
 
 ```sh
 python3 -m investmentideas.report_eval "$edition" --family operating \
@@ -115,3 +125,26 @@ Someone with control of that directory can recreate receipts or read the
 memo early. A local hash cannot authenticate people or prove when they saw
 the memo. Keep the original digests in a separately controlled, dated record
 and verify the actual review procedure before relying on the result.
+
+### Detached signatures for external verification
+
+When authenticated evidence is needed, use a signing process outside this
+tool. The coordinator and each reviewer should hold separate signing keys
+unavailable to the author. Verify their public key fingerprints through an
+independent channel before issuing the assignment.
+
+1. Have the coordinator sign the exact assignment file. Have the reader
+   verify the detached signature before starting.
+2. Have the reader sign the exact returned calculation. Verify it against
+   that reader's key, check the snapshot and identities, then commit the file.
+   Have the coordinator sign the commitment. Archive all files and signatures
+   with a dated custodian outside the author's control before disclosure.
+3. Have the reader sign the completed review after disclosure. Verify that
+   signature and match the snapshot and commitment to the archived originals.
+   Hold the review if any check fails. Preserve the original bytes, since
+   reformatting JSON can invalidate a detached signature.
+
+The CLI creates and checks local receipts only. It does not sign files,
+verify external signatures or consult the dated archive. A valid signature
+attests to the use of a key. It cannot establish when the reviewer first saw
+the memo, whether reviewers collaborated or whether the analysis is sound.

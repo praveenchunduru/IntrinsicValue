@@ -40,12 +40,19 @@ def _periods(case, elapsed):
         yield profit, investment, sale
 
 
-def assumptions(plan, case):
-    bridge = balance_roll.estimate(plan, case)
+def assumptions(plan, case, *, zero_yield=False):
+    bridge = balance_roll.estimate(plan, case, zero_yield=zero_yield)
     shares = case['diluted_shares']
     # Strip the operating EV once. Separately classified finance leases may
     # already be in other claims. Never deduct them again as financial debt.
     adjustment = shares*bridge['per_share_value'] - case['enterprise_value']
+    expected = (bridge['cash'] + bridge['investments'] - bridge['debt']
+                + bridge['separate_claim_debt'] - plan['actuals']['other_equity_claims'])
+    if not math.isclose(adjustment, expected, rel_tol=1e-8, abs_tol=.01):
+        raise ValueError('Reconcile cash, investments and claims with the equity bridge')
+    # Distribute the assumed yield. The unchanged principal is already in
+    # adjustment, so it contributes once at resale and never compounds.
+    net_cost = bridge['interest'] - bridge['investment_income']
     asof = date.fromisoformat(plan['valuation_date'])
     if 'terminal_rate' not in case:
         # Older constant-rate ledgers save discount factors, not annual rates.
@@ -67,16 +74,16 @@ def assumptions(plan, case):
                     cashflows=[dict(r,discount_rate=rate) for r in case['cashflows']])
     periods = []
     for n,(profit, investment, sale) in enumerate(_periods(case,bridge['stub']),1):
-        periods.append(dict(year=asof.year+n, income=profit-bridge['interest'],
+        periods.append(dict(year=asof.year+n, income=profit-net_cost,
                             investment=investment, enterprise=sale, equity=sale+adjustment,
-                            first_slice=(1-bridge['stub'])*(case['cashflows'][n-1]['fcff']-bridge['interest'])))
+                            first_slice=(1-bridge['stub'])*(case['cashflows'][n-1]['fcff']-net_cost)))
     if shares <= 0 or bridge['per_share_value'] <= 0 or min(r['equity'] for r in periods)<=0:
         raise ValueError('A nonpositive equity mark needs a restructuring analysis')
     return dict(bridge=bridge, shares=shares, periods=periods, adjustment=adjustment,
-                quote=plan['market_price'], initial_income=case['cashflows'][0]['nopat']-bridge['interest'])
+                quote=plan['market_price'], initial_income=case['cashflows'][0]['nopat']-net_cost)
 
 
-def _path(inputs, price, payout=None, mode=None, excise=0., repurchase_share=None):
+def _path(inputs, price, payout=None, mode=None, excise=0., repurchase_share=None, capped_issue=False):
     """Owner holds one share. Sales and any buybacks settle at the same ex-cash price."""
     shares = inputs['shares']
     retained = 0.
@@ -107,40 +114,35 @@ def _path(inputs, price, payout=None, mode=None, excise=0., repurchase_share=Non
             # Each trial price resets the premium and the number of shares retired.
             premium = price/inputs['bridge']['per_share_value']-1
             equity *= 1+premium*(9-i)/10
-        # Issuers cannot charge newcomers for the capital they contribute.
-        cap = min(inputs['quote'],price,inputs['bridge']['per_share_value'],
-                  (equity-need)/shares)
-        if cap <= 0:
+        # The anniversary mark assumes the shortfall is covered. Remove
+        # newcomers' cash before pricing their shares. At fair issuance the
+        # price equals the ex-distribution sale per share after the raise.
+        issue_price = (equity-need)/shares
+        if capped_issue:
+            issue_price = min(issue_price, inputs['quote'], price, inputs['bridge']['per_share_value'])
+        if issue_price <= 0:
             raise ValueError('New capital absorbs all pre-issue equity')
-        issued = need/cap
+        issued = need/issue_price
         sale = (equity+spend)/(shares+issued)
         closing = equity/sale if spend else shares+issued
         if not math.isfinite(closing) or closing <= 0:
             raise ValueError('Invalid financing path')
         eps = row['income']/closing
         output.append(dict(row,opening=shares,closing=closing,issued=issued,
-                           funding=need,interim=temporary,issue_price=cap if need else None,spend=spend,
+                           funding=need,interim=temporary,issue_price=issue_price if need else None,spend=spend,
                            retained=retained,dividend=dividend,sale=sale,eps=eps,
                            pe=sale/eps if eps>0 else None))
         shares = closing
     return output
 
 
-def _solve(inputs, owner, horizon, market, **options):
-    policy = dict(hurdle=owner['hurdle'],margin_of_safety=owner['margin_of_safety'])
-    def at(price, path):
-        row = path[horizon-1]
-        return owner_return(price,[r['dividend'] for r in path[:horizon]],row['sale'],**policy)
-    m = at(inputs['quote'],market)
-    ceiling = m['entry_ceiling']
-    # In the buyback illustration even a dividend-only year uses the trial
-    # entry premium at resale. Zero buybacks must not skip that repricing.
-    if options.get('mode') == 'repurchase' or any(r['funding'] for r in market[:horizon]):
+def _hurdle(owner, quote, ceiling, reprice, at_price):
+    if reprice:
         # Seek a positive solution. Zero itself can be a spurious fixed point
         # when new equity finances the business.
         def gap(price):
-            return at(price,_path(inputs,price,**options))['entry_ceiling']-price
-        hi = max(ceiling,inputs['quote'])
+            return at_price(price)['entry_ceiling']-price
+        hi = max(ceiling,quote)
         for _ in range(50):
             if gap(hi) <= 0:
                 break
@@ -162,18 +164,40 @@ def _solve(inputs, owner, horizon, market, **options):
                 hi = mid
         ceiling = (lo+hi)/2
     entry = ceiling*(1-owner['margin_of_safety'])
-    c = at(ceiling,_path(inputs,ceiling,**options))
-    e = at(entry,_path(inputs,entry,**options))
+    c = at_price(ceiling)
+    e = at_price(entry)
     if not math.isclose(c['irr'],owner['hurdle'],abs_tol=1e-8) or e['irr']+1e-8<owner['hurdle']:
         raise ValueError('Repricing does not support a buffered hurdle price')
+    return dict(ceiling=ceiling,ceiling_sale=c['exit_price'],ceiling_dividends=c['dividends'],
+                entry=entry,repriced_return=e['irr'])
+
+
+def _solve(inputs, owner, horizon, market, **options):
+    policy = dict(hurdle=owner['hurdle'],margin_of_safety=owner['margin_of_safety'])
+    # Fair issuance depends only on the operating path. Trial prices matter
+    # for the issue cap and for the buyback premium, even in dividend-only years.
+    capped = options.get('capped_issue') and any(r['funding'] for r in market[:horizon])
+    reprice = options.get('mode') == 'repurchase' or capped
+    def at_price(price):
+        path = _path(inputs,price,**options) if reprice and price != inputs['quote'] else market
+        return owner_return(price,[r['dividend'] for r in path[:horizon]],path[horizon-1]['sale'],**policy)
+    m = at_price(inputs['quote'])
+    try:
+        hurdle = _hurdle(owner,inputs['quote'],m['entry_ceiling'],reprice,at_price)
+    except (ValueError, ArithmeticError):
+        if not capped:
+            raise
+        # Dilution can prevent any positive trial price from earning the
+        # hurdle. The return at the quote and the other horizon still stand.
+        hurdle = dict(ceiling=None,ceiling_sale=None,ceiling_dividends=None,
+                      entry=None,repriced_return=None)
     row = market[horizon-1]
     held = None
     if inputs['initial_income']>0 and row['eps']>0:
         pe = inputs['quote']*inputs['shares']/inputs['initial_income']
         held = owner_return(inputs['quote'],m['dividends'],pe*row['eps'],**policy)
-    return dict(irr=m['irr'],eps=row['eps'],pe=row['pe'],sale=row['sale'],
-                ceiling=ceiling,ceiling_sale=c['exit_price'],ceiling_dividends=c['dividends'],
-                entry=entry,repriced_return=e['irr'],held_irr=held['irr'] if held else None,
+    return dict(irr=m['irr'],eps=row['eps'],pe=row['pe'],sale=row['sale'],**hurdle,
+                held_irr=held['irr'] if held else None,
                 held_sale=held['exit_price'] if held else None)
 
 
@@ -183,6 +207,24 @@ def price(inputs, owner, **options):
     return dict(horizons=horizons, years=market, interim=max(r['interim'] for r in market), funding=sum(r['funding'] for r in market),
                 opening_pe=(inputs['quote']*inputs['shares']/inputs['initial_income']
                             if inputs['initial_income']>0 else None))
+
+
+def financing_stresses(plan, case, owner, inputs, calc):
+    """Vary one convention at a time, preserving the reference calculation."""
+    stresses = {}
+    if calc['funding']:
+        try:
+            stresses['capped_issue'] = price(inputs, owner, capped_issue=True)
+        except (ValueError, ArithmeticError):
+            stresses['capped_issue'] = None
+    if inputs['bridge']['investments']:
+        try:
+            # Reroll the purchase balance too. Without the yield, a deficit
+            # can consume more reserves or require additional borrowing.
+            stresses['zero_yield'] = price(assumptions(plan, case, zero_yield=True), owner)
+        except (ValueError, ArithmeticError):
+            stresses['zero_yield'] = None
+    return stresses
 
 
 def alternative(inputs, owner, payouts, mode, excise):

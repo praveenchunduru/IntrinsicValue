@@ -48,6 +48,67 @@ class ForecastBindingTests(unittest.TestCase):
                 if field == 'sales_to_capital':
                     self.assertIn('capital continuity', added)
 
+    def test_legacy_terminal_return_requires_evidence_in_both_directions(self):
+        reference = self.baseline['scenarios']['base']['per_share_value']
+        for roic in (.35, .06):
+            with self.subTest(roic=roic):
+                plan = copy.deepcopy(self.plan)
+                spec = plan['scenarios']['base']
+                spec.pop('terminal_roic_basis')
+                spec['terminal_roic'] = roic
+                result = pipeline._evaluate(plan)
+                note = findings(plan,self.sources,result)['terminal return']
+                self.assertIn(f'{roic:.2%}', note)
+                self.assertIn(f'{reference:.2f}', note)
+                self.assertAlmostEqual(binding._steady_state(result['scenarios']['base'])[2],reference)
+                self.assertIn(f'{roic:.2%} in perpetuity', ' '.join(binding.lines(plan,result,self.sources)))
+                text = 'Reported return on incremental capital was 12% over the last fiscal year.'
+                source = self.sources[3]
+                source['data']['excerpts'] = [dict(text=text)]
+                source['evidence_sha256'] = pipeline._digest(source['data'])
+                mechanism = (f'The return on incremental capital moves from 12% to {roic:.2%} '
+                             'because the next distribution agreements change the share of fleet cost borne by franchisees.')
+                for claimed, reason in ((roic,mechanism), (roic+.01,mechanism),
+                                        (roic,mechanism.replace('12%', '19%')),
+                                        (roic,mechanism.replace(f'{roic:.2%}', '18%'))):
+                    item = dict(source_ref=source['id'], observation=text, applied_roic=claimed, mechanism=reason)
+                    frozen = dict(plan,forecast_evidence={'terminal_return':item})
+                    binding.capture(frozen,self.sources)
+                    self.assertEqual('terminal return' in findings(frozen,self.sources,result), claimed!=roic or reason!=mechanism)
+
+    def test_return_sensitivity_reprices_the_years_before_the_glide_ends(self):
+        actuals = dict(revenue=1000, net_debt=120, other_equity_claims=10, shares_outstanding=100)
+        plan = dict(convention=valuation.GLIDE, initial_rate=.07, terminal_rate=.09, stub_years=.4,
+                    terminal_growth=.04, ebit_margins=[.18]*5, growth_rates=[.06]*5,
+                    sales_to_capital=1.5, tax_rate=.18)
+        for roic in (.06, .20):
+            base = valuation._project(actuals,dict(plan,terminal_roic=roic))
+            self.assertGreater(base['cashflows'][5]['late_funding_return'],0)
+            neutral = valuation._project(actuals,dict(plan,terminal_roic=.09))
+            self.assertAlmostEqual(binding._steady_state(base)[2],neutral['per_share_value'])
+            alternative = valuation._project(actuals,dict(plan,terminal_roic=.15))
+            tail = base['terminal_nopat']*(1-.04/.15)/(.09-.04)
+            self.assertAlmostEqual(binding.reprice_return(base,.15,tail),alternative['per_share_value'])
+
+    def test_steady_years_can_take_the_impact_across_the_review_threshold(self):
+        from tests.public_runner.test_market_consistency import plan
+        inputs = plan(years=6)
+        inputs['scenarios']['base']['terminal_roic'] = .091
+        result = valuation.evaluate(inputs)
+        neutral = result.pop('computed_diagnostics')['base_terminal_return_at_wacc']['per_share_value']
+        base = result['scenarios']['base']
+        self.assertAlmostEqual(binding._steady_state(base)[2],neutral)
+        self.assertAlmostEqual(neutral/base['per_share_value']-1, -.0545, places=4)
+        self.assertIn('terminal return',dict(binding._terminal_issue(inputs,result,set())))
+
+    def test_nonfinite_alternative_cannot_be_waived_by_evidence(self):
+        inputs = dict(self.plan,forecast_evidence=dict(terminal_return=dict(applied_roic=.35)))
+        result = copy.deepcopy(self.baseline)
+        result['scenarios']['base'].update(terminal_nopat=1e308,terminal_roic_applied=.35)
+        flags = dict(binding._terminal_issue(inputs,result,{'terminal_return'}))
+        self.assertIn('nonfinite', flags['terminal return'])
+        self.assertIn('no reliable estimate', ' '.join(binding.lines(inputs,result,self.sources)))
+
     def test_capture_survives_relock_and_replay_cannot_renew_it(self):
         sources = deliver_memos.load('KO', 'sources')
         locked, _, result = pipeline._lock_and_value(self.plan, {'sources': sources})
@@ -104,6 +165,22 @@ class ForecastBindingTests(unittest.TestCase):
                 p['valuation_timing']['anchor_date']='2025-12-30'
             self.assertIn('binding/base',findings(p,register,self.baseline),field)
 
+    def test_accepted_plans_need_support_for_deterioration_as_well_as_recovery(self):
+        def accepted(shift):
+            p = copy.deepcopy(self.plan)
+            for scenario in [*p['scenarios'].values(), *p['counterfactuals'].values()]:
+                if 'ebit_margins' not in scenario:
+                    continue
+                scenario['ebit_margins'] = [m+shift for m in scenario['ebit_margins']]
+            binding.capture(p,self.sources)
+            return findings(p,self.sources)
+        middle = accepted(-.03)
+        self.assertIn('terminal fade', middle)
+        self.assertIn('peak evidence', accepted(0.).keys()-middle.keys())
+        self.assertIn('margin decline', accepted(-.06).keys()-middle.keys())
+        self.plan['cost_path_reference']['min_operating_margin'] = .27
+        self.assertIn('trough evidence',accepted(-.06))
+
     def test_component_paths_are_bound_and_checked_on_applied_growth(self):
         plan = deliver_memos.load('AAPL', 'assumptions')
         sources = json.loads(deliver_memos.public_register('AAPL'))
@@ -141,6 +218,8 @@ class ForecastBindingTests(unittest.TestCase):
     def _evidence(self):
         # Synthetic measured observations make the control eligible for review.
         records = {
+            'terminal_fade': ('The reported return on invested capital was 18.22% in the last fiscal year.',
+                              'Distribution contracts expire in a decade, reducing ROIC from the median 18.22% to 8.74%.'),
             'peak_margin': ('Automating the bottling line cut its operating costs by 12% in 2025.',
                             'The rollout to remaining plants raises the consolidated margin.'),
             'country_risk': ('We hedge 90% of our foreign currency exposure through 2032.',

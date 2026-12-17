@@ -279,6 +279,52 @@ class InitiationTests(unittest.TestCase):
         self.assertNotEqual(changed['snapshot'],report['snapshot'])
         self.assertTrue(any(s.startswith('supply') for s in changed['risk']['issues']))
 
+    def test_missing_recent_annual_and_combined_claims_hold_an_operating_edition(self):
+        sources = read(self.folder / 'sources.json')
+        annual = next(s for s in sources if s.get('data', {}).get('metadata', {}).get('form') == '10-K')
+        annual['data']['metadata'].update(reportDate='2016-12-31', filingDate='2017-02-28')
+        facts = next(s for s in sources if s.get('kind') == 'sec_facts')['data']['reported_facts']
+        base = read(self.folder / 'valuation.json')['scenarios']['base']
+        for tag in ('UnrecognizedTaxBenefits', 'LossContingencyEstimateOfPossibleLoss'):
+            facts.append(dict(concept='us-gaap:' + tag, unit='iso4217:USD', instant='2025-12-31',
+                              filing_date='2026-03-01', value=.03 * base['equity_value']))
+        self.save('sources', sources)
+        directory, report = initiation.build(self.folder, self.prepare(), self.draft())
+        problems = {(row['area'], row['id']) for row in report['issues']}
+        self.assertIn(('evidence', 'annual filing'), problems)
+        self.assertIn(('risk', 'unreconciled claim'), problems)
+        self.assertEqual(report['decision'], 'hold')
+        self.assertEqual(read(directory / 'valuation.json')['scenarios']['base'], base)
+
+    def test_trading_thresholds_outside_the_lead_cannot_bypass_the_hold(self):
+        from investmentideas import decision_link
+        data = self.prepare()
+        for field in ('paragraph', 'basis'):
+            draft = self.draft()
+            if field == 'paragraph':
+                draft['sections'][0]['paragraphs'].append('**Buy** below $21.34 per share.')
+            else:
+                draft['owner']['paths']['base']['basis'] += ' The entry ceiling is USD 25.11.'
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'entry prices'):
+                initiation.build(self.folder, data, draft)
+        from investmentideas import fieldwork
+        chapters = [dict(id=topic, title='Evidence for '+topic,
+                         text=f'The {topic} study shows more orders from repeat customers last year [S2]. Buy below $21.34.')
+                    for topic in fieldwork.CORE]
+        with self.assertRaisesRegex(ValueError, 'entry prices'):
+            initiation.build(self.folder, data, self.draft(), studies=chapters)
+        for text in ('Entry price — €36', 'Buy at or below 40 dollars', 'Buy KO below US$22',
+                     'Reopen under £31', 'The buffered price is $15.', 'Purchase ceiling $30.',
+                     'Buy KO at $30.', '| Horizon | **Entry price** |\n|---|---|\n| 5y | $30 |'):
+            self.assertTrue(decision_link.entry_claim(text), text)
+        self.assertFalse(decision_link.entry_claim(
+            'A broker rates the stock Buy with a $45 target. Directors bought at $42 [S2]. Retailers sell cases at $25.'))
+        target, _ = initiation.build(self.folder, data, self.draft())
+        with (target/'memo.md').open('a',encoding='utf-8') as stream:
+            stream.write('\nAn appendix. Buy below $23.45.\n')
+        audit = report_eval.evaluate(target,'operating',require_ready=True)
+        self.assertIn('withheld prices', [i['id'] for i in audit['issues']])
+
     def test_offline_edition_preserves_history_private_state_and_open_findings(self):
         draft = self.draft()
         args = ('--record', str(self.save('draft', draft)))

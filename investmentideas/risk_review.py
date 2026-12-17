@@ -82,7 +82,7 @@ def _measured(text, field='indicator'):
 
 
 def _primary(sources, available):
-    """Exclude undated filings and releases, ambiguous IDs and post-cutoff publications."""
+    """Allow historical evidence available by the cutoff. Check current coverage separately."""
     if isinstance(available, str):
         available = date.fromisoformat(available)
     if not isinstance(available,date):
@@ -120,6 +120,50 @@ def _primary(sources, available):
             ids.discard(source['id'])
             break
     return ids, ids & primary
+
+
+def filing_issues(plan, sources, primary):
+    """Check operating initiations against the periodic coverage windows in credit_archive.
+
+    Age the period covered, so a recent filing about an old fiscal year cannot
+    refresh it. Historical and replayed editions use their own valuation date.
+    """
+    try:
+        cutoff = date.fromisoformat(plan['valuation_date'])
+    except (KeyError, TypeError, ValueError):
+        return [('filing dates', 'A valuation date is required to check filing coverage.')]
+    from .inputs import issuer_primary_ids
+    primary = issuer_primary_ids(sources, primary, plan.get('ticker'))
+    annual = []
+    quarters = []
+    for source in sources:
+        if (source.get('kind') not in ('sec_filing', 'regulatory_primary', 'filing_supplement')
+                or not isinstance(source.get('id'), str) or source['id'] not in primary):
+            continue
+        data = source.get('data')
+        meta = data.get('metadata') if isinstance(data, dict) else None
+        if not isinstance(meta, dict):
+            continue
+        try:
+            period = date.fromisoformat(meta['reportDate'])
+            filed = date.fromisoformat(meta['filingDate'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not period <= filed <= cutoff:
+            continue
+        form = meta.get('form')
+        if form in ('10-K', '20-F', '40-F'):
+            annual.append((period, form))
+        elif form == '10-Q':
+            quarters.append(period)
+    if not annual or (cutoff - max(annual)[0]).days > 460:
+        return [('annual filing', f'Provide a primary 10-K, 20-F or 40-F filed by {cutoff} '
+                'covering a fiscal year ending within the preceding 460 days.')]
+    period, form = max(annual)
+    if form == '10-K' and (cutoff - max([period, *quarters])).days > 150:
+        return [('interim filing', f'Provide a primary 10-Q or newer 10-K filed by {cutoff} '
+                'covering a period ending within the preceding 150 days.')]
+    return []
 
 
 def _diff(a, b):

@@ -83,6 +83,8 @@ def _validate(report):
         if any(row[k] != v for k,v in fields.items()) or row['standard'] != criterion['pass']:
             raise ValueError('Cannot compare different rubrics')
         grades = [r['grade'] for r in row['judgments']]
+        if any(not report_eval.reviewer_id(r.get('section')) for r in row['judgments']):
+            raise ValueError('Regenerate the panel with section-specific evidence')
         if (len(grades) != len(report['reviewers']) or not set(grades) <= {'met','partial','fail','na'}
                 or row['outcome'] != (grades[0] if len(set(grades)) == 1 else 'disputed')):
             raise ValueError('Panel results and judgments differ')
@@ -109,7 +111,7 @@ def _pill(grade):
 def _judgments(row, report, title):
     parts = [f'<section><h3>{title}</h3>']
     for reviewer, result in zip(report['reviewers'],row['judgments']):
-        parts.append(f'{_pill(result["grade"])} <small>{escape(reviewer)}</small>'
+        parts.append(f'{_pill(result["grade"])} <small>{escape(reviewer)} · {escape(result["section"])}</small>'
                      f'<blockquote>{escape(result["anchor"])}</blockquote><p>{escape(result["note"])}</p>')
     return ''.join(parts)+'</section>'
 
@@ -124,7 +126,8 @@ def render(before, after, title):
     groups = list(dict.fromkeys(b['domain'] for _,b in pairs))
     pieces = [PAGE, '<header><p class="meta">INTRINSICVALUE &nbsp; / &nbsp; INDEPENDENT REVIEW</p>',
               f'<h1>{escape(title)}</h1><p>Each pass requires agreement from every reader. '
-              'A split records any disagreement. Partial and inapplicable judgments earn no points.</p></header>',
+              'A split records any disagreement. Partial and inapplicable judgments earn no points. '
+              'This view compares saved grades. Check passages against the frozen manuscripts.</p></header>',
               '<div class="cards">', _summary('Earlier edition',before), _summary('Revised edition',after), '</div>',
               f'<p><b>{gained} new unanimous passes</b> · {lost} previous passes reopened. '
               'Differences may reflect the readers as well as the work. '

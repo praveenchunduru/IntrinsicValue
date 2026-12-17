@@ -37,6 +37,25 @@ def normalize(data=None, **kwargs):
 
 
 class CompanyfactsTests(unittest.TestCase):
+    def test_claim_balances_reach_review_without_changing_reported_equity_claims(self):
+        from investmentideas.funding_scope import claim_issues
+        data = payload()
+        tags = ('UnrecognizedTaxBenefits', 'LossContingencyEstimateOfPossibleLoss',
+                'GuaranteeObligations', 'PurchaseObligation', 'ContingentConsideration')
+        for tag in tags:
+            data['facts']['us-gaap'][tag] = {'units': {'USD': [row(60 if tag in tags[:2] else 20)]}}
+        source = normalize(data, source_id='S2')
+        balances = [f for f in source['data']['reported_facts'] if f['concept'].split(':')[-1] in tags]
+        self.assertEqual(len(balances), len(tags))
+        self.assertTrue(all(f['fact_role'] == 'financial_context' for f in balances))
+        self.assertEqual(canonical_reported_inputs([source], as_of='2026-11-06')['actuals']['other_equity_claims'], 0)
+        plan = dict(currency='USD', valuation_date='2026-11-06')
+        issues = claim_issues(plan, {'scenarios': {'base': {'equity_value': 1200}}}, [source])
+        self.assertEqual(len(issues), 3)
+        for tag in tags:
+            self.assertIn(tag, ' '.join(issues))
+        self.assertIn('Combined claims reach USD 60.00', issues[-1])
+
     def test_structured_origin_and_record_provenance_are_explicit(self):
         source = normalize(source_id='S7')
         self.assertEqual(source['id'], 'S7')

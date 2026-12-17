@@ -115,6 +115,10 @@ class ReviewTests(unittest.TestCase):
         audit.attach(out,dict(rows=rows),dict(grades=[dict(id='TH01',grade='met')]))
         self.assertEqual(out['decision'],'hold')
         self.assertEqual(out['issues'],[{'area':'math'}])
+        out=dict(decision='hold',issues=[],judgment=dict(missing=['TH01']))
+        audit.attach(out,dict(rows=rows),dict(grades=[dict(id='TH01',grade='met')]))
+        self.assertEqual(out['jev']['comparison']['unverified']['supported'],1)
+        self.assertEqual(out['decision'],'hold')
         for grade,status in [('fail','supported'),('met','abstain'),('met','incomplete'),('met','contradicted')]:
             out=dict(decision='eligible for editorial review',issues=[])
             audit.attach(out,dict(rows=[dict(id='TH01',status=status)]),dict(grades=[dict(id='TH01',grade=grade)]))

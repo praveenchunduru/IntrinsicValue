@@ -222,6 +222,7 @@ class LinkedReview(unittest.TestCase):
         t.setUp()
         self.addCleanup(t.doCleanups)
         draft = fixture.read(Path(__file__).parent / 'fixtures/decision/initiation-ko.json')
+        rubric_fixture.add_sections(draft)
         folder, _ = initiation.build(t.folder, t.prepare(), draft)
         record = fixture.read(folder / 'standard.json')
         result = fixture.read(folder / 'valuation.json')
@@ -248,6 +249,8 @@ class LinkedReview(unittest.TestCase):
 
         one, two = sheet('Lee', .1), sheet('Kim', 3)
         panel = complete_edition.panel(folder, [one, two])
+        self.assertTrue({'buyer evidence', 'path/bear evidence', 'path/base evidence', 'path/bull evidence'}
+                        <= {r['id'] for r in panel['holds'] if r['area']=='owner'})
         self.assertIn('rebuild differences', {r['id'] for r in panel['holds']})
         self.assertFalse(panel['rebuilds'][0]['unresolved'])
         self.assertIn('base', panel['rebuilds'][1]['unresolved'])

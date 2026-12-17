@@ -36,6 +36,16 @@ FINANCIAL_CONTEXT_CONCEPTS = frozenset('us-gaap:' + name for name in (
     'WeightedAverageNumberOfDilutedSharesOutstanding', 'WeightedAverageNumberOfSharesOutstandingBasic',
     'WeightedAverageNumberOfShareOutstandingBasicAndDiluted',
     'EarningsPerShareBasic', 'EarningsPerShareDiluted', 'EarningsPerShareBasicAndDiluted',
+    # Keep potential claims as context for review. They do not enter the equity bridge.
+    'OperatingLeaseLiability', 'OperatingLeaseLiabilityCurrent', 'OperatingLeaseLiabilityNoncurrent',
+    'UnrecordedUnconditionalPurchaseObligation', 'PurchaseObligation',
+    'GuaranteeObligations', 'MaximumPotentialAmountOfFuturePaymentsUnderGuarantees',
+    'SupplierFinance', 'SupplierFinanceProgramObligationOutstanding', 'ContingentConsideration',
+    'RestrictedCash', 'RestrictedCashAndCashEquivalentsCurrent', 'RestrictedCashAndCashEquivalentsNoncurrent',
+    'UnrecognizedTaxBenefits', 'UnrecognizedTaxBenefitsCurrent', 'UnrecognizedTaxBenefitsNoncurrent',
+    'LossContingencyAccrualAtCarryingValue', 'LossContingencyEstimateOfPossibleLoss',
+    'LossContingencyRangeOfPossibleLossMinimum', 'LossContingencyRangeOfPossibleLossMaximum',
+    'LitigationAccrual', 'LitigationAccrualCurrent', 'LitigationAccrualNoncurrent',
 ))
 # Identifies the concept list a saved source was collected under, so a run
 # resumed after the list changes can say its reference lines may be missing.

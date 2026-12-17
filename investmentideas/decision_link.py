@@ -11,6 +11,9 @@ owner_model with mode fixed_shares or repurchase for a separate payout sensitivi
 governing_years 10 unless a shorter 5-year mandate is documented, excise (fraction),
 exit_pe {"10":multiple}, buyer_growth, buyer_roe and basis (dated primary [S#] reference,
 the numeric growth, ROE and hurdle percentages, economic evidence and duration).
+Every basis must quote a measured earnings, sales, payout or capital observation of at least
+30 characters verbatim inside double quotes immediately followed by [S#]. Explain growth and ROE
+at the stated hurdle outside the quoted passage, including all three percentages.
 The illustrative multiple equals (1-g/ROE)/(hurdle-g) with growth capped at DCF
 long-run growth. Give historical_pe (ten annual multiples) or history_gap.
 The program derives net financing cost, resale values, timing, any annual funding
@@ -48,10 +51,44 @@ def model_lines(plan, result, sources=()):
     g = base.get('terminal_growth', plan['scenarios']['base'].get('terminal_growth'))
     if 0 < g < min(k, .15):
         tail = base['terminal_nopat'] * (1-g/.15)/(k-g)
-        value = base['per_share_value'] + (tail-base['terminal_enterprise_value'])*base['cashflows'][-1]['discount_factor']/base['diluted_shares']
-        lines.append(f"If new capital earns 15% indefinitely at unchanged growth and risk, "
-                     f"value moves from {money(base['per_share_value'])} to {money(value)}. This is a sensitivity.")
+        from .forecast_binding import reprice_return
+        value = reprice_return(base, .15, tail)
+        if value is None:
+            lines.append('The 15% return sensitivity has no reliable estimate.')
+        else:
+            lines.append(f"If new capital earns 15% indefinitely at unchanged growth and risk, "
+                         f"value moves from {money(base['per_share_value'])} to {money(value)}. This is a sensitivity.")
     return lines + funding_scope.scope_lines(plan,result,sources)
+
+
+def _return_comparisons(plan, result, owner):
+    """Carry each long-run return assumption through the same owner calculation."""
+    from copy import deepcopy
+    from . import owner_cash, valuation
+    material, _, _ = valuation.materialize(deepcopy(plan))
+    actuals, scenarios, _ = valuation._validated(material)
+    base = scenarios['base']
+    rate = base.get('terminal_rate',base.get('wacc'))
+    policies = [('At the cost of capital',dict(base,terminal_roic=rate,terminal_roic_follows_rate=True))]
+    median = (plan.get('terminal_return_reference') or {}).get('median_return_on_capital')
+    if type(median) in (int,float) and math.isfinite(median) and median > max(0,base['terminal_growth']):
+        policies.append((f'Reported median held at {median:.2%}',
+                         dict(base,terminal_roic=median,terminal_roic_follows_rate=False)))
+    for row in (result.get('convention_panel') or {}).get('rows',[]):
+        if row.get('name')=='competitive_advantage_period_industry_fade' and row.get('status')=='calculated':
+            years = row['horizon_years']
+            if len(base['growth_rates']) < years <= valuation.MAX_EXHIBIT_YEARS:
+                policies.append((f'Industry fade over {years} years',valuation._extended_forecast(base,years)))
+    comparisons = {}
+    for label, spec in policies:
+        try:
+            case = valuation._project(actuals,spec)
+            test = owner_cash.price(owner_cash.assumptions(plan,case),owner)
+            comparisons[label] = dict(value=case['per_share_value'], horizons=test['horizons'],
+                                      funding=test['funding'],interim=test['interim'])
+        except (ValueError, ArithmeticError, KeyError, TypeError, IndexError):
+            comparisons[label] = None
+    return comparisons
 
 
 def derive(plan, result, owner, model):
@@ -73,9 +110,20 @@ def derive(plan, result, owner, model):
     test = owner_repricing.justified_sale_pe(growth=model['buyer_growth'],return_on_equity=model['buyer_roe'],
             hurdle=owner['hurdle'],exit_pe=model['exit_pe']['10'],historical_pe=history)
     if not test['consistent']:
-        raise ValueError('Reconcile proposed multiple with the buyer illustration')
+        # A hurdle sensitivity may leave an otherwise internally consistent
+        # illustration anchored to a different, explicitly stated required return.
+        growth, roe, pe = model['buyer_growth'], model['buyer_roe'], model['exit_pe']['10']
+        prior = growth + (1-growth/roe)/pe
+        rates = re.findall(r'(?i)(?:requires?|hurdle|discount rate)(?: of| is)? (\d+(?:\.\d+)?)%',model['basis'])
+        if not any(math.isclose(float(rate)/100,prior,abs_tol=.00005) for rate in rates):
+            raise ValueError('Reconcile proposed multiple with the buyer illustration')
+        test = owner_repricing.justified_sale_pe(growth=growth,return_on_equity=roe,
+                   hurdle=prior,exit_pe=pe,historical_pe=history)
+        test['illustrative_hurdle'] = prior
     inputs = owner_cash.assumptions(plan,base)
     calc = owner_cash.price(inputs,owner)
+    calc['return_comparisons'] = _return_comparisons(plan,result,owner)
+    calc['financing_stresses'] = owner_cash.financing_stresses(plan,base,owner,inputs,calc)
     payouts = owner_evidence._dividends(owner['paths']['base'],'base')
     capacity = max((r['income']-r['investment'])/inputs['shares'] for r in inputs['periods'])
     if max(payouts)>max(capacity,0.):
@@ -140,6 +188,9 @@ def issues(plan, result, record):
     calc = record.get('economic_link')
     if not calc:
         return
+    if calc['bridge']['investments'] > 0:
+        yield 'investment income', ('Confirm distributions from separate investments and exclude income '
+                                    'already counted in operations. The cash yield is an assumption.')
     if calc['funding']>0 or calc['policy_test']['funding']>0:
         yield 'financing','Verify the timing and terms of external equity or a distribution cut before relying on either path.'
     if calc['interim']>.01 or calc['policy_test']['interim']>.01:
@@ -180,6 +231,29 @@ def _asserted(text):
     amount = r'[$€£¥₹]\s*\d|\b(?:usd|eur|gbp|cad|jpy|inr)\s*\d|\d\s*%|\d+\s*(?:dollars?|percent)\b'
     return bool(re.search(action,text) and (re.search(amount,text) or re.search(r'\b(?:below|above|at|under)\s+\d',text)))
 
+
+
+def entry_claim(body):
+    """Screen the assembled manuscript, including appendices and supplied studies.
+
+    Allow reported broker targets, acquisition prices and historical transactions.
+    A reviewer still needs to assess indirect recommendations and attribution.
+    """
+    from .report_eval import reviewer_id
+    if owner_evidence.hold_prices(body) != body:
+        return True
+    text = re.sub(r'\[([^\]]+)\]\(https?://[^)]+\)', r'\1', body)
+    text = re.sub(r'[*_~' + chr(96) + r']|\[S\d+\]', '', text)
+    text = re.sub(r'\b((?i:buy|sell|accumulate|purchase)) \$?[A-Z]{1,6}(?:\.[A-Z])?\b', r'\1 shares', text)
+    text = reviewer_id(text)
+    amount = r'(?:(?:us|ca|au)?[$€£¥₹]|(?:usd|eur|gbp|cad|jpy|inr))?\s*\d'
+    label = (r'(?:buffered (?:price|entry)|entry(?: (?:level|point|ceiling|price|threshold|trigger))?'
+             r'|(?:buy|purchase|reopen|hurdle|reconsideration|review) (?:price|ceiling|level|threshold|trigger))')
+    instruction = (r'(?:buy|sell|accumulate|enter|reopen|reconsider|add to (?:the |our )?position)'
+                   r'(?: (?:the stock|shares|it))?(?: only)? (?:at(?: or below)?|below|under|above|up to)')
+    return bool(re.search(r'\b(?:' + label + r'|'+instruction+r')\b'
+                          r'(?: (?:is|of|to|at|would be|comes to|falls to|rises to|below|under))?'
+                          r'\s*[:=<>≤≥–—-]?\s*' + amount, text))
 
 
 def _matches(revised, calc):
@@ -224,11 +298,10 @@ def render(plan, result, record, primary, sources=()):
     years = calc['governing_years']
     bridge = calc['bridge']
     status = 'Conditional on new equity. ' if calc['funding'] else ''
-    lines += [f"**Resale tests.** {status}The {years}-year test governs. Its price after a "
-              f"{owner['margin_of_safety']:.0%} discount to the {owner['hurdle']:.2%} hurdle price is "
-              f"{money(calc['governing']['entry'])}. Both sales share the DCF’s assumptions about "
+    lines += [f"**Resale tests.** {status}The {years}-year test uses a {owner['hurdle']:.2%} hurdle "
+              f"and a {owner['margin_of_safety']:.0%} safety discount. Both sales share the DCF’s assumptions about "
               "future growth, reinvestment and risk.",
-              "An owner receives all cash left after investment and net interest. At each anniversary "
+              "An owner receives residual cash after investment and net interest, including assumed investment income. At each anniversary "
               "a buyer pays the present value of the remaining business plus net assets, after claims. "
               "The last column holds the opening earnings multiple constant on the same share path."
               + (f" That multiple is {calc['opening_pe']:.1f}×." if calc['opening_pe'] else '')]
@@ -241,6 +314,19 @@ def render(plan, result, record, primary, sources=()):
         grid.append(f"| {h} years at {pe} | {money(row['eps'])} | {money(row['sale'])} | "
                     f"{row['irr']:.2%} | {money(row['ceiling'])} | {money(row['entry'])} | {percent(row['held_irr'])} |")
     lines.append('\n'.join(grid))
+    if calc['return_comparisons']:
+        grid=[f'| Return on new capital · {years} years | DCF value | Resale IRR | Entry |',
+              '|---|---:|---:|---:|']
+        for label, scenario in calc['return_comparisons'].items():
+            if scenario is None:
+                grid.append(f"| {label} | Unavailable | Unresolved | Withheld |")
+                continue
+            row = scenario['horizons'][str(years)]
+            caution = ' (financing required)' if scenario['funding'] or scenario['interim'] else ''
+            grid.append(f"| {label}{caution} | {money(scenario['value'])} | {row['irr']:.2%} | {money(row['entry'])} |")
+        lines.append('\n'.join(grid))
+        lines.append('These tests change one assumption at a time. A return earned on existing assets '
+                     'may be unavailable on new investment. Industry history cannot establish how long this firm will earn excess returns.')
     if calc['disputes']:
         grid=[f'| Dispute at {years} years | Resale IRR | Entry |', '|---|---:|---:|']
         for key, alt in calc['disputes'].items():
@@ -263,9 +349,30 @@ def render(plan, result, record, primary, sources=()):
     if calc['funding'] or scenario['funding']:
         lines.append(f"**Funding review.** At the quote the business needs {amounts(calc['funding'])} in new equity. "
                      f"The analyst’s payout policy needs {amounts(scenario['funding'])}. Each shortfall dilutes existing "
-                     "holders at the lowest of the quote, trial price, rolled value and pre-issue equity per share. Opening reserves stay invested. "
+                     "holders at that year’s pre-issue equity value per share. Opening reserves stay invested. "
                      "Funding terms remain unverified.")
+    lines.extend(_financing_stress_lines(calc))
     return '\n\n'.join(lines), calc
+
+
+def _financing_stress_lines(calc):
+    years = calc['governing_years']
+    for key, stress in calc['financing_stresses'].items():
+        shift = ('Capping future issues at the lowest of the opening quote, trial price, opening model value '
+                 'and pre-issue value' if key=='capped_issue' else
+                 'Receiving no income on separate investments')
+        if stress is None:
+            yield f"{shift} leaves no supported financing path."
+            continue
+        row = stress['horizons'][str(years)]
+        original = calc['governing']['irr']
+        if row['irr'] == original:
+            text = f"{shift} leaves the {years}-year resale return unchanged at {original:.2%}."
+        else:
+            text = f"{shift} changes the {years}-year resale return from {original:.2%} to {row['irr']:.2%}."
+        if row['ceiling'] is None:
+            text += f" The {years}-year test has no supported hurdle price."
+        yield text
 
 
 def payout_comparison(plan,result,history,record):
@@ -305,7 +412,11 @@ def appendix(plan,record):
              f"Annual net interest after tax is {bridge['interest']:,.0f}. The annual rate on debt is "
              f"{bridge['debt_rate']:.2%} and the selected cash earns {bridge['cash_rate']:.2%}. "
              f"Cash and investments less debt and other claims add {link['sale_adjustment']:+,.0f} to enterprise "
-             "value at sale. Other investments earn no separate income in this test."]
+             "value at sale."]
+    if bridge['investments']:
+        lines.append(f"Separate investments of {bridge['investments']:,.0f} earn an assumed "
+                     f"{bridge['investment_rate']:.2%} after tax, or {bridge['investment_income']:,.0f} annually. "
+                     "Actual distributions may differ. The zero-income test shows the effect.")
     historical = record.get('payout_comparison')
     if historical:
         h = str(link['governing_years'])
@@ -337,6 +448,9 @@ def appendix(plan,record):
     lines.append(f"**Separate buyer illustration.** At {test['growth']:.2%} growth and "
                  f"{test['return_on_equity']:.2%} returns on new equity, the proposed multiple is "
                  f"{test['justified_pe']:.2f}×. This hypothesis has no weight in the resale tests.")
+    if 'illustrative_hurdle' in test:
+        lines.append(f"The illustration assumes a {test['illustrative_hurdle']:.2%} buyer hurdle. "
+                     "The resale calculation uses the separately specified owner hurdle.")
     if test['historical_range']:
         lo,hi = test['historical_range']
         lines.append(f"The historical P/E observations span {lo:g}× to {hi:g}×.")

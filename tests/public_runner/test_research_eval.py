@@ -121,6 +121,8 @@ class PackageTests(unittest.TestCase):
         rows=ev.criteria()
         self.assertGreaterEqual(len(rows),80)
         self.assertGreaterEqual(len({x['domain'] for x in rows}),14)
+        self.memo=rubric_fixture.illustrate(self.memo)
+        (self.folder/'memo.md').write_text(self.memo,encoding='utf-8')
         test=ev.evaluate(self.folder,'operating')
         answers=rubric_fixture.grades(self.memo)
         sheet=dict(snapshot=test['snapshot'],author='A',reviewer='B',grades=answers)

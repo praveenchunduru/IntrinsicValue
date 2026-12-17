@@ -38,11 +38,13 @@ def _balances(plan):
     return debt + separate, cash, separate, debt_rate * (1 - tax), cash_rate * (1 - tax), tax
 
 
-def estimate(plan, case):
+def estimate(plan, case, *, zero_yield=False):
     """Estimate the cash omitted by stub discounting, without touching the operating DCF.
 
     Finance leases accrue interest once even when their principal is in other
     claims. A positive surplus goes to prior owners. Losses consume cash first.
+    Separate investments pay an assumed cash yield. Their principal stays in
+    the equity bridge and is unavailable to fund the elapsed deficit.
     """
     timing = valuation._timing(plan)
     stub = valuation._number(case.get('stub_years', 0), 'stub_years')
@@ -59,8 +61,15 @@ def estimate(plan, case):
         raise ValueError('Match the opening balance sheet to the DCF anchor before rolling cash forward.')
 
     debt, cash, separate, debt_rate, cash_rate, tax = _balances(plan)
+    # Use only the investments added separately in this DCF. Securities
+    # already netted against debt earn their return in opening_interest.
+    investments = valuation._number(case.get('nonoperating_assets', 0.), 'nonoperating_assets')
+    if investments < 0:
+        raise ValueError('Check nonoperating assets in the equity bridge.')
+    investment_rate = 0. if zero_yield else cash_rate
+    investment_income = investments * investment_rate
     opening_interest = debt * debt_rate - cash * cash_rate
-    elapsed = (case['cashflows'][0]['fcff'] - opening_interest) * stub
+    elapsed = (case['cashflows'][0]['fcff'] - opening_interest + investment_income) * stub
     paid = max(0., elapsed)
     borrowing = max(0., -elapsed - cash)
     debt += borrowing
@@ -73,6 +82,7 @@ def estimate(plan, case):
     return dict(as_of=as_of, anchor=anchor, stub=stub, elapsed_cash=elapsed,
                 distributed=paid, incremental_debt=borrowing, cash=cash, debt=debt,
                 separate_claim_debt=separate, debt_rate=debt_rate, cash_rate=cash_rate,
+                investments=investments, investment_rate=investment_rate, investment_income=investment_income,
                 opening_interest=opening_interest, interest=interest,
                 stressed_interest=interest + borrowing * BORROWING_STRESS * (1 - tax),
                 retained_interest=interest - paid * cash_rate,
@@ -92,8 +102,9 @@ def lines(plan, case):
         return [f"**Balance sheet dated {roll['as_of']}.** The DCF counts the full first year. "
                 f"It makes no adjustment for cash flows through {plan['valuation_date']}."]
     money = memo_style.Style(plan['currency'])
+    income = ' and investment income' if roll['investments'] else ''
     text = (f"**Purchase-date balance estimate.** The DCF at {money.price(case['per_share_value'])} per share "
-            f"uses net debt from {roll['as_of']}. Prorating first-year cash after net interest through "
+            f"uses net debt from {roll['as_of']}. Prorating first-year cash after net interest{income} through "
             f"{plan['valuation_date']} gives {money.amount(roll['elapsed_cash'])}. ")
     if roll['elapsed_cash'] < 0:
         text += (f"Using cash first to fund the deficit lowers value to {money.price(roll['per_share_value'])} "
@@ -110,6 +121,10 @@ def lines(plan, case):
         financing += (f" The shortfall needs {money.amount(roll['incremental_debt'])} of unverified borrowing. "
                       f"Adding {BORROWING_STRESS * 10_000:.0f} basis points to its pretax cost raises annual net expense to "
                       f"{money.amount(roll['stressed_interest'])}.")
+    if roll['investments']:
+        financing += (f" Separate investments of {money.amount(roll['investments'])} are assumed to pay "
+                      f"{roll['investment_rate']:.2%} after tax, or {money.amount(roll['investment_income'])} a year. "
+                      "Verify distributions and exclude any income already in operating profit.")
     return [text, financing]
 
 

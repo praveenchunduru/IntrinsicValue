@@ -277,9 +277,13 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
                                     margin_of_safety=owner['margin_of_safety'])
             calculated=r['expected_cashflow_return']
             computed[str(horizon)]=r
+            excerpt = item['excerpt']
+            if 'open_at_build' in package:
+                from .owner_evidence import hold_prices
+                excerpt = hold_prices(excerpt)
             need('owner_returns',calculated['years']==horizon and len(r['cases'])>=2 and
                  all(_number(item[k]) and math.isclose(item[k],calculated[k],abs_tol=tol)
-                     for k,tol in (('irr',.00005),('buffered_entry',.005))) and anchor(item['excerpt']),
+                     for k,tol in (('irr',.00005),('buffered_entry',.005))) and anchor(excerpt),
                  'Recompute the '+str(horizon)+'-year owner path and entry price')
     except errors:
         gates['owner_returns'].append('Missing or invalid owner return assumptions')
