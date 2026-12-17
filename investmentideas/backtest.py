@@ -15,6 +15,8 @@ from copy import deepcopy
 from datetime import date
 from pathlib import Path
 
+from .edition_format import requires_owner_link
+
 
 def _day(value):
     if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
@@ -68,6 +70,32 @@ def _validate(book):
         seen.add((issuer, day))
 
 
+def _legacy_cutoff(files, memo, issued):
+    """Older summaries may omit dates that are present in the model itself."""
+    from .report_eval import _model_refs
+    from .risk_review import _primary
+
+    plan = json.loads(files['assumptions.json'])
+    result = json.loads(files['valuation.json'])
+    if not isinstance(plan, dict) or not isinstance(result, dict):
+        raise ValueError('Invalid edition model')
+    dates = [_day(item[key]) for item in (plan, result)
+             for key in ('valuation_date', 'effective_valuation_date') if key in item]
+    quote = (plan.get('input_dates', {}).get('market_price') or {}).get('observed_at')
+    if quote is not None:
+        dates.append(_day(quote[:10]))
+    if any(day > issued for day in dates):
+        raise ValueError('Model or quote unavailable at the decision')
+    refs = set(re.findall(r'\[(S\d+)(?:#[^\]]+)?\]', memo)) | set(_model_refs(plan))
+    if refs:
+        sources = json.loads(files['sources.json'])
+        if not isinstance(sources, list) or not all(isinstance(row, dict) and 'id' in row for row in sources):
+            raise ValueError('Invalid edition source register')
+        timely, _ = _primary(sources, issued)
+        if not refs <= timely:
+            raise ValueError('Cited evidence unavailable at the decision')
+
+
 def edition_decision(packet, *, ticker, issuer, call, reviews=()):
     """Bind an explicit fresh-money decision to a complete, dated memo packet.
 
@@ -81,7 +109,8 @@ def edition_decision(packet, *, ticker, issuer, call, reviews=()):
     if any(not data.strip() for data in files.values()):
         raise ValueError('Incomplete edition')
     standard = json.loads(files['standard.json'])
-    if 'economic_link' in standard or standard.get('presentation') in (2, 3):
+    memo = files['memo.md'].decode('utf-8')
+    if requires_owner_link(packet, standard, memo=memo):
         from . import decision_record
         reviewed = decision_record.freeze(packet, issuer=issuer, call=call, reviews=reviews)
         if reviewed['ticker'] != ticker:
@@ -98,6 +127,7 @@ def edition_decision(packet, *, ticker, issuer, call, reviews=()):
             or not ledger or ledger != standard['forecasts']
             or any(r['issued'] != day for r in ledger)):
         raise ValueError('Check the edition, issue date, call and forecast ledger')
+    _legacy_cutoff(files, memo, issued)
     hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
     return dict(issuer=issuer, signal=day, issued=day, available=day,
                 call=call, evidence_sha256=_digest(hashes))

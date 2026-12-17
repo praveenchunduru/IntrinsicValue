@@ -29,9 +29,18 @@ class BlindReview(unittest.TestCase):
                     scenarios={k: dict(tax_rate=.2) for k in ('bear', 'base', 'bull')},
                     counterfactuals=dict(charges=dict(ebit_margins=[.28] * 10)),
                     discount_rate=dict(pretax_cost_of_debt=dict(value=.05, label='Private data')))
-        row = dict(irr=-.0195, entry=32.61, sale=61.84, ceiling_sale=67.63)
+        # Synthetic model receipts reconcile to the fixed market and entry prices.
+        distributions = [2.02322, 2.39699, 2.51214, 2.66014, 2.85558, 3.00272, 3.14427, 3.30108, 3.43349, 3.56167]
+        def schedule(price, rate, sale):
+            value = sum(d / (1 + rate)**i for i, d in enumerate(distributions, 1))
+            scale = (price - sale / (1 + rate)**10) / value
+            return [d * scale for d in distributions]
+
+        market = [dict(dividend=d) for d in schedule(97.59, -.0195, 61.84)]
+        row = dict(irr=-.0195, entry=32.61, sale=61.84, ceiling_sale=67.63,
+                   ceiling_dividends=schedule(32.61 / .85, .1, 67.63))
         self.record = dict(ticker='XX', owner_model=dict(governing_years=10, basis='Private basis'),
-                           economic_link=dict(horizons={'10': row}), cruxes=[dict(case='charges')],
+                           economic_link=dict(horizons={'10': row}, years=market), cruxes=[dict(case='charges')],
                            owner=dict(hurdle=.1, margin_of_safety=.15, quote_date='2026-11-25'))
         self.result = dict(market_price=97.59,
                            scenarios=dict(base=dict(per_share_value=42.86, pv_forecast_fcff=2000, pv_terminal_value=2346)),
@@ -41,7 +50,6 @@ class BlindReview(unittest.TestCase):
             (folder / (key + '.json')).write_text(json.dumps(value))
         # The original independent reader treated residual buybacks as distributions
         # per opening share. This shifts cash out of the final sale.
-        distributions = [2.02322, 2.39699, 2.51214, 2.66014, 2.85558, 3.00272, 3.14427, 3.30108, 3.43349, 3.56167]
         self.work = dict(method='Discounted year-end cash and treated residual repurchases as distributions per share.',
                          case='charges', years=10, base=43.12, case_value=37.8, entry=31.98, annual_return=-.0193,
                          base_pv=dict(forecast=2026, terminal=2346), case_pv=dict(forecast=1800, terminal=2040),
@@ -176,6 +184,35 @@ class BlindReview(unittest.TestCase):
             sheet = blind.reveal(self.folder, response)
             self.assertFalse(self.accepted(sheet))
             self.assertIn(issue, blind.compare(self.folder, sheet, self.record, self.result)['unresolved'])
+
+    def test_equal_present_values_cannot_hide_dividends_moved_between_years(self):
+        for key, rate, year in (('market_dividends', self.work['annual_return'], 1),
+                                ('hurdle_dividends', self.record['owner']['hurdle'], 10)):
+            with self.subTest(key=key):
+                work = deepcopy(self.work)
+                pv = sum(d / (1 + rate)**i for i, d in enumerate(work[key], 1))
+                work[key] = [0.] * 10
+                work[key][year-1] = pv * (1 + rate)**year
+                response = dict(blind.prepare(self.folder, 'Ann', key), rebuild=work)
+                blind.commit(self.folder, response)
+                sheet = blind.reveal(self.folder, response)
+                result = blind.compare(self.folder, sheet, self.record, self.result)
+                self.assertEqual(result['unresolved'], [key])
+                self.assertGreater(result['reviewer_minus_model'][f'{key}/{year}'], 10)
+                self.assertFalse(self.accepted(sheet))
+
+    def test_incomplete_model_receipts_cannot_clear_a_review(self):
+        response = dict(blind.prepare(self.folder, 'Ann', 'Lee'), rebuild=self.work)
+        blind.commit(self.folder, response)
+        sheet = blind.reveal(self.folder, response)
+        for key in ('market', 'hurdle'):
+            record = deepcopy(self.record)
+            link = record['economic_link']
+            if key == 'market':
+                link['years'].pop()
+            else:
+                link['horizons']['10']['ceiling_dividends'].pop()
+            self.assertFalse(report_eval._independent_numbers(sheet, record, self.result, self.folder))
 
 
 class LinkedReview(unittest.TestCase):

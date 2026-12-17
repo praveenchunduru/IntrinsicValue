@@ -4,11 +4,40 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from investmentideas import backtest, decision_record, initiation
+from investmentideas import backtest, decision_record, initiation, report_eval
 from tests.public_runner import test_initiation as fixture
 
 
 class RecordTests(TestCase):
+    def test_lost_summary_fields_do_not_turn_a_held_initiation_into_a_legacy_call(self):
+        fixture.InitiationTests.setUpClass()
+        t = fixture.InitiationTests()
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        draft = fixture.read(Path(__file__).parent/'fixtures/decision/initiation-ko.json')
+        draft['forecasts'] = t.draft()['forecasts']
+        directory, report = initiation.build(t.folder, t.prepare(), draft)
+        path = directory/'standard.json'
+        record = fixture.read(path)
+        self.assertTrue(record['economic_link'])
+        self.assertEqual(report['decision'], 'hold')
+        del record['economic_link'], record['presentation']
+        path.write_text(json.dumps(record))
+        args = dict(ticker='KO', issuer='ID-1', call='buy')
+        with self.assertRaisesRegex(ValueError, 'panel'):
+            backtest.edition_decision(directory, **args)
+        # Even a minimal legacy-looking summary conflicts with the remaining
+        # printed decision and the separately saved analyst inputs.
+        path.write_text(json.dumps({k: record[k] for k in ('ticker','issued_on','owner','forecasts')}))
+        issues = report_eval.evaluate(directory, 'operating')['issues']
+        self.assertIn('decision table', {r['id'] for r in issues})
+        with self.assertRaisesRegex(ValueError, 'panel'):
+            backtest.edition_decision(directory, **args)
+        (directory/'memo.md').write_text('Revised manuscript')
+        with self.assertRaisesRegex(ValueError, 'panel'):
+            backtest.edition_decision(directory, **args)
+        t.request.assert_not_called()
+
     def test_draft_is_an_abstention_and_same_day_cannot_be_overwritten(self):
         fixture.InitiationTests.setUpClass()
         t = fixture.InitiationTests()

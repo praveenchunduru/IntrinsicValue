@@ -486,10 +486,23 @@ def _generate(folder, data, budget):
     return _response_json(state['answer'])[0]
 
 
+def _revision_text(revision, result):
+    """Render a dated strategy revision identically on assembly and on replay."""
+    from . import complete_edition, memo_style, strategy_effects
+    selection = revision['choice']
+    detail = [complete_edition.REVISION,
+              'Added '+revision['issued']+' by '+_one(revision['analyst'])+'. '+revision['reason'],
+              *(_one(selection[k]) for k in ('question', 'reason', 'driver', 'switch')),
+              *(_one(test['observation']) for test in revision['tests'])]
+    detail.extend(strategy_effects.lines(result,memo_style.Style(result['currency']),
+                                         adaptive='precision' in revision)[2:])
+    return '\n'+'\n\n'.join(t for t in detail if t)+'\n'
+
+
 def build(folder, data, draft, *, studies=None, revision=None):
     from .initiation_charts import render
     dated = datetime.now(timezone.utc).date().isoformat()
-    from . import complete_edition, memo_style, strategy_effects
+    from . import complete_edition
     parent_record = load(folder, 'standard.json', {})
     if any(key in parent_record for key in ('strategy_revision','asset_review','studies')):
         raise ValueError('Rebuild from the original parent and supply all attributed evidence again')
@@ -522,16 +535,9 @@ def build(folder, data, draft, *, studies=None, revision=None):
         identity.append(review)
     if revision is not None:
         reason=_one(revision['reason'])
-        detail=['### A later test of the investment hypothesis',
-                'Added '+dated+' by '+_one(revision['analyst'])+'. '+reason,
-                _one(selection['question']),_one(selection['reason']),
-                _one(selection['driver']),_one(selection['switch'])]
-        for test in revision['tests']:
-            detail.append(_one(test['observation']))
-        detail.extend(strategy_effects.lines(prices,memo_style.Style(prices['currency']))[2:])
-        body+='\n'+'\n\n'.join(t for t in detail if t)+'\n'
         record['strategy_revision']=dict(issued=dated,reason=reason,parent=data['snapshot'],precision='adaptive',
                                          analyst=revision['analyst'],choice=selection,tests=revision['tests'])
+        body += _revision_text(record['strategy_revision'], prices)
     if 'fieldwork' in draft:
         if draft['fieldwork'] is None:
             raise ValueError('Expected fieldwork records')

@@ -15,6 +15,7 @@ import re
 import unicodedata
 
 from . import strategy, strategy_effects
+from .edition_format import requires_owner_link
 from .memo_standard import audit, manuscript_text
 
 FAMILIES = {
@@ -391,6 +392,41 @@ def _printed_evidence(raw, parts):
             and all(raw.count('\n'+header+'\n')==1 for header in headers))
 
 
+def _supply_texts(folder, record):
+    from . import research
+    texts={}
+    evidence=folder/'supply-evidence.txt'
+    supply=record.get('supply_chain')
+    sid=supply.get('source') if isinstance(supply,dict) else None
+    if (isinstance(sid,str) and not evidence.is_symlink() and evidence.is_file()
+            and evidence.stat().st_size<=research.MAX_DOCUMENT_BYTES):
+        try:
+            texts[sid]=evidence.read_bytes().decode('utf-8')
+        except (OSError,UnicodeError):
+            pass
+    return texts
+
+
+def _replay_manuscript(folder, data, draft, owner, expected, lines, record, raw):
+    """Replay the argument and exhibits before any separately hashed studies."""
+    from . import complete_edition, initiation
+    data.update(issue_day=record['issued_on'], index=record.get('coverage', {}),
+                texts=_supply_texts(folder,record))
+    initiation._evidence(data, draft, owner, expected, lines)
+    body = '\n\n'.join(x for x in lines if x)+'\n'
+    if 'strategy_revision' in record:
+        body += initiation._revision_text(record['strategy_revision'],data['result'])
+    gaps = record.get('research',{}).get('gaps')
+    if gaps:
+        body += '\n### Limits of the operating evidence\n\n'+'\n\n'.join(gaps)+'\n'
+    if 'studies' in record:
+        body = body.rstrip()+'\n\n'
+        raw, marker, _ = raw.partition(complete_edition.HEADER)
+        if not marker:
+            return False
+    return raw==body and all(record.get(key)==value for key,value in expected.items())
+
+
 def _reader_checks(folder, plan, result, sources, record, check):
     """Reconstruct the reader's opening and HTML, independently of the saved grade."""
     from . import initiation, initiation_charts
@@ -445,6 +481,9 @@ def _reader_checks(folder, plan, result, sources, record, check):
         box = '### What remains uncertain\n\n'+'\n'.join('- '+x for x in limits)
         check('evidence','uncertainties',limits==initiation._limits(data,draft,rebuilt,record)
               and (not limits or raw.count(box)==1), 'Restore all stated limits in the evidence')
+        check('evidence','manuscript replay',
+              _replay_manuscript(folder,data,draft,rebuilt,expected,lines,record,raw),
+              'The printed argument, exhibits, citations or findings differ from the analyst record and model')
         return expected['economic_link'] is not None
     except (ValueError, TypeError, OSError, AttributeError, KeyError, IndexError, ArithmeticError) as error:
         check('evidence','reader package',False,'Cannot replay the reader package. '+str(error)[:200])
@@ -565,8 +604,9 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
     check('judge','complete',assessment['status']=='recorded','Missing evidence-backed independent grades')
     details={}
     from .complete_edition import HEADER, REVISION, verify, verify_revision
-    if require_ready or (folder/'standard.json').is_file() or HEADER in body or REVISION in body:
-        record=load(folder,'standard.json',{})
+    record=load(folder,'standard.json',{})
+    owner_edition=requires_owner_link(folder,record,memo=body if manuscript=='memo.md' else None)
+    if require_ready or owner_edition or (folder/'standard.json').is_file() or HEADER in body or REVISION in body:
         if isinstance(record,dict) and any(k in record for k in ('studies','strategy_revision','asset_review')):
             status = load(folder,'review-status.json',{})
             check('review','parent receipt',isinstance(status,dict) and bool(
@@ -606,7 +646,7 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
             from . import operating_checks
             for issue in operating_checks.issues(record['operating_checks'],sources,plan['valuation_date'],folder=folder,currency=plan['currency']):
                 check('evidence','operating inputs',False,issue)
-        if isinstance(record,dict) and ('presentation' in record or 'research' in record or '| Annual return | Entry after ' in body):
+        if isinstance(record,dict) and (owner_edition or '| Annual return | Entry after ' in body):
             from .owner_evidence import verify_opening
             from . import investment_studies
             try:
@@ -666,18 +706,9 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
         details['standard']=standard
         for gate,errors in standard['gates'].items():
             check('standard',gate,not errors,' '.join(errors))
-        from . import research, risk_package
+        from . import risk_package
         record=record if isinstance(record,dict) else {}
-        texts={}
-        evidence=folder/'supply-evidence.txt'
-        supply=record.get('supply_chain')
-        sid=supply.get('source') if isinstance(supply,dict) else None
-        if (isinstance(sid,str) and not evidence.is_symlink() and evidence.is_file()
-                and evidence.stat().st_size<=research.MAX_DOCUMENT_BYTES):
-            try:
-                texts[sid]=evidence.read_bytes().decode('utf-8')
-            except (OSError,UnicodeError):
-                pass
+        texts = _supply_texts(folder, record)
         groups=risk_package.analyze(plan,result,sources,record,texts)
         risks=risk_package.verify(body,record,groups,sources,plan.get('valuation_date') if isinstance(plan,dict) else None)
         details['risk']={'decision':'hold' if risks else 'review','issues':risks}

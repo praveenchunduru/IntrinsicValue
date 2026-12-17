@@ -55,7 +55,15 @@ def assumptions(plan, case):
         if not all(math.isclose(r['discount_factor'],(1+rate)**(-i),rel_tol=1e-9)
                    for i,r in enumerate(case['cashflows'],1)):
             raise ValueError('Cannot infer a flat rate from the ledger')
-        case = dict(case,terminal_rate=rate,terminal_growth=rate-case['terminal_fcff']/case['terminal_enterprise_value'],
+        # A cash-rich firm can have a positive resale even when its operating
+        # tail is worth zero. The recorded reinvestment fraction equals g/ROIC.
+        if case['terminal_enterprise_value'] == 0:
+            growth = case['terminal_reinvestment_rate'] * case['terminal_roic_applied']
+        else:
+            growth = rate - case['terminal_fcff']/case['terminal_enterprise_value']
+        if not growth < rate:
+            raise ValueError('Continuing growth must be below the inferred discount rate')
+        case = dict(case,terminal_rate=rate,terminal_growth=growth,
                     cashflows=[dict(r,discount_rate=rate) for r in case['cashflows']])
     periods = []
     for n,(profit, investment, sale) in enumerate(_periods(case,bridge['stub']),1):
@@ -83,6 +91,10 @@ def _path(inputs, price, payout=None, mode=None, excise=0., repurchase_share=Non
             residual = available - dividend*shares if payout is not None else min(available,0.)
         # Previously retained funds are available before raising equity.
         surplus = retained + residual
+        # A rounded cents-per-share payout multiplied by many shares can
+        # exceed exact distributable cash by a unit of floating-point error.
+        if payout is not None and abs(surplus) <= 4*math.ulp(max(abs(available), dividend*shares, retained)):
+            surplus = 0.
         need = max(0., -surplus)
         # Annual netting can hide a seasonal shortfall before the next fiscal
         # year's inflow. A temporary draw repaid in-year is not permanent equity.
@@ -102,7 +114,7 @@ def _path(inputs, price, payout=None, mode=None, excise=0., repurchase_share=Non
             raise ValueError('New capital absorbs all pre-issue equity')
         issued = need/cap
         sale = (equity+spend)/(shares+issued)
-        closing = equity/sale
+        closing = equity/sale if spend else shares+issued
         if not math.isfinite(closing) or closing <= 0:
             raise ValueError('Invalid financing path')
         eps = row['income']/closing
@@ -121,7 +133,9 @@ def _solve(inputs, owner, horizon, market, **options):
         return owner_return(price,[r['dividend'] for r in path[:horizon]],row['sale'],**policy)
     m = at(inputs['quote'],market)
     ceiling = m['entry_ceiling']
-    if any(r['funding'] or r['spend'] for r in market[:horizon]):
+    # In the buyback illustration even a dividend-only year uses the trial
+    # entry premium at resale. Zero buybacks must not skip that repricing.
+    if options.get('mode') == 'repurchase' or any(r['funding'] for r in market[:horizon]):
         # Seek a positive solution. Zero itself can be a spurious fixed point
         # when new equity finances the business.
         def gap(price):

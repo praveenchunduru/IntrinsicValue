@@ -59,15 +59,20 @@ python3 -m investmentideas.report_eval examples/AAPL-2026-11-06-revised --family
 Start with the [research charter](RESEARCH_CHARTER.md) for what a reader
 should understand and how an independent investor should challenge the argument.
 For a new research run, `--thesis FILE` records an approved hypothesis before research.
-The optional [initiation step](MEMO_STANDARD.md#build-an-initiation-from-a-saved-run)
+The experimental [initiation step](MEMO_STANDARD.md#build-an-initiation-from-a-saved-run)
 turns a completed operating-company model and analyst record into a layered draft
 with annual charts, sensitivity rankings, shareholder returns and a forecast ledger.
-For a saved run, the evaluator's `--sheet` prepares the independent review and
-`--require-ready` enforces ten additional checks and a separate capital impairment review.
+The [owner return calculation](docs/initiation-checks.md) shares the DCF’s
+terminal assumptions. For a linked edition, [seal the independent calculation](docs/blind-review.md)
+before showing the memo to the reviewer. Then use `--sheet --reveal` to prepare the review.
+The evaluator’s `--require-ready` option adds ten checks and a separate capital impairment review.
 The [credit and supply-chain workflow](MEMO_STANDARD.md#trace-the-risk-to-one-share)
 collects recent SEC filings and accepts public presentations and rating records.
 Use the [complete research guide](docs/complete-research.md) for operating studies,
-the two prose reviews, checked PDF output and independent review of prior findings.
+the two prose reviews, local print checks and independent review of prior findings.
+The [delivery checks](docs/delivery-checks.md) cover the installed wheel and historical examples.
+[Quarterly reviews and offline backtests](docs/decision-backtests.md) track forecasts,
+missed opportunities, losing buys and whether the next close met each entry limit.
 See the [memo standard](MEMO_STANDARD.md)
 for the required analyst records, exit codes and optional Jev preview.
 

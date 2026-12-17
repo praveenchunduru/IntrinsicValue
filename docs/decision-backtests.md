@@ -112,3 +112,22 @@ These are proposed research choices. No broad sample has been scored.
 - Decide what counts as an improvement before unblinding. A useful challenger should reduce economically large mistakes without relying on fewer decisions, more concentrated exposures or deeper losses. Publish both error rates, annualized opportunity gaps, loss tails, missed upside, drawdowns, turnover and uncertainty. If the trade-off remains ambiguous, keep the existing policy and log the question for prospective evaluation.
 
 The [CFA Institute discussion of backtesting and simulation](https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/backtesting-and-simulation) provides background on rolling tests, survivorship and look-ahead bias.
+
+## Did the next close stay within the buy limit?
+
+Use the synthetic `candidate` above. Before looking at outcomes, freeze one positive per-share ceiling for each buy and archive the plan and hash independently. The plan binds each issuer and signal date to its original evidence and the entire study. A changed study, stale evidence or an edited ceiling fails validation.
+
+```python
+from investmentideas import entry_limits
+
+limits = entry_limits.freeze(candidate, ceilings=[
+    dict(issuer="ID-001", signal="2018-01-02", evidence_sha256=row["evidence_sha256"], ceiling=100)
+])
+
+# Join observed closing prices only after freezing the limits.
+report = entry_limits.audit(candidate, limits, sessions=sessions, as_of=end.isoformat(),
+                            closes={"ID-001": {"2018-01-03": 101, "2018-01-04": 98}})
+print(report["summary"])  # One unfilled buy. The later 98 is irrelevant.
+```
+
+Supply actual closes on the ceiling’s currency and share basis. Reserve total-return indexes for `backtest.score`. A next-session close at or below the ceiling counts as `within_limit`. A higher close counts as `unfilled` under this close-only convention. Neither result establishes an intraday fill or changes the call or its score. A pending session (`pending_entry`), absent close (`missing_price`) or gap over four calendar days (`calendar_gap`) stays unresolved.

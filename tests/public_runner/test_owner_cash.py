@@ -45,6 +45,35 @@ class OwnerCash(unittest.TestCase):
         self.assertGreater(owner_cash.price(i,self.owner)['horizons']['10']['entry'],0)
         self.assertAlmostEqual(i['periods'][-1]['enterprise']/b['terminal_enterprise_value'],1)
 
+    def test_decimal_payout_roundoff_does_not_trigger_a_financing_hold(self):
+        inputs = dict(periods=[dict(income=7e6, investment=0, equity=70e6)]*10,
+                      shares=100e6, initial_income=7e6, bridge=dict(per_share_value=.7), quote=.7)
+        paid = owner_cash.alternative(inputs, self.owner, [.07]*10, 'fixed_shares', 0.)
+        self.assertEqual(paid['funding'], 0.)
+        self.assertEqual(paid['years'][-1]['closing'], 100e6)
+        # A real one-cent aggregate deficit still needs financing.
+        first = owner_cash._path(inputs, .7, payout=[.0700000001]*10)[0]
+        self.assertAlmostEqual(first['funding'], .01)
+
+    def test_zero_operating_tail_can_leave_positive_cash_at_sale(self):
+        from investmentideas import valuation
+        plan = dict(valuation_date='2024-01-01', market_price=120,
+                    actuals=dict(net_debt=-50, other_equity_claims=0),
+                    net_debt_bridge=dict(as_of='2024-01-01', debt=0,
+                                         selected_cash_and_nonoperating_investments=50),
+                    discount_rate=dict(financial_debt=0, finance_lease_debt=0,
+                                       pretax_cost_of_debt=.07, risk_free_rate=.04, marginal_tax_rate=.20))
+        base = valuation._project(dict(plan['actuals'], revenue=100, shares_outstanding=1),
+                                  dict(wacc=.10, terminal_growth=.02, terminal_roic=.02,
+                                       ebit_margins=[.2]*10, growth_rates=[0]*10,
+                                       sales_to_capital=1, tax_rate=.25))
+        self.assertEqual(base['terminal_enterprise_value'], 0.)
+        inputs = owner_cash.assumptions(plan, base)
+        ten = owner_cash.price(inputs, self.owner)['horizons']['10']
+        self.assertAlmostEqual(ten['sale'], 50.)
+        receipts = sum(16.60/1.1**n for n in range(1,11)) + 50/1.1**10
+        self.assertAlmostEqual(ten['entry'], receipts*.85)
+
     def test_writer_cannot_set_the_reference_price(self):
         c = self.control
         for change in (dict(mode='fixed_shares'),dict(buyer_roe=.60,exit_pe={'10':(1-.04/.60)/.06}),
@@ -58,6 +87,21 @@ class OwnerCash(unittest.TestCase):
         rows = fixed['policy_test']['years']
         retained = sum(r['income']-r['investment']-r['opening'] for r in rows)
         self.assertAlmostEqual(rows[-1]['sale']-c['governing']['sale'],retained/rows[-1]['closing'])
+
+    def test_dividend_only_years_still_reprice_the_sale(self):
+        # At a $100 purchase price the premium vanishes. Ten dollars each
+        # year and a $100 resale earn exactly 10% at either horizon.
+        inputs = dict(periods=[dict(income=10, investment=0, equity=100)]*10,
+                      shares=1, initial_income=10, bridge=dict(per_share_value=100))
+        for quote in (80, 120):
+            at_quote = dict(inputs, quote=quote)
+            for calc in (owner_cash.price(at_quote, self.owner, mode='repurchase', repurchase_share=0.),
+                         owner_cash.alternative(at_quote, self.owner, [10]*10, 'repurchase', 0)):
+                self.assertAlmostEqual(calc['horizons']['5']['sale'], (quote+100)/2)
+                for horizon in ('5', '10'):
+                    row = calc['horizons'][horizon]
+                    self.assertAlmostEqual(row['ceiling'], 100.)
+                    self.assertAlmostEqual(row['entry'], 85.)
 
     def test_sale_and_repurchase_settle_together(self):
         c = self.control
@@ -164,6 +208,22 @@ class OwnerCash(unittest.TestCase):
                     self.assertIn('Recurring charges margin needs temporary financing of up to '+interim,text)
                 self.assertEqual(set(findings),expected)
                 self.assertEqual('**Dispute financing.**' in text,bool(expected))
+                self.assertEqual(calc['governing'],self.control['governing'])
+
+    def test_dispute_discloses_elapsed_cash_separately_from_later_funding(self):
+        key = 'recurring_charges_margin'
+        record = dict(owner=self.owner, owner_model=self.model)
+        for margin, impact in ((-.4, '$9.1B of extra debt'), (.4, '$10.8B of net cash flow')):
+            with self.subTest(margin=margin):
+                plan = copy.deepcopy(self.p)
+                plan['counterfactuals'][key]['ebit_margins'] = [margin]+[.28]*9
+                result = pipeline._evaluate(plan)
+                text, calc = decision_link.render(plan,result,record,{'S4'})
+                flags = dict(decision_link.issues(plan,result,dict(record,economic_link=calc)))
+                self.assertIn(impact+' before purchase', flags['opening balance/'+key])
+                self.assertIn(flags['opening balance/'+key], text)
+                if margin < 0:
+                    self.assertIn('$2.4B', flags['interim funding/'+key])
                 self.assertEqual(calc['governing'],self.control['governing'])
 
     def test_delivery_catches_one_cent_and_same_id_reason(self):

@@ -5,6 +5,16 @@ Use this offline workflow when the opening includes a computed owner return
 frozen edition and its parent private. Use a separate reviewer for each
 calculation and verify their identity and independence outside the software.
 
+Keep the original summary, analyst inputs and manuscript together. The
+evaluator, backtest and refresh planner also check these files for signs of
+a computed owner decision. Removing the presentation or decision fields
+cannot restore the analyst's illustrative entry prices. Only an abstention
+can be recorded for an initiation without a cleared panel.
+For an older packet without a computed owner decision, the backtest checks
+the available model and quote dates and the sources cited by the manuscript
+and model against the issue day. Preserve the original timestamp separately
+to resolve publication order within a day.
+
 ## 1. Assign the reader
 
 Run from a private working directory outside the edition. Substitute the
@@ -79,7 +89,16 @@ lost or reversed dispute direction, also triggers a hold. Differences over
 either resale (one-cent minimum) can expose offsetting errors even if the
 totals agree. The wider sale band permits different splits between cash
 distributions and resale proceeds while retaining the tighter checks on
-return and entry. These review thresholds leave exact engine replay intact.
+return and entry.
+
+Check each year's per-share differences under `market_dividends/1`,
+`hurdle_dividends/1` and the following years. For each trial the evaluator
+discounts these differences at the model's return for that trial and totals
+increases and decreases separately. The smaller absolute total measures
+the cash shifted between years. A shift over 3% of the quote or the
+unbuffered hurdle price, respectively, with a one-cent minimum, needs
+reconciliation even if the total present value is unchanged. These review
+thresholds leave exact engine replay intact.
 Preserve disagreements and explain them in the grades. A new edition needs
 fresh assignments and calculations.
 

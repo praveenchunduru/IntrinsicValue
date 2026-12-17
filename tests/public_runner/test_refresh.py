@@ -93,6 +93,21 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(result['action'], 'annual_rebuild')
             self.assertEqual(len(result['triggers']), 2)
 
+    def test_missing_link_cannot_restore_illustrative_entries(self):
+        event = dict(kind='price', published='2024-01-16', source='Close', price=91)
+        self.assertEqual(self.plan(event)['action'], 'price_review')
+        for marker in ('owner_model', 'decision_path', 'payout_comparison', 'presentation', 'research'):
+            with self.subTest(marker=marker):
+                self.record[marker] = None
+                self.save()
+                with self.assertRaisesRegex(ValueError, 'Missing computed owner decision'):
+                    self.plan(event)
+                del self.record[marker]
+        self.save()
+        (self.packet / 'memo.md').write_text('Owner return and entry price withheld pending a reconciliation')
+        with self.assertRaisesRegex(ValueError, 'Missing computed owner decision'):
+            self.plan(event)
+
     def test_no_lookahead_mismatched_or_undocumented_events(self):
         event = dict(kind='results', published='2024-01-20', source='Filing')
         for change in [dict(published='2024-02-01'), dict(published='2024-01-01'),
@@ -131,6 +146,32 @@ class RefreshTests(unittest.TestCase):
         self.save()
         with self.assertRaises(ValueError):
             self.plan()
+
+    def test_legacy_call_cannot_use_a_later_valuation_quote_or_filing(self):
+        for name in ('assumptions.json', 'valuation.json', 'input-map.json'):
+            (self.packet / name).write_text('{}')
+        memo = self.packet / 'memo.md'
+        memo.write_text('Year-end sales rose 15% [S1].')
+        source = dict(id='S1', kind='sec_filing', published_at='2023-12-31')
+        register = self.packet / 'sources.json'
+        register.write_text(json.dumps([source]))
+        args = dict(ticker='TEST', issuer='ID-1', call='buy')
+        self.assertEqual(edition_decision(self.packet, **args)['issued'], '2024-01-01')
+        future = '2025-01-01'
+        for name, data in [('valuation', dict(valuation_date=future)),
+                           ('assumptions', dict(input_dates=dict(market_price=dict(observed_at=future)))),
+                           ('sources', [dict(source, published_at=future)])]:
+            path = self.packet / (name + '.json')
+            old = path.read_bytes()
+            path.write_text(json.dumps(data))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'unavailable'):
+                edition_decision(self.packet, **args)
+            path.write_bytes(old)
+        memo.write_text('Year-end sales rose 15%.')
+        (self.packet / 'assumptions.json').write_text(json.dumps(dict(source_refs=dict(revenue=['S1']))))
+        register.write_text(json.dumps([dict(source, published_at=future)]))
+        with self.assertRaisesRegex(ValueError, 'Cited evidence'):
+            edition_decision(self.packet, **args)
 
     def test_explicit_call_binds_the_original_edition_and_never_infers_from_prose(self):
         for name in ('memo.md', 'assumptions.json', 'sources.json', 'valuation.json', 'input-map.json'):

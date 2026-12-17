@@ -260,6 +260,28 @@ def compare(folder, sheet, record, result):
         gaps[key] = work[key] - row[source]
         if abs(gaps[key]) > max(.01, abs(row[source]) * .25):
             outside.append(key)
+    # Detect offsetting changes between years, separately from a net shift
+    # between dividends and resale. Use the model's discount rate for both paths.
+    years = work['years']
+    market = [r['dividend'] for r in record['economic_link']['years'][:years]]
+    for key, model, rate, sale in (
+            ('market_dividends', market, row['irr'], row['sale']),
+            ('hurdle_dividends', row['ceiling_dividends'], record['owner']['hurdle'], row['ceiling_sale'])):
+        if (not isinstance(model, list) or len(model) != years
+                or not all(ev.finite(d) and d >= 0 for d in model)):
+            raise ValueError('Missing or invalid annual model distributions')
+        changes = []
+        value = sale / (1 + rate)**years
+        for year, (actual, expected_cash) in enumerate(zip(work[key], model), 1):
+            delta = actual - expected_cash
+            gaps[f'{key}/{year}'] = delta
+            factor = (1 + rate)**year
+            value += expected_cash / factor
+            changes.append(delta / factor)
+        # Count the dollars moved just once, regardless of the years involved.
+        moved = min(math.fsum(max(0, d) for d in changes), math.fsum(max(0, -d) for d in changes))
+        if moved > max(.01, value * .03):
+            outside.append(key)
     # Even a small difference can change the decision or reverse the operating challenge.
     for key, threshold in (('entry', result['market_price']), ('annual_return', record['owner']['hurdle'])):
         if (work[key] >= threshold) != (expected[key] >= threshold) and key not in outside:

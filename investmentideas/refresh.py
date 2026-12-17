@@ -11,6 +11,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 
+from .edition_format import requires_owner_link
 from .memo_standard import score_forecasts
 
 
@@ -20,7 +21,7 @@ def _price(value):
     return Decimal(str(value))
 
 
-def _trigger(event, owner, record):
+def _trigger(event, owner, record, linked):
     kind = event['kind']
     if kind == 'filing':
         form = event['form'].strip().upper().removesuffix('/A')
@@ -44,8 +45,10 @@ def _trigger(event, owner, record):
         return 'price_review'
     # A withheld linked table must never fall back to analyst illustrations.
     # Preserve the original receipt format only for pre-link editions.
-    if 'economic_link' in record or record.get('presentation') in (2, 3):
-        link = record.get('economic_link')
+    if linked:
+        if 'economic_link' not in record:
+            raise ValueError('Missing computed owner decision. Restore the original edition')
+        link = record['economic_link']
         if link is None:
             return None
         try:
@@ -86,12 +89,13 @@ def plan_refresh(packet, *, as_of, updates=None):
             or not all(isinstance(updates.get(k, []), list) for k in ('events', 'observations'))):
         raise ValueError('Supply this ticker and optional events and observations arrays')
 
+    linked = requires_owner_link(packet, record)
     triggers = []
     for event in updates.get('events', []):
         if (not isinstance(event['source'], str) or not event['source'].strip()
                 or not issued < date.fromisoformat(event['published']) <= cutoff):
             raise ValueError('Each event needs a source and a publication after issue through as-of')
-        review = _trigger(event, owner, record)
+        review = _trigger(event, owner, record, linked)
         if review:
             triggers.append(dict(event, review=review))
 

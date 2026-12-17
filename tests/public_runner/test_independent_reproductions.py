@@ -176,6 +176,35 @@ class Attacks(unittest.TestCase):
             issues = unresolved(report_eval.evaluate(directory,'operating'))
             self.assertIn(('evidence','reader package' if target=='history' else 'uncertainties'),issues)
 
+    def test_regenerated_html_cannot_rewrite_argument_or_source_links(self):
+        from investmentideas.initiation_charts import render
+        directory, report = initiation.build(self.t.folder,self.t.prepare(),self.draft)
+        result = fixture.read(directory/'valuation.json')
+        trace = fixture.read(directory/'input-map.json')
+        record = fixture.read(directory/'standard.json')
+        body = (directory/'memo.md').read_text()
+        issue = ('evidence','manuscript replay')
+        self.assertNotIn(issue, unresolved(report))
+        for target in ('argument','sources','findings','insert'):
+            data = copy.deepcopy(record)
+            text = body
+            if target=='argument':
+                text = text.replace(self.draft['sections'][0]['paragraphs'][0], 'Enter at $243.33 [S4].', 1)
+            elif target=='sources':
+                text = text.replace('### Underlying research', '### Fabricated research', 1)
+            elif target=='findings':
+                data['findings'][0]['confidence'] = 'certain'
+            else:
+                text = text.replace('## Supporting studies', 'Revised entry $243.33.\n\n## Supporting studies',1)
+            with self.subTest(target=target):
+                self.assertTrue(text!=body or data!=record)
+                (directory/'standard.json').write_text(json.dumps(data))
+                (directory/'memo.md').write_text(text)
+                (directory/'memo.html').write_text(render(text,trace,result,self.draft['sections']))
+                issues = unresolved(report_eval.evaluate(directory,'operating'))
+                self.assertNotIn(('evidence','reader HTML'),issues)
+                self.assertIn(issue,issues)
+
     def test_regenerated_html_cannot_substitute_cash_or_forecast_rows(self):
         from investmentideas.initiation_charts import render
         draft = dict(self.draft, forecasts=self.t.draft()['forecasts'])

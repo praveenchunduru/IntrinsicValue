@@ -100,13 +100,27 @@ def _dispute_label(key):
     return key.replace('_',' ').capitalize().replace('|',' ')
 
 
-def _dispute_financing(calc, currency):
+def _dispute_financing(calc, plan, result):
     """Use the same ten-year financing conditions in the decision and the review."""
-    amount = memo_style.Style(currency).amount
+    from . import balance_roll
+    amount = memo_style.Style(plan['currency']).amount
     for key, alt in calc['disputes'].items():
         if alt is None:
             continue
         label = _dispute_label(key)
+        case = result['counterfactuals'][key]
+        for reason in balance_roll.issues(plan,case):
+            bridge = balance_roll.estimate(plan,case)
+            # Report a shared stale balance once. Separate a dispute only
+            # when it changes the opening cash roll or crosses a review limit.
+            if (bridge['elapsed_cash'] == calc['bridge']['elapsed_cash']
+                    and reason in balance_roll.issues(plan,result['scenarios']['base'])):
+                continue
+            if bridge['incremental_debt']:
+                impact = f"requires {amount(bridge['incremental_debt'])} of extra debt"
+            else:
+                impact = f"implies {amount(bridge['elapsed_cash'])} of net cash flow"
+            yield 'opening balance/'+key, f"{label} {impact} before purchase. {reason}"
         if alt['funding']>0:
             yield 'financing/'+key, (
                 f"{label} requires {amount(alt['funding'])} in new equity over ten years at the quote. "
@@ -130,7 +144,7 @@ def issues(plan, result, record):
         yield 'financing','Verify the timing and terms of external equity or a distribution cut before relying on either path.'
     if calc['interim']>.01 or calc['policy_test']['interim']>.01:
         yield 'interim funding','Verify temporary liquidity, its cost and covenants before netting later receipts against earlier deficits.'
-    yield from _dispute_financing(calc,plan['currency'])
+    yield from _dispute_financing(calc,plan,result)
     if any(d is None for d in calc['disputes'].values()):
         yield 'dispute','Resolve the missing resale test for an operating dispute.'
     if calc['governing_years']!=10:
@@ -237,7 +251,7 @@ def render(plan, result, record, primary, sources=()):
             else:
                 grid.append(f'| {label} | Unresolved | Withheld |')
         lines.append('\n'.join(grid))
-        financing = [note for _,note in _dispute_financing(calc,owner['currency'])]
+        financing = [note for _,note in _dispute_financing(calc,plan,result)]
         if financing:
             lines.extend(['**Dispute financing.**', '\n'.join('- '+note for note in financing)])
     scenario = calc['policy_test']
