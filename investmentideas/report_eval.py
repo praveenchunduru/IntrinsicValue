@@ -108,7 +108,10 @@ def snapshot(folder, family, manuscript):
         from . import research
         if receipt.stat().st_size>research.MAX_DOCUMENT_BYTES:
             raise ValueError('Supply receipt exceeds the archive size limit')
-    names = FILES + (REPORT_FILES if manuscript == 'report.md' else ())
+    extras = ('annual-comparisons.json','memo.html','owner.json','analyst.json','forecast-ledger.json','input-map.json','report.html')
+    if any((folder / name).is_symlink() for name in extras):
+        raise ValueError('Reader files must be local')
+    names = FILES + extras + (REPORT_FILES if manuscript == 'report.md' else ())
     files = [(name, hashlib.sha256((folder / name).read_bytes()).hexdigest())
              for name in names if (folder / name).is_file()]
     if (folder / 'state.json').is_file():
@@ -228,10 +231,15 @@ def score(rows,body,grade_sheet,digest,check):
     by_id={x.get('id'):x for x in items}
     if len(items)!=len(by_id) or not set(by_id)<={r['id'] for r in rows}:
         raise ValueError('Duplicate or unknown grade ID')
+    def words(text):
+        # Ignore serial numbers, source IDs, punctuation and invisible characters.
+        text=re.sub(r'\b[a-z]{1,4}\d+\b',' ',reviewer_id(text))
+        return ' '.join(re.findall(r'[^\W\d_]+',text))
+
     domains={}
     missing=[]
-    receipts=set()
-    anchors=set()
+    anchors=[]
+    templates=set()
     for r in rows:
         key=r['id']
         entry=by_id.get(key,{})
@@ -241,16 +249,28 @@ def score(rows,body,grade_sheet,digest,check):
         if value is not None and not isinstance(value,str):
             raise ValueError('Expected a text grade for '+key)
         anchor,note=entry.get('anchor',''),entry.get('note','')
-        if not (value in ('met','partial','fail','na') and isinstance(note,str) and len(reviewer_id(note))>=12
-                and isinstance(anchor,str) and 10<=len(reviewer_id(anchor)) and len(anchor.strip())<=200 and anchor in body):
+        excerpt=reviewer_id(anchor)
+        supported=(value in ('met','partial','fail','na') and isinstance(anchor,str)
+                   and 40<=len(excerpt) and len(anchor)<=200 and anchor in body)
+        if supported:
+            # A sliding window over one passage is still one piece of evidence.
+            # Compare runs of eight characters to catch copies elsewhere, too.
+            runs={excerpt[i:i+8] for i in range(len(excerpt)-7)}
+            supported=all(3*len(runs & prior)<2*min(len(runs),len(prior)) for prior in anchors)
+            if supported:
+                anchors.append(runs)
+        check('judge',key,supported,'Quote a distinct 40–200 character passage from the manuscript')
+        # Repeating the prompt or the quotation is not an independent explanation.
+        template=' '+words(note)+' '
+        for copied in (r['question'],r['pass'],r['trap'],r['domain'],anchor):
+            template=template.replace(' '+words(copied)+' ',' ')
+        template=template.strip()
+        explained=len(template)>=12 and template not in templates
+        check('judge',key,explained,'Explain this criterion in your own words without reusing a template')
+        templates.add(template)
+        if not supported or not explained:
             missing.append(key)
             value='unverified'
-        if value != 'unverified':
-            anchors.add(reviewer_id(anchor))
-        if value in ('met','na'):
-            receipt = tuple(reviewer_id(x) for x in (anchor, note))
-            check('judge',key,receipt not in receipts,'Duplicate evidence and rationale. Explain this criterion separately.')
-            receipts.add(receipt)
         counts=domains.setdefault(r['domain'],Counter())
         counts[value]+=1
         if r['critical']:
@@ -260,7 +280,7 @@ def score(rows,body,grade_sheet,digest,check):
     check('judge','passages',len(anchors)>1 or len(domains)==1,
           'A single passage cannot support an entire multi-domain review')
     for domain,counts in domains.items():
-        check('judge',domain,counts['met']>0,'A domain cannot be waived in full')
+        check('judge',domain,counts['na']!=sum(counts.values()),'A domain cannot be waived in full')
     return {'status':'partial' if missing else 'recorded','missing':missing,
             'distribution':dict(sum(domains.values(),Counter())),'domains':domains}
 
@@ -348,6 +368,90 @@ def _model_refs(node, bound=False):
         yield node
 
 
+def _independent_numbers(sheet, record, result, folder=None, *, details=None):
+    """A grade sheet alone cannot establish an earlier calculation."""
+    from . import blind_review
+    if folder is None:
+        return False
+    try:
+        comparison = blind_review.compare(Path(folder), sheet, record, result)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+        return False
+    if details is not None:
+        details['rebuild'] = comparison
+    return not comparison['unresolved']
+
+
+def _printed_evidence(raw, parts):
+    """Match whole tables in the evidence, including their final row and unique headers."""
+    evidence = raw.partition('\n## Evidence\n')[2].partition('\n## ')[0]
+    block = '\n\n' + '\n\n'.join(parts) + '\n\n'
+    headers = [part.partition('\n')[0] for part in parts if part.startswith('|')]
+    return (('\n'+evidence+'\n').count(block)==1
+            and all(raw.count('\n'+header+'\n')==1 for header in headers))
+
+
+def _reader_checks(folder, plan, result, sources, record, check):
+    """Reconstruct the reader's opening and HTML, independently of the saved grade."""
+    from . import initiation, initiation_charts
+    try:
+        raw = (folder/'memo.md').read_text(encoding='utf-8')
+        draft = load(folder,'analyst.json',{})
+        trace = load(folder,'input-map.json',{})
+        from . import research_inputs
+        a = record.get('asset_review')
+        asset = dict(folder=folder,analyst=a['analyst'],rationale=a['rationale'],evidence=a['evidence']) if a else None
+        actual = research_inputs.trace(plan,result,sources,asset_review=asset,
+                         receipt=load(folder,'annual-comparisons.json',{}))
+        if trace!=actual:
+            raise ValueError('Historical series, input map or case order changed')
+        html = initiation_charts.render(raw, trace, result, draft['sections'])
+        check('evidence','reader HTML',(folder/'memo.html').read_bytes()==html.encode('utf-8'),
+              'HTML is missing or differs from the frozen manuscript and exhibits')
+        forecasts = initiation._dated_forecasts(draft,record['issued_on'])
+        forecast_lines = initiation._forecast_evidence(result,forecasts,record['issued_on'])
+        check('evidence','forecast ledger',
+              load(folder,'forecast-ledger.json',None)==record['forecasts']==forecasts
+              and _printed_evidence(raw,forecast_lines),
+              'Reconcile the printed scenarios and forecasts with the valuation and dated ledger')
+        owner = load(folder,'owner.json',{})
+        policy = {k:record['owner'][k] for k in ('hurdle','margin_of_safety')}
+        data = dict(plan=plan,result=result,sources=sources,policy=policy,trace=trace,
+                    state={'ticker':record['ticker']},thesis=load(folder,'thesis.json',{}))
+        rebuilt = initiation._owner(data,draft,{s['id'] for s in sources})
+        if owner!=rebuilt or owner['owner']!=record['owner']:
+            raise ValueError('Owner path or policy differs from its source')
+        expected, lines = initiation._opening(data,draft,rebuilt)
+        for row in trace['cruxes']:
+            case = result['counterfactuals'][row['case']]
+            start = result['scenarios']['base']['per_share_value']
+            end = case['per_share_value']
+            if (not close(row['base'],start) or not close(row['per_share_value'],end)
+                    or not close(row['delta'],end-start)):
+                raise ValueError('Dispute values do not match the model')
+        lead = raw.split('\n## ',1)[0].strip()
+        if lead!='\n\n'.join(x for x in lines if x).strip():
+            raise ValueError('The printed decision differs from the operating comparison')
+        for key in ('economic_link','owner_model','payout_comparison','decision_path','presentation','verdicts',
+                    'thesis','market_belief','falsifier','why_different','risk_summary'):
+            if record.get(key)!=expected.get(key):
+                raise ValueError('Printed decision changed. Check '+key)
+        if expected.get('economic_link') and not _printed_evidence(raw,initiation._sale_evidence(plan,expected)):
+            raise ValueError('The resale assumptions, payout sensitivity or annual cash ledger changed')
+        initiation._argument(data,draft,expected,lines)
+        if record.get('unmatched_inputs')!=expected.get('unmatched_inputs'):
+            raise ValueError('Unmatched inputs changed')
+        limits = record['limits']
+        box = '### What remains uncertain\n\n'+'\n'.join('- '+x for x in limits)
+        check('evidence','uncertainties',limits==initiation._limits(data,draft,rebuilt,record)
+              and (not limits or raw.count(box)==1), 'Restore all stated limits in the evidence')
+        return expected['economic_link'] is not None
+    except (ValueError, TypeError, OSError, AttributeError, KeyError, IndexError, ArithmeticError) as error:
+        check('evidence','reader package',False,'Cannot replay the reader package. '+str(error)[:200])
+        return False
+
+
+
 def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,*,require_ready=False):
     """The decision applies only to the files read here. No threshold averaging."""
     folder=Path(folder)
@@ -423,6 +527,9 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
             if plan:
                 from .valuation import evaluate as calculate
                 rebuilt=calculate(plan)
+                for name, row in rebuilt.get('funding_requirement',{}).items():
+                    check('model','funding/'+name,False,
+                          f"Cash trough {row['trough']:,.2f} in {row['year']}. Verify liquidity, costs and dilution.")
                 for group in ('scenarios','counterfactuals'):
                     check('replay',group,set(rebuilt.get(group,{}))==set(result.get(group,{})),'Case inventory differs')
                     for key,item in rebuilt.get(group,{}).items():
@@ -441,7 +548,9 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
             if state.get('strategy_selection') is not None:
                 check('strategy','source',selected==state['strategy_selection'],'Exported choice disagrees with the run')
             valid=strategy.selection('STRATEGY '+json.dumps(selected),primary)
-            check('strategy','choice',bool(valid),'No primary-evidence-linked choice and competing explanation')
+            strict = require_ready or (folder/'analyst.json').is_file()
+            check('strategy','choice',bool(valid) and (not strict or strategy.paired(valid,plan['valuation_date'])),
+                  'Supply primary evidence and paired, dated predictions for the competing explanations')
             effects=strategy_effects.trace(valid,result,primary)
             check('strategy','tests',bool(effects),'No measurable strategic test. Keep the investment question open.')
             for row in effects:
@@ -493,10 +602,39 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
                   (method=='external studies' and not missing and
                    len({mapping[k] for k in fieldwork.CORE})==len(fieldwork.CORE)),
                   'Use separate supported studies or sourced findings for the core topics. Missing: '+', '.join(sorted(missing)))
+        if isinstance(record,dict) and record.get('operating_checks'):
+            from . import operating_checks
+            for issue in operating_checks.issues(record['operating_checks'],sources,plan['valuation_date'],folder=folder,currency=plan['currency']):
+                check('evidence','operating inputs',False,issue)
         if isinstance(record,dict) and ('presentation' in record or 'research' in record or '| Annual return | Entry after ' in body):
             from .owner_evidence import verify_opening
-            check('standard','decision table',record.get('presentation') in (2,3) and verify_opening(body,record,result),
-                  'Check the operating range and owner comparison on the decision page')
+            from . import investment_studies
+            try:
+                investment_studies._evidence(plan,result,sources)
+            except (KeyError, IndexError, ValueError, TypeError, AttributeError, ArithmeticError) as error:
+                check('evidence','quote and operating inputs',False,'Reconcile the quote and operating evidence. '+str(error))
+            receipt = record.get('research')
+            if isinstance(receipt,dict) and receipt.get('gaps'):
+                check('evidence','withheld studies',False,'Resolve the omissions listed under limits of the operating evidence')
+            from . import decision_link, forecast_binding, funding_scope
+            for key, reason in forecast_binding.issues(plan,result,sources):
+                check('forecast',key,False,reason)
+            for reason in funding_scope.claim_issues(plan,result,sources):
+                check('risk','unreconciled claim',False,reason)
+            linked = _reader_checks(folder,plan,result,sources,record,check)
+            if linked:
+                for key, reason in decision_link.issues(plan,result,record):
+                    check('owner',key,False,reason)
+            if linked and grade_sheet is not None:
+                matched = _independent_numbers(grade_sheet,record,result,folder,details=details)
+                check('judge','independent calculation','rebuild' in details,
+                      'Verify the assigned reviewer, sealed calculation and separate coordinator receipts')
+                if 'rebuild' in details:
+                    check('review','rebuild differences',matched,
+                          'Reconcile the sealed review with the model for '+', '.join(details['rebuild']['unresolved']))
+            check('standard','decision table',linked and record.get('presentation') in (2,3)
+                  and verify_opening(body,record,result),
+                  'Reconcile the sale, earnings, financing and dividends to the operating forecast before using owner returns')
         if isinstance(record,dict) and 'asset_review' in record:
             from .research_inputs import nonoperating_bound
             try:
@@ -564,6 +702,7 @@ def main():
     p.add_argument('--manuscript',choices=['memo.md','report.md'],default='memo.md')
     p.add_argument('--grades',type=Path)
     p.add_argument('--sheet',action='store_true',help='Create a blank anchored review form on stdout')
+    p.add_argument('--reveal',type=Path,help='Include the previously committed rebuild on a linked review form')
     p.add_argument('--require-ready',action='store_true',help='Return 2 when any item remains open')
     args=p.parse_args()
     try:
@@ -572,12 +711,25 @@ def main():
                 raise ValueError('Generate the blank sheet separately from evaluation')
             form=dict(snapshot=snapshot(args.folder,args.family,args.manuscript),author='',reviewer='',
                       grades=[dict(r,grade='',anchor='',note='') for r in criteria()])
+            record = load(args.folder,'standard.json',{})
+            if record.get('economic_link'):
+                from . import blind_review
+                if not args.reveal:
+                    raise ValueError('Use investmentideas.blind_review before sharing the memo, then --sheet --reveal FILE')
+                proof = blind_review.reveal(args.folder,json.loads(args.reveal.read_text(encoding='utf-8')))
+                if proof['snapshot'] != form['snapshot']:
+                    raise ValueError('Rebuild requires this exact operating memo')
+                form.update(proof)
+            elif args.reveal:
+                raise ValueError('Only linked editions have a sealed owner calculation')
             print(json.dumps(form,indent=2,ensure_ascii=False))
             return
+        if args.reveal:
+            raise ValueError('Use --reveal with --sheet')
         sheet=json.loads(args.grades.read_text(encoding='utf-8')) if args.grades else None
         out=evaluate(args.folder,args.family,args.manuscript,sheet,require_ready=args.require_ready)
         jev_review.run(args,out,criteria(),sheet,snapshot)
-    except (OSError,ValueError,TypeError,AttributeError) as e:
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,ArithmeticError) as e:
         p.error(str(e))
     print(json.dumps(out,indent=2,ensure_ascii=False))
     if args.require_ready and out['decision']=='hold':

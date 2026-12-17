@@ -18,7 +18,7 @@ def inputs(years=10, price=32, timing=True):
     sources = [
         dict(id='S1', kind='sec_facts', source_tier='regulatory_primary',
              data=dict(metadata=dict(cik=32), selection=dict(as_of='2026-03-31'), historical_baseline=dict(rows=rows))),
-        dict(id='S2', kind='sec_filing', source_tier='issuer_primary'),
+        dict(id='S2', kind='sec_filing', published_on='2026-02-16', source_tier='issuer_primary'),
         dict(id='S3', kind='market_snapshot', data=dict(regularMarketPrice=price, currency='USD',
                                                         quote_observed_at_utc='2026-03-31'))]
     return p, sources

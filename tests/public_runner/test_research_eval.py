@@ -7,6 +7,7 @@ import unittest
 
 from investmentideas import (capital_paths as paths, decision_memo, pipeline,
                              report_eval as ev, strategy, strategy_effects as effects)
+from tests.public_runner import rubric_fixture
 from tools import deliver_memos
 
 
@@ -121,8 +122,7 @@ class PackageTests(unittest.TestCase):
         self.assertGreaterEqual(len(rows),80)
         self.assertGreaterEqual(len({x['domain'] for x in rows}),14)
         test=ev.evaluate(self.folder,'operating')
-        answers=[dict(id=r['id'],grade='met',anchor=self.memo[60*i:60*i+55],
-                      note='Synthetic positive control for '+r['id']) for i,r in enumerate(rows)]
+        answers=rubric_fixture.grades(self.memo)
         sheet=dict(snapshot=test['snapshot'],author='A',reviewer='B',grades=answers)
         self.assertEqual(ev.evaluate(self.folder,'operating',grade_sheet=sheet)['decision'],
                          'eligible for editorial review')

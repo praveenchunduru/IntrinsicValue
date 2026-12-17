@@ -14,7 +14,7 @@ class JointOffsetTests(unittest.TestCase):
         self.plan.update(valuation_date='2026-10-05', market_price=17,
                          input_dates={'market_price': {'observed_at': '2026-10-05'}},
                          counterfactuals={'qualification': {'ebit_margins': [.20, .1975, .20, .20, .20]}})
-        self.sources = [dict(id=sid, source_tier='issuer_primary') for sid in ('S4', 'S5')]
+        self.sources = [dict(id=sid, source_tier='issuer_primary', published_on='2026-10-05') for sid in ('S4', 'S5')]
 
     def review(self, expected, name='cancellations'):
         record = risk()

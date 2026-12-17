@@ -19,7 +19,7 @@ import shutil
 import time
 from urllib.request import Request, urlopen
 
-from . import base_rates, consensus, core, decision_memo, memo_style, strategy, strategy_effects
+from . import base_rates, consensus, core, decision_memo, forecast_binding, memo_style, strategy, strategy_effects
 from .costs import cost_summary
 from .analytics import annual_metrics
 from .fundamentals import yahoo_financials
@@ -116,6 +116,15 @@ Start from the COMPUTED FROM REPORTED FILINGS tables: year-1 growth, gross and o
 expense levels, tax rate and capital intensity begin at the reported history and year to date, and
 each departure needs evidence in scenario_rationales. The reported fiscal quarters give the latest
 growth, margin, inventory and deferred revenue, the run-rate the first forecast years start from.
+Initiation review flags base drivers outside the bear and bull range. Update the rationale on revision.
+For base margins above the reported annual peak, base sales growth above the 75th percentile at
+3, 5 or 10 years, or material exposure to country risk, include the applicable forecast_evidence
+records keyed by peak_margin, growth or country_risk. Each record has source_ref (S#), observation
+(an exact passage of at least 30 characters from a primary excerpt, with the metric, number and unit)
+and mechanism (at least 40 characters and seven distinct words on that metric, explaining why the
+forecast or the exclusion of a separate country premium is warranted). Leave unsupported records
+out. Python flags country or peak tests moving value by more than 5% for initiation review.
+These checks leave the valuation unchanged.
 Use 10 forecast years, the same horizon in all scenarios. The base case is the headline value and
 must be written as the expected path; bear and bull are stress cases without probabilities (give
 probability 0, 1 and 0; Python sets them). Never cite frequencies, base rates or historical patterns
@@ -126,7 +135,7 @@ scenario wacc and terminal_growth.
 Write each rationale in one or two short sentences: the evidence [S#] and the direction of each
 departure. Do not restate forecast input figures (growth rates, margins, expense shares, tax rate,
 sales-to-capital); Python prints them beside the text. Do not reproduce historical actuals, cash/debt
-reconciliations, source passages, calculated cashflows or valuation targets: Python
+reconciliations, source passages outside forecast_evidence, calculated cashflows or valuation targets: Python
 locks reported inputs and independently computes the outputs.
 The unlevered operating-company model uses GAAP EBIT less operating taxes and
 incremental revenue / sales-to-capital reinvestment. Maintenance investment offsets
@@ -486,9 +495,9 @@ PYTHON_OWNED_PLAN_FIELDS = {'plan': ('assumptions_label',), 'plan_conventions': 
                             'scenario': ('probability','terminal_roic','terminal_roic_basis','sales_to_capital_path',
                                          'rnd_share_path','rnd_basis')}
 # Model-owned plan text and diagnostics: they change computed sections but no forecast input.
-MODEL_TEXT_FIELDS = ('scenario_rationales','monitoring','margin_continuity_basis','capital_efficiency_basis',
+MODEL_TEXT_FIELDS = ('scenario_rationales','forecast_evidence','monitoring','margin_continuity_basis','capital_efficiency_basis',
                      'calibration_comparisons','counterfactuals','repurchase_tests')
-PROPOSAL_FIELDS = ('assumptions_label','scenario_rationales','scenarios','operating_model','discount_rate','monitoring',
+PROPOSAL_FIELDS = ('assumptions_label','scenario_rationales','forecast_evidence','scenarios','operating_model','discount_rate','monitoring',
                    'counterfactuals','calibration_comparisons','forecast_periods','repurchase_tests',
                    'margin_continuity_basis','capital_efficiency_basis','valuation_timing')
 
@@ -968,6 +977,7 @@ def _lock_and_value(candidate, state, *, apply_conventions=True, prior=None):
         result['reinvestment_continuity']=reinvestment_continuity(locked,result)
     if prior and 'cost_path_continuity' in result:
         result['cost_path_continuity']=cost_path_continuity(locked,result)
+    forecast_binding.capture(locked, state['sources'], prior[0] if prior else None)
     return locked,changes,result
 
 
@@ -1314,7 +1324,7 @@ def attach_diagnostics(plan, result):
     costs=cost_path_continuity(plan,result)
     if costs:
         result['cost_path_continuity']=costs
-    # Published sales-growth base rates: printed for the reader and the models, never a gate.
+    # Base rates never change the forecast. Initiations separately check evidence for upper-quartile growth.
     rates=base_rates.compare(plan,result)
     if rates:
         result['base_rates']=rates
@@ -2131,7 +2141,7 @@ def _workflow_contract():
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py','credit_files.py',
                              'cash_record.py','investment_studies.py','fieldwork.py','editorial.py','owner_evidence.py',
-                             'owner_activity.py','operating_checks.py',
+                             'owner_activity.py','operating_checks.py','forecast_binding.py',
                              'macro.py','consensus.py','decision_memo.py','strategy.py','competition.py','competition_sources.py','constraints.py','risk_package.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
                 if (root/name).is_file()})}
 
@@ -7997,6 +8007,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
             supplied['counterfactuals']=copy.deepcopy(state['requested_counterfactuals'])
         _validate_plan_sources(supplied,state['sources'])
         state['valuation']=_evaluate(supplied)
+        forecast_binding.capture(supplied, state['sources'], state.get('plan'))
         state['plan']=supplied
         state['provided_forecast_digest']=_digest(forecast_plan)
         state.setdefault('forecast_history',[]).append({'sha256':_digest(forecast_plan),
@@ -8539,7 +8550,7 @@ def _run(folder,ticker,key,easy,strong,budget,evidence,progress,max_revisions,re
                     # What the memo author receives is the plan that was valued.
                     adjudication={'finding_dispositions':dispositions,
                                   'accepted_proposal':{k:copy.deepcopy(plan[k]) for k in
-                                      ('assumptions_label','scenario_rationales','scenarios','operating_model','discount_rate',
+                                      ('assumptions_label','scenario_rationales','forecast_evidence','scenarios','operating_model','discount_rate',
                                        'margin_continuity_basis','capital_efficiency_basis','valuation_timing','counterfactuals','calibration_comparisons',
                                        'monitoring','repurchase_tests') if k in plan}}
                     if omitted:

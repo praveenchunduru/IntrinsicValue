@@ -58,8 +58,6 @@ def readiness(sources, cutoff):
         gaps.append('Strict review needs dated disclosures from at least two outside participants')
     if not available:
         gaps.append('Supply an observed activity or available product to stress')
-    if not any(row['stage']=='authority' for row in events.values()):
-        gaps.append('Supply a dated regulatory or court record for the operating constraint review')
     return dict(disclosures=len(events), actors=len(actors), observed_or_shipped=available, gaps=gaps)
 
 

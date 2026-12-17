@@ -23,7 +23,8 @@ _CLAIMS = {'net_debt', 'other_equity_claims', 'nonoperating_assets', 'shares_out
 _FINANCIAL = {'wacc', 'terminal_growth', 'terminal_growth_basis', 'discount_rate'}
 _RATIOS = dict(operating_margin='operating_income', gross_margin='gross_profit',
                capital_expenditure_to_revenue='capital_expenditure', stock_compensation_to_revenue='stock_compensation')
-_METRICS = ('revenue_growth', *_RATIOS, 'acquisitions', 'return_on_invested_capital')
+_CASH = ('acquisitions','dividends','repurchases')
+_METRICS = ('revenue_growth', *_RATIOS, *_CASH, 'return_on_invested_capital')
 
 
 def _number(value):
@@ -311,7 +312,7 @@ def _report_rows(history, cutoff):
         year = str(period['fiscal_year'])
         row = dict(fiscal_year_start=period.get('start'), fiscal_year_end=period.get('end'),
                    fiscal_year=year, currency=currency, filings={}, breaks=[], rejected=[])
-        for field in ('revenue', *_RATIOS.values(), 'acquisitions'):
+        for field in ('revenue', *_RATIOS.values(), *_CASH):
             line = annual['lines'].get(field, {})
             if line.get('unit') != currency:
                 continue
@@ -355,7 +356,16 @@ def _screen_baseline(row, rejected):
     return row
 
 
-def _history(plan, catalog, history, gaps):
+def history_receipt(history, as_of):
+    """Only annual comparative observations consumed by trace, never the source file."""
+    if not history or not history.get('cik') or not history.get('annual'):
+        return {}
+    rows = list(_report_rows(history,date.fromisoformat(as_of)))
+    return dict(cik=history['cik'], as_of=as_of, rows=rows)
+
+
+
+def _history(plan, catalog, history, gaps, receipt=None):
     cutoff = _date(plan.get('valuation_date'))
     anchor = (plan.get('input_dates') or {}).get('revenue', {}).get('end_date')
     revenue = (plan.get('actuals') or {}).get('revenue')
@@ -373,6 +383,9 @@ def _history(plan, catalog, history, gaps):
         if (history and source.get('kind') == 'sec_facts' and history.get('cik') and
                 str(history['cik']) == str((data.get('metadata') or {}).get('cik')) and history.get('annual')):
             candidates.append((sid, 'report-inputs/history.json', list(_report_rows(history, cutoff))))
+        elif (receipt and source.get('kind')=='sec_facts' and receipt['as_of']==cutoff.isoformat()
+              and str(receipt['cik'])==str((data.get('metadata') or {}).get('cik'))):
+            candidates.append((sid,'report-inputs/history.json',receipt['rows']))
         baseline = source.get('historical_baseline') or data.get('historical_baseline') or {}
         rows = baseline.get('rows') or []
         if rows and (_date((data.get('selection') or {}).get('as_of')) or cutoff) <= cutoff:
@@ -448,7 +461,7 @@ def _history(plan, catalog, history, gaps):
                     breaks.append(str(y))
             missing = [str(y) for y in range(last-14, last+1) if str(y) not in values]
             record = dict(values=values, dates=dates, sources=[sid], origin=origin, missing_years=missing,
-                          unit=currency if metric == 'acquisitions' else 'fraction', filings=filings,
+                          unit=currency if metric in _CASH else 'fraction', filings=filings,
                           basis_breaks=breaks, ten_years=all(str(y) in values for y in range(last-9, last+1)))
             if metric not in selected or len(values) > len(selected[metric]['values']):
                 selected[metric] = record
@@ -463,7 +476,7 @@ def _history(plan, catalog, history, gaps):
     return selected
 
 
-def trace(plan, result, sources, *, history=None, asset_review=None):
+def trace(plan, result, sources, *, history=None, asset_review=None, receipt=None):
     """Create an offline evidence map without mutating the model.
 
     An optional asset_review supplies the folder and analyst inputs to
@@ -503,7 +516,7 @@ def trace(plan, result, sources, *, history=None, asset_review=None):
     if unresolved:
         gaps.append(f'{len(unresolved)} numerical inputs lack a verified anchor or explicit source link.')
     return dict(inputs=records, unresolved=unresolved, cruxes=_rank(plan, result, monitors, catalog, gaps),
-                history=_history(plan, catalog, history, gaps), gaps=gaps, **review)
+                history=_history(plan, catalog, history, gaps, receipt), gaps=gaps, **review)
 
 
 def prompt_context(record):

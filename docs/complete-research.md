@@ -28,12 +28,11 @@ Both commands are offline. The first lists computed studies, evidence leads, mis
 
 ```sh
 python3 -m investmentideas.report_eval EDITION --family operating --jev-prose --jev-preview > local-preview.json
-python3 -m investmentideas.report_eval EDITION --family operating --sheet > blank.json
 ```
 
 The local preview shows the actual excerpts in two requests. Three questions cover only the opening, including its tables. Can the reader recover the governing return and exit, identify the reconsideration price and explain the economics of one additional sale? Seven questions cover the investment argument for clarity, voice, pace, specificity, causality, decision and disproof. Check flagged passages against the facts. Warnings and classifier results never certify prose. The preview transmits nothing. Never send private text to a public-example reviewer. Live Jev requires separate approval, an exact public digest and a separate spending cap.
 
-Give each independent reader a clean sheet. Preserve the frozen directory, with the same snapshot and separate author and reviewer identities. The 81 anchored questions apply to the entire manuscript including the studies. Check calculations and cite actual passages. A different edition needs a new review.
+For linked owner returns, [collect and seal each calculation](blind-review.md) before sharing the manuscript or preview. Otherwise generate a form with `python3 -m investmentideas.report_eval EDITION --family operating --sheet`. Give each independent reader their own form. Preserve the frozen directory, with the same snapshot and separate author and reviewer identities. The 81 anchored questions apply to the entire manuscript including the studies. Check calculations and cite actual passages. A different edition needs a new review.
 
 ## Reopen inherited findings on an unchanged operating model
 

@@ -12,7 +12,7 @@ import re
 import shutil
 import tempfile
 
-from . import (editorial, fieldwork, core, inputs, memo_standard, owner_evidence, report_eval, research_inputs,
+from . import (decision_link, editorial, fieldwork, core, inputs, memo_standard, owner_evidence, report_eval, research_inputs,
                competition, competition_sources as disclosures, constraints, credit_files, risk_package, risk_review, supply_chain)
 from .report_eval import load
 
@@ -43,6 +43,14 @@ opposing case at an unchanged exit multiple. State which holding period governs.
 Separate a threshold for further research from a condition that reverses the call.
 Preserve gaps. Never claim that a proposed check was performed. Use direct prose,
 one finding per heading, compact paragraphs, no formulas masquerading as analysis.
+Keep the price verdict qualitative. Python owns the numerical sale and return claims.
+Compare stated funding policy and covenants on their separate definitions, including rent.
+Check pending and active rules across sourcing countries, exclusions and the party bearing
+the cost. Reconcile expansion with management examples, local displacement, opening inventory
+and full installed cost. Name the monitoring test capable of changing the decision, estimate
+its per-share effect and compare it to the decision gap. Identify tests that cannot change it.
+Differentiate level and falling excess returns, rate paths and the dates of net debt and shares.
+If alternative cases use different labels, reconcile the actual sales and margin vectors.
 Only cite supplied [S#] evidence, with dates. Separate analyst choices from facts.
 Write ONE JSON object, no other text. Strings must be single lines. Required keys:
 headline, thesis, market_belief, why_different, falsifier (one measurable disproof),
@@ -201,7 +209,7 @@ def prepare(folder, hurdle, margin, *, asset_review=None, competition_sources=No
     leads=fieldwork.leads(sources,plan['valuation_date'],texts)
     studies,archive=fieldwork.automatic(folder,plan,result,sources)
     from . import operating_checks, owner_activity
-    parts = [SPEC, editorial.GUIDE, fieldwork.SPEC, operating_checks.SPEC, owner_activity.SPEC, owner_evidence.SCHEMA,
+    parts = [SPEC, decision_link.SPEC, editorial.GUIDE, fieldwork.SPEC, operating_checks.SPEC, owner_activity.SPEC, owner_evidence.SCHEMA,
              'Calculated tests, separate from the original assumptions.', _encode(studies),
              fieldwork.context(leads),
              'Support each path with primary [S#] references in basis. Include dividends, dilution, EPS and exit rationale.',
@@ -244,35 +252,44 @@ def _opening(data, draft, owner):
     effective = result.get('effective_valuation_date') or result['valuation_date']
     record = dict(ticker=ticker, presentation=2, cruxes=[], findings=[], reported={}, evidence_heading='## Evidence',
                   owner=owner['owner'], verdicts={}, forecasts=[])
-    lines = ['# '+_one(draft['headline']), '**Research draft · independent review pending**',
+    lines = ['# '+_one(draft['headline']), '**Research draft · experimental initiation · independent review pending**',
              f"{name} · {unit} {plan['market_price']:,.2f} on {quote} · DCF as of {effective} · Model dated {plan['valuation_date']}"]
     if not report_eval._quote_day(plan, result):
         lines.append('**The quote and DCF dates do not support a current price comparison.**')
     for key in ('thesis','market_belief','why_different','falsifier'):
         record[key] = _one(draft.get(key,''))
         lines.append(record[key])
+    change = memo_standard.approved_note(data['thesis'], record)
+    if change:
+        lines.append(change)
     record['risk_summary']=_one(draft.get('risk_summary',''))
     if record['risk_summary']:
         lines.append('**Capital at risk.** '+record['risk_summary'])
     for k in ('business','moat','management','price'):
         record['verdicts'][k] = _one(draft.get('verdicts',{}).get(k,''))
-        lines.append('**'+k.title()+'.** '+record['verdicts'][k])
+        if record['verdicts'][k]:
+            lines.append('**'+k.title()+'.** '+record['verdicts'][k])
+    prose = lines[:1]+lines[3:]+[x['title'] for x in draft['sections']]
+    if (any(decision_link._asserted(text) for text in prose)
+            or re.search(r'\d',re.sub(r'\[S\d+\]', '',record['verdicts']['price']))):
+        raise ValueError('Leave numerical investment returns and entry prices to the computed decision table')
     if data['trace']['cruxes']:
-        rows = ['| Dispute | Change per share vs base |','|---|---:|']
+        rows = ['| Dispute | Base | Case | Change per share vs base |','|---|---:|---:|---:|']
         for c in data['trace']['cruxes']:
             label = next((s['title'] for s in draft['sections'] if s.get('case') == c['case']), c['case'])
-            rows.append(f"| {_cell(label)} | {unit} {c['delta']:+,.2f} |")
+            rows.append(f"| {_cell(label)} | {unit} {c['base']:,.2f} | {unit} {c['per_share_value']:,.2f} | {unit} {c['delta']:+,.2f} |")
         lines.extend(['\n'.join(rows),'Each change starts from the same base. The effects can overlap.'])
     if 'decision_path' in draft:
         if not owner['owner']:
             raise ValueError('A later decision still requires the original owner paths')
         record.update(presentation=3, decision_path=draft['decision_path'])
-        lines.append(owner_evidence.study_returns(owner['owner'],draft['decision_path']))
-    elif owner['owner']:
-        lines.append(owner_evidence.range_line(result))
-        lines.append(owner_evidence.decision_table(owner['owner']))
-    else:
-        lines.append('The evidence does not support a complete shareholder return estimate.')
+    if 'owner_model' in draft:
+        record['owner_model'] = draft['owner_model']
+    primary = risk_review._primary(data['sources'], plan['valuation_date'])[1]
+    summary, record['economic_link'] = decision_link.render(plan, result, record, primary, data['sources'])
+    if record['economic_link']:
+        record['payout_comparison'] = decision_link.payout_comparison(plan,result,data['trace']['history'],record)
+    lines.append(summary)
     return record, lines
 
 
@@ -285,7 +302,7 @@ def _argument(data, draft, record, lines):
                 ('title','decisive','unavailable','finding','confidence','sets','changes_if')}
         block = ['## '+item['title'], *map(_one,row.get('paragraphs',[])), item['decisive'],
                  item['unavailable'], _one(row.get('comparison','')), item['finding'],
-                 item['sets']+' *'+item['confidence'].capitalize()+' confidence.*', item['changes_if']]
+                 item['sets']+(' *'+item['confidence'].capitalize()+' confidence.*' if item['confidence'] else ''), item['changes_if']]
         item['sources'] = sorted(set(re.findall(r'\[(S\d+)\]', '\n'.join(block))))
         item['inputs'] = {}
         for pointer in row.get('inputs',[]):
@@ -307,15 +324,67 @@ def _argument(data, draft, record, lines):
             reference_class=_one(first.get('reference_class','')), comparison=_one(first.get('comparison',''))))
 
 
+def _limits(data,draft,owner,record):
+    gaps = list(map(_one, draft.get('limits',[]))) + data['trace']['gaps'] + owner['gaps']
+    gaps=[g.replace('_',' ') if g.startswith('Fewer than ten consecutive recent years') else g for g in gaps]
+    if record.get('unmatched_inputs'):
+        gaps.append('Some analyst input references did not match the model. See standard.json.')
+    return gaps
+
+
+def _sale_evidence(plan, record):
+    """Render the assumptions and annual cash ledger together for independent replay."""
+    rows = ['| Year | Net income | Investment | Cash per share | New equity | Closing shares | EPS |',
+            '|---|---:|---:|---:|---:|---:|---:|']
+    for row in record['economic_link']['years']:
+        rows.append(f"| {row['year']} | {row['income']:,.0f} | {row['investment']:,.0f} | "
+                    f"{row['dividend']:,.2f} | {row['funding']:,.0f} | {row['closing']:,.0f} | {row['eps']:,.2f} |")
+    return decision_link.appendix(plan,record) + [
+        '### The operating forecast behind the sale',
+        'Amounts use whole currency units. Net income deducts after-tax interest from operating '
+        'profit after tax. Each annual dividend uses the opening share count. '
+        'Earnings per share use closing shares after any financing.',
+        '\n'.join(rows)]
+
+
+def _dated_forecasts(draft, dated):
+    forecasts = []
+    for row in draft.get('forecasts',[]):
+        if 'issued' in row and row['issued'] != dated:
+            raise ValueError('The edition cannot backdate or replace a previous forecast')
+        forecasts.append(dict(row,issued=dated))
+    return forecasts
+
+
+def _forecast_evidence(result, forecasts, dated):
+    cases = ['| Operating path | Weight | Value per share |','|---|---:|---:|']
+    cases += [f"| {_cell(key)} | {case['probability']:.1%} | {case['per_share_value']:,.2f} |"
+              for key,case in result['scenarios'].items()]
+    rows = ['| Prediction | Target | Tolerance | Due | Public evidence |','|---|---:|---:|---|---|']
+    for row in forecasts:
+        cells = [row['metric'], str(row['target'])+' '+str(row['unit']),row['tolerance'],row['due'],row['source']]
+        rows.append('| '+' | '.join(map(_cell,cells))+' |')
+    return ['\n'.join(cases), '### What future results would settle',
+            f'Forecasts as of {dated}. Tolerances are absolute and use the target units.', '\n'.join(rows)]
+
+
 def _evidence(data, draft, owner, record, lines):
     lines.append(record['evidence_heading'])
-    lines.append('### The opposing case')
+    if draft.get('opposition_excerpt') or draft.get('opposition_response'):
+        lines.append('### The opposing case')
     for k in ('opposition_excerpt','opposition_response'):
         record[k] = _one(draft.get(k,''))
-        lines.append(('> ' if k.endswith('excerpt') else '')+record[k])
-    if 'decision_path' in record:
-        lines.extend(['### The original forecast for comparison',owner_evidence.range_line(data['result']),
+        if record[k]:
+            lines.append(('> ' if k.endswith('excerpt') else '')+record[k])
+    if record.get('economic_link'):
+        lines.extend(_sale_evidence(data['plan'],record))
+    if owner['owner']:
+        lines.extend(['### The original forecast for comparison', decision_link.illustration(owner['owner'], data['result']),
+                      owner_evidence.range_line(data['result']),
                       owner_evidence.decision_table(owner['owner'])])
+    if 'decision_path' in record:
+        lines.extend(['**Unverified analyst illustration.** The proposed sale and payouts are shown for comparison.',
+                      owner_evidence.study_returns(owner['owner'],record['decision_path'])])
     lines.extend(['### Cash received by one shareholder', owner['markdown']])
     dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
     record['issued_on'] = dated
@@ -325,24 +394,10 @@ def _evidence(data, draft, owner, record, lines):
     for part in risk_package.analyze(data['plan'],data['result'],data['sources'],record,data.get('texts')).values():
         if part['markdown']:
             lines.extend(['### '+part['title'],part['markdown']])
-    scenarios = data['result']['scenarios']
-    rows = ['| Operating path | Weight | Value per share |','|---|---:|---:|']
-    rows += [f"| {_cell(key)} | {case['probability']:.1%} | {case['per_share_value']:,.2f} |"
-             for key,case in scenarios.items()]
-    lines.append('\n'.join(rows))
-    lines.append('### What future results would settle')
-    rows = ['| Prediction | Target | Tolerance | Due | Public evidence |','|---|---:|---:|---|---|']
-    for row in draft.get('forecasts',[]):
-        if 'issued' in row and row['issued'] != dated:
-            raise ValueError('The edition cannot backdate or replace a previous forecast')
-        record['forecasts'].append(dict(row,issued=dated))
-        cells = [row['metric'], str(row['target'])+' '+str(row['unit']),row['tolerance'],row['due'],row['source']]
-        rows.append('| '+' | '.join(map(_cell,cells))+' |')
-    lines.extend([f'Forecasts as of {dated}. Tolerances are absolute and use the target units.', '\n'.join(rows)])
-    gaps = list(map(_one, draft.get('limits',[]))) + data['trace']['gaps'] + owner['gaps']
-    gaps=[g.replace('_',' ') if g.startswith('Fewer than ten consecutive recent years') else g for g in gaps]
-    if record.get('unmatched_inputs'):
-        gaps.append('Some analyst input references did not match the model. See standard.json.')
+    record['forecasts'] = _dated_forecasts(draft,dated)
+    lines.extend(_forecast_evidence(data['result'],record['forecasts'],dated))
+    gaps = _limits(data,draft,owner,record)
+    record['limits'] = gaps
     if gaps:
         lines.extend(['### What remains uncertain', '\n'.join('- '+gap for gap in gaps)])
     receipt = []
@@ -439,7 +494,7 @@ def build(folder, data, draft, *, studies=None, revision=None):
     if any(key in parent_record for key in ('strategy_revision','asset_review','studies')):
         raise ValueError('Rebuild from the original parent and supply all attributed evidence again')
     # A schema change must never collide with an earlier frozen edition.
-    identity=['initiation/6',data['key'],draft,dated]
+    identity=['initiation/7',data['key'],draft,dated]
     if revision is not None:
         if data['state'].get('strategy_selection') or (folder/'selection.json').exists():
             raise ValueError('A revision cannot replace an existing hypothesis')
@@ -491,7 +546,7 @@ def build(folder, data, draft, *, studies=None, revision=None):
     studies,receipt=fieldwork.assemble(folder,data['plan'],data['result'],data['sources'],record,studies)
     if receipt['gaps']:
         body+='\n### Limits of the operating evidence\n\n'+'\n\n'.join(receipt['gaps'])+'\n'
-    if receipt['generated']:
+    if receipt['generated'] or receipt['gaps']:
         record['research']=receipt
     if studies:
         body,record['studies']=complete_edition.attach(body,studies)
@@ -521,6 +576,9 @@ def build(folder, data, draft, *, studies=None, revision=None):
         if receipt['archive']:
             (tmp/'sources_raw').mkdir(exist_ok=True)
             shutil.copyfile(folder/receipt['archive'],tmp/receipt['archive'])
+        if record.get('operating_checks'):
+            from . import operating_checks
+            operating_checks.copy_archives(record['operating_checks'],data['sources'],folder,tmp)
         supply = record.get('supply_chain')
         sid = supply.get('source') if isinstance(supply,dict) else None
         if isinstance(sid,str) and sid in data.get('texts',{}):
@@ -549,6 +607,9 @@ def build(folder, data, draft, *, studies=None, revision=None):
             core.save(tmp/'selection.json',selection)
             core.save(tmp/'assumptions.json',plan)
             core.save(tmp/'valuation.json',prices)
+        annual = research_inputs.history_receipt(load(folder/'report-inputs','history.json',{}),
+                                                  data['plan']['valuation_date'])
+        core.save(tmp/'annual-comparisons.json',annual)
         (tmp/'memo.md').write_text(body,encoding='utf-8')
         (tmp/'memo.html').write_text(render(body,data['trace'],data['result'],draft['sections']),encoding='utf-8')
         for stem, obj in [('standard',record), ('owner',owner), ('analyst',draft),

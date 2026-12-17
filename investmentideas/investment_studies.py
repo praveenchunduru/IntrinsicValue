@@ -362,7 +362,7 @@ def _resale(plan, result, owner, timely, primary, quote, style):
     return _study('resale', 'What a buyer must pay to justify holding one share', lines)
 
 
-def studies(plan, result, sources, *, owner=None, raw_facts=None):
+def studies(plan, result, sources, *, owner=None, raw_facts=None, gaps=None):
     """Produce attachable chapters. Missing evidence withholds the dependent test."""
     try:
         replay, timely, primary, quote, filings = _evidence(plan, result, sources)
@@ -384,12 +384,21 @@ def studies(plan, result, sources, *, owner=None, raw_facts=None):
                 if reset:
                     out.append(reset)
     except _INVALID:
+        if gaps is not None:
+            gaps.extend(['Withheld price hurdle. The quote, dated sources or model failed replay.',
+                         'Withheld advantage duration. The inputs could not be reconciled.'])
+            if owner:
+                gaps.append('Withheld resale analysis. Resolve the model and quote first.')
         return []
+    if gaps is not None and not any(row['id']=='model-duration' for row in out):
+        gaps.append('Withheld advantage duration. The growth and rate spread do not support this test.')
     if owner:
         try:
             resale = _resale(plan, replay, owner, timely, primary, quote, style)
             if resale:
                 out.append(resale)
         except _INVALID:
-            pass
+            resale = None
+        if not resale and gaps is not None:
+            gaps.append('Withheld resale analysis. Shareholder cash flows could not be reconciled.')
     return out

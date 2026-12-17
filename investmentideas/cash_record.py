@@ -347,6 +347,37 @@ def _grid(rows, columns):
     return '\n'.join(lines)
 
 
+def _decomposition(rows, tax):
+    """Do not extrapolate one company-wide incremental return to a new project."""
+    if tax is None:
+        return []
+    values = []
+    for span in (3,4,6):
+        if len(rows)<=span or not _consecutive(rows[-span-1:]):
+            continue
+        a, b = rows[-span-1], rows[-1]
+        if None in (a.get('operating_income'),b.get('operating_income')) or min(a['revenue'],b['revenue'])<=0:
+            continue
+        margin = b['operating_income']/b['revenue']
+        gain = (b['operating_income']-a['operating_income'])*(1-tax)
+        sales = (b['revenue']-a['revenue'])*margin*(1-tax)
+        added, rate = _return(gain,a,b)
+        if added is None:
+            continue
+        values.append(dict(period=f"{a['year']}–{b['year']}",sales=sales,margin=gain-sales,
+                           added=added,rate=rate))
+    if not values:
+        return []
+    return ['The sales effect applies the ending margin to added sales. The remaining change in after-tax '
+            'profit comes from the margin change on opening sales. Neither identifies the return from new sites. '
+            'Rent stays in operating costs. Where invested capital includes right-of-use assets, check the '
+            'associated current liability before removing them.',
+            _grid(values,[('Period','period',str),('Sales effect','sales',_money),
+                          ('Margin effect','margin',_money),('Capital change','added',_money),
+                          ('Return','rate',lambda x:'—' if x is None else f'{x:.2%}')])]
+
+
+
 def _returns(rows, tax):
     windows = list(_windows(rows, tax))[-4:]
     if not any(w['added'] is not None and w['gain'] is not None for w in windows):
@@ -357,6 +388,7 @@ def _returns(rows, tax):
             _grid(windows, [('Period', 'years', str), ('Profit change', 'gain', _money),
                             ('Capital change', 'added', _money),
                             ('Return', 'rate', lambda v: '—' if v is None else f'{v:.2%}')])]
+    body.extend(_decomposition(rows,tax))
     w = windows[-1]
     if w['lag'] and None not in (w['same'], w['lag'][1], w['rate']):
         body.append(f"For {w['years']}, the historical measure of after-tax operating profit changed by "

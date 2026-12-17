@@ -150,7 +150,7 @@ FORECAST_FIELDS = ('growth_rates', 'ebit_margins', 'tax_rate', 'sales_to_capital
                    'wacc', 'terminal_growth', 'terminal_roic')
 # Overridable alongside FORECAST_FIELDS; absent unless stated, so that a changed
 # tax_rate still reaches steady-state years and the terminal value.
-OPTIONAL_FORECAST_FIELDS = ('terminal_tax_rate', 'rnd_share_path')
+OPTIONAL_FORECAST_FIELDS = ('terminal_tax_rate', 'rnd_share_path', 'working_capital_ratio')
 # R&D asset life for the continuing value's net R&D investment: the life roic.py
 # uses for capitalized R&D (Mauboussin and Callahan, 2022, as applied to Microsoft).
 RND_LIFE_YEARS = CAPITALIZATION['research_and_development'][1]
@@ -224,17 +224,18 @@ KNOWN_PLAN_KEYS = frozenset({
     'actuals', 'amount_unit', 'assumptions_label', 'beta_cross_checks', 'calendar_assumption',
     'calibration_comparisons', 'capital_efficiency_basis', 'cost_path_reference', 'counterfactual_policy',
     'counterfactuals', 'country_risk_reference', 'currency', 'discount_rate', 'entry_policy', 'forecast_periods',
-    'forecast_underlying_growth_before_week_effects', 'input_dates', 'invested_capital_reference',
+    'forecast_binding_sha256', 'forecast_evidence', 'forecast_underlying_growth_before_week_effects',
+    'input_dates', 'invested_capital_reference',
     'margin_continuity_basis', 'market_price', 'model_rationale', 'monitoring', 'net_debt_bridge',
     'nonoperating_assets_bridge', 'operating_model', 'other_claims_bridge', 'plan_conventions', 'rate_history',
     'reinvestment_reference', 'reported_inputs', 'repurchase_tests', 'scenario_rationales', 'scenarios',
     'share_count_bridge', 'share_unit', 'source_refs', 'terminal_return_reference', 'unavailable',
     'unavailable_due_to_coverage', 'missing_inputs', 'reason', 'valuation_date', 'valuation_timing',
-    '_discounting', '_timing'})
+    '_discounting', '_timing', 'funding_resources'})
 KNOWN_SCENARIO_KEYS = frozenset({
     'probability', 'growth_rates', 'ebit_margins', 'tax_rate', 'terminal_tax_rate', 'sales_to_capital',
     'sales_to_capital_path', 'wacc', 'terminal_growth', 'terminal_growth_basis', 'terminal_growth_source',
-    'terminal_roic', 'terminal_roic_basis', 'terminal_roic_follows_rate', 'rnd_share_path', 'rnd_basis'})
+    'terminal_roic', 'terminal_roic_basis', 'terminal_roic_follows_rate', 'rnd_share_path', 'rnd_basis', 'working_capital_ratio'})
 KNOWN_ACTUAL_KEYS = frozenset(('revenue', 'net_debt', 'other_equity_claims', 'shares_outstanding',
                                'nonoperating_assets', 'dilutive_shares'))
 
@@ -483,6 +484,9 @@ def _validated(plan):
             values['sales_to_capital_path'] = path
         values['growth_rates'] = [_number(value, name + '.growth_rates') for value in growth]
         values['ebit_margins'] = [_number(value, name + '.ebit_margins') for value in margins]
+        if 'working_capital_ratio' in item:
+            # Explicit opt-in. Sales-to-capital now covers fixed investment only.
+            values['working_capital_ratio'] = _number(item['working_capital_ratio'], name+'.working_capital_ratio')
         if item.get('rnd_share_path') is not None:
             values['rnd_share_path'] = _rnd_share_path(item['rnd_share_path'], len(growth), name)
         # Set at lock from the plan's R&D line; materialize follows an edited line.
@@ -690,6 +694,10 @@ def _project(actuals, scenario, *, flat=None, shift=0.0, terminal=None):
         timing = {}
         if year <= explicit:
             reinvestment = (revenue - previous) / (path[year - 1] if path else scenario['sales_to_capital'])
+            if 'working_capital_ratio' in scenario:
+                working = (revenue - previous) * scenario['working_capital_ratio']
+                timing.update(fixed_reinvestment=reinvestment, working_capital_change=working)
+                reinvestment += working
         else:
             # Steady-state years invest for the following year's growth, as the continuing
             # value does, so new capital earns the return on new capital from the year after
@@ -2183,6 +2191,15 @@ def evaluate(plan):
         result['computed_diagnostics']['entry_policy'] = _entry_policy(plan, scenarios, weighted, market)
     if 'repurchase_tests' in plan:
         result['computed_diagnostics']['repurchase_tests'] = _repurchase_tests(plan, actuals, scenarios, weighted)
+    from .funding_scope import requirements
+    cases = {**scenarios, **{'counterfactual/'+k:v for k,v in counterfactuals.items()}}
+    funding = requirements(plan, cases)
+    if funding:
+        result['funding_requirement'] = funding
+    if any('working_capital_ratio' in row for row in definitions.values()):
+        result['disclosures'][2] = ('A signed working-capital ratio multiplies the change in sales in explicit '
+            'years where supplied. Sales-to-capital then covers fixed investment only. Other cases and '
+            'continuing ROIC include working capital. Negative changes release cash.')
     # Present only when there is something to say, so a clean plan's output is unchanged.
     if input_warnings:
         result['input_warnings'] = input_warnings

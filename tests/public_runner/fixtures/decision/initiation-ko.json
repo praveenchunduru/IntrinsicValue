@@ -1,0 +1,55 @@
+{
+  "headline": "KO delivery test with synthetic owner assumptions",
+  "thesis": "Recurring charges could reduce margins.",
+  "market_belief": "The higher margin assumes charges fall.",
+  "why_different": "Some charges may recur.",
+  "falsifier": "Compare charges with the next annual filing.",
+  "verdicts": {
+    "business": "Test volume and pricing separately.",
+    "moat": "Pricing power depends on repeat sales.",
+    "management": "Compare reported charges with the forecast.",
+    "price": "Synthetic test only."
+  },
+  "sections": [
+    {
+      "case": "recurring_charges_margin",
+      "title": "Operating charges",
+      "metric": "operating_margin",
+      "paragraphs": ["Test whether charges continue [S4]."],
+      "inputs": ["/scenarios/base/ebit_margins/*"]
+    },
+    {
+      "case": "slower_volume_growth",
+      "title": "Slower sales",
+      "metric": "revenue_growth",
+      "paragraphs": ["Test slower unit growth [S6]."],
+      "inputs": ["/scenarios/base/growth_rates/*"]
+    }
+  ],
+  "owner_model": {
+    "mode": "repurchase",
+    "governing_years": 10,
+    "entry_after_tax_interest": 1000000000,
+    "after_tax_interest": [
+      1000000000, 1000000000, 1000000000, 1000000000, 1000000000,
+      1000000000, 1000000000, 1000000000, 1000000000, 1040000000
+    ],
+    "excise": 0.01,
+    "exit_pe": {"10": 12.5},
+    "buyer_growth": 0.04,
+    "buyer_roe": 0.16,
+    "extension_growth": 0.04,
+    "extension_return": 0.16,
+    "history_gap": "The test fixture supplies no ten-year multiple history.",
+    "basis": "Use the historical issuer [S4] for a synthetic ten-year repurchase test. Extend operating profit and interest by 4% in year ten. The buyer requires 10% on equity and assumes 16% returns on new equity indefinitely. The DCF discounts unlevered cash."
+  },
+  "owner": {
+    "alternative": "The test uses a ten percent annual hurdle.",
+    "probability_basis": "Use the saved historical scenario weights.",
+    "paths": {
+      "bear": {"dividends": 1, "eps": {"5": 2, "10": 3}, "exit_pe": 16, "basis": "Synthetic weak case for the historical issuer [S4]."},
+      "base": {"dividends": 2, "eps": {"5": 3, "10": 4}, "exit_pe": 20, "basis": "Synthetic steady case for the historical issuer [S4]."},
+      "bull": {"dividends": 3, "eps": {"5": 5, "10": 6}, "exit_pe": 24, "basis": "Synthetic strong case for the historical issuer [S4]."}
+    }
+  }
+}

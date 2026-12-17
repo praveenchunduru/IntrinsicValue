@@ -36,6 +36,9 @@ SELECTION = (competition.FRAME + constraints.FRAME +
     '\nEnd the synthesis with one line beginning STRATEGY followed by a space and one compact JSON object. '
     'Use no heading or code fence. For primary and alternative, copy two distinct lowercase IDs exactly '
     'as printed before the colons in the first menu. Never use A/B, numbers or invented labels. '
+    'For strict initiation, include comparison with metric, observed (number), source (one cited ID), '
+    'unit, comparator (>, >=, < or <=), threshold (number), period (YYYY-MM-DD), and distinct numeric '
+    'primary_prediction and alternative_prediction for this same observation. '
     'Include question (specific disputed future outcome), '
     'reason (why the primary explains this company better than the alternative), driver (the affected '
     'forecast input and direction), switch (specific future evidence that would favor the alternative, including what would reject each chosen test), '
@@ -157,7 +160,7 @@ def selection(synthesis, primary_ids):
     except ValueError:
         return None
     fields = {'primary', 'alternative', 'question', 'reason', 'driver', 'switch'}
-    if not isinstance(item, dict) or set(item) - {'methods'} != fields | {'sources'}:
+    if not isinstance(item, dict) or set(item) - {'methods','comparison'} != fields | {'sources'}:
         return None
     if 'methods' in item:
         ids = item['methods']
@@ -174,6 +177,24 @@ def selection(synthesis, primary_ids):
             isinstance(x, str) and re.fullmatch(r'S[1-9]\d*', x) and x in primary_ids for x in refs):
         return None
     return item
+
+
+def paired(item, cutoff):
+    """The two explanations must be distinguishable on a common, dated measurement."""
+    from datetime import date
+    from math import isfinite
+    from operator import gt, ge, lt, le
+    try:
+        c = item['comparison']
+        test = {'>':gt, '>=':ge, '<':lt, '<=':le}[c['comparator']]
+        values = ('observed', 'threshold', 'primary_prediction', 'alternative_prediction')
+        return (all(type(c[k]) in (int, float) and isfinite(c[k]) for k in values)
+                and all(isinstance(c[k], str) and c[k].strip() for k in ('unit','metric'))
+                and c['source'] in item['sources'] and c['comparator'] in ('>', '>=', '<', '<=')
+                and test(c['primary_prediction'],c['threshold']) != test(c['alternative_prediction'],c['threshold'])
+                and date.fromisoformat(c['period']) > date.fromisoformat(cutoff))
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return False
 
 
 def brief(synthesis, item):

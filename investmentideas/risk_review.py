@@ -82,7 +82,7 @@ def _measured(text, field='indicator'):
 
 
 def _primary(sources, available):
-    """Reject ambiguous identifiers and known post-cutoff publications."""
+    """Exclude undated filings and releases, ambiguous IDs and post-cutoff publications."""
     if isinstance(available, str):
         available = date.fromisoformat(available)
     if not isinstance(available,date):
@@ -100,9 +100,15 @@ def _primary(sources, available):
         if not isinstance(metadata,dict):
             ids.discard(source['id'])
             continue
-        for stamp in (source.get('published_at'), source.get('published_on'),
-                      data.get('published_at'), data.get('published_on'), metadata.get('filingDate'),
-                      metadata.get('acceptanceDateTime')):
+        dates = (source.get('published_at'), source.get('published_on'),
+                 data.get('published_at'), data.get('published_on'), metadata.get('filingDate'),
+                 metadata.get('acceptanceDateTime'), metadata.get('published_at'), metadata.get('published_on'))
+        if ((source.get('kind') in ('sec_filing','issuer_release','filing_supplement','attached_extract')
+             or source['id'] in primary and source.get('kind')!='sec_facts')
+                and not any(dates)):
+            ids.discard(source['id'])
+            continue
+        for stamp in dates:
             if not stamp:
                 continue
             try:

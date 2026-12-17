@@ -48,6 +48,23 @@ def _measured(text):
     return _threshold(re.sub(r'\[[SD]\d+(?:#[^\]]+)?\]|\]\([^)]+\)|https?://\S+', '', text))
 
 
+def _falsifiable(text):
+    """A count of customers in the sample is not itself a decision rule."""
+    return _measured(text) and bool(re.search(
+        r'(?i)\b(?:over|under|above|below|exceeds?|falls?|rises?|reaches?|at least|at most|less than|'
+        r'more than|drops?|declines?|grows?|increases?|decreases?)\b|[<>≤≥]', text))
+
+
+def approved_note(approved, current):
+    keys = ('thesis', 'falsifier')
+    if not all(isinstance(approved.get(k),str) for k in keys):
+        return '**No approved starting hypothesis is on file.**'
+    if all(approved[k].strip() == current[k].strip() for k in keys):
+        return ''
+    return ('**The conclusion or test changed after research.** The approved hypothesis was “'
+            + approved['thesis'].strip() + '” The original test was “' + approved['falsifier'].strip() + '”')
+
+
 def validate_thesis(value,ticker):
     keys={'ticker','thesis','market_belief','why_different','falsifier','cruxes','approved_by','approved_on'}
     if not isinstance(value,dict) or set(value)!=keys or value['ticker']!=ticker:
@@ -55,7 +72,7 @@ def validate_thesis(value,ticker):
     cruxes=value['cruxes']
     if (not all(_text(value[k]) for k in ('thesis','market_belief','why_different','falsifier'))
             or not _text(value['approved_by'],1) or value['market_belief'].strip().casefold()==value['thesis'].strip().casefold()
-            or re.search(r'[.!?]\s+\S|\n',value['thesis']) or not _measured(value['falsifier'])
+            or re.search(r'[.!?]\s+\S|\n',value['thesis']) or not _falsifiable(value['falsifier'])
             or not isinstance(cruxes,list) or len(cruxes)!=3 or not all(_text(x) for x in cruxes)
             or len(set(x.strip().casefold() for x in cruxes))!=3
             or len(json.dumps(value).encode())>12000):
@@ -165,9 +182,11 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
              and date.fromisoformat(thesis['approved_on'])<=started.astimezone(timezone.utc).date(),
              'No matching pre-research approval')
         opening=re.split(r'^## ',body,maxsplit=1,flags=re.M)[0]
+        need('thesis',approved_note(thesis,package) in opening,
+             'Print both the approved hypothesis and the original test if either changed')
         need('thesis',all(anchor(package[k],opening) for k in ('thesis','market_belief','why_different','falsifier'))
              and package['thesis'].strip().casefold()!=package['market_belief'].strip().casefold()
-             and _measured(package['falsifier']),
+             and _falsifiable(package['falsifier']),
              'Show the conclusion, opposing belief, disagreement and falsifier in the decision')
     except errors:
         gates['thesis'].append('Missing or invalid thesis approval or decision anchors')

@@ -5,7 +5,7 @@ import unittest
 from copy import deepcopy
 
 from investmentideas import complete_edition as ce, initiation, pipeline, report_eval
-from tests.public_runner import test_complete_edition, test_research_eval
+from tests.public_runner import rubric_fixture, test_complete_edition, test_research_eval
 
 
 class EditionEdges(unittest.TestCase):
@@ -16,9 +16,7 @@ class EditionEdges(unittest.TestCase):
         self.folder = self.package.folder
 
     def sheet(self, reviewer='Lee', reason='Checked the source for '):
-        memo = self.package.memo
-        grades = [dict(id=r['id'], grade='met', anchor=memo[60*i:60*i+55], note=reason+r['id'])
-                  for i, r in enumerate(report_eval.criteria())]
+        grades = rubric_fixture.grades(self.package.memo, reason)
         return dict(snapshot=report_eval.snapshot(self.folder, 'operating', 'memo.md'),
                     author='Ann Bell', reviewer=reviewer, grades=grades)
 

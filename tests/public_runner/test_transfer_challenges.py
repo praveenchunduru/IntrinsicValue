@@ -154,7 +154,7 @@ class TransferChallenges(unittest.TestCase):
                 finding_review.docket(folder, target)
         fixture.save('state', state)
         self.assertIn('prior findings', {i['id'] for i in initial['issues']})
-        self.assertNotIn('decision table', {i['id'] for i in initial['issues']})
+        self.assertIn('decision table', {i['id'] for i in initial['issues']})
         owner = historical.read(target / 'standard.json')['owner']
         path = target / 'memo.md'
         body = path.read_text(encoding='utf-8')
@@ -181,13 +181,15 @@ class TransferChallenges(unittest.TestCase):
                     for topic in fieldwork.CORE]
         draft = dict(fixture.draft(), decision_path=path, study_topics={k:k for k in fieldwork.CORE})
         folder, evaluation = initiation.build(fixture.folder, fixture.prepare(), draft, studies=chapters)
-        self.assertFalse({'decision table','operating research'} & {issue['id'] for issue in evaluation['issues']})
+        self.assertIn('decision table', {issue['id'] for issue in evaluation['issues']})
+        self.assertNotIn('operating research', {issue['id'] for issue in evaluation['issues']})
         record = historical.read(folder/'standard.json')
         result = historical.read(folder/'valuation.json')
         memo = (folder/'memo.md').read_text(encoding='utf-8')
         front, appendix = memo.split('## Evidence\n')
-        self.assertIn('| My forecast |', front)
-        self.assertNotIn('Operating scenarios range', front)
+        self.assertNotIn('| My forecast |', front)
+        self.assertIn('| My forecast |', appendix)
+        self.assertIn('Operating scenarios range', front)
         self.assertIn('Operating scenarios range', appendix)
         for old in ('$101.00', '12× earnings', owner_evidence.range_line(result), '### New evidence on customer'):
             self.assertIn(old, memo)

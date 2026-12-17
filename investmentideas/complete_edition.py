@@ -234,6 +234,7 @@ def panel(folder, sheets, family='operating'):
     snap=report_eval.snapshot(folder,family,'memo.md')
     reviewers,authors,decisions,individual=[],set(),[],[]
     signatures=set()
+    rebuilds=[]
     holds=[]
     for sheet in sheets:
         if not isinstance(sheet,dict) or sheet.get('snapshot')!=snap:
@@ -244,14 +245,19 @@ def panel(folder, sheets, family='operating'):
         authors.add(report_eval.reviewer_id(author))
         reviewers.append(report_eval.reviewer_id(reviewer))
         evaluation=report_eval.evaluate(folder,family,grade_sheet=sheet,require_ready=True)
-        if evaluation['snapshot']!=snap or evaluation['judgment']['status']!='recorded':
-            raise ValueError('Missing or unverified judgments')
-        if any(x['area']=='judge' and x['id'] in ('independence','passages') for x in evaluation['issues']):
-            raise ValueError('Incomplete evidence or reviewer identity')
+        if evaluation['snapshot']!=snap:
+            raise ValueError('Research changed during panel review')
+        if evaluation['judgment']['status']!='recorded' or any(i['area']=='judge' for i in evaluation['issues']):
+            raise ValueError('Provide distinct evidence and reasons for every judgment from an independent reviewer')
+        if 'rebuild' in evaluation:
+            rebuild = evaluation['rebuild']
+            if any(report_eval.reviewer_id(prior['method']) == report_eval.reviewer_id(rebuild['method'])
+                   and prior['case'] == rebuild['case']
+                   and prior['reviewer_minus_model'] == rebuild['reviewer_minus_model'] for prior in rebuilds):
+                raise ValueError('Duplicate calculation and method across reviewers')
+            rebuilds.append(dict(rebuild, reviewer=reviewer))
         for issue in evaluation['issues']:
-            if issue['area']=='judge' and issue['reason'].startswith('Duplicate evidence'):
-                raise ValueError('Provide distinct evidence and reasons')
-            if issue['area'] not in ('judge','critical','judgment') and issue not in holds:
+            if issue['area'] not in ('critical','judgment') and issue not in holds:
                 holds.append(issue)
         rows={item['id']:item for item in sheet['grades']}
         signature=tuple((k, report_eval.reviewer_id(rows[k]['anchor']),
@@ -275,7 +281,7 @@ def panel(folder, sheets, family='operating'):
         raise ValueError('Research changed during panel review')
     eligible=all(d=='eligible for editorial review' for d in decisions) and all(
         row['outcome'] in ('met','na') for row in outcomes)
-    return dict(snapshot=snap,reviewers=reviewers,decisions=decisions,holds=holds,
+    return dict(snapshot=snap,reviewers=reviewers,decisions=decisions,holds=holds,rebuilds=rebuilds,
                 counts=dict(Counter(r['outcome'] for r in outcomes)),criteria=outcomes,
                 decision='eligible for editorial review' if eligible else 'hold')
 

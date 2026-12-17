@@ -36,6 +36,9 @@ class EconomicStressTests(unittest.TestCase):
         data = dict(plan=plan,result=result,policy={},sources=sources)
         def status():
             return initiation._owner(data,dict(owner=proposal),{'S1','S2'})['status']
+        self.assertEqual(status(),'incomplete')
+        for row in sources:
+            row['data']['metadata']['filingDate']=plan['valuation_date']
         self.assertEqual(status(),'computed')
         sources[0]['data']['metadata']['acceptanceDateTime']='2030-01-01T00:00:00Z'
         self.assertEqual(status(),'incomplete')

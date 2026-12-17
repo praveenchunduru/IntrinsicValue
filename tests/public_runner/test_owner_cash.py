@@ -1,0 +1,182 @@
+"""Economic invariants. Run with no provider, credentials or ticker-dependent rules."""
+import copy
+import json
+import unittest
+
+from investmentideas import decision_link, owner_cash, pipeline
+from investmentideas.owner_returns import owner_return
+from tools import deliver_memos as delivery
+
+
+class OwnerCash(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.p,cls.v,_ = delivery.example('KO')
+        cls.draft = json.loads((delivery.FIXTURES/'decision/initiation-ko.json').read_text())
+        cls.owner = dict(cls.draft['owner'],quote_date='2026-11-25',hurdle=.10,
+                         margin_of_safety=.15,currency='USD')
+        cls.model = cls.draft['owner_model']
+        cls.control = decision_link.derive(cls.p,cls.v,cls.owner,cls.model)
+
+    def test_debt_and_stakes_change_price_in_expected_directions(self):
+        entry = self.control['governing']['entry']
+        p = copy.deepcopy(self.p)
+        add = p['net_debt_bridge']['debt']
+        for holder in (p,p['reported_inputs']):
+            holder['actuals']['net_debt'] += add
+            holder['net_debt_bridge']['debt'] += add
+            holder['net_debt_bridge']['net_debt'] += add
+        p['discount_rate']['financial_debt']['value'] += add
+        double = decision_link.derive(p,pipeline._evaluate(p),self.owner,self.model)
+        self.assertLess(double['governing']['entry'],entry-4)
+        self.assertGreater(double['bridge']['interest'],self.control['bridge']['interest'])
+        p = copy.deepcopy(self.p)
+        p['actuals']['nonoperating_assets'] += 50e9
+        rich = decision_link.derive(p,pipeline._evaluate(p),self.owner,self.model)
+        # Passive stakes settle only once, at sale. Never add a second income stream.
+        self.assertAlmostEqual(rich['governing']['entry']-entry,
+                               .85*50e9/self.v['scenarios']['base']['diluted_shares']/1.1**10)
+
+    def test_net_cash_legacy_constant_discount_rates(self):
+        p,v,_ = delivery.example('AAPL')
+        b = v['scenarios']['base']
+        i = owner_cash.assumptions(p,b)
+        self.assertLess(i['bridge']['interest'],0)
+        self.assertGreater(owner_cash.price(i,self.owner)['horizons']['10']['entry'],0)
+        self.assertAlmostEqual(i['periods'][-1]['enterprise']/b['terminal_enterprise_value'],1)
+
+    def test_writer_cannot_set_the_reference_price(self):
+        c = self.control
+        for change in (dict(mode='fixed_shares'),dict(buyer_roe=.60,exit_pe={'10':(1-.04/.60)/.06}),
+                       dict(entry_after_tax_interest=-500e6,after_tax_interest=[-500e6]*10)):
+            self.assertEqual(decision_link.derive(self.p,self.v,self.owner,
+                                                 dict(self.model,**change))['horizons'],c['horizons'])
+        owner = copy.deepcopy(self.owner)
+        owner['paths']['base']['dividends'] = 1.
+        fixed = decision_link.derive(self.p,self.v,owner,dict(self.model,mode='fixed_shares'))
+        self.assertEqual(fixed['horizons'],c['horizons'])
+        rows = fixed['policy_test']['years']
+        retained = sum(r['income']-r['investment']-r['opening'] for r in rows)
+        self.assertAlmostEqual(rows[-1]['sale']-c['governing']['sale'],retained/rows[-1]['closing'])
+
+    def test_sale_and_repurchase_settle_together(self):
+        c = self.control
+        for case in (c,c['policy_test']):
+            for h in (5,10):
+                table = case['horizons'][str(h)]
+                rows = case['years'][:h]
+                self.assertEqual(table['sale'],rows[-1]['sale'])
+                self.assertEqual(table['pe'],rows[-1]['pe'])
+                for r in rows:
+                    self.assertAlmostEqual((r['opening']+r['issued']-r['closing'])*r['sale'],
+                                           r['spend'],delta=.001)
+                m = owner_return(self.p['market_price'],[r['dividend'] for r in rows],
+                                 table['sale'],hurdle=.1,margin_of_safety=.15)
+                self.assertAlmostEqual(m['irr'],table['irr'])
+                price = sum(x/(1.10**i) for i,x in enumerate(table['ceiling_dividends'],1))
+                price += table['ceiling_sale']/1.10**h
+                self.assertAlmostEqual(price,table['ceiling'])
+        five = decision_link.derive(self.p,self.v,self.owner,dict(self.model,governing_years=5))
+        self.assertNotEqual(five['governing']['entry'],c['governing']['entry'])
+
+    def test_first_and_last_anniversary(self):
+        b = self.v['scenarios']['base']
+        elapsed = b['stub_years']
+        rows = self.control['years']
+        for i, after in [(0,b['cashflows'][1]['fcff']), (9,b['terminal_fcff'])]:
+            fcff = b['cashflows'][i]['fcff']*(1-elapsed)+after*elapsed
+            self.assertAlmostEqual(fcff, rows[i]['income']-rows[i]['investment']+
+                                   self.control['bridge']['interest'],delta=.01)
+        for key,case in self.v['counterfactuals'].items():
+            cal = owner_cash.price(owner_cash.assumptions(self.p,case),self.owner)
+            self.assertEqual(cal['horizons'],self.control['disputes'][key]['horizons'])
+
+    def test_issues_cannot_charge_new_investors_for_their_own_capital(self):
+        x = dict(periods=[dict(income=0,investment=100,equity=7800)],
+                 shares=100,quote=99,bridge=dict(per_share_value=95))
+        row, = owner_cash._path(x,99)
+        self.assertEqual(row['issue_price'],77)
+        self.assertAlmostEqual(row['sale'],77)
+        x['periods'][0]['equity']=100
+        with self.assertRaises(ValueError):
+            owner_cash._path(x,99)
+
+    def test_both_builds_reprice_and_funding_cannot_lift_sale(self):
+        entries = []
+        for ret in (.14,.079):
+            p = copy.deepcopy(self.p)
+            for name,shift in zip(('bear','base','bull'),(-.04,0,.02)):
+                s=p['scenarios'][name]
+                s['growth_rates']=[.15+shift]*5+[.06+shift]*5
+                s['sales_to_capital']=s['sales_to_capital_path']=[ret/(.315*.81)]*10
+                s['ebit_margins']=[.285 if name=='bear' else .315]*10
+            c = decision_link.derive(p,pipeline._evaluate(p),self.owner,self.model)
+            self.assertGreater(c['policy_test']['funding'],0)
+            for r in c['years']:
+                if r['issued']:
+                    self.assertLessEqual(r['issue_price'],r['sale']+.00001)
+                    self.assertAlmostEqual(r['funding'],r['issued']*r['issue_price'],delta=.01)
+                    self.assertLess(r['sale'],r['equity']/r['opening'])
+            entries.append(c['governing']['entry'])
+        self.assertGreater(c['funding'],0)
+        self.assertGreater(entries[0],entries[1])
+
+    def test_later_cash_does_not_fund_an_earlier_deficit(self):
+        from investmentideas import balance_roll
+        p = copy.deepcopy(self.p)
+        for scenario in p['scenarios'].values():
+            scenario['sales_to_capital'] = scenario['sales_to_capital_path'] = [.29]+[1.2]*9
+        v = pipeline._evaluate(p)
+        owner = copy.deepcopy(self.owner)
+        owner['paths']['base']['dividends'] = 1
+        c = decision_link.derive(p,v,owner,self.model)
+        self.assertEqual(c['funding'],0.)
+        self.assertGreater(c['interim'],26e6)
+        record = dict(economic_link=c,owner=owner,owner_model=self.model)
+        self.assertIn('interim funding',dict(decision_link.issues(p,v,record)))
+        del p['valuation_timing']
+        self.assertTrue(balance_roll.issues(p,pipeline._evaluate(p)['scenarios']['base']))
+
+    def test_dispute_alone_can_require_equity_or_temporary_financing(self):
+        owner = copy.deepcopy(self.owner)
+        owner['paths']['base']['dividends'] = 1.
+        model = {k:v for k,v in self.model.items() if 'interest' not in k and not k.startswith('extension_')}
+        record = dict(owner=owner,owner_model=model)
+        key = 'recurring_charges_margin'
+        for margins, equity, interim in (([.29]*10, None, None),
+                                         ([.29,.29,.075]+[.28]*7, None, '$16.5M'),
+                                         ([.29,.29]+[.06]*3+[.28]*5, '$1.3B', '$41.9M')):
+            with self.subTest(margins=margins):
+                p = copy.deepcopy(self.p)
+                p['counterfactuals'][key]['ebit_margins'] = margins
+                result = pipeline._evaluate(p)
+                self.assertNotIn('funding_requirement',result)
+                text, calc = decision_link.render(p,result,record,{'S4'})
+                for path in (calc,calc['policy_test']):
+                    self.assertEqual((path['funding'],path['interim']),(0.,0.))
+                findings = dict(decision_link.issues(p,result,dict(record,economic_link=calc)))
+                expected = set()
+                if equity:
+                    expected.add('financing/'+key)
+                    self.assertIn('Recurring charges margin requires '+equity+' in new equity',text)
+                if interim:
+                    expected.add('interim funding/'+key)
+                    self.assertIn('Recurring charges margin needs temporary financing of up to '+interim,text)
+                self.assertEqual(set(findings),expected)
+                self.assertEqual('**Dispute financing.**' in text,bool(expected))
+                self.assertEqual(calc['governing'],self.control['governing'])
+
+    def test_delivery_catches_one_cent_and_same_id_reason(self):
+        pinned=json.loads((delivery.FIXTURES/'decision/initiation-ko-reference.json').read_text())
+        evaluation=dict(issues=pinned['issues'],decision='hold',judgment=dict(status='unreviewed'))
+        body,c=decision_link.render(self.p,self.v,dict(owner=self.owner,owner_model=self.model),{'S4'})
+        self.assertIsNotNone(c)
+        delivery.check_reference(evaluation,c,body)
+        with self.assertRaisesRegex(ValueError,'reader table'):
+            delivery.check_reference(evaluation,c,body.replace('$30.54','$30.55'))
+        c['horizons']['10']['entry']+=.01
+        with self.assertRaisesRegex(ValueError,'entry changed'):
+            delivery.check_reference(evaluation,c,body)
+        evaluation['issues'][0]['reason']+=' changed'
+        with self.assertRaisesRegex(ValueError,'findings changed'):
+            delivery.check_reference(evaluation,self.control,body)

@@ -1,0 +1,162 @@
+{
+  "issues": [
+    {
+      "area": "evidence",
+      "id": "S12",
+      "reason": "Evidence unavailable or ambiguously dated at the model cutoff"
+    },
+    {
+      "area": "evidence",
+      "id": "S20",
+      "reason": "Evidence unavailable or ambiguously dated at the model cutoff"
+    },
+    {
+      "area": "evidence",
+      "id": "S21",
+      "reason": "Evidence unavailable or ambiguously dated at the model cutoff"
+    },
+    {
+      "area": "evidence",
+      "id": "S22",
+      "reason": "Evidence unavailable or ambiguously dated at the model cutoff"
+    },
+    {
+      "area": "evidence",
+      "id": "S23",
+      "reason": "Evidence unavailable or ambiguously dated at the model cutoff"
+    },
+    {
+      "area": "evidence",
+      "id": "operating research",
+      "reason": "Use separate supported studies or sourced findings for the core topics. Missing: accounts, customer, economics, funding, management, power"
+    },
+    {
+      "area": "evidence",
+      "id": "quote and operating inputs",
+      "reason": "Reconcile the quote and operating evidence. The quote postdates the effective DCF"
+    },
+    {
+      "area": "evidence",
+      "id": "quote day",
+      "reason": "Check quote after valuation date or missing date"
+    },
+    {
+      "area": "evidence",
+      "id": "withheld studies",
+      "reason": "Resolve the omissions listed under limits of the operating evidence"
+    },
+    {
+      "area": "forecast",
+      "id": "binding",
+      "reason": "The original forecast has no saved digest linking rationales and inputs."
+    },
+    {
+      "area": "forecast",
+      "id": "rationale/base",
+      "reason": "Provide a base rationale citing timely primary evidence."
+    },
+    {
+      "area": "forecast",
+      "id": "rationale/bear",
+      "reason": "Provide a bear rationale citing timely primary evidence."
+    },
+    {
+      "area": "forecast",
+      "id": "rationale/bull",
+      "reason": "Provide a bull rationale citing timely primary evidence."
+    },
+    {
+      "area": "judge",
+      "id": "complete",
+      "reason": "Missing evidence-backed independent grades"
+    },
+    {
+      "area": "owner",
+      "id": "opening balance",
+      "reason": "A full first forecast year starts from an earlier balance. Reconcile the elapsed period or model a stub."
+    },
+    {
+      "area": "review",
+      "id": "prior findings",
+      "reason": "Prior review has open findings. A companion pass cannot clear them."
+    },
+    {
+      "area": "risk",
+      "id": "capital impairment",
+      "reason": "Explain a primary-evidence-backed impairment mechanism in the decision impairment · No documented impairment paths or funding assessment. credit · Missing primary support for obligations credit · Missing primary support for commitments credit · Missing primary support for private_credit credit · Missing primary support for ratings credit · Missing primary support for management_record credit · No dated annual filing text was scanned supply · The business’s critical operating dependency remains unassessed. competition · The competitive assessment is missing. constraints · Physical or operating constraints and regulatory exposure remain open. owner · The quote and effective DCF date do not support this comparison."
+    },
+    {
+      "area": "standard",
+      "id": "cruxes",
+      "reason": "Reprice phillip_rate_parameters Explain why a less valuable dispute takes more words"
+    },
+    {
+      "area": "standard",
+      "id": "decisive_number",
+      "reason": "iPhone growth persistence lacks a decisive number or bounded evidence gap Services growth monetization lacks a decisive number or bounded evidence gap Product margin temporary shock lacks a decisive number or bounded evidence gap"
+    },
+    {
+      "area": "standard",
+      "id": "findings",
+      "reason": "iPhone growth persistence needs a sourced conclusion, confidence, input and public falsifier Services growth monetization needs a sourced conclusion, confidence, input and public falsifier Product margin temporary shock needs a sourced conclusion, confidence, input and public falsifier"
+    },
+    {
+      "area": "standard",
+      "id": "forecasts",
+      "reason": "Five to ten dated, measurable predictions required"
+    },
+    {
+      "area": "standard",
+      "id": "history",
+      "reason": "phillip_rate_parameters needs comparable annual history and a reference class services_growth_monetization needs comparable annual history and a reference class iphone_growth_persistence needs comparable annual history and a reference class"
+    },
+    {
+      "area": "standard",
+      "id": "opposing_case",
+      "reason": "Missing independent challenge"
+    },
+    {
+      "area": "standard",
+      "id": "thesis",
+      "reason": "Missing or invalid thesis approval or decision anchors"
+    },
+    {
+      "area": "standard",
+      "id": "traceability",
+      "reason": "iPhone growth persistence has no numerical effect. Move background to evidence. Services growth monetization has no numerical effect. Move background to evidence. Product margin temporary shock has no numerical effect. Move background to evidence. Unmapped or unknown numerical inputs"
+    },
+    {
+      "area": "standard",
+      "id": "verdicts",
+      "reason": "Give distinct judgments on business, moat, management and price"
+    },
+    {
+      "area": "strategy",
+      "id": "choice",
+      "reason": "Supply primary evidence and paired, dated predictions for the competing explanations"
+    },
+    {
+      "area": "strategy",
+      "id": "tests",
+      "reason": "No measurable strategic test. Keep the investment question open."
+    }
+  ],
+  "horizons": {
+    "5": {
+      "entry": 134.87475824155322,
+      "ceiling": 158.6761861665332,
+      "sale": 194.1061570103542,
+      "irr": -0.07012177986202017,
+      "held_irr": 0.09604638817962208,
+      "repriced_return": 0.1404692354466297
+    },
+    "10": {
+      "entry": 134.4387318752203,
+      "ceiling": 158.1632139708474,
+      "sale": 224.065888812074,
+      "irr": 0.0011244731204702596,
+      "held_irr": 0.08843477362016428,
+      "repriced_return": 0.1232384756372995
+    }
+  }
+}

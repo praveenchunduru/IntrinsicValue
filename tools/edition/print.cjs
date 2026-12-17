@@ -1,11 +1,20 @@
 // Optional offline final typesetting, after compiling an initiation.
 const fs = require('node:fs'), path = require('node:path'), {execFileSync} = require('node:child_process')
-const {chromium} = require('playwright')
+const {createHash} = require('node:crypto')
 const root = __dirname
 if(process.argv.length!==4)throw Error('Use node print.cjs EDITION OUTPUT.pdf')
 const folder=path.resolve(process.argv[2]), edition=path.basename(folder), out=path.resolve(process.argv[3])
-const src=path.join(folder,'memo.html')
-const ticker=JSON.parse(fs.readFileSync(path.join(folder,'standard.json'),'utf8')).ticker
+const python=process.env.PYTHON_READER || 'python3'
+const {ticker,files}=JSON.parse(execFileSync(python,['-I','-B',path.join(root,'print_audit.py'),folder],{encoding:'utf8'}))
+function checked(name){
+  const file=path.join(folder,name)
+  if(!fs.lstatSync(file).isFile())throw Error('Print input must be a local file')
+  const data=fs.readFileSync(file)
+  if(createHash('sha256').update(data).digest('hex')!==files[name])throw Error('Print input changed: '+name)
+  return data.toString('utf8')
+}
+const verify=()=>Object.keys(files).forEach(checked)
+const {chromium} = require('playwright')
 if(!/^[A-Z0-9.-]{1,24}$/.test(ticker)||!out.endsWith('.pdf')||fs.existsSync(out))throw Error('Check issuer or use a new PDF path')
 process.umask(0o077)
 const css=fs.readFileSync(path.join(root,'print.css'),'utf8')
@@ -151,6 +160,30 @@ async function typeset({caseLabels,ticker}) {
     if(n.matches('p'))n.className=summary.querySelector('figure')?'after':'verdict'
     summary.append(n)
   }
+  // Split long decisions at block boundaries before numbering the contents.
+  // Keep every table and figure whole. A block too tall still fails preflight.
+  await document.fonts.ready
+  const limit=680*4/3
+  const decisions=[summary]
+  if(metric(summary).height>limit){
+    const chunks=[...summary.children].slice(1)
+    const fingerprint=chunks.map(n=>norm(text(n))).join('')
+    const target=Math.min(limit,metric(summary).height/Math.ceil(metric(summary).height/limit)+60)
+    chunks.forEach(n=>n.remove())
+    let area=summary
+    for(const n of chunks){
+      area.append(n)
+      if(metric(area).height>target && area.childElementCount>2){
+        const continuation=page('summary','Investment case')
+        continuation.append(mk('h2',null,'The investment decision, continued'),n)
+        decisions.push(continuation)
+        area=continuation
+      }
+    }
+    assert(decisions.flatMap(n=>[...n.children].slice(1)).map(n=>norm(text(n))).join('')===fingerprint,
+           'Decision text or order changed')
+  }
+
   const toc1=page('toc','Contents')
   const contents=Array.from({length:Math.max(1,Math.ceil(studies.length/27))},()=>page('toc','Contents'))
   const toc2=contents.at(-1)
@@ -160,8 +193,6 @@ async function typeset({caseLabels,ticker}) {
   document.body.append(measuring)
   box.append(...blocks)
   main.remove()
-  await document.fonts.ready
-  const limit=680*4/3
   if(metric(cover).height>690*4/3)cover.parentNode.classList.add('dense')
   for (const n of box.querySelectorAll('.table')){
     if(n.scrollWidth>n.clientWidth+1)n.classList.add('tight')
@@ -223,6 +254,7 @@ async function typeset({caseLabels,ticker}) {
     return a
   }
   toc1.append(mk('h2',null,'Contents'),mk('div','group','Investment case'),row(sheets[0],'Investment summary',''),row(sheets[1],text(sTitle),''))
+  for(const n of decisions.slice(1))toc1.append(row(n.parentNode,text(n.firstElementChild)))
   for(const n of chapters)toc1.append(row(n,'',n.dataset.n))
   toc1.append(mk('div','group','Evidence'))
   for(const n of evidence)toc1.append(row(n))
@@ -236,9 +268,9 @@ async function typeset({caseLabels,ticker}) {
   sheets.forEach((sh,i)=>{
     const ft=mk('footer'), nav=mk('div')
     ft.append(mk('span',null,disclaimer))
-    for(const [p,t] of [[3,'Contents'],[4,'Studies']]){
+    for(const [p,t] of [[toc1,'Contents'],[contents[0],'Studies']]){
       const a=mk('a',null,t)
-      a.setAttribute('href','#p'+p)
+      a.setAttribute('href','#'+p.parentNode.id)
       nav.append(a)
     }
     if(sources.size){
@@ -262,7 +294,24 @@ async function typeset({caseLabels,ticker}) {
     }
   }
   const destinations=[...new Set(links.filter(s=>s.startsWith('#')))].map(s=>[s.slice(1),Number(document.getElementById(s.slice(1))?.closest('.sheet').id.slice(1))])
-  return {errors,pages:sheets.length,range,destinations,front:sheets.slice(0,3+contents.length).map(n=>Math.round(metric(n.querySelector('.body')).height*.75)),sources:sources.size,links:links.length,external: [...new Set(links.filter(s=>/^https?:/.test(s)))],figures:document.querySelectorAll('figure').length,tables:document.querySelectorAll('.table').length,headings:[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(n=>[n.closest('.sheet').id.slice(1),n===heading?originalTitle:text(n)])}
+  // Poppler gives word bounds in PDF points. Pin cells even when their
+  // original text is repeated elsewhere in the same row or document.
+  const slots=sheets.map(sh=>{
+    const page=metric(sh), result=[]
+    const save=(n,label)=>{
+      const rect=metric(n)
+      const box=[rect.left-page.left,rect.top-page.top,rect.right-page.left,rect.bottom-page.top].map(x=>x*.75)
+      result.push({label,box,text:text(n)})
+    }
+    sh.querySelectorAll('.body > p,.body > .item > li,.body > h1,.body > blockquote').forEach((n,i)=>save(n,'block '+(i+1)))
+    sh.querySelectorAll('.body table').forEach((table,i)=>{
+      for(const row of table.rows)for(const cell of row.cells){
+        save(cell,'table '+(i+1)+', row '+(row.rowIndex+1)+', cell '+(cell.cellIndex+1))
+      }
+    })
+    return result
+  })
+  return {slots,errors,pages:sheets.length,range,destinations,front:sheets.slice(0,2+decisions.length+contents.length).map(n=>Math.round(metric(n.querySelector('.body')).height*.75)),sources:sources.size,links:links.length,external: [...new Set(links.filter(s=>/^https?:/.test(s)))],figures:document.querySelectorAll('figure').length,tables:document.querySelectorAll('.table').length,headings:[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(n=>[n.closest('.sheet').id.slice(1),n===heading?originalTitle:text(n)])}
 }
 ;(async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true})
@@ -270,15 +319,15 @@ async function typeset({caseLabels,ticker}) {
    const page=await browser.newPage({viewport:{width:816,height:1056}})
    await page.route('**/*',r=>r.abort())
    await page.emulateMedia({media:'print'})
-   const original=fs.readFileSync(src,'utf8')
+   const original=checked('memo.html')
    const html=original.replace(/<style>[\s\S]*?<\/style>/,'<style>'+css+'</style>')
    if(/<(?:script|iframe|embed|object)\b|\son\w+\s*=/i.test(html))throw Error('Use a static generated manuscript')
    await page.setContent(html)
-   const sourceMarkdown=fs.readFileSync(path.join(path.dirname(src),'memo.md'),'utf8')
+   const sourceMarkdown=checked('memo.md')
    const caseLabels=sourceMarkdown.split('\n').find(line=>line.startsWith('|'))?.split('|').map(s=>s.trim()).filter(Boolean)||[]
    const result=await page.evaluate(typeset,{caseLabels,ticker})
    fs.writeFileSync(path.join(temp,'layout.json'),JSON.stringify({edition,...result},null,2))
-   const {range,external,headings,destinations,...summary}=result
+   const {slots,range,external,headings,destinations,...summary}=result
    console.log({edition,...summary,urls:external.length,headings:headings.length})
    const draft=path.join(temp,'book.pdf')
    await page.pdf({path:draft,printBackground:true,preferCSSPageSize:true,tagged:true,outline:true})
@@ -286,9 +335,8 @@ async function typeset({caseLabels,ticker}) {
    const report=execFileSync('pdfinfo',[draft],{encoding:'utf8'})
    if(!new RegExp('Pages:\\s+'+result.pages+'\\b').test(report))throw Error(report)
    const staged=path.join(temp,'checked.pdf')
-   const verify=()=>{if(fs.readFileSync(src,'utf8')!==original||fs.readFileSync(path.join(folder,'memo.md'),'utf8')!==sourceMarkdown)throw Error('Manuscript changed')}
    verify()
-   execFileSync(process.env.PYTHON_READER || 'python3',[path.join(root,'print-check.py'),temp,staged,folder],{stdio:'inherit'})
+   execFileSync(python,['-B',path.join(root,'print-check.py'),temp,staged,folder],{stdio:'inherit'})
    verify()
    fs.copyFileSync(staged,out,fs.constants.COPYFILE_EXCL)
    console.log(out)

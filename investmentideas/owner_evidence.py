@@ -321,7 +321,7 @@ def range_line(result):
 
 def study_returns(owner, path):
     """Use one explicitly identified later estimate. Retain the initial distribution separately."""
-    if (not isinstance(path,dict) or set(path)!={'study','dividends','exit_price','exit_pe'}
+    if (not isinstance(path,dict) or set(path)-{'eps'}!={'study','dividends','exit_price','exit_pe'}
             or not isinstance(path['study'],str) or not re.fullmatch('[a-z][a-z0-9_-]{1,59}',path['study'])
             or not isinstance(path['dividends'],list) or len(path['dividends'])!=10
             or any(not isinstance(path[k],dict) or set(path[k])!={'5','10'} for k in ('exit_price','exit_pe'))):
@@ -345,6 +345,13 @@ def verify_opening(body, record, result):
     try:
         lead=body.split('\n## ',1)[0]
         block=range_line(result)+'\n\n'+decision_table(record['owner'])
+        if 'economic_link' in record:
+            comparison=body.split('\n## Evidence\n',1)[1]
+            if (range_line(result) not in lead or comparison.count(decision_table(record['owner']))!=1
+                    or lead.count(range_line(result))!=1):
+                return False
+            if record.get('presentation')!=3:
+                return 'decision_path' not in record
         if record.get('presentation')==3:
             path=record['decision_path']
             chapter,=[r for r in record['studies']['studies'] if r['id']==path['study']]
@@ -362,8 +369,10 @@ def verify_opening(body, record, result):
             style=ms.Style(record['owner']['currency'])
             # The return arithmetic is checked here. Whether the study justifies
             # the earnings and multiple remains a separate reader judgement.
-            return (lead.rstrip().endswith(table) and lead.count('| Annual return |')==1
-                    and original.count(block)==1 and body.count(block)==1
+            placement=(original.count(table)==1 and original.count(block)==1 and body.count(block)==1
+                       if 'economic_link' in record else lead.rstrip().endswith(table)
+                       and lead.count('| Annual return |')==1 and original.count(block)==1 and body.count(block)==1)
+            return (placement
                     and all(printed_number(style.price(x)) for x in path['exit_price'].values())
                     and all(printed_number(f'{pe:g}×') for pe in path['exit_pe'].values())
                     and '### Cash received by one shareholder' in original)

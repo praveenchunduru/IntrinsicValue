@@ -30,6 +30,25 @@ def policy(**changes):
 
 
 class UsableCapacity(unittest.TestCase):
+    def test_ramp_respects_the_other_ceiling_each_day(self):
+        # 20 units on the first day, then 40, 60, 80. Permits cap at 50.
+        line = resource('Site',20)
+        line['additions'] = [dict(quantity=60,on='2028-02-27',stage='committed',ramp_days=3),
+                             dict(quantity=15,on='2028-02-28',stage='conditional')]
+        case = contract(line,resource('Permits',50))
+        result = constraints.capacity(case)
+        self.assertEqual(result['deliverable'],40)
+        self.assertEqual(result['conditional'],42.5)
+        self.assertEqual(constraints.capacity(dict(case,mode='deadline'))['deliverable'],50)
+        for bad in (True,-1,.5,4000):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                line['additions'][0]['ramp_days'] = bad
+                constraints.capacity(case)
+        line['additions'][0]['ramp_days'] = 0
+        line['addition'] = line['additions'][0]
+        with self.assertRaises(ValueError):
+            constraints.capacity(case)
+
     def test_power_then_permit_limits_billing_over_leap_day(self):
         # Four days, two different bottlenecks. An idle powered site earns nothing.
         power = resource('Grid', 60, 1.5, unit='MW', extra=(90, '2028-02-28', 'committed'))
@@ -165,6 +184,116 @@ class DatedReview(unittest.TestCase):
 
     def review(self):
         return constraints.review(self.plan, self.result, self.sources, self.record, issued_on='2026-06-02')
+
+    def test_no_regulation_or_authority_required_for_physical_test(self):
+        self.record.pop('regulation')
+        self.record.pop('overlap')
+        self.sources = self.sources[:1]
+        review = self.review()
+        self.assertFalse(review['issues'])
+        self.assertIn('80 trucks by the deadline',review['markdown'])
+        self.assertNotIn('regulatory sensitivity',review['markdown'])
+        self.assertIsNone(review['computed']['regulation'])
+        price = review['computed']['capacity']['valuation']
+        self.assertAlmostEqual(price['loss_per_share'],100_000*.75/1.10**2/100_000_000)
+        self.assertAlmostEqual(price['stressed_per_share']+price['loss_per_share'],
+                               self.result['scenarios']['base']['per_share_value'])
+
+    def test_two_signed_tranches_count_once_per_connection(self):
+        first = dict(self.notice,actor='Regional Grid',stage='observed',title='Grid services',
+                     quote='We signed a service agreement to deliver 300 MW starting April 1, 2027.')
+        second = dict(self.notice,quote='The binding order covers 400 MW from 2027-10-01.')
+        self.sources = competition_sources.attach(self.sources[:1],
+            competition_sources.records([first,second],'2026-06-01'))
+        self.record.pop('regulation')
+        grid = resource('Connection',500,unit='MW')
+        grid.update(basis='Initial service [S1] and two documented tranches [S2] [S3].',
+                    additions=[dict(quantity=300,stage='committed',source='S2',on='2027-04-01'),
+                               dict(quantity=400,stage='committed',source='S3',on='2027-10-01')])
+        self.record['capacity'].update(inputs=[grid],mode='average',output='MW',target=1200)
+        review = self.review()
+        self.assertFalse(review['issues'])
+        value = review['computed']['capacity']
+        self.assertAlmostEqual(value['deliverable'],(500*90+800*183+1200*92)/365)
+        self.assertEqual(round(value['deliverable'],1),826.8)
+        self.assertIn('2027-04-01',review['markdown'])
+        self.assertIn('2027-10-01',review['markdown'])
+        annual = value['valuation']['annual']
+        self.assertAlmostEqual(sum(r['ebit_loss'] for r in annual),value['ebit_at_risk'])
+        self.assertAlmostEqual(annual[0]['ebit_loss'],(700*90+400*62)/365*20_000*.25)
+        good = self.sources
+        for text in ('retire 300 MW','deliver 300 mW','reduce 300 MW'):
+            item = dict(first,quote=first['quote'].replace('deliver 300 MW',text))
+            self.sources = competition_sources.attach(good[:1],
+                competition_sources.records([item,second],'2026-06-01'))
+            rejected = self.review()
+            self.assertTrue(rejected['issues'])
+            self.assertLess(rejected['computed']['capacity']['deliverable'],value['deliverable'])
+        self.sources = good
+        grid['additions'].append(dict(grid['additions'][0]))
+        duplicate = self.review()
+        self.assertTrue(duplicate['issues'])
+        self.assertEqual(duplicate['computed']['capacity']['deliverable'],value['deliverable'])
+
+    def test_unsupported_commitment_stays_conditional_with_explicit_issue(self):
+        row = self.record['capacity']['inputs'][0]
+        row['addition'] = dict(quantity=20,stage='committed',on='2027-02-01',source='S1')
+        before = deepcopy(self.record)
+        review = self.review()
+        self.assertEqual(before,self.record)
+        self.assertTrue(review['issues'])
+        self.assertIn('conditional',review['markdown'])
+        capacity = review['computed']['capacity']
+        self.assertEqual((capacity['deliverable'],capacity['conditional']),(80,100))
+        row['basis'] += ' Check the local agreement [S3].'
+        row['addition']['source'] = 'S3'
+        for quote in ('The board has signed a contract for 120 permits from 2027-02-01.',
+                      'The board has signed a contract for 20 trucks from 2027-02-01.',
+                      'The board has signed a contract for 20 permits from 2027-02-02.',
+                      'The board has not signed a contract for 20 permits from 2027-02-01.',
+                      'The board has 20 permits from 2027-02-01. An unrelated contract was signed.',
+                      'The board signed a conditional contract for 20 permits from 2027-02-01.'):
+            with self.subTest(quote=quote):
+                self.sources = competition_sources.attach(self.sources[:2],
+                    competition_sources.records([dict(self.notice,quote=quote)],'2026-06-01'))
+                review = self.review()
+                self.assertTrue(review['issues'])
+                self.assertEqual(review['computed']['capacity']['deliverable'],80)
+
+    def test_shortfall_outside_explicit_forecast_remains_visible(self):
+        self.record['capacity'].update(start='2034-01-01',end='2034-12-31')
+        review = self.review()
+        self.assertTrue(review['issues'])
+        self.assertIn('unpriced',review['markdown'])
+        self.assertIn('80 trucks by the deadline',review['markdown'])
+        self.assertEqual(review['computed']['capacity']['valuation']['status'],'unpriced')
+
+    def test_stub_price_does_not_discount_away_the_loss_twice(self):
+        self.plan.update(valuation_timing=dict(convention='stub_v1',anchor_date='2025-12-31'))
+        self.result = valuation.evaluate(self.plan)
+        self.record['capacity'].update(start='2026-07-01',end='2026-12-31')
+        review = self.review()
+        self.assertFalse(review['issues'])
+        price = review['computed']['capacity']['valuation']
+        factor = self.result['scenarios']['base']['cashflows'][0]['discount_factor']
+        self.assertAlmostEqual(price['loss_per_share'],100_000*.75*factor/100_000_000)
+
+    def test_failed_rule_does_not_hide_capacity_and_zero_direct_cost_can_help_rival(self):
+        rival = dict(self.notice,actor='Metro Repair',stage='observed',quote='We service the same truck fleet.')
+        self.sources = competition_sources.attach(self.sources,competition_sources.records([rival],'2026-06-01'))
+        self.record['regulation'].update(gross_cost=0,embedded=0,pass_through=0,
+            rival_source='S3',rival_savings=10_000,
+            transmission='An independent operator [S3] can now underbid the fleet owner [S1].')
+        review = self.review()
+        self.assertFalse(review['issues'])
+        self.assertIn('Metro Repair',review['markdown'])
+        self.assertEqual(review['computed']['regulation']['incremental'],0)
+        self.assertEqual(review['computed']['regulation']['rival_savings'],10_000)
+        self.record['regulation']['rival_source']='S2'
+        review = self.review()
+        self.assertTrue(review['issues'])
+        self.assertIn('80 trucks by the deadline',review['markdown'])
+        self.assertIsNone(review['computed']['regulation'])
 
     def test_an_official_proposal_or_reported_activity_cannot_prove_an_effective_rule(self):
         for notice in (dict(self.notice, stage='observed'),

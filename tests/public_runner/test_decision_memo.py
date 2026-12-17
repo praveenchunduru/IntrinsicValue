@@ -326,6 +326,48 @@ See Figure 12 for regional results."""
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_known_holds_cannot_mask_new_or_missing_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = deliver_memos.build(Path(tmp) / 'out') / 'KO'
+            current = deliver_memos.report_eval.evaluate(folder, 'operating')
+            known = current['issues']
+            changes = [
+                known[:-1],
+                known + [known[0]],
+                known + [dict(area='evidence', id='S4', reason='New issue')],
+                [dict(known[0], reason='Changed reason')] + known[1:],
+            ]
+            for issues in changes:
+                with self.subTest(issues=issues), patch.object(
+                        deliver_memos.report_eval, 'evaluate', return_value=dict(current, issues=issues)):
+                    with self.assertRaisesRegex(ValueError, 'review issues changed'):
+                        deliver_memos.check_delivery(folder, 'KO')
+
+    def test_changed_register_and_divergent_reading_copy_block_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = deliver_memos.build(Path(tmp) / 'out')
+            for ticker in deliver_memos.CASES:
+                register = json.loads((out / ticker / 'sources.json').read_text(encoding='utf-8'))
+                sources = deliver_memos.load(ticker, 'sources')
+                self.assertEqual([s['id'] for s in register], [s['id'] for s in sources])
+                self.assertTrue(all('archive' not in s and 'excerpts' not in s['data'] for s in register))
+            (out / 'KO/sources.json').write_text('[]', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'source register'):
+                deliver_memos.check_delivery(out / 'KO', 'KO')
+            (out / 'AAPL/memo.html').write_text('<table></table>', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'HTML differs'):
+                deliver_memos.check_delivery(out / 'AAPL', 'AAPL')
+
+    def test_unapproved_source_fields_cannot_enter_delivery(self):
+        records = deliver_memos.load('KO', 'sources')
+        records[0]['private'] = 'do not ship'
+        records[0]['data']['internal'] = 'do not ship'
+        with patch.object(deliver_memos, 'load', return_value=records):
+            self.assertNotIn(b'do not ship', deliver_memos.public_register('KO'))
+            records[0]['url'] = 'https://example.invalid/changed'
+            with self.assertRaisesRegex(ValueError, 'approved source register'):
+                deliver_memos.public_register('KO')
+
     def test_expected_coverage_and_numbers_from_public_evidence(self):
         for ticker, value, growth, rank, deadline in (
                 ('KO', 42.86250766, .166660235, '98th percentile', '2027-02-28'),
@@ -391,9 +433,11 @@ class DeliveryTests(unittest.TestCase):
     def test_build_is_offline_reviewable_and_does_not_include_private_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch('socket.socket.connect', side_effect=AssertionError('network')):
             out = deliver_memos.build(Path(tmp) / 'delivery', check=True)
+            deliver_memos.check_initiation(out)
             deliver_memos.manifest(out, 'tested')
             data = json.loads((out / 'manifest.json').read_text())
-            allowed = {'memo.md', 'memo.html', 'assumptions.json', 'valuation.json', 'cashflows.csv', 'sensitivity.csv'}
+            allowed = {'memo.md', 'memo.html', 'assumptions.json', 'valuation.json', 'cashflows.csv',
+                       'sensitivity.csv', 'sources.json'}
             self.assertEqual(set(data['sha256']), {f'{t}/{n}' for t in ('AAPL', 'KO') for n in allowed})
             for name, digest in data['sha256'].items():
                 raw = (out / name).read_bytes()

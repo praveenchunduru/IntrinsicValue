@@ -1,5 +1,8 @@
 # Reviewing an investment memo
 
+**The initiation workflow is experimental.** Read the [decision and evidence checks](docs/initiation-checks.md)
+before interpreting a computed return. A reproduced price alone cannot support an investment decision.
+
 Use this standard to decide whether a particular manuscript is ready for an editor.
 A reader should be able to identify the disputed business assumption, see what it
 changes per share and name the next public result that would reverse the decision.
@@ -182,6 +185,8 @@ python3 -m investmentideas.initiation "$run" --hurdle .09 --buffer .15 \
 
 Check `competition.gaps` in the free dry run before considering an author call. At least two outside actors, one observed activity or released product, and a dated authority document are needed. Use the converted `--sources` format for the main runner. The local attachment option belongs to offline preparation and compilation. Examine `investmentideas.competition.SPEC` and `investmentideas.constraints.SPEC` for the analyst fields. The two modules recalculate the exhibits and expose the underlying numbers under `risk.competition` and `risk.constraints` in the evaluation. Missing or inconsistent evidence holds a strict edition. Preserve earlier review findings. The independent 81-question rubric remains separate.
 
+See [what sets the decision price](docs/initiation-checks.md) for cash timing, equity financing, resale tests and how to record abstentions alongside decisions.
+
 ## Build an initiation from a saved run
 
 The thesis workflow now uses available annual history before selecting a strategy
@@ -267,10 +272,11 @@ following commands use example source IDs and a peer file cited in the memo.
 receipt=$(python3 -m investmentideas.review_evidence "$edition" packet \
   --archive "$run" --source S2 --source S4 --peer-facts peer.json)
 python3 -m investmentideas.review_evidence "$edition" packet --verify "$receipt"
-python3 -m investmentideas.report_eval "$edition" --family operating --sheet > blank.json
 ```
 
-Give each reader a blank form, the same edition and the same private packet.
+For linked owner returns, [seal each reader's calculation](docs/blind-review.md)
+before releasing the edition. Then give each reader their own review form,
+the same edition and the same private packet.
 Keep the checksum separately with the instructions. The packet pins the cited
 register files and the selected peer bytes to the edition. A peer file requires
 a matching SEC Companyfacts URL in the manuscript. Check filing dates, issuer,
@@ -411,10 +417,17 @@ minus target. An absolute error within tolerance counts as a hit. Unobserved
 rows remain pending or awaiting observation. There is no automatic results feed.
 Never backdate a prediction or use later disclosures to reconstruct a track record.
 
+For later editions, use the [quarterly review and decision backtest guide](docs/decision-backtests.md).
+Keep the original entry decision, updated thesis and operating forecast scores
+separate. The offline tools require supplied events and market data.
+
 ## Obtain an independent reading
 
 Freeze the package before creating a sheet. Replace the folder below with the
 actual run path. Keep the form and evaluation output outside the run.
+When the opening has a linked owner return, use the
+[blind calculation and reveal workflow](docs/blind-review.md) to create
+each form before distributing the manuscript. For other runs use this command.
 
 ```sh
 run=path/to/completed-run
@@ -424,8 +437,10 @@ python3 -m investmentideas.report_eval "$run" --family operating --sheet > revie
 Have a separate reader assess the manuscript before seeing any classifier output.
 Enter distinct `author` and `reviewer` names. For each of the
 [81 criteria across 14 domains](investmentideas/research_criteria.json), fill in
-`grade` (`met`, `partial`, `fail` or `na`), an exact `anchor` of 10–200 characters
-from the manuscript and a specific `note` of at least 12 characters. Explain
+`grade` (`met`, `partial`, `fail` or `na`), a distinct, exact `anchor` of 40–200 characters
+from the manuscript and a specific `note` with at least 12 characters of independent reasoning.
+Substantially overlapping passages, numbered templates and copied rubric text cannot supply the evidence.
+Leave any sealed `rebuild` and `commitment` intact. Explain
 inapplicability with evidence. All critical criteria require `met`, each domain
 needs at least one `met` and any partial, failed or unverified item holds the
 edition. Reusing the same passage and rationale for multiple passes or waivers

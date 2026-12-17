@@ -117,7 +117,7 @@ jobs:
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheel" .
           python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheel/*.whl
           python -I -m intrinsicvalue --version
-      - name: Reprice both companies and check the rendered memos from the installed package
+      - name: Check source registers, exact findings, rendered memos and both initiations from the installed wheel
         run: |
           python -I tools/deliver_memos.py --check --out "$RUNNER_TEMP/delivery" \
             --wheel "$RUNNER_TEMP"/wheel/*.whl --revision "$GITHUB_SHA"
@@ -128,8 +128,11 @@ jobs:
           for ticker in KO AAPL; do
             python -I -m investmentideas.report_eval "$RUNNER_TEMP/delivery/$ticker" \
               --family operating --jev-preview > "$RUNNER_TEMP/$ticker-preview.json"
-            jq -e '(.checks.math > 100) and (.checks.replay > 0)
-              and ([.issues[] | select(.area == "math" or .area == "replay" or .area == "model" or .area == "link")] | length == 0)
+            jq -e --arg ticker "$ticker" --slurpfile manifest "$RUNNER_TEMP/delivery/manifest.json" '
+              ($manifest[0].expected_issues[$ticker] +
+                [{area:"jev", id:"preview", reason:"Offline request preview only. No answers."}]) as $expected
+              | (.checks.math > 100) and (.checks.replay > 0)
+              and ((.issues | sort) == ($expected | sort))
               and (.judgment.status == "unreviewed") and (.decision == "hold")
               and ([.jev_preview.packets[].ids[]] | unique | length >= 81)' "$RUNNER_TEMP/$ticker-preview.json"
           done
@@ -193,5 +196,5 @@ jobs:
           DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
         run: |
           echo "## [IntrinsicValue $EDITION]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Open KO/memo.html or AAPL/memo.html. Historical evidence and forecasts, recalculated offline. No provider charges." >> "$GITHUB_STEP_SUMMARY"
+          echo "Open KO/memo.html or AAPL/memo.html. Historical examples remain unreviewed with known open findings. This job verifies the source registers, issue lists and synthetic KO and AAPL initiations. Edition PDF output is unsupported. No provider charges." >> "$GITHUB_STEP_SUMMARY"
           echo "Archive SHA-256 \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

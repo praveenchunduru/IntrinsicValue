@@ -332,10 +332,10 @@ def casebook(plan, result, sources):
                 text='\n\n'.join(lines))
 
 
-def automatic(folder, plan, result, sources, owner=None):
+def automatic(folder, plan, result, sources, owner=None, gaps=None):
     from . import cash_record, investment_studies
     name, raw=facts(folder,plan,sources)
-    studies=investment_studies.studies(plan,result,sources,owner=owner,raw_facts=raw)
+    studies=investment_studies.studies(plan,result,sources,owner=owner,raw_facts=raw,gaps=gaps)
     for row in (cash_record.study(plan,result,sources,raw_facts=raw), casebook(plan,result,sources)):
         if row:
             studies.append(row)
@@ -343,9 +343,11 @@ def automatic(folder, plan, result, sources, owner=None):
 
 
 def assemble(folder, plan, result, sources, record, supplied):
-    automatic_rows, archive=automatic(folder,plan,result,sources,record.get('owner'))
+    withheld=[] if 'market_price' in plan else None
+    automatic_rows, archive=automatic(folder,plan,result,sources,record.get('owner'),withheld)
     responses=record.get('fieldwork')
     field,gaps=compile_topics(responses,sources,plan,result) if responses is not None else ([],[])
+    gaps.extend(withheld or [])
     if 'operating_checks' in record:
         from . import operating_checks
         field.extend(operating_checks.studies(plan,result,sources,record['operating_checks']))
