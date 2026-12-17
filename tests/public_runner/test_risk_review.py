@@ -1,6 +1,7 @@
 """Frozen model, fictional exposures. Nothing in this test is an issuer claim."""
 from copy import deepcopy
 from datetime import date, timedelta
+import math
 import unittest
 
 from investmentideas import risk_review, valuation
@@ -277,6 +278,83 @@ class RiskReviewTests(unittest.TestCase):
                 self.assertNotIn('S4', ids | primary)
                 self.assertIn('S5', primary)
         self.assertTrue(self.check(risk(),sources=sources)['issues'])
+
+    @staticmethod
+    def calendar():
+        return dict(as_of='2026-09-30',currency='USD',cash=110,blocked=60,
+                    undrawn=250,reserved=200,expires='2027-10-31',
+                    basis='Issuer cash includes restricted balances. Reserve the paper backstop [S5].',
+                    events=[dict(date='2027-03-31',inflow=30,outflow=150,
+                                 basis='Stress early payments using the filed supplier balance [S5].'),
+                            dict(date='2027-08-31',inflow=180,outflow=15,
+                                 basis='Collect receivables after the contractual delay [S4].')])
+
+    def test_interim_gap_can_precede_positive_closing_headroom(self):
+        record = risk()
+        record['cases'][0]['kind']='financing'
+        self.assertIn('funding calendar',' '.join(self.check(record)['issues']))
+        record['funding']['calendar']=self.calendar()
+        before=deepcopy(record)
+        report=self.check(record)
+        self.assertEqual(record,before)
+        self.assertIn('$20 on 2027-03-31',report['issues'][0])
+        self.assertIn('$50 on 2027-03-31',report['issues'][1])
+        self.assertIn('$145 at the end',report['markdown'])
+        self.assertEqual(len(report['cases']),2)
+        record['funding']['calendar']['events'][0]['outflow']=120
+        report=self.check(record)
+        self.assertEqual(len(report['issues']),1)
+        self.assertIn('Payments before receipts',report['issues'][0])
+        record['funding']['calendar']['blocked']=0
+        self.assertEqual(self.check(record)['issues'],[])
+
+    def test_credit_is_reserved_once_and_expires_even_between_events(self):
+        record=risk()
+        cal=record['funding']['calendar']=self.calendar()
+        cal['events'][0].update(inflow=10,outflow=80)
+        self.assertEqual(self.check(record)['issues'],[])
+        cal['expires']='2027-04-15'
+        report=self.check(record)
+        self.assertEqual(len(report['issues']),2)
+        self.assertIn('$20 on 2027-04-15',report['issues'][0])
+        self.assertIn('$35 on 2027-08-31',report['issues'][1])
+        self.assertIn('Committed line expires',report['markdown'])
+        self.assertIn('$145 at the end',report['markdown'])
+        cal['expires']='2027-08-31'
+        report=self.check(record)
+        self.assertIn('gap of $35 on 2027-08-31',report['issues'][0])
+        self.assertIn('Payments before receipts',report['issues'][0])
+
+    def test_calendar_rejects_missing_provenance_order_and_impossible_amounts(self):
+        record=risk()
+        original=self.calendar()
+        a,b=original['events']
+        for delta in (dict(as_of='2027-01-01'),dict(currency='EUR'),dict(blocked=111),
+                      dict(undrawn=199),dict(reserved=-50),dict(expires=None),
+                      dict(expires='2026-01-01'),dict(events=[a,a]),dict(events=[b,a]),
+                      dict(events=[a,dict(b,basis='Maturity paid from reserves [S99].')]),
+                      dict(basis='Unconfirmed arrangements with no filing.'),
+                      dict(events=[a,dict(b,outflow=True)]),dict(events=[dict(a,inflow=math.inf),b]),
+                      dict(events=[a,dict(b,draw=300)]),dict(events=[a]),dict(events=None)):
+            with self.subTest(change=delta):
+                with self.assertRaises(ValueError):
+                    risk_review._calendar(dict(original,**delta),date(2026,11,27),
+                                          risk_review.memo_style.Style('USD'),{'S4','S5'},{'S4','S5'})
+        record['funding']['calendar']=dict(original,events=[a,dict(b,basis='Unverified promise [S99].')])
+        report=self.check(record)
+        self.assertIn('funding calendar',' '.join(report['issues']))
+        self.assertNotIn('Closing headroom',report['markdown'])
+        self.assertEqual(len(report['cases']),2)
+
+    def test_without_credit_due_before_receipts_and_fractional_settlements(self):
+        record=risk()
+        cal=record['funding']['calendar']=self.calendar()
+        cal.update(cash=.1,blocked=0,undrawn=0,reserved=0,expires=None)
+        cal['events'][0].update(inflow=.2,outflow=0)
+        cal['events'][1].update(inflow=0,outflow=.3)
+        self.assertEqual(self.check(record)['issues'],[])
+        cal['events'][1]['outflow']=.31
+        self.assertIn('$0.01',self.check(record)['issues'][0])
 
     def test_funding_requires_amounts_and_a_maturity_window(self):
         record = risk()

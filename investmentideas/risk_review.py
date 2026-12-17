@@ -6,6 +6,7 @@ supports the causal claim, the size of the shock and the proposed response.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 import math
 import re
 
@@ -30,7 +31,18 @@ permanent harm even if reported earnings recover. Give a future review deadline.
 Cite primary evidence in each mechanism and funding field. Use explicit units for
 thresholds. Give cash amounts for liquidity and maturities for the same scope
 and state the maturity window. No hand-entered per-share impacts, probabilities or
-summed sensitivities. Leave missing fields open rather than inventing facts."""
+summed sensitivities. Leave missing fields open rather than inventing facts.
+When timing matters, especially for supplier or refinancing risk, add funding.calendar.
+A financing case requires it. For one borrower and one stressed path, give
+{"as_of":"YYYY-MM-DD","currency":"plan currency","cash":0,"blocked":0,
+"undrawn":0,"reserved":0,"expires":"YYYY-MM-DD or null if no line",
+"basis":"borrower, opening balances, transfer limits, backstops and assumptions [S#]",
+"events":[{"date":"YYYY-MM-DD","inflow":0,"outflow":0,"basis":"amounts and assumptions [S#]"}]}.
+Use currency units, never scaled millions. Replace placeholders with sourced amounts
+or explicit stresses. Include inaccessible cash in cash and identify it in blocked. Reserve overlapping
+capacity once in reserved. Do not repeat these amounts as outflows. Show at least
+two dates through the relevant maturity. Include costs and distributions. Separate
+payments from later receipts. The calculation assumes no uncommitted refinancing."""
 
 
 def _line(value):
@@ -374,6 +386,95 @@ def _review_date(replay, issued_on):
                date.fromisoformat(cutoff if issued_on is None else issued_on))
 
 
+def _calendar(data, cutoff, style, ids, primary):
+    """Stress one obligor. Capacity is a stock, never a periodic receipt.
+
+    Removing expired capacity also requires any earlier draw to be repaid.
+    Test payments before receipts on each date as a separate ordering stress.
+    """
+    keys = {'as_of','currency','cash','blocked','undrawn','reserved','expires','basis','events'}
+
+    def day(raw):
+        if not isinstance(raw,str) or date.fromisoformat(raw).isoformat()!=raw:
+            raise ValueError
+        return date.fromisoformat(raw)
+
+    def amount(x):
+        if type(x) not in (int,float) or not math.isfinite(x) or x<0:
+            raise ValueError
+        return Decimal(str(x))
+
+    def source(raw):
+        line = _line(raw)
+        refs = set(re.findall(r'\[(S\d+)(?:#[^\]]+)?\]',line))
+        if len(line)<16 or not refs<=ids or not refs & primary or '|' in line:
+            raise ValueError
+        return line
+
+    if not isinstance(data,dict) or set(data)!=keys or data['currency']!=style.code:
+        raise ValueError
+    start = day(data['as_of'])
+    basis = source(data['basis'])
+    liquid = amount(data['cash'])-amount(data['blocked'])
+    spare = amount(data['undrawn'])-amount(data['reserved'])
+    expiry = day(data['expires']) if data['expires'] is not None else None
+    if (start>cutoff or min(liquid,spare)<0 or bool(data['undrawn'])!=(expiry is not None)
+            or (expiry and expiry<=start)):
+        raise ValueError
+    events = data['events']
+    if not isinstance(events,list) or not 2<=len(events)<=48:
+        raise ValueError
+    # Include a facility expiry between payments even when the author omitted
+    # that date. Otherwise fresh receipts could mask a refinancing gap.
+    dates = {}
+    prev = start
+    for event in events:
+        if not isinstance(event,dict) or set(event)!={'date','inflow','outflow','basis'}:
+            raise ValueError
+        when = day(event['date'])
+        incoming,outgoing = amount(event['inflow']),amount(event['outflow'])
+        if when<=prev or not (incoming or outgoing):
+            raise ValueError
+        dates[when] = incoming,outgoing,source(event['basis'])
+        prev = when
+    if prev<=cutoff:
+        raise ValueError
+    if expiry and expiry<prev:
+        dates.setdefault(expiry,(Decimal(0),Decimal(0),'Committed line expires.'))
+    def money(value):
+        return style.price(float(value)) if 0<abs(value)<1 else style.amount(float(value))
+
+    terms = f" through the day before {expiry}" if expiry else ""
+    table = ['| Date | In | Out | Spare line | Payments first | Closing headroom | Evidence and assumptions |',
+             '|---|---:|---:|---:|---:|---:|---|']
+    rows = []
+    for when,(incoming,outgoing,note) in sorted(dates.items()):
+        capacity = spare if expiry and when<expiry else Decimal(0)
+        early = liquid-outgoing+capacity
+        liquid += incoming-outgoing
+        end = liquid+capacity
+        if not all(math.isfinite(x) for x in (early,end)):
+            raise ValueError
+        rows.append(dict(date=when.isoformat(),early=early,end=end))
+        amounts = ' | '.join(map(money,(incoming,outgoing,capacity,early,end)))
+        table.append(f'| {when} | {amounts} | {note} |')
+    low = min(rows,key=lambda row:row['end'])
+    first = min(rows,key=lambda row:row['early'])
+    issues = []
+    if low['end']<0:
+        issues.append(f"Closing funding gap of {money(-low['end'])} on {low['date']}. Verify a committed remedy.")
+    if first['early']<min(0.,low['end']):
+        issues.append(f"Payments before receipts leave a gap of {money(-first['early'])} on {first['date']}. Verify settlement timing.")
+    lead = (f"**Liquidity between reporting dates.** On {start}, {money(data['cash'])} of cash includes "
+            f"{money(data['blocked'])} unavailable. The {money(data['undrawn'])} undrawn line has "
+            f"{money(data['reserved'])} reserved, leaving {money(spare)}{terms}. {basis}")
+    explanation = (f"The lowest closing headroom is {money(low['end'])} on {low['date']}, versus "
+                   f"{money(rows[-1]['end'])} at the end. Payments first assumes each date’s outflows settle "
+                   "before its receipts. Headroom includes remaining credit once. The test adds no refinancing "
+                   "or automatic draw costs and makes no second deduction from equity.")
+    return [lead,'\n'.join(table),explanation],issues
+
+
 def review(plan, result, sources, risk, *, issued_on=None):
     """Produce a loss comparison and blocking gaps. Never change the model."""
     if not isinstance(risk, dict) or not risk:
@@ -523,7 +624,19 @@ def _review(plan, result, sources, risk, issued_on):
              for k in ('liquidity','maturities','refinancing')]
     if len(set(parts))!=3:
         issues.append('Separate cash available, cash due and the cost of refinancing.')
-    lines += ['**Funding under pressure.** '+' '.join(parts), '**What remains unknown.** '+prose(risk,'limits','Risk analysis')]
+    lines.append('**Funding under pressure.** '+' '.join(parts))
+    if set(funding)-{'liquidity','maturities','refinancing','calendar'}:
+        issues.append('Unverified fields in the funding record.')
+    if 'calendar' in funding:
+        try:
+            detail,gaps = _calendar(funding['calendar'],cutoff,style,ids,primary)
+            lines.extend(detail)
+            issues.extend(gaps)
+        except (ArithmeticError,TypeError,ValueError):
+            issues.append('Reconcile the funding calendar, dated amounts, available resources and primary evidence.')
+    elif any(case['kind']=='financing' for case in cases):
+        issues.append('A financing case needs a dated funding calendar to test interim shortfalls.')
+    lines.append('**What remains unknown.** '+prose(risk,'limits','Risk analysis'))
     if issues:
         lines.insert(0,'**Risk review remains open.** '+issues[0])
     return dict(status='incomplete' if issues else 'review', markdown='\n\n'.join(x for x in lines if x),

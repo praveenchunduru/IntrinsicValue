@@ -62,7 +62,8 @@ TOPICS = {
         'What the borrower can pay',
         r'commercial paper|revolv|credit facility|covenant|supplier financ|private credit|unsecured|guarantee|restricted cash',
         'Trace dated maturities, issue and issuer ratings, spread and priority to the borrower. Reserve common '
-        'backstops once. Test earlier supplier payments, blocked transfers, buyback suspension and refinancing together.'),
+        'backstops once. Test earlier supplier payments, blocked transfers, buyback suspension and refinancing together. '
+        'Compare the earliest cash shortfall with the final balance. Use a dated funding calendar when timing matters.'),
     'obligations': (
         'Commitments, cancellations and permissions',
         r'commitments?|cancel[l]?ation|purchase obligations?|remaining performance|permit|regulat|tariff|legal proceedings|approval',

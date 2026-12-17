@@ -2147,7 +2147,7 @@ def _workflow_contract():
                              'memo_style.py','cash_record.py','history.py','operating_history.py','investment_studies.py','fieldwork.py','editorial.py','owner_evidence.py',
                              'owner_activity.py','operating_checks.py','forecast_binding.py','decision_brief.py','decision_link.py',
                              'growth_sources.py','balance_roll.py','owner_cash.py','owner_repricing.py','initiation.py',
-                             'macro.py','consensus.py','decision_memo.py','strategy.py','competition.py','competition_sources.py','constraints.py','risk_package.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
+                             'macro.py','consensus.py','decision_memo.py','strategy.py','competition.py','competition_sources.py','constraints.py','risk_review.py','risk_package.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')
                 if (root/name).is_file()})}
 
 
