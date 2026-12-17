@@ -61,7 +61,10 @@ should understand and how an independent investor should challenge the argument.
 For a new research run, `--thesis FILE` records an approved hypothesis before research.
 The experimental [initiation step](MEMO_STANDARD.md#build-an-initiation-from-a-saved-run)
 turns a completed operating-company model and analyst record into a layered draft
-with annual charts, sensitivity rankings, shareholder returns and a forecast ledger.
+with historical charts, annual and quarterly cash records where available, shareholder
+returns and a forecast ledger. The opening distinguishes the sale required for the
+hurdle from the modeled resale. It holds a partly elapsed fiscal year fixed when
+testing what later operations could justify the quote.
 The [owner return calculation](docs/initiation-checks.md) shares the DCF’s
 terminal assumptions. For a linked edition, [seal the independent calculation](docs/blind-review.md)
 before showing the memo to the reviewer. Then use `--sheet --reveal` to prepare the review.

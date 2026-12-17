@@ -18,7 +18,7 @@ class EditorialTests(unittest.TestCase):
                     result = editorial.preview(body, 'abc')
                 opening, argument = result['packets']
                 self.assertEqual(len(set(argument['ids'])), 7)
-                self.assertEqual(set(opening['ids']), {'opening_return', 'opening_price', 'opening_economics'})
+                self.assertEqual(set(opening['ids']), {'opening_return', 'opening_price', 'opening_economics', 'opening_challenge'})
                 self.assertTrue(set(opening['ids']).isdisjoint(argument['ids']))
                 for packet in (opening, argument):
                     text = packet['state']['excerpts']['p000000']

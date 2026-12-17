@@ -226,7 +226,11 @@ def _sourced(text, primary):
 def _asserted(text):
     """Keep typed recommendations out of the opening even when the table reconciles."""
     from .report_eval import reviewer_id
+    if entry_claim(text):
+        return True
     text = reviewer_id(re.sub(r'[*_~' + chr(96) + r']|\[S\d+\]', '',text))
+    text = re.sub(r'\breturns? on (?:new |incremental |invested )?(?:capital|equity|assets)\b', 'profitability', text)
+    text = re.sub(r'\b(?:eps|journal|accounting|ledger|bookkeeping) entry of\b', 'observation of', text)
     action = r'\b(?:fair value|per annum|yield|accumulate|purchase price|price target|entry|annual(?:ized|ised)? returns?|return|irr|buy|sell|reopen|purchase|worth|upside|downside|cagr|a year|per year|annually)\b'
     amount = r'[$€£¥₹]\s*\d|\b(?:usd|eur|gbp|cad|jpy|inr)\s*\d|\d\s*%|\d+\s*(?:dollars?|percent)\b'
     return bool(re.search(action,text) and (re.search(amount,text) or re.search(r'\b(?:below|above|at|under)\s+\d',text)))
@@ -244,15 +248,23 @@ def entry_claim(body):
         return True
     text = re.sub(r'\[([^\]]+)\]\(https?://[^)]+\)', r'\1', body)
     text = re.sub(r'[*_~' + chr(96) + r']|\[S\d+\]', '', text)
-    text = re.sub(r'\b((?i:buy|sell|accumulate|purchase)) \$?[A-Z]{1,6}(?:\.[A-Z])?\b', r'\1 shares', text)
+    # A symbol or issuer may appear between the action and its preposition.
+    # Keep a standalone AT / BELOW intact even if the entire line is uppercase.
+    text = re.sub(r'\b((?i:buy|sell|accumulate|purchase|reopen|revisit|review|reconsider|enter|add)) '
+                  r'\$?[A-Z]{1,8}(?:\.[A-Z])?(?= (?i:(?:only )?(?:at|below|under|above|near|around|up to))\b)',
+                  r'\1 shares', text)
     text = reviewer_id(text)
+    # A reported EPS entry is an observation in a document. Keep checking
+    # the rest of the sentence for a separate trading instruction.
+    text = re.sub(r'\b(?:eps|journal|accounting|ledger|bookkeeping) entry of\b', 'observation of', text)
     amount = r'(?:(?:us|ca|au)?[$€£¥₹]|(?:usd|eur|gbp|cad|jpy|inr))?\s*\d'
     label = (r'(?:buffered (?:price|entry)|entry(?: (?:level|point|ceiling|price|threshold|trigger))?'
              r'|(?:buy|purchase|reopen|hurdle|reconsideration|review) (?:price|ceiling|level|threshold|trigger))')
-    instruction = (r'(?:buy|sell|accumulate|enter|reopen|reconsider|add to (?:the |our )?position)'
-                   r'(?: (?:the stock|shares|it))?(?: only)? (?:at(?: or below)?|below|under|above|up to)')
+    instruction = (r'(?:buy|sell|accumulate|purchase|enter|reopen|reconsider|revisit|review|add(?: to (?:the |our )?position)?)'
+                   r'(?: (?:the stock|(?:the )?shares|it|research|the price|the case))?(?: only)? (?:at(?: or below)?|below|under|above|near|around|up to'
+                   r'|(?:if|when) (?:the )?(?:stock|shares?|price|quote) (?:falls? to|reaches|drops? to|hits?|is below))')
     return bool(re.search(r'\b(?:' + label + r'|'+instruction+r')\b'
-                          r'(?: (?:is|of|to|at|would be|comes to|falls to|rises to|below|under))?'
+                          r'(?: (?:is|of|to|at|would be|comes to|falls to|rises to|below|under|near|around))?'
                           r'\s*[:=<>≤≥–—-]?\s*' + amount, text))
 
 
@@ -448,6 +460,7 @@ def appendix(plan,record):
     lines.append(f"**Separate buyer illustration.** At {test['growth']:.2%} growth and "
                  f"{test['return_on_equity']:.2%} returns on new equity, the proposed multiple is "
                  f"{test['justified_pe']:.2f}×. This hypothesis has no weight in the resale tests.")
+    lines.append('**Evidence for the buyer illustration.** '+record['owner_model']['basis'])
     if 'illustrative_hurdle' in test:
         lines.append(f"The illustration assumes a {test['illustrative_hurdle']:.2%} buyer hurdle. "
                      "The resale calculation uses the separately specified owner hurdle.")

@@ -333,10 +333,11 @@ def casebook(plan, result, sources):
 
 
 def automatic(folder, plan, result, sources, owner=None, gaps=None):
-    from . import cash_record, investment_studies
+    from . import cash_record, investment_studies, operating_history
     name, raw=facts(folder,plan,sources)
     studies=investment_studies.studies(plan,result,sources,owner=owner,raw_facts=raw,gaps=gaps)
-    for row in (cash_record.study(plan,result,sources,raw_facts=raw), casebook(plan,result,sources)):
+    for row in (cash_record.study(plan,result,sources,raw_facts=raw),
+                operating_history.study(plan,result,sources,raw_facts=raw), casebook(plan,result,sources)):
         if row:
             studies.append(row)
     return studies, name

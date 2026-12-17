@@ -143,10 +143,15 @@ async function typeset({caseLabels,ticker}) {
   const parts=originalTitle.split(' | ')
   if(parts.length===2)heading.replaceChildren(mk('span',null,parts[0]),document.createTextNode(parts[1]))
   const brand=mk('div','brand')
-  brand.append(mk('b',null,'IntrinsicValue'),...status.childNodes)
+  const review=mk('span')
+  review.append(...status.childNodes)
+  brand.append(mk('b',null,'IntrinsicValue'),review)
   metadata.className='metadata'
   key.className='key'
-  const midpoint=opening.findIndex(n=>/^Capital at risk/.test(text(n)))+1 || opening.findIndex(n=>/^Business\./.test(text(n)))
+  // A linked decision puts the owner return directly after the thesis.
+  // Keep its supporting tables in the decision pages, in manuscript order.
+  const owner=opening.findIndex(n=>/^Owner return\./.test(text(n)))
+  const midpoint=owner>=4 ? owner+1 : opening.findIndex(n=>/^Capital at risk/.test(text(n)))+1 || opening.findIndex(n=>/^Business\./.test(text(n)))
   assert(midpoint>4,'Missing investment summary')
   cover.append(brand,heading,metadata,key)
   const lead=opening.slice(4,midpoint)
@@ -324,7 +329,7 @@ async function typeset({caseLabels,ticker}) {
    if(/<(?:script|iframe|embed|object)\b|\son\w+\s*=/i.test(html))throw Error('Use a static generated manuscript')
    await page.setContent(html)
    const sourceMarkdown=checked('memo.md')
-   const caseLabels=sourceMarkdown.split('\n').find(line=>line.startsWith('|'))?.split('|').map(s=>s.trim()).filter(Boolean)||[]
+   const caseLabels=sourceMarkdown.split('\n').find(line=>line.startsWith('| Dispute |'))?.split('|').map(s=>s.trim()).filter(Boolean)||[]
    const result=await page.evaluate(typeset,{caseLabels,ticker})
    fs.writeFileSync(path.join(temp,'layout.json'),JSON.stringify({edition,...result},null,2))
    const {slots,range,external,headings,destinations,...summary}=result

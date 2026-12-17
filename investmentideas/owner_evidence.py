@@ -333,7 +333,8 @@ def hold_prices(text):
             if not columns:
                 columns = [i for i, cell in enumerate(cells)
                            if re.fullmatch(r'ceiling|buffered (?:price|entry)|hurdle price|entry(?: after .+)?'
-                                           r'|(?:entry|buy|purchase) (?:price|ceiling|threshold|level)',
+                                           r'|(?:entry|buy|purchase|reopen|review|revisit|reconsider|reconsideration) (?:price|ceiling|threshold|level|trigger)'
+                                           r'|(?:buy|sell|purchase|enter|reopen|review|revisit|reconsider|accumulate) (?:at(?: or below)?|below|under|near|around|above|up to)',
                                            cell.strip(' *_'), re.I)]
             elif not line.startswith('|---'):
                 for i in columns:

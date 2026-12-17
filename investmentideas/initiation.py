@@ -12,7 +12,7 @@ import re
 import shutil
 import tempfile
 
-from . import (decision_link, editorial, fieldwork, core, inputs, memo_standard, owner_evidence, report_eval, research_inputs,
+from . import (decision_link, decision_brief, growth_sources, editorial, fieldwork, core, inputs, memo_standard, owner_evidence, report_eval, research_inputs,
                competition, competition_sources as disclosures, constraints, credit_files, risk_package, risk_review, supply_chain)
 from .report_eval import load
 
@@ -59,6 +59,10 @@ single-line passage from challenge, 20-350 characters), opposition_response,
 limits (array of specific unresolved exposures), sections, owner, forecasts,
 risk_summary (one sourced sentence on how the shareholder could suffer permanent
 loss and the first public warning [S#]), risk, credit, supply_chain, competition and constraints.
+Keep the four sentences on the decision page within 110 words in all. Name the strongest
+contrary fact and the next public observation that would change the thesis. The engine adds
+the forecast, quote-implied growth and margins, required sale, owner returns and the value
+of eliminating later investment. Use the space to explain who pays and who keeps the profit.
 Use 8-10 sections. Each section has title (a finding, no question), paragraphs
 (2-4 short paragraphs), decisive (the number that answers this question), finding,
 confidence (low/medium/high), sets (give the specific input and effect), changes_if
@@ -215,7 +219,7 @@ def prepare(folder, hurdle, margin, *, asset_review=None, competition_sources=No
     leads=fieldwork.leads(sources,plan['valuation_date'],texts)
     studies,archive=fieldwork.automatic(folder,plan,result,sources)
     from . import operating_checks, owner_activity
-    parts = [SPEC, decision_link.SPEC, editorial.GUIDE, fieldwork.SPEC, operating_checks.SPEC, owner_activity.SPEC, owner_evidence.SCHEMA,
+    parts = [SPEC, decision_link.SPEC, growth_sources.SPEC, editorial.GUIDE, fieldwork.SPEC, operating_checks.SPEC, owner_activity.SPEC, owner_evidence.SCHEMA,
              'Calculated tests, separate from the original assumptions.', _encode(studies),
              fieldwork.context(leads),
              'Support each path with primary [S#] references in basis. Include dividends, dilution, EPS and exit rationale.',
@@ -271,6 +275,7 @@ def _opening(data, draft, owner):
     for key in ('thesis','market_belief','why_different','falsifier'):
         record[key] = _one(draft.get(key,''))
         lines.append(record[key])
+    start = len(lines)
     change = memo_standard.approved_note(data['thesis'], record)
     if change:
         lines.append(change)
@@ -301,7 +306,12 @@ def _opening(data, draft, owner):
     summary, record['economic_link'] = decision_link.render(plan, result, record, primary, data['sources'])
     if record['economic_link']:
         record['payout_comparison'] = decision_link.payout_comparison(plan,result,data['trace']['history'],record)
-    lines.append(owner_evidence.hold_prices(summary))
+    facts, lead, details = decision_brief.layers(plan,result,record,summary,
+                                                comparable=report_eval._quote_day(plan,result))
+    record['decision_facts'] = facts
+    record['decision_exhibits'] = details
+    # Put the return next to the thesis and keep financing arithmetic in evidence.
+    lines[start:start] = lead
     return record, lines
 
 
@@ -388,6 +398,15 @@ def _evidence(data, draft, owner, record, lines):
         record[k] = _one(draft.get(k,''))
         if record[k]:
             lines.append(('> ' if k.endswith('excerpt') else '')+record[k])
+    dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
+    record['issued_on'] = dated
+    if record.get('decision_exhibits'):
+        lines.extend(['### Valuation and financing assumptions',*record['decision_exhibits']])
+    if 'growth_sources' in draft:
+        record['growth_sources'], details = growth_sources.study(
+            data['plan'],data['result']['scenarios']['base'],record['owner'] if record.get('economic_link') else None,
+            draft['growth_sources'],data['sources'],record['ticker'],issued_on=dated)
+        lines.extend(details)
     if record.get('economic_link'):
         lines.extend(_sale_evidence(data['plan'],record))
     if owner['owner']:
@@ -398,8 +417,6 @@ def _evidence(data, draft, owner, record, lines):
         lines.extend(['**Unverified analyst illustration.** The proposed sale and payouts are shown for comparison.',
                       owner_evidence.hold_prices(owner_evidence.study_returns(owner['owner'],record['decision_path']))])
     lines.extend(['### Cash received by one shareholder', owner_evidence.hold_prices(owner['markdown'])])
-    dated = data.get('issue_day') or datetime.now(timezone.utc).date().isoformat()
-    record['issued_on'] = dated
     for key in ('risk','credit','supply_chain','competition','constraints'):
         record[key]=draft.get(key)
     record['coverage']={key:data.get('index',{}).get(key,[]) for key in ('documents','missing')}
@@ -519,7 +536,7 @@ def build(folder, data, draft, *, studies=None, revision=None):
     if any(key in parent_record for key in ('strategy_revision','asset_review','studies')):
         raise ValueError('Rebuild from the original parent and supply all attributed evidence again')
     # A schema change must never collide with an earlier frozen edition.
-    identity=['initiation/8',data['key'],draft,dated]
+    identity=['initiation/9',data['key'],draft,dated]
     if revision is not None:
         if data['state'].get('strategy_selection') or (folder/'selection.json').exists():
             raise ValueError('A revision cannot replace an existing hypothesis')
@@ -647,7 +664,9 @@ def build(folder, data, draft, *, studies=None, revision=None):
         evaluation = report_eval.evaluate(tmp,'operating',require_ready=True)
         if count != len(evaluation['issues']):
             raise ValueError('The issuance findings changed during assembly')
-        target = folder/('initiation-'+_hash(_encode(identity+[count]))[:16])
+        # A chart or layout revision must not collide with a held or graded copy.
+        rendered = hashlib.sha256((tmp/'memo.html').read_bytes()).hexdigest()
+        target = folder/('initiation-'+_hash(_encode(identity+[count,rendered]))[:16])
         core.save(tmp/'evaluation.json',evaluation)
         if _snapshot(folder)!=data['snapshot']:
             raise ValueError('Research changed while compiling')

@@ -121,6 +121,26 @@ def _check_edition(delivery, ticker):
                 not all(link['disputes'].values())):
             raise ValueError(f'{ticker} financing or dispute coverage changed.')
         check_reference(evaluation, link, body, ticker=ticker)
+        check_decision_page(ticker,record['decision_facts'],body)
+
+
+def check_decision_page(ticker, facts, body):
+    """Keep the independent sale calculation, growth limit and reader copy aligned."""
+    expected = {'KO': (97.59,75.49,'$206'), 'AAPL': (344.17,164.94,'$707')}
+    quote, bound, required = expected[ticker]
+    link = facts['sale']
+    lead = body.split('\n## ',1)[0]
+    if (link['years']!=10 or link['hurdle']!=.10 or
+            not math.isclose(link['required_sale']+link['reinvested_distributions'],quote*1.1**10) or
+            round(facts['capital_free']['value'],2)!=bound or required+' (' not in lead or
+            f"{link['irr']:.1%} a year" not in lead):
+        raise ValueError(f'{ticker} sale or capital sensitivity changed.')
+    if ticker=='KO':
+        targets = {r['metric']:round(r['required']*100,1) for r in facts['forward'] if r['years']==9}
+        if targets!={'revenue_growth':18.,'ebit_margin':67.} or '18.0%' not in lead or '67.0%' not in lead:
+            raise ValueError('First-year-fixed quote comparison changed.')
+    elif 'forward' in facts or 'market' in facts or 'What the price requires.' in lead:
+        raise ValueError('The historical quote cannot support a current comparison.')
 
 
 def check_reference(evaluation, link, body, *, ticker='KO'):
