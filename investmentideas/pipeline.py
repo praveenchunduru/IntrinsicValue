@@ -2144,7 +2144,7 @@ def _workflow_contract():
             'implementation':_digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
                 for name in ('pipeline.py','prompt_context.py','quality.py','valuation.py','inputs.py','operating.py','rates.py','primary_debt.py','companyfacts.py',
                              'evidence_tables.py','research.py','base_rates.py','country_risk.py','cap_fade.py','roic.py','credit_files.py',
-                             'cash_record.py','history.py','operating_history.py','investment_studies.py','fieldwork.py','editorial.py','owner_evidence.py',
+                             'memo_style.py','cash_record.py','history.py','operating_history.py','investment_studies.py','fieldwork.py','editorial.py','owner_evidence.py',
                              'owner_activity.py','operating_checks.py','forecast_binding.py','decision_brief.py','decision_link.py',
                              'growth_sources.py','balance_roll.py','owner_cash.py','owner_repricing.py','initiation.py',
                              'macro.py','consensus.py','decision_memo.py','strategy.py','competition.py','competition_sources.py','constraints.py','risk_package.py','strategy_library.py','strategy_library.json','strategy_effects.py','capital_paths.py','memo_standard.py','owner_returns.py','research_inputs.py')

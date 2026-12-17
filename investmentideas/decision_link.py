@@ -144,10 +144,6 @@ def derive(plan, result, owner, model):
                 governing=calc['horizons'][str(years)])
 
 
-def _dispute_label(key):
-    return key.replace('_',' ').capitalize().replace('|',' ')
-
-
 def _dispute_financing(calc, plan, result):
     """Use the same ten-year financing conditions in the decision and the review."""
     from . import balance_roll
@@ -155,7 +151,7 @@ def _dispute_financing(calc, plan, result):
     for key, alt in calc['disputes'].items():
         if alt is None:
             continue
-        label = _dispute_label(key)
+        label = memo_style.dispute_name(key,result).capitalize()
         case = result['counterfactuals'][key]
         for reason in balance_roll.issues(plan,case):
             bridge = balance_roll.estimate(plan,case)
@@ -342,7 +338,7 @@ def render(plan, result, record, primary, sources=()):
     if calc['disputes']:
         grid=[f'| Dispute at {years} years | Resale IRR | Entry |', '|---|---:|---:|']
         for key, alt in calc['disputes'].items():
-            label = _dispute_label(key)
+            label = memo_style.dispute_name(key,result).capitalize()
             if alt:
                 row = alt['horizons'][str(years)]
                 grid.append(f"| {label} | {row['irr']:.2%} | {money(row['entry'])} |")

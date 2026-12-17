@@ -206,3 +206,46 @@ class TransferChallenges(unittest.TestCase):
             problems = {i['id'] for i in report_eval.evaluate(folder,'operating')['issues']}
             self.assertIn('operating research', problems)
         fixture.request.assert_not_called()
+
+
+class PairedOperations(unittest.TestCase):
+    def test_named_base_margins_do_not_override_actual_cost_paths(self):
+        from investmentideas import memo_style
+        from copy import deepcopy
+        plan,sources = inputs()
+        sales = dict(growth_rates=[.08]*10)
+        margin = dict(ebit_margins=[.29]*10)
+        key = 'new_sales_base_margins'
+        plan['counterfactuals']={key:dict(**sales,**margin,tax_rate=.10),
+                                 'both':dict(**sales,**margin),
+                                 'sales_base_margins':sales,'costs':margin}
+        result = valuation.evaluate(plan)
+        original = deepcopy((plan,result))
+        cases = result['counterfactuals']
+        bridge = fieldwork._isolate_operations(plan,cases)
+        self.assertEqual(set(bridge),{key,'both'})
+        for k,name in [('sales','sales_base_margins'),('margin','costs'),('joint','both')]:
+            self.assertAlmostEqual(bridge[key][k],cases[name]['per_share_value'])
+        self.assertAlmostEqual(bridge[key]['joint']+bridge[key]['other'],cases[key]['per_share_value'])
+        self.assertNotAlmostEqual(bridge[key]['other'],0)
+        text = fieldwork.casebook(plan,result,sources)['text']
+        corrected = memo_style.dispute_name(key,result)
+        self.assertNotIn('base margins',corrected)
+        self.assertIn('29.00%',corrected)
+        self.assertEqual(text.count(corrected),2)
+        self.assertIn('| sales base margins |',text)
+        self.assertIn('Sales path alone',text)
+        self.assertNotIn('| -0.00 |',text)
+        self.assertEqual(original,(plan,result))
+
+    def test_unchanged_final_margin_can_conceal_changes_along_the_way(self):
+        from investmentideas import memo_style
+        plan,_ = inputs()
+        margins = plan['scenarios']['base']['ebit_margins'][:]
+        margins[3] += .03
+        plan['counterfactuals']={'same_operating_margin':dict(ebit_margins=margins)}
+        result = valuation.evaluate(plan)
+        label = memo_style.dispute_name('same_operating_margin',result)
+        self.assertIn('changed operating margin',label)
+        self.assertIn(f"{margins[-1]:.2%}",label)
+        self.assertEqual(fieldwork._isolate_operations(plan,result['counterfactuals']),{})

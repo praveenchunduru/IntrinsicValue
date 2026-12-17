@@ -275,3 +275,28 @@ def _compact_plain(text, style=None):
         scale, letter = (1e9, 'B') if value >= 1e9 else (1e6, 'M')
         return (match.group(1) or '') + bare_per_share(value / scale) + letter
     return _LONG_NUMBER.sub(short, text)
+
+
+def dispute_name(key, result):
+    """Keep the immutable case ID in the ledger, never assert a false invariant."""
+    label = key.replace('_',' ').replace('|',' ')
+    base = result['scenarios']['base'].get('cashflows',[])
+    case = (result.get('counterfactuals') or {}).get(key,{}).get('cashflows',[])
+    if not base or not case:
+        return label
+    for metric,phrase in (('ebit_margin',r'(?:(?:operating|ebit) )?margins?'),
+                          ('revenue_growth',r'(?:(?:sales|revenue) )?growth')):
+        common = r'(?:base(?: case)?|same|unchanged)'
+        assertion = rf'\b(?:{common} {phrase}|{phrase} (?:at base|unchanged))\b'
+        if not re.search(assertion,label,re.I):
+            continue
+        pairs = [(a.get(metric),b.get(metric)) for a,b in zip(base,case)]
+        if len(base)!=len(case) or any(not (_finite(a) and _finite(b)) for a,b in pairs):
+            return 'Alternative operating path'
+        if any(not math.isclose(a,b,abs_tol=1e-9) for a,b in pairs):
+            description = 'operating margin' if metric=='ebit_margin' else 'sales growth'
+            detail = (f'ends at {pairs[-1][1]:.2%} vs {pairs[-1][0]:.2%} base'
+                      if not math.isclose(*pairs[-1],abs_tol=1e-9) else f'also ends at {pairs[-1][1]:.2%}')
+            replacement = f'with changed {description} ({detail})'
+            label = re.sub(assertion,replacement,label,flags=re.I)
+    return label

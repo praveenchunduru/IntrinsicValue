@@ -12,7 +12,7 @@ import json
 import math
 import re
 
-from . import competition_sources, risk_review
+from . import competition_sources, memo_style, risk_review
 
 # One common economic question per group of related exhibits. Select the
 # relevant local units, cohort and channel for this issuer, never a ticker rule.
@@ -277,6 +277,31 @@ def facts(folder, plan, sources):
     return name, payload
 
 
+def _isolate_operations(plan, others):
+    """Decompose joint moves without assigning their interaction to either driver."""
+    from . import valuation
+    import copy
+    materialized,_,_ = valuation.materialize(copy.deepcopy(plan))
+    actuals,definitions,_ = valuation._validated(materialized)
+    base = definitions['base']
+    tests = {}
+    for key,case in others.items():
+        inputs = case.get('effective_inputs',{})
+        fields = ('growth_rates','ebit_margins')
+        if not all(k in inputs and len(inputs[k])==len(base[k]) and
+                   any(not math.isclose(a,b,abs_tol=1e-9) for a,b in zip(inputs[k],base[k])) for k in fields):
+            continue
+        def price(*keys):
+            trial = dict(base,**{k:inputs[k] for k in keys})
+            return _number(valuation._project(actuals,trial)['per_share_value'])
+        try:
+            sales,margin,joint = price(fields[0]),price(fields[1]),price(*fields)
+            tests[key] = dict(sales=sales,margin=margin,joint=joint,other=case['per_share_value']-joint)
+        except (ValueError,ArithmeticError):
+            tests[key] = None
+    return tests
+
+
 def casebook(plan, result, sources):
     """Keep small tests and zero-weight paths even when only the top three lead."""
     base=result['scenarios']['base']
@@ -299,6 +324,9 @@ def casebook(plan, result, sources):
            '. Forecast cash and continuing value are discounted to the same date. Related changes can overlap.']
     rows=['| Test | Value | Change | Forecast | Later years | Other claims and rounding |',
           '|---|---:|---:|---:|---:|---:|']
+    isolated = _isolate_operations(plan,others)
+    bridge = ['| Test | Sales path alone | Margin path alone | Both paths | Other changes |',
+              '|---|---:|---:|---:|---:|']
     for key,case in sorted(others.items(), key=lambda x:-abs(x[1]['per_share_value']-base['per_share_value'])):
         if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_. -]{0,119}',key):
             raise ValueError('Invalid case label')
@@ -308,8 +336,16 @@ def casebook(plan, result, sources):
         cash,later=[(_number(case[k])-_number(base[k]))/shares for k in ('pv_forecast_fcff','pv_terminal_value')]
         value=_number(case['per_share_value'])
         change=value-_number(base['per_share_value'])
-        label=key.replace('_',' ')
-        rows.append(f'| {label} | {value:,.2f} | {change:+,.2f} | {cash:+,.2f} | {later:+,.2f} | {change-cash-later:+,.2f} |')
+        label=memo_style.dispute_name(key,result)
+        if key in isolated:
+            test=isolated[key]
+            if test:
+                prices = ' | '.join(memo_style.fixed(test[k],2,commas=True) for k in ('sales','margin','joint'))
+                bridge.append(f"| {label} | {prices} | {memo_style.fixed(test['other'],2,signed=True)} |")
+            else:
+                bridge.append(f'| {label} | Unresolved | Unresolved | Unresolved | Unresolved |')
+        deltas = ' | '.join(memo_style.fixed(v,2,commas=True,signed=True) for v in (change,cash,later,change-cash-later))
+        rows.append(f'| {label} | {memo_style.fixed(value,2,commas=True)} | {deltas} |')
         for item in result.get('monitoring',[]):
             if item.get('counterfactual')==key:
                 ids=item.get('source_refs',[])
@@ -328,6 +364,11 @@ def casebook(plan, result, sources):
         lines.insert(1,'A signal prompts a review. Adopting a different forecast also requires evidence of the economic cause. '
                         'Tests linked to the same case share a single value effect.')
     lines.insert(1,'\n'.join(rows))
+    if len(bridge)>2:
+        lines[2:2]=['**Separating sales growth from operating margin.** The first three columns of numbers are '
+                    'values per share. Each changes only the indicated paths, holding all other base assumptions '
+                    'fixed. Faster sales also require investment. The two effects can interact. The final column '
+                    'is the difference between the full test and the two paths together.', '\n'.join(bridge)]
     return dict(id='model-cases',title='Which assumptions move the forecast and which change later cash flows',
                 text='\n\n'.join(lines))
 

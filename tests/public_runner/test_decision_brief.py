@@ -148,5 +148,13 @@ class DecisionPageTests(unittest.TestCase):
         self.assertLess(reset['shares'],constant['shares'])
         self.assertGreater(reset['irr'],constant['irr'])
         self.assertAlmostEqual(constant['shares']*constant['sale']/(reset['shares']*reset['sale']),1.)
+        self.assertLess(reset['buffered_sale'],reset['sale'])
+        self.assertLess(reset['buffered_irr'],reset['irr'])
+        self.assertEqual(reset['covers_buffer'],reset['buffered_irr']>=self.owner['hurdle'])
+        no_discount = dict(record,owner=dict(self.owner,margin_of_safety=0.))
+        flat = next(r for r in brief.multiple_recovery(self.plan,self.result,no_discount) if r['case']=='base')
+        for key in ('constant','recovery'):
+            for field in ('sale','irr'):
+                self.assertAlmostEqual(flat[key]['buffered_'+field],base[key][field])
         fixed = dict(record,owner_model=dict(self.model,mode='fixed_shares'))
         self.assertEqual(brief.multiple_recovery(self.plan,self.result,fixed),[])

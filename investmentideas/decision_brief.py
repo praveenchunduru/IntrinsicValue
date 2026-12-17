@@ -118,6 +118,9 @@ def _strategy(result,link,check,currency):
         moves = (rate>=check['hurdle']) != (check['irr']>=check['hurdle'])
         relation = 'clears' if rate>=check['hurdle'] else 'falls short of'
         warning = ' This case requires financing.' if scenario['funding'] or scenario['interim'] else ''
+        if r.get('year')==1 and result['scenarios']['base'].get('stub_years'):
+            warning += (' This scenario already changes the partly elapsed first fiscal year. '
+                        'The later observation tests the hypothesis. It cannot change reported results.')
         effects.append(dict(case=r['counterfactual'],method=r['method'],annual_return=rate,
                             change=rate-check['irr'],crosses_hurdle=moves))
         lines.append(heading+f" Value changes by {memo_style.fixed(r['delta'],2,signed=True)} {currency} per share. "
@@ -230,19 +233,32 @@ def multiple_recovery(plan,result,record):
             opening = inputs['quote']*inputs['shares']/inputs['initial_income']
             middle = periods[4]['equity']/periods[4]['income']
             row = dict(case=name,opening=opening,middle=middle)
-            for key,mid in (('constant',opening),('recovery',middle)):
+            def trial(mid,price):
+                # Only the first leg of the path changes at a new entry price.
+                # Both forward anchors remain fixed in earnings multiples.
+                start = opening*price/inputs['quote']
                 marked = []
                 for i,period in enumerate(periods,1):
-                    pe = opening+(mid-opening)*min(i,10-i)/5
+                    pe = start+(mid-start)*i/5 if i<=5 else mid+(opening-mid)*(i-5)/5
                     marked.append(dict(period,equity=pe*period['income']))
+                # The marks already include the premium. Disable the default fade.
                 path = owner_cash._path(dict(inputs,periods=marked),inputs['bridge']['per_share_value'],
                                         payout=payouts,mode='repurchase',excise=model['excise'])
                 if any(r['interim'] or r['funding'] for r in path) or not any(r['spend'] for r in path):
-                    break
+                    return None
                 sale = path[-1]['sale']
-                rate = owner_return(inputs['quote'],payouts,sale,hurdle=owner['hurdle'],
+                rate = owner_return(price,payouts,sale,hurdle=owner['hurdle'],
                                     margin_of_safety=owner['margin_of_safety'])['irr']
-                row[key] = dict(irr=rate,sale=sale,shares=path[-1]['closing'])
+                return dict(irr=rate,sale=sale,shares=path[-1]['closing'])
+            for key,mid in (('constant',opening),('recovery',middle)):
+                market = trial(mid,inputs['quote'])
+                if market is None:
+                    break
+                stress = trial(mid,inputs['quote']/(1-owner['margin_of_safety']))
+                if stress is None:
+                    break
+                row[key] = dict(market,buffered_sale=stress['sale'],buffered_irr=stress['irr'],
+                                covers_buffer=stress['irr']>=owner['hurdle'])
             if 'recovery' in row:
                 tests.append(row)
         except (ValueError,ArithmeticError):
@@ -251,16 +267,19 @@ def multiple_recovery(plan,result,record):
 
 
 def _recovery_text(tests):
-    table = ['| Operations | Opening and exit P/E | Year-five reset P/E | Constant P/E return | Reset and recovery return |',
-             '|---|---:|---:|---:|---:|']
+    table = ['| Operations | Opening and exit P/E | Year-five reset P/E | Constant P/E return | Reset and recovery return | Recovery clears safety test |',
+             '|---|---:|---:|---:|---:|---:|']
     for row in tests:
         table.append(f"| {row['case'].capitalize()} | {row['opening']:.1f}× | {row['middle']:.1f}× | "
-                     f"{row['constant']['irr']:.2%} | {row['recovery']['irr']:.2%} |")
+                     f"{row['constant']['irr']:.2%} | {row['recovery']['irr']:.2%} | "
+                     f"{'Yes' if row['recovery']['covers_buffer'] else 'No'} ({row['recovery']['buffered_irr']:.2%}) |")
     return ['### What if the earnings multiple recovers',
             'Both paths end at the opening earnings multiple for that operating case. The first holds it constant. '
             'The second moves evenly to the DCF multiple in year five and back by year ten. '
             'Lower prices during the holding period let the company retire more shares. '
             'These annual returns assume the base dividend schedule and illustrative repurchase tax. '
+            'For the last column we divide the quote by one minus the safety discount, reprice purchases '
+            'to the same fifth and tenth year multiples, then compare that return with the hurdle. '
             'Only paths with positive earnings and no financing shortfall appear. A premium exit needs separate evidence.',
             '\n'.join(table)]
 
@@ -354,7 +373,9 @@ def layers(plan, result, record, summary, *, comparable):
                 if best['recovery']['irr']>=check['hurdle']:
                     lead.append(f"With {best['case']} operations, a different resale path earns {best['recovery']['irr']:.1%} a year if the company "
                                 f"repurchases shares as the P/E moves to {best['middle']:.1f}× in year five and "
-                                f"back to {best['opening']:.1f}× at sale. This assumes a recovery in the multiple.")
+                                f"back to {best['opening']:.1f}× at sale. "
+                                f"That path {'clears' if best['recovery']['covers_buffer'] else 'falls short of'} the safety test "
+                                "after repricing buybacks.")
         effects, details, message = _strategy(result,link,check,currency)
         if effects:
             facts['strategy'] = effects
