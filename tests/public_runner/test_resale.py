@@ -73,15 +73,89 @@ class ResaleTests(unittest.TestCase):
 
     def test_owner_gate_recomputes_even_with_a_forged_empty_report(self):
         plan = copy.deepcopy(self.plan)
-        plan['reported_inputs']['operating_reference']['lines']['operating_income']['value'] *= .5
-        self.assertIsNone(resale_review.review(plan,self.result,self.record))
+        sources = delivery.load('KO','sources')
+        plan['cost_path_reference'].pop('latest_run_rate')
+        ref = plan['reported_inputs']['operating_reference']
+        ref['lines']['operating_income']['value'] *= .5
+        self.assertIsNone(resale_review.review(plan,self.result,self.record,sources))
+        for history in (sources[1],sources[1]['data']):
+            history['historical_baseline']['rows'][-1]['operating_income'] = ref['lines']['operating_income']['value']
         plan['reported_inputs']['operating_reference']['operating_margin'] *= .5
         original = copy.deepcopy(self.record)
         record = dict(self.record,decision_facts={'resale':None})
-        issues = list(decision_link.issues(plan,self.result,record))
+        issues = list(decision_link.issues(plan,self.result,record,sources))
         self.assertIn('resale dependence',dict(issues))
         self.assertEqual(original, self.record)
-        self.assertNotIn('resale dependence', dict(decision_link.issues(self.plan,self.result,record)))
+        self.assertNotIn('resale dependence', dict(decision_link.issues(self.plan,self.result,record,delivery.load('KO','sources'))))
+
+    def test_missing_sources_cannot_silently_change_the_profit_basis(self):
+        sources = delivery.load('KO','sources')
+        for history in (sources[1],sources[1]['data']):
+            del history['historical_baseline']['quarterly']['trailing_twelve_months']
+        for register in (sources, [], sources[1:], sources + [sources[1]]):
+            self.assertIsNone(resale_review.review(self.plan,self.result,self.record,register))
+            issues = dict(decision_link.issues(self.plan,self.result,self.record,register))
+            self.assertIn('resale evidence',issues)
+        annual = copy.deepcopy(self.plan)
+        annual['cost_path_reference'].pop('latest_run_rate')
+        self.assertTrue(resale_review.review(annual,self.result,self.record,sources))
+        for action in ('missing','future','scale','repeat','currency','start','filed'):
+            altered = copy.deepcopy(sources)
+            source = altered[1]
+            if action == 'missing':
+                source['id'] = 'S9999'
+            elif action == 'future':
+                source['data']['selection']['as_of'] = '2030-01-01'
+            elif action == 'start':
+                source['historical_baseline']['rows'][-1]['fiscal_year_start'] = '2025-01-13'
+            elif action == 'filed':
+                source['historical_baseline']['rows'][-1]['filing_date'] = '2027-02-01'
+            elif action == 'scale':
+                source['data']['historical_baseline']['rows'][-1]['operating_income'] *= 2
+            elif action == 'repeat':
+                altered.append(source)
+            else:
+                source['historical_baseline']['rows'][-1]['currency'] = 'CAD'
+            with self.subTest(action=action):
+                self.assertIsNone(resale_review.review(annual,self.result,self.record,altered))
+
+    def test_absent_annual_accounts_or_unknown_latest_basis_requires_review(self):
+        sources = delivery.load('KO','sources')
+        for alt in (None, {}, {'basis':'unavailable'}, {'basis':'year_to_date'}):
+            plan = copy.deepcopy(self.plan)
+            plan['cost_path_reference']['latest_run_rate'] = alt
+            self.assertIn('resale evidence',dict(decision_link.issues(plan,self.result,self.record,sources)))
+        plan = copy.deepcopy(self.plan)
+        plan['reported_inputs'].pop('operating_reference')
+        self.assertIn('resale evidence',dict(decision_link.issues(plan,self.result,self.record,sources)))
+        plan = copy.deepcopy(self.plan)
+        ytd = plan['reported_inputs']['operating_reference']['year_to_date']
+        plan['cost_path_reference']['latest_run_rate'] = dict(basis='year_to_date',period=ytd['period'])
+        self.assertEqual('fiscal year',resale_review.review(plan,self.result,self.record,sources)['basis'])
+
+    def test_each_unreconciled_sale_is_visible_even_if_the_other_horizon_works(self):
+        for bad_year in (1, 6):
+            record = copy.deepcopy(self.record)
+            record['economic_link']['years'][bad_year-1]['enterprise'] *= .75
+            sources = delivery.load('KO','sources')
+            issues = dict(decision_link.issues(self.plan,self.result,record,sources))
+            self.assertIn('resale reconciliation/10',issues)
+            self.assertEqual('resale reconciliation/5' in issues,bad_year == 1)
+
+    def test_required_operating_profit_reprices_to_the_exact_buffered_hurdle(self):
+        for years in (5,10):
+            for adjustment in (-10,0,45):
+                args = dict(path(adjustment=adjustment), horizon=years)
+                row = resale.compare(**args)
+                rates = resale_review.profit_test(row)
+                self.assertAlmostEqual(10*(1+rates['forecast'])**years,20)
+                for key in ('reference','unchanged'):
+                    profit = 10*(1+rates[key])**years
+                    per_share = (profit*row[key]['multiple']+adjustment)/2
+                    self.assertAlmostEqual(per_share,row['required_sale'])
+        covered = resale_review.profit_test(dict(row,needed=0.))
+        self.assertIsNone(covered['reference'])
+        self.assertIsNone(covered['unchanged'])
 
     def test_conflicts_and_future_selections_cannot_justify_a_resale_mark(self):
         for action in ('future','duplicates','margin'):
@@ -101,7 +175,8 @@ class ResaleTests(unittest.TestCase):
             self.assertIn('resale evidence',dict(decision_link.issues(self.plan,self.result,self.record,sources)))
 
     def test_terminal_research_capitalization_does_not_improve_a_flat_multiple_sale(self):
-        original = resale_review.review(self.plan,self.result,self.record)['rows']
+        sources = delivery.load('KO','sources')
+        original = resale_review.review(self.plan,self.result,self.record,sources)['rows']
         record, result = copy.deepcopy(self.record), copy.deepcopy(self.result)
         base = result['scenarios']['base']
         self.assertEqual(len(base['cashflows']),10)
@@ -111,7 +186,7 @@ class ResaleTests(unittest.TestCase):
         self.assertGreater(stub,0)
         for k in ('income','investment'):
             link['years'][9][k] += 1e9*stub
-        rows = resale_review.review(self.plan,result,record)['rows']
+        rows = resale_review.review(self.plan,result,record,sources)['rows']
         self.assertEqual(len(rows),2)
         for a,b in zip(original,rows):
             self.assertAlmostEqual(a['unchanged']['sale'],b['unchanged']['sale'])
@@ -127,7 +202,9 @@ class ResaleTests(unittest.TestCase):
         self.assertIsNone(resale_review.review(self.plan,self.result,self.record,sources))
 
     def test_annual_and_trailing_operating_income_cannot_be_swapped_or_annualized(self):
-        report = resale_review.review(self.plan,self.result,self.record)
+        annual = copy.deepcopy(self.plan)
+        annual['cost_path_reference'].pop('latest_run_rate')
+        report = resale_review.review(annual,self.result,self.record,delivery.load('KO','sources'))
         self.assertEqual(report['basis'],'fiscal year')
         self.assertEqual([x['years'] for x in report['rows']],[5,10])
         plan = copy.deepcopy(self.plan)

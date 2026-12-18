@@ -186,8 +186,15 @@ def issues(plan, result, record, sources=()):
         return
     from . import resale_review
     comparison = resale_review.review(plan,result,record,sources)
-    if sources and not comparison and (plan.get('reported_inputs') or {}).get('operating_reference'):
+    if not comparison:
         yield 'resale evidence', 'Reconcile the year of reported operating profit, its source and date before relying on resale multiples.'
+    if comparison:
+        completed = {row['years'] for row in comparison['rows']}
+        for n in (5, 10):
+            if n not in completed:
+                yield f'resale reconciliation/{n}', (
+                    f'The {n}-year comparison is unavailable. Reconcile the sale, earnings, '
+                    'share count and financing needs before relying on that horizon.')
     for row in resale_review.switches(comparison):
         yield 'resale dependence', (resale_review.warning(row) +
                                     ' Explain the change using reinvestment returns, risk and comparable prices.')

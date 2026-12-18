@@ -14,8 +14,21 @@ def _anchor(plan, sources):
     cutoff = date.fromisoformat(plan['valuation_date'])
     if annual['currency'] != plan['currency'] or end != plan['net_debt_bridge']['as_of']:
         raise ValueError('Reconcile currency and fiscal year')
-    latest = (plan.get('cost_path_reference') or {}).get('latest_run_rate') or {}
-    if latest.get('basis') == 'trailing_twelve_months' and sources:
+    cost = plan.get('cost_path_reference') or {}
+    latest = cost.get('latest_run_rate', {})
+    if 'latest_run_rate' in cost and latest.get('basis') not in ('trailing_twelve_months', 'year_to_date'):
+        raise ValueError('Unknown basis for latest results')
+    if latest.get('basis') == 'year_to_date':
+        period = latest['period']
+        if not (date.fromisoformat(period['start_date']) == date.fromisoformat(end) + timedelta(days=1)
+                and date.fromisoformat(period['start_date']) < date.fromisoformat(period['end_date']) <= cutoff
+                and period == annual['year_to_date']['period']):
+            raise ValueError('Check the partial year before relying on the annual report')
+    if latest.get('basis') == 'trailing_twelve_months':
+        labels = latest['source_refs']
+        if (not isinstance(labels, list) or len(labels) != 1 or not isinstance(labels[0], str) or not labels[0]
+                or sum(src.get('id') == labels[0] for src in sources) != 1):
+            raise ValueError('Missing or ambiguous trailing accounts')
         for src in sources:
             if src.get('id') not in latest['source_refs']:
                 continue
@@ -44,8 +57,8 @@ def _anchor(plan, sources):
                 stop = date.fromisoformat(row['period_end'])
                 if date.fromisoformat(row['period_start']) != start or not 70 <= (stop-start).days <= 110:
                     raise ValueError('Check quarter continuity')
-                if row.get('filing_date') and date.fromisoformat(row['filing_date']) > date.fromisoformat(selection):
-                    raise ValueError('Quarter filed after selection')
+                if row.get('filing_date') and not stop <= date.fromisoformat(row['filing_date']) <= date.fromisoformat(selection):
+                    raise ValueError('Quarter filing is outside the available window')
                 start = stop + timedelta(days=1)
             profit = math.fsum(resale._amount(r['operating_income']) for r in rows)
             sales = math.fsum(resale._positive(r['revenue']) for r in rows)
@@ -64,6 +77,7 @@ def _anchor(plan, sources):
             if stop != last:
                 raise ValueError('Check trailing year end')
             return 'four quarters', last.isoformat(), profit, [src['id']]
+        raise ValueError('A missing trailing year cannot be replaced by an older annual report')
     if (date.fromisoformat(end) > cutoff or (cutoff-date.fromisoformat(end)).days > 460):
         raise ValueError('Annual earnings no longer describe the latest fiscal year')
     line = annual['lines']['operating_income']
@@ -73,7 +87,57 @@ def _anchor(plan, sources):
         raise ValueError('No comparable annual income')
     resale._same(resale._amount(line['value'])/resale._positive(plan['actuals']['revenue']),
                  annual['operating_margin'])
-    return 'fiscal year', end, resale._amount(line['value']), line['source_refs']
+    # A fiscal fallback must itself be supported. A margin alone cannot
+    # detect a proportional error in both reported dollars and sales.
+    refs = line['source_refs']
+    if not isinstance(refs, list) or len(set(refs)) != len(refs):
+        raise ValueError('Check annual source references')
+    primary = []
+    for label in refs:
+        matches = [src for src in sources if src.get('id') == label]
+        if not isinstance(label, str) or not label or len(matches) != 1:
+            raise ValueError('Missing or repeated annual source')
+        src = matches[0]
+        if src.get('kind') not in ('sec_facts', 'regulatory_primary'):
+            continue
+        data = src.get('data') or {}
+        selection = date.fromisoformat(data['selection']['as_of'])
+        if not date.fromisoformat(end) <= selection <= cutoff:
+            raise ValueError('Check annual selection date')
+        history = (src.get('historical_baseline'), data.get('historical_baseline'))
+        for baseline in history:
+            if baseline is None:
+                continue
+            annual_rows = [r for r in baseline['rows'] if r['fiscal_year_end'] == end]
+            if len(annual_rows) != 1 or annual_rows[0]['currency'] != plan['currency']:
+                raise ValueError('Check reported annual accounts')
+            account = annual_rows[0]
+            if account.get('fiscal_year_start', annual['period']['start_date']) != annual['period']['start_date']:
+                raise ValueError('Fiscal year starts do not match')
+            if account.get('filing_date') and not date.fromisoformat(end) <= date.fromisoformat(account['filing_date']) <= selection:
+                raise ValueError('Annual filing is outside the available window')
+            resale._same(account['operating_income'], line['value'])
+            resale._same(account['revenue'], plan['actuals']['revenue'])
+        if any(history):
+            primary.append(label)
+    if not primary:
+        raise ValueError('No dated annual history')
+    return 'fiscal year', end, resale._amount(line['value']), primary
+
+
+def profit_test(row):
+    """Annual growth from the reported anchor at two conditional sale multiples.
+
+    Solve only for the last year's profit. Cash rights and the balance sheet
+    stay fixed. This is not a funded alternative forecast.
+    """
+    factor, n = row['profit_factor'], row['years']
+    def required(multiple):
+        final = resale._amount(factor * (row['needed'] / multiple))
+        return final ** (1 / n) - 1 if final > 0 else None
+    return dict(forecast=resale._positive(factor)**(1 / n) - 1,
+                reference=required(row['reference']['multiple']),
+                unchanged=required(row['opening']))
 
 
 def review(plan, result, record, sources=()):
@@ -108,6 +172,7 @@ def review(plan, result, record, sources=()):
                                  carrying_cost=carry, years=path, horizon=n,
                                  hurdle=owner['hurdle'], margin_of_safety=owner['margin_of_safety'])
             resale._same(row['reference']['irr'], link['horizons'][str(n)]['irr'])
+            row['profit_test'] = profit_test(row)
             rows.append(row)
         except (ValueError, ArithmeticError, TypeError, KeyError, IndexError):
             continue
@@ -141,6 +206,19 @@ def exhibit(report, currency):
                       f"Required exit includes the {report['hurdle']:.1%} hurdle and {report['discount']:.1%} "
                       f"price discount. Returns are annual. The last two columns explain the change from the "
                       f"quote to the DCF sale in {currency} per share before distributions. Profit changes first."])
+        profits = ['| Years | Forecast profit growth | Needed at DCF exit | Needed at flat multiple |',
+                   '|---:|---:|---:|---:|']
+        for row in report['rows']:
+            rates = row['profit_test']
+            cells = ['Covered' if rates[key] is None else f"{rates[key]:.2%}"
+                     for key in ('forecast', 'reference', 'unchanged')]
+            profits.append('| ' + str(row['years']) + ' | ' + ' | '.join(cells) + ' |')
+        lines.extend(['**The profit growth needed to justify the price**', '\n'.join(profits),
+                      'The starting rate at purchase is the last reported year of operating profit after tax. '
+                      'Growth compounds over the holding period, ignoring the reporting lag. Each test changes only '
+                      'profit at sale, keeping the exit multiple, interim payouts and net assets fixed. '
+                      'Covered means the assumed payouts and net assets suffice. A higher profit target '
+                      'needs a separate check on the sales, margins and capital it would take to reach it.'])
     for n in (5, 10):
         if not any(r['years'] == n for r in report['rows']):
             lines.append(f"The {n}-year comparison needs positive operating values, reconciled cash flows "

@@ -116,6 +116,11 @@
       "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
     },
     {
+      "area": "owner",
+      "id": "resale evidence",
+      "reason": "Reconcile the year of reported operating profit, its source and date before relying on resale multiples."
+    },
+    {
       "area": "review",
       "id": "prior findings",
       "reason": "Prior review has open findings. A companion pass cannot clear them."
