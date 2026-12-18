@@ -16,6 +16,10 @@ Every basis must quote a measured earnings, sales, payout or capital observation
 at the stated hurdle outside the quoted passage, including all three percentages.
 The illustrative multiple equals (1-g/ROE)/(hurdle-g) with growth capped at DCF
 long-run growth. Give historical_pe (ten annual multiples) or history_gap.
+Use model-growth-budget where available. Explain whether the strongest opposing
+case can earn its implied incremental return. Distinguish profit from existing
+assets from returns on new spending. Trace the bottleneck to volume, price,
+cost or capital and say which reported result would resolve the disagreement.
 The program derives net financing cost, resale values, timing, any annual funding
 and distributions from the operating plan. Do not supply interest, extensions or entry prices.
 """

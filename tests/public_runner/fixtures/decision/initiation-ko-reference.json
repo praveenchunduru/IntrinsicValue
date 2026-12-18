@@ -6,6 +6,11 @@
       "reason": "Use separate supported studies or sourced findings for the core topics. Missing: accounts, customer, economics, funding, management, power"
     },
     {
+      "area": "evidence",
+      "id": "withheld studies",
+      "reason": "Resolve the omissions listed under limits of the operating evidence"
+    },
+    {
       "area": "forecast",
       "id": "binding",
       "reason": "The original forecast has no saved digest linking rationales and inputs."

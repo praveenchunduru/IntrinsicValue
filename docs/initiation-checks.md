@@ -16,6 +16,14 @@ The cost-of-growth sensitivity preserves the same profit path, discount rates an
 
 If growth sources have different capital needs, supply optional [growth_sources](../investmentideas/growth_sources.py) in the analyst record. Each stream has its share of incremental after-tax operating profit, investment per extra unit of profit, and years until new investment earns the cost of capital. The observations must be measured, distinct and present in dated issuer evidence. Explain the estimates and give a dated public disproof for each. A reviewer must still establish how the observations support those numbers. The sensitivity leaves the approved base forecast and entry calculation unchanged.
 
+### Can the opposing case finance its growth?
+
+For an operating plan with a dated reinvestment reference, the [growth budget](../investmentideas/growth_budget.py) compares the last three explicit years of **each** case with the most recent two overlapping three-year windows when available. The analyst sees it before drafting. The evidence appendix and its replay use the same calculation. Unreconciled sources or a wholly unavailable study leave an explicit review finding. A missing ratio says nothing about how attractive the company is.
+
+Historical profit is the change in operating income after applying a common tax rate. Capital is the increase in operating invested capital over those same years. The existing cash-record checks require a consistent lease basis and an increase of at least a tenth of average capital. The table normalizes each positive historical comparison to the scenario tax rate. Rising margins on old assets can lift the implied return. A business with fewer acquisitions or a different mix of owned and leased stores may need a different benchmark.
+
+Two separate calculations test the same rate. One holds the annual investment budget and changes profit. The other preserves the profit gain and funds it. Both reprice the remaining cash flows and sale, retaining the original treatment of the first partial year, continuing taxes, research spending and balance sheet. The owner comparison distributes residual cash and flags external or temporary funding. A reversal at the existing safety discount merits investigation in either direction. The table cannot authorize a purchase or change the plan. A scenario with a different payout policy needs its own annual share path.
+
 ### Follow a receipt from the forecast to the owner
 
 1. Start with gross financing debt and the plan’s pretax debt rate. Subtract the risk-free yield on selected cash, then apply the marginal tax rate. Include finance leases once. Interest can be negative for a company with surplus cash. Verify refinancing rates and the accessibility of reserves separately.
