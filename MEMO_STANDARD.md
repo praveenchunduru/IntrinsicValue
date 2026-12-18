@@ -187,6 +187,20 @@ Check `competition.gaps` in the free dry run before considering an author call. 
 
 See [what sets the decision price](docs/initiation-checks.md) for cash timing, equity financing, resale tests and how to record abstentions alongside decisions.
 
+### Separate a reserve breach from a cash shortfall
+
+A financing stress preserves the entire stated reserve. Match any principal
+backed by that reserve to its due date with the event’s `backed` amount.
+If an earlier payment breaches the reserve, the calendar also tests temporary
+access to just the part backing later principal. It still pays every maturity,
+keeps all other backstops and restricted cash unavailable, and removes the
+line at expiry. A surplus in the second calculation cannot clear a warning.
+
+To rely on temporary borrowing, document permitted uses, notice, covenants,
+redraw rights, settlement dates and costs. Include cash interest once.
+Distinguish a change in terms for new orders from a demand for early payment
+of outstanding invoices. State which contracts can be repriced and when.
+
 ## Build an initiation from a saved run
 
 The thesis workflow now uses available annual history before selecting a strategy

@@ -381,6 +381,94 @@ class RiskReviewTests(unittest.TestCase):
         funding['maturities']='USD 100 due 2027-09-01 [S5]'
         self.assertIn('dated maturity',' '.join(self.check(record)['issues']))
 
+    def _reserve_record(self):
+        base = risk()
+        cal = base['funding']['calendar'] = self.calendar()
+        cal['events'][1].update(inflow=125, outflow=80, backed=80)
+        base['funding']['maturities'] = 'USD 80 due 2027-08-31 [S4]'
+        return base
+
+    def test_temporary_use_is_conditional_and_never_erases_a_warning(self):
+        record = self._reserve_record()
+        cal = record['funding']['calendar']
+        cal['events'].insert(1,dict(date='2027-06-30', inflow=120, outflow=0,
+                                     basis='Stressed June collections at the parent [S5].'))
+        before = deepcopy(record)
+        report = self.check(record)
+        self.assertEqual(record,before)
+        self.assertEqual(len(report['issues']),2)
+        self.assertTrue(all('maturity reserve intact' in m for m in report['issues']))
+        self.assertIn('$100 of borrowing before receipts and $70 after them',report['markdown'])
+        self.assertIn('temporarily use the $80',report['markdown'])
+        self.assertIn('capacity that day would reach $130',report['markdown'])
+        self.assertIn('smallest cushion would be $30 on 2027-03-31',report['markdown'])
+        self.assertIn('original stress remains open',report['markdown'])
+
+    def test_spending_the_reserve_does_not_pay_the_bond_twice(self):
+        record = self._reserve_record()
+        report = self.check(record)
+        # Cash before March receipts is -100. August starts at -70 and pays
+        # 80 before collecting 125. A 130 line still leaves 20 unfunded.
+        self.assertIn('falls short by $20 on 2027-08-31',report['markdown'])
+        self.assertIn('$105 at the end',report['markdown'])
+        self.assertIn('Unpaid draw of $25', ' '.join(report['issues']))
+
+    def test_no_early_release_for_undated_credit_or_a_maturity_already_paid(self):
+        for first, second in ((0,0),(80,0)):
+            record = self._reserve_record()
+            cal = record['funding']['calendar']
+            cal['events'][0].update(backed=first,outflow=250)
+            cal['events'][1].update(backed=second)
+            record['funding']['maturities']='USD 80 due 2027-03-31 [S4]'
+            report = self.check(record)
+            self.assertIn('Closing funding gap',' '.join(report['issues']))
+            self.assertNotIn('maturity reserve intact',report['markdown'])
+            self.assertNotIn('temporarily use',report['markdown'])
+
+    def test_reserve_test_expires_before_later_receipts(self):
+        record = self._reserve_record()
+        cal = record['funding']['calendar']
+        cal['events'][1]['inflow']=90
+        cal['events'].append(dict(date='2027-11-30',inflow=300,outflow=0,
+                                  basis='Last customers pay after line expiry [S5].'))
+        report = self.check(record)
+        self.assertIn('falls short by $60 on 2027-10-31',report['markdown'])
+        self.assertNotIn('2027-10-31 with the maturity reserve intact',report['markdown'])
+
+    def test_multiple_maturities_use_only_the_remaining_earmarks(self):
+        record = self._reserve_record()
+        cal = record['funding']['calendar']
+        cal['events'].insert(0,dict(date='2027-01-10',inflow=0,outflow=60,backed=60,
+                                     basis='The first loan is paid from reserved credit [S5].'))
+        record['funding']['maturities']+=', USD 60 due 2027-01-10 [S5]'
+        report = self.check(record)
+        self.assertIn('$160 of borrowing before receipts and $130 after them',report['markdown'])
+        self.assertIn('temporarily use the $80',report['markdown'])
+        self.assertIn('capacity that day would reach $190',report['markdown'])
+        self.assertIn('falls short by $20 on 2027-08-31',report['markdown'])
+
+    def test_borrower_can_repay_on_same_day_without_certifying_availability(self):
+        record = self._reserve_record()
+        cal = record['funding']['calendar']
+        cal['events'][0].update(inflow=220,outflow=180)
+        report = self.check(record)
+        self.assertEqual(len(report['issues']),1)
+        self.assertIn('$130 of borrowing before receipts and $0 after them',report['markdown'])
+        self.assertIn('smallest cushion would be $0 on 2027-03-31',report['markdown'])
+        self.assertIn('maturity reserve intact',report['issues'][0])
+        cal['events'][0]['outflow']=180.01
+        self.assertIn('falls short by $0.01 on 2027-03-31',self.check(record)['markdown'])
+
+    def test_insufficient_credit_does_not_assume_blocked_cash_or_other_backstops(self):
+        record = self._reserve_record()
+        cal = record['funding']['calendar']
+        cal['events'][0].update(inflow=220,outflow=209)
+        report = self.check(record)
+        self.assertIn('falls short by $29 on 2027-03-31',report['markdown'])
+        self.assertIn('maturity reserve intact',report['issues'][0])
+        cal['events'][1]['backed']=200
+        self.assertIn('dated maturity',' '.join(self.check(record)['issues']))
+
     def test_last_day_draw_needs_a_repayment_schedule(self):
         record=risk()
         cal=record['funding']['calendar']=self.calendar()

@@ -47,8 +47,14 @@ Use unscaled amounts without thousands separators. Include each amount in the
 same date's outflow. For pre-funded maturities covered by reserved credit,
 identify the matching part of that payment as backed on the event. Show repayment
 through line expiry if drawn. Credit is
-then released for payment once. Include costs and distributions. Separate
-payments from later receipts. The calculation assumes no uncommitted refinancing."""
+then released for payment once. Separate legal restrictions and other backstops
+from a management decision to keep capacity unused for a later maturity.
+For supplier stresses, distinguish faster terms on future purchases from
+acceleration of invoices already outstanding. Explain how many invoices
+change terms and when. For temporary use of capacity, cite permitted uses,
+notice, covenants, redraw conditions, timing of repayment and incremental
+interest. Include costs and distributions. Separate payments from later
+receipts. The calculation assumes no uncommitted refinancing."""
 
 
 def _line(value):
@@ -392,6 +398,38 @@ def _review_date(replay, issued_on):
                date.fromisoformat(cutoff if issued_on is None else issued_on))
 
 
+def _reserve_test(rows, money):
+    """Compare preserving credit for dated principal with temporary use.
+
+    The upper bound releases only future backed tranches. A negative cash
+    balance continues to consume capacity even after the maturity is paid.
+    The sensitivity never changes the binding schedule or clears a finding.
+    """
+    constrained = [r for r in rows if r['future'] and r['early'] < 0]
+    if not constrained:
+        return ''
+    tight = min(constrained, key=lambda r: r['early'])
+    worst = min(rows, key=lambda r: r['early'] + r['future'])
+    minimum = worst['early'] + worst['future']
+    when = tight['date']
+    required = tight['capacity'] - tight['early']
+    end_required = max(Decimal(0), tight['capacity'] - tight['end'])
+    available = tight['capacity'] + tight['future']
+    if any(not math.isfinite(x) for x in (required, end_required, available, minimum)):
+        raise ValueError
+    verdict = (f"Even then the calendar falls short by {money(-minimum)} on {worst['date']}."
+               if minimum < 0 else
+               f"The smallest cushion would be {money(minimum)} on {worst['date']}.")
+    return (f"**The maturity reserve affects the cash test.** "
+            f"On {when}, cash needs imply {money(required)} of borrowing before receipts "
+            f"and {money(end_required)} after them. The schedule leaves {money(tight['capacity'])} "
+            f"available. If the borrower could temporarily use the {money(tight['future'])} "
+            f"reserved for later principal, capacity that day would reach {money(available)}. "
+            f"{verdict} This test keeps other backstops intact and pays each maturity in full. "
+            "It assumes no costs beyond those in the schedule. Access depends on permitted uses, "
+            "notice, draw conditions, repayment and interest. The original stress remains open.")
+
+
 def _calendar(data, cutoff, style, ids, primary, *, maturities=None):
     """Stress one obligor. Capacity is a stock, never a periodic receipt.
 
@@ -473,9 +511,12 @@ def _calendar(data, cutoff, style, ids, primary, *, maturities=None):
              '|---|---:|---:|---:|---:|---:|---|']
     rows = []
     opening_spare = spare
+    # The validation loop leaves all unrelated encumbrances in reserved.
+    future = amount(data['reserved']) - reserved
     for when,(incoming,outgoing,note,backed) in sorted(dates.items()):
         if backed:
             spare += backed
+            future -= backed
             note += f' Payment uses {money(backed)} of the previously reserved line.'
         capacity = spare if expiry and when<expiry else Decimal(0)
         early = liquid-outgoing+capacity
@@ -483,19 +524,25 @@ def _calendar(data, cutoff, style, ids, primary, *, maturities=None):
         end = liquid+capacity
         if not all(math.isfinite(x) for x in (early,end)):
             raise ValueError
-        rows.append(dict(date=when.isoformat(),early=early,end=end))
+        rows.append(dict(date=when.isoformat(),early=early,end=end,capacity=capacity,future=future))
         amounts = ' | '.join(map(money,(incoming,outgoing,capacity,early,end)))
         table.append(f'| {when} | {amounts} | {note} |')
     low = min(rows,key=lambda row:row['end'])
     first = min(rows,key=lambda row:row['early'])
     issues = []
+    sensitivity = _reserve_test(rows, money)
+    qualifier = ' with the maturity reserve intact' if sensitivity else ''
     if low['end']<0:
-        issues.append(f"Closing funding gap of {money(-low['end'])} on {low['date']}. Verify a committed remedy.")
+        action = ("Verify temporary access or another committed remedy."
+                  if low['future'] else "Verify a committed remedy.")
+        label = qualifier if low['future'] else ''
+        issues.append(f"Closing funding gap of {money(-low['end'])} on {low['date']}{label}. {action}")
     if expiry and prev<expiry and liquid<0 and spare>0:
         issues.append(f"Unpaid draw of {money(min(spare,-liquid))} at the last event. "
                       f"Extend the schedule through {expiry} or document earlier repayment.")
     if first['early']<min(0.,low['end']):
-        issues.append(f"Payments before receipts leave a gap of {money(-first['early'])} on {first['date']}. Verify settlement timing.")
+        label = qualifier if first['future'] else ''
+        issues.append(f"Payments before receipts leave a gap of {money(-first['early'])} on {first['date']}{label}. Verify settlement timing.")
     lead = (f"**Liquidity between reporting dates.** On {start}, {money(data['cash'])} of cash includes "
             f"{money(data['blocked'])} unavailable. The {money(data['undrawn'])} undrawn line has "
             f"{money(data['reserved'])} reserved, leaving {money(opening_spare)}{terms}. {basis}")
@@ -503,7 +550,10 @@ def _calendar(data, cutoff, style, ids, primary, *, maturities=None):
                    f"{money(rows[-1]['end'])} at the end. Payments first assumes each date’s outflows settle "
                    "before its receipts. Headroom includes remaining credit once. The test adds no refinancing "
                    "or automatic draw costs and makes no second deduction from equity.")
-    return [lead,'\n'.join(table),explanation],issues
+    detail = [lead,'\n'.join(table),explanation]
+    if sensitivity:
+        detail.append(sensitivity)
+    return detail,issues
 
 
 def review(plan, result, sources, risk, *, issued_on=None):
