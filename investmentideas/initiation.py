@@ -72,6 +72,8 @@ confidence (low/medium/high), sets (give the specific input and effect), changes
 (start with an observable public result, never an instruction), inputs (array of
 exact numerical JSON pointer strings in the supplied plan, including indices, or
 a specific series pointer ending /* for a numerical vector). Cite [S#] inline.
+Map each structured threshold year and value to the finding that explains the
+measurement period and the line between the forecasts. These are analyst choices.
 One section for EACH ranked sensitivity must also have case (exact case name),
 metric (most relevant annual series key), reference_class (specific comparable
 sample and dates), comparison (numerical, sourced comparison to our forecast).

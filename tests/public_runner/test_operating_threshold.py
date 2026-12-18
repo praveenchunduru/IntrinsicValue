@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from investmentideas import valuation, pipeline, memo_style
+from investmentideas import valuation, pipeline, memo_style, research_inputs
 from tests.public_runner.test_market_consistency import plan
 
 
@@ -155,3 +155,11 @@ class OperatingSignal(unittest.TestCase):
                     dict(self.p, input_dates=dates), valuation.evaluate)
                 self.assertIn('monitoring', omitted)
                 self.assertIn('cost', result['counterfactuals'])
+
+    def test_date_and_cutoff_are_explained_by_findings_not_claimed_as_filed_facts(self):
+        result = valuation.evaluate(self.p)
+        trace = research_inputs.trace(self.p, result, [{'id': 'S1'}])
+        for field, value in [('year', 3), ('value', .22)]:
+            self.assertEqual(trace['inputs']['/monitoring/0/threshold/' + field],
+                             dict(value=value, kind='assumption', sources=['S1']))
+        self.assertEqual(self.spec['value'], .22)

@@ -90,6 +90,10 @@ def _input_map(plan, catalog, monitors):
             if dated and observed.get(pointer.removeprefix('/reported_inputs')) == number and numerator:
                 refs = _refs(numerator['source_refs'] + pinned['source_refs']['revenue'], catalog)
                 kind = 'derived'
+        elif (head == 'monitoring' and len(keys) == 4 and keys[2] == 'threshold'
+              and keys[3] in ('year', 'value')):
+            # The filing supports the metric. The analyst chooses when and where to test it.
+            kind = 'assumption'
         elif (head in ('scenarios', 'counterfactuals', 'forecast_periods', 'forecast_underlying_growth_before_week_effects',
                        'discount_rate', 'calibration_comparisons', 'entry_policy', 'assumptions') or
               head == 'operating_model' and 'scenarios' in keys or keys[-1] == 'additional_unidentified_claims'):
