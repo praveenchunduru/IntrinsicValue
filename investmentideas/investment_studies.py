@@ -28,6 +28,16 @@ def _evidence(plan, result, sources):
     price, currency, quoted, valued, _ = owner_evidence._context(plan, result)
     timely, primary = risk_review._primary(sources, valued)
     refs = {k: [v] if isinstance(v,str) else v for k,v in plan['source_refs'].items()}
+    anchor = (plan.get('valuation_timing') or {}).get('anchor_date')
+    balance = (plan.get('net_debt_bridge') or {}).get('as_of')
+    dated = (plan.get('input_dates') or {}).get('net_debt') or {}
+    dates = [day for day in (anchor, balance, dated.get('instant')) if day is not None]
+    if len(set(dates)) > 1:
+        raise ValueError('The stub and dated net debt must use the same balance sheet')
+    ticker = plan.get('ticker')
+    issuers = [s for s in sources if s.get('kind') == 'sec_facts' and s['id'] in refs['revenue']]
+    if ticker and any(inputs.snapshot_entity_conflict(ticker, [src]) for src in issuers):
+        raise ValueError('Operating history belongs to another issuer')
     # A manual valuation may point to a dated market-data citation instead of
     # carrying the provider response. Always describe the price as a model input.
     quote = set()
@@ -39,8 +49,9 @@ def _evidence(plan, result, sources):
             # Standalone research notebooks do not pass through initiation's
             # identity preflight. Restrict the check to cited issuer history.
             symbol = data.get('symbol')
-            if symbol and any(inputs.snapshot_entity_conflict(symbol, [src]) for src in sources
-                              if src.get('kind') == 'sec_facts' and src['id'] in refs['revenue']):
+            if ticker and symbol and inputs._class_symbol(ticker) != inputs._class_symbol(symbol):
+                raise ValueError('The quote belongs to another security')
+            if symbol and any(inputs.snapshot_entity_conflict(symbol, [src]) for src in issuers):
                 raise ValueError('Quote and reported financials describe different issuers')
             if (data['currency'] != currency or not report_eval.finite(data['regularMarketPrice'])
                     or data['regularMarketPrice'] != price
@@ -399,6 +410,7 @@ def studies(plan, result, sources, *, owner=None, raw_facts=None, gaps=None):
             if owner:
                 gaps.append('Withheld resale analysis. Resolve the model and quote first.')
         return []
+    budget = None
     if 'reinvestment_reference' in plan:
         try:
             budget = growth_budget.study(plan, replay, matched, owner) if matched else None
@@ -408,6 +420,18 @@ def studies(plan, result, sources, *, owner=None, raw_facts=None, gaps=None):
             out.append(budget)
         elif gaps is not None:
             gaps.append('Withheld growth budget. Check the matched capital history and full forecast years.')
+    if raw_facts is not None and (matched or 'reinvestment_reference' not in plan):
+        from . import operating_precedents
+        try:
+            sid = matched[0] if matched else growth_budget.matched_operations(plan, sources, raw_facts)[0]['id']
+            comparison = operating_precedents.study(plan, replay, sources, raw_facts, sid, owner)
+        except _INVALID:
+            comparison = None
+        if comparison:
+            out.append(comparison)
+        elif budget:
+            budget['text'] += ('\n\nNo verified full-period comparison for sales growth and final margin. '
+                               'The shorter capital comparisons cannot establish how often both targets held.')
     if gaps is not None and not any(row['id']=='model-duration' for row in out):
         gaps.append('Withheld advantage duration. The growth and rate spread do not support this test.')
     if owner:

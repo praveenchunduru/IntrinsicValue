@@ -83,31 +83,25 @@ def ledger(case, path, research_shares=None):
     return revised
 
 
-def matched_history(plan, sources, raw_facts=None):
-    """Use the cash record's same-period comparisons, never the return on legacy assets."""
-    from .pipeline import _digest, reinvestment_reference
+def matched_operations(plan, sources, raw_facts=None):
+    """Validate sales and operating profit even when there is no usable capital change."""
+    from .pipeline import _digest
     source, rows = cash_record._history(plan, cash_record._sources(plan, sources), raw_facts)
-    tax = cash_record._tax(plan)
-    if not source or tax is None or len(rows) < 4:
-        raise ValueError('No matched annual capital history')
+    if not source or len(rows) < 2:
+        raise ValueError('No matched operating history')
     sid = source['id']
     line = plan['reported_inputs']['operating_reference']
     income = line['lines']['operating_income']
-    reference = plan['reinvestment_reference']
     end = rows[-1]['end'].isoformat()
-    if (reference['source_refs'] != [sid] or not isinstance(income['source_refs'], list)
-            or sid not in income['source_refs'] or reference != reinvestment_reference([source], plan['actuals']['revenue'])
+    if (not isinstance(income['source_refs'], list) or sid not in income['source_refs']
             or rows[-1]['start'].isoformat() != line['period']['start_date']
             or income['basis'] != 'reported' or line['currency'] != plan['currency']
-            or end != line['period']['end_date'] or end != reference['fiscal_year_end']
+            or end != line['period']['end_date']
             or end != plan['net_debt_bridge']['as_of']
             or source['evidence_sha256'] != _digest(source['data'])):
         raise ValueError('Reconcile operating and investment sources')
     _same(rows[-1]['revenue'], plan['actuals']['revenue'])
     _same(rows[-1]['operating_income'], income['value'])
-    windows = list(cash_record._windows(rows[-5:], tax))
-    if not windows or windows[-1]['end'] != rows[-1]['end']:
-        raise ValueError('Missing fiscal years')
     data = source['data']
     selected = date.fromisoformat(data['selection']['as_of'])
     if not rows[-1]['end'] <= selected <= date.fromisoformat(plan['valuation_date']):
@@ -128,6 +122,23 @@ def matched_history(plan, sources, raw_facts=None):
             for key in ('revenue', 'operating_income', 'invested_capital'):
                 if r.get(key) is not None or original[key] is not None:
                     _same(r[key], original[key])
+    return source, rows
+
+
+def matched_history(plan, sources, raw_facts=None):
+    """Use the cash record's same-period comparisons, never the return on legacy assets."""
+    from .pipeline import reinvestment_reference
+    source, rows = matched_operations(plan, sources, raw_facts)
+    sid = source['id']
+    tax = cash_record._tax(plan)
+    reference = plan['reinvestment_reference']
+    if (tax is None or len(rows) < 4 or reference['source_refs'] != [sid]
+            or reference != reinvestment_reference([source], plan['actuals']['revenue'])
+            or rows[-1]['end'].isoformat() != reference['fiscal_year_end']):
+        raise ValueError('Reconcile the annual capital history')
+    windows = list(cash_record._windows(rows[-5:], tax))
+    if not windows or windows[-1]['end'] != rows[-1]['end']:
+        raise ValueError('Missing fiscal years')
     return sid, tax, windows
 
 
