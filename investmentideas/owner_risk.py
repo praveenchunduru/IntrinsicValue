@@ -102,6 +102,7 @@ def _render(report):
     lines = [f"One share cost {quote} on {report['quote_date']}. A sale locks in a nominal loss when the proceeds "
              "plus cash dividends fall short of that cost. A temporary decline alone cannot establish permanent impairment.",
              f"The hurdle gap discounts the same receipts at {hurdle}. The two shortfalls overlap. "
+             "This comparison covers the original analyst paths only. Separate stress tests can show larger losses. "
              "All figures are pre-tax and per share."]
     rows = ['| Years | Case · weight | Dividends + sale | Loss | Hurdle gap today | Sale to recover cost | Sale cushion | Joint cut |',
             '|---:|---|---:|---:|---:|---:|---:|---:|']

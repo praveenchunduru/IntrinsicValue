@@ -1,0 +1,177 @@
+{
+  "issues": [
+    {
+      "area": "evidence",
+      "id": "operating research",
+      "reason": "Use separate supported studies or sourced findings for the core topics. Missing: accounts, customer, economics, funding, management, power"
+    },
+    {
+      "area": "evidence",
+      "id": "withheld studies",
+      "reason": "Resolve the omissions listed under limits of the operating evidence"
+    },
+    {
+      "area": "forecast",
+      "id": "binding",
+      "reason": "The original forecast has no saved digest linking rationales and inputs."
+    },
+    {
+      "area": "forecast",
+      "id": "country risk",
+      "reason": "The country risk sensitivity changes value from 42.86 to 38.25 per share, beyond the 5% review threshold. Justify the base policy in forecast_evidence.country_risk with primary evidence."
+    },
+    {
+      "area": "forecast",
+      "id": "peak evidence",
+      "reason": "Base margin reaches 31.50% against a reported peak of 28.71%. Supply a primary passage and mechanism in forecast_evidence.peak_margin."
+    },
+    {
+      "area": "forecast",
+      "id": "peak margin",
+      "reason": "The peak margin sensitivity changes value from 42.86 to 38.68 per share, beyond the 5% review threshold. Justify the base policy in forecast_evidence.peak_margin with primary evidence."
+    },
+    {
+      "area": "forecast",
+      "id": "terminal fade",
+      "reason": "The reported median return on capital is 18.22%. The model assumes 8.74% on new capital after the forecast. Explain the duration and competitive mechanism in forecast_evidence.terminal_fade with primary evidence."
+    },
+    {
+      "area": "judge",
+      "id": "complete",
+      "reason": "Missing evidence-backed independent grades"
+    },
+    {
+      "area": "owner",
+      "id": "buyer evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "interest",
+      "reason": "Remove the superseded interest schedule or reconcile it to net carrying cost within 1%."
+    },
+    {
+      "area": "owner",
+      "id": "investment income",
+      "reason": "Confirm distributions from separate investments and exclude income already counted in operations. The cash yield is an assumption."
+    },
+    {
+      "area": "owner",
+      "id": "opening balance/slower_volume_growth",
+      "reason": "Slower volume growth implies $8.9B of net cash flow before purchase. The estimated elapsed surplus is at least 5% of the equity value in this case. Reconcile cash and distributions to a more recent balance sheet."
+    },
+    {
+      "area": "owner",
+      "id": "path/base evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "path/base rationale",
+      "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
+    },
+    {
+      "area": "owner",
+      "id": "path/bear evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "path/bear rationale",
+      "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
+    },
+    {
+      "area": "owner",
+      "id": "path/bull evidence",
+      "reason": "Quote a measured financial observation of at least 30 characters in double quotes followed by [S#]. Match the cited primary excerpt and its checksum."
+    },
+    {
+      "area": "owner",
+      "id": "path/bull rationale",
+      "reason": "Explain the assumed dividends and sale proceeds for this owner path. Use at least seven distinct words outside the quotation."
+    },
+    {
+      "area": "owner",
+      "id": "resale evidence",
+      "reason": "Reconcile the year of reported operating profit, its source and date before relying on resale multiples."
+    },
+    {
+      "area": "review",
+      "id": "prior findings",
+      "reason": "Prior review has open findings. A companion pass cannot clear them."
+    },
+    {
+      "area": "risk",
+      "id": "capital impairment",
+      "reason": "Explain a primary-evidence-backed impairment mechanism in the decision impairment · No documented impairment paths or funding assessment. credit · Missing primary support for obligations credit · Missing primary support for commitments credit · Missing primary support for private_credit credit · Missing primary support for ratings credit · Missing primary support for management_record credit · No dated annual filing text was scanned supply · The business’s critical operating dependency remains unassessed. competition · The competitive assessment is missing. constraints · Physical or operating constraints and regulatory exposure remain open."
+    },
+    {
+      "area": "standard",
+      "id": "cruxes",
+      "reason": "Rank the three largest distinct modeled changes"
+    },
+    {
+      "area": "standard",
+      "id": "decisive_number",
+      "reason": "Operating charges lacks a decisive number or bounded evidence gap Slower sales lacks a decisive number or bounded evidence gap"
+    },
+    {
+      "area": "standard",
+      "id": "findings",
+      "reason": "Operating charges needs a sourced conclusion, confidence, input and public falsifier Slower sales needs a sourced conclusion, confidence, input and public falsifier"
+    },
+    {
+      "area": "standard",
+      "id": "forecasts",
+      "reason": "Five to ten dated, measurable predictions required"
+    },
+    {
+      "area": "standard",
+      "id": "history",
+      "reason": "recurring_charges_margin needs comparable annual history and a reference class slower_volume_growth needs comparable annual history and a reference class"
+    },
+    {
+      "area": "standard",
+      "id": "opposing_case",
+      "reason": "Missing independent challenge"
+    },
+    {
+      "area": "standard",
+      "id": "thesis",
+      "reason": "Missing or invalid thesis approval or decision anchors"
+    },
+    {
+      "area": "standard",
+      "id": "traceability",
+      "reason": "Unmapped or unknown numerical inputs"
+    },
+    {
+      "area": "strategy",
+      "id": "choice",
+      "reason": "Supply primary evidence and paired, dated predictions for the competing explanations"
+    },
+    {
+      "area": "strategy",
+      "id": "tests",
+      "reason": "No measurable strategic test. Keep the investment question open."
+    }
+  ],
+  "horizons": {
+    "5": {
+      "entry": 32.941035426145206,
+      "ceiling": 38.75415932487672,
+      "sale": 45.5292937772869,
+      "irr": -0.10170895995217566,
+      "held_irr": 0.06896322581074088,
+      "repriced_return": 0.1412734135422964
+    },
+    "10": {
+      "entry": 31.57101220886916,
+      "ceiling": 37.142367304551954,
+      "sale": 49.497008081897526,
+      "irr": -0.024191806769444213,
+      "held_irr": 0.06379047970817053,
+      "repriced_return": 0.12436272148874883
+    }
+  }
+}

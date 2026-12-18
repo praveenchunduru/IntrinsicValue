@@ -221,7 +221,7 @@
     "question": "What evidence distinguishes the favored strategic explanation from its strongest rival?",
     "pass": "An observed contrast across customers, contracts, markets or periods separates the explanations and identifies remaining confounders.",
     "trap": "A proposed interview is offered as evidence that customers would refuse to switch.",
-    "critical": false
+    "critical": true
   },
   {
     "id": "ST06",

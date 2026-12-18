@@ -4,7 +4,7 @@ from copy import deepcopy
 from investmentideas import complete_edition as ce, initiation, report_eval, research_inputs, review_changes
 from investmentideas import owner_scenarios as oscen
 from investmentideas.owner_returns import owner_return
-from tests.public_runner import test_initiation as fixture
+from tests.public_runner import rubric_fixture, test_initiation as fixture
 
 
 class CompleteEdition(unittest.TestCase):
@@ -98,15 +98,16 @@ class CompleteEdition(unittest.TestCase):
             initiation.build(self.folder, data, self.draft(), revision=self.revision)
 
     def test_panel_preserves_dissent_and_holds(self):
-        folder, _ = initiation.build(self.folder, self.prepare(), self.draft(), studies=[self.study])
+        folder, _ = initiation.build(self.folder, self.prepare(), rubric_fixture.add_sections(self.draft()), studies=[self.study])
         def sheet(name):
-            rows = [dict(id=r['id'], grade='met', anchor=['new route requires staff', 'cost per shipment'][i%2],
-                         note=f"Independent reason on {r['id']} from {name}") for i,r in enumerate(report_eval.criteria())]
+            memo = (folder/'memo.md').read_text(encoding='utf-8')
+            rows = rubric_fixture.grades(memo, f"Reader {name}. ")
             return dict(author='Researcher', reviewer=name, snapshot=report_eval.snapshot(folder,'operating','memo.md'),
                         grades=rows)
         one, two = sheet('A'), sheet('B')
         two['grades'][0]['grade'] = 'partial'
         result = ce.panel(folder, [one, two])
+        self.assertEqual(result['criteria'][0]['judgments'][0]['section'], 'Opening')
         self.assertEqual(result['counts'], dict(disputed=1, met=len(one['grades'])-1))
         self.assertEqual(result['decision'], 'hold')
         self.assertTrue(any(item['area']=='review' for item in result['holds']))
@@ -116,6 +117,11 @@ class CompleteEdition(unittest.TestCase):
         self.assertEqual(markup.count('<details '), len(one['grades']))
         self.assertIn('&lt;img', markup)
         self.assertNotIn('<img', markup)
+        self.assertIn('a · Opening', markup)
+        unlocated = deepcopy(result)
+        del unlocated['criteria'][0]['judgments'][0]['section']
+        with self.assertRaisesRegex(ValueError, 'section'):
+            review_changes.render(unlocated, result, 'Title')
         self.assertIn('Company &lt;test&gt;', markup)
         for field, value in (('outcome','met'), ('question','Rubric changed')):
             invalid = deepcopy(result)

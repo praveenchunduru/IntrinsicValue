@@ -3,8 +3,7 @@ from pathlib import Path
 import json
 import sys
 import subprocess
-import unicodedata
-import re
+from print_audit import ordered, positions
 from markdown_it import MarkdownIt
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import NameObject, TextStringObject
@@ -69,15 +68,10 @@ for i,s in enumerate(pages):
     assert 'Contents' in s and 'Studies' in s and 'Sources' in s, i+1
 print(f'Checked {len(bookmarks)} bookmarks, {len(annotations)} links, {len(anchors)} internal destinations and {len(urls)} source URLs in {len(pages)} pages.')
 
-def compact(s):
-    return re.sub(r'\s+', '', unicodedata.normalize('NFKC',s))
 markdown = Path(sys.argv[3])/'memo.md'
 tokens = MarkdownIt().enable('table').parse(markdown.read_text())
 parts = [''.join(t.content for t in item.children) for item in tokens if item.type=='inline']
-print_text = compact(subprocess.check_output(['pdftotext','-raw',output,'-']).decode())
-# The title separator becomes a line break. Poppler reads the small reference
-# labels on the left of the index after their descriptions in raw mode.
-parts[0]=parts[0].replace(' | ',' ')
-missing = [s for s in parts if compact(s) not in print_text and compact(re.sub(r'^(\[S\d+\]) (.+)',r'\2\1',s)) not in print_text]
-assert not missing, missing[:4]
-print(f'All {len(parts):,} source headings, paragraphs, list entries and table cells are present in extracted text.')
+bbox = subprocess.check_output(['pdftotext','-raw','-bbox',output,'-'])
+checked = positions(layout['slots'],bbox)
+ordered(parts,subprocess.check_output(['pdftotext','-raw',output,'-']).decode())
+print(f'Checked {len(parts):,} manuscript fragments in order and {checked:,} body regions by page and position.')

@@ -46,14 +46,18 @@ QUESTIONS = [dict(id='voice_'+key, domain='editorial', question=q, trap=trap, **
              for key,q,test,trap in _CHECKS]
 
 _OPENING_CHECKS = (
-    ('return', 'What annual return does the author expect at the quoted price, and on what exit assumptions?',
+    ('return', 'What annual return does the model imply at the quote, and what would the next buyer need to pay?',
      'Identify the holding period, annual return and exit multiple or other sale assumption for the chosen case. '
      'Any alternative returns in the text or tables are clearly distinguished.',
      'A favorable resale case or an exhibit for another forecast reads like the central expectation.'),
-    ('price', 'At what price would the author reconsider, and how does that follow from the chosen case?',
-     'The reader can distinguish the quote, estimated value and reconsideration price, including any allowance '
+    ('price', 'Does the author give a price for action or explicitly withhold it, and why?',
+     'On hold, identify the reason and give no trading threshold. Otherwise distinguish the quote, value and reconsideration price, including any allowance '
      'for error. The prose explains which price governs when a table shows other entry prices.',
-     'The reader has to guess which price or discount applies, or mistake the estimated value for an entry price.'),
+     'A withheld price leaks through the prose, or the reader might mistake estimated value for a trading threshold.'),
+    ('challenge', 'What is the strongest reason the price might be right, and would it change the conclusion?',
+     'Identify a contrary fact and its consequence for growth, risk, reinvestment or return. '
+     'Separate competing explanations from assumptions changed one at a time.',
+     'A list of sensitivities leaves the reader to assemble a case or implies that the quote has only one explanation.'),
     ('economics', 'Why does the next sale change what an owner can earn?',
      'A concrete example connects a customer decision to the extra revenue, cost or investment that matters '
      'for the judgment. The author distinguishes estimates from observed results.',

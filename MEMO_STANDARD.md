@@ -1,5 +1,8 @@
 # Reviewing an investment memo
 
+**The initiation workflow is experimental.** Read the [decision and evidence checks](docs/initiation-checks.md)
+before interpreting a computed return. A reproduced price alone cannot support an investment decision.
+
 Use this standard to decide whether a particular manuscript is ready for an editor.
 A reader should be able to identify the disputed business assumption, see what it
 changes per share and name the next public result that would reverse the decision.
@@ -182,6 +185,22 @@ python3 -m investmentideas.initiation "$run" --hurdle .09 --buffer .15 \
 
 Check `competition.gaps` in the free dry run before considering an author call. At least two outside actors, one observed activity or released product, and a dated authority document are needed. Use the converted `--sources` format for the main runner. The local attachment option belongs to offline preparation and compilation. Examine `investmentideas.competition.SPEC` and `investmentideas.constraints.SPEC` for the analyst fields. The two modules recalculate the exhibits and expose the underlying numbers under `risk.competition` and `risk.constraints` in the evaluation. Missing or inconsistent evidence holds a strict edition. Preserve earlier review findings. The independent 81-question rubric remains separate.
 
+See [what sets the decision price](docs/initiation-checks.md) for cash timing, equity financing, resale tests and how to record abstentions alongside decisions.
+
+### Separate a reserve breach from a cash shortfall
+
+A financing stress preserves the entire stated reserve. Match any principal
+backed by that reserve to its due date with the event’s `backed` amount.
+If an earlier payment breaches the reserve, the calendar also tests temporary
+access to just the part backing later principal. It still pays every maturity,
+keeps all other backstops and restricted cash unavailable, and removes the
+line at expiry. A surplus in the second calculation cannot clear a warning.
+
+To rely on temporary borrowing, document permitted uses, notice, covenants,
+redraw rights, settlement dates and costs. Include cash interest once.
+Distinguish a change in terms for new orders from a demand for early payment
+of outstanding invoices. State which contracts can be repriced and when.
+
 ## Build an initiation from a saved run
 
 The thesis workflow now uses available annual history before selecting a strategy
@@ -267,10 +286,11 @@ following commands use example source IDs and a peer file cited in the memo.
 receipt=$(python3 -m investmentideas.review_evidence "$edition" packet \
   --archive "$run" --source S2 --source S4 --peer-facts peer.json)
 python3 -m investmentideas.review_evidence "$edition" packet --verify "$receipt"
-python3 -m investmentideas.report_eval "$edition" --family operating --sheet > blank.json
 ```
 
-Give each reader a blank form, the same edition and the same private packet.
+For linked owner returns, [seal each reader's calculation](docs/blind-review.md)
+before releasing the edition. Then give each reader their own review form,
+the same edition and the same private packet.
 Keep the checksum separately with the instructions. The packet pins the cited
 register files and the selected peer bytes to the edition. A peer file requires
 a matching SEC Companyfacts URL in the manuscript. Check filing dates, issuer,
@@ -324,6 +344,25 @@ Readiness requires at least one measured test. Each method needs a
 threshold, future `review_by`, primary `source_refs`, direction and a distinct
 operating counterfactual. Hold discount rates and terminal growth constant.
 Compare each effect with the same base. Adding them can double count the change.
+
+A target both paths already meet tracks progress. It cannot settle the dispute.
+For a modeled annual observation, supply a structured `threshold` in the monitoring row.
+
+```json
+{"year": 3, "metric": "ebit_margin", "comparison": "ge", "value": 0.22}
+```
+
+Here only the alternative may reach 22% operating margin in forecast year three.
+Year one includes any partial period. Give the row a unique name and a review
+date after the explicit fiscal period ends. The engine checks the full and
+printed values against both paths. It reports the period, cutoff and both
+predictions. The other metrics are `revenue` in whole currency units,
+`revenue_growth` and `incremental_return_3y`. The last divides the three-year
+change in after-tax operating profit by cumulative net investment over those
+years. It requires four explicit annual profit levels and positive investment.
+Use `gt`, `ge`, `lt` or `le` and give rates as fractions to one basis point.
+External indicators still use text and require a reviewer to assess whether
+they distinguish the forecasts. A dropped optional test remains a research gap.
 
 Only `--family operating` can clear scope. Other families and the default
 `unclassified` return a hold with guidance on the analysis needed. Older packages
@@ -383,6 +422,21 @@ Discount expected receipts at the hurdle and multiply by one minus the safety
 margin to get the buffered entry. Justify distributions, exit values and weights
 from evidence. The supplied paths are analyst inputs.
 
+For an initiation, include a measured financial observation in every
+`owner.paths.<case>.basis`, including zero-weight cases, and in
+`owner_model.basis`. Use double quotes around at least 30 characters copied
+from one dated primary excerpt, immediately followed by its `[S#]` identifier.
+Only whitespace can change. The evaluator checks the excerpt in that
+source's `data.excerpts` against its saved data checksum. A date, page
+number or citation alone supplies no measurement.
+
+Use at least seven distinct words outside the quote to explain how the
+observation bears on dividends and the eventual sale in each path. In the
+buyer illustration, explain the growth, return on equity and required hurdle
+and give all three percentages outside the quotation. Unsupported assumptions
+remain open findings even when the calculations reproduce. A reader still
+has to assess the source, the proposed mechanism and the size of the effect.
+
 For separate sensitivities, [capital_paths.py](investmentideas/capital_paths.py)
 provides `continuing` to vary investment per unit of incremental after-tax profit
 and its duration by growth source. `equity_cases` combines signed adjustments,
@@ -406,15 +460,43 @@ started later. The edition audit uses this issue date as its cutoff. Later,
 call `investmentideas.memo_standard.score_forecasts(forecasts, as_of, observations)`
 with the original rows, an ISO cutoff date and separate observations containing
 `id`, `actual`, matching `unit`, `published` and `source`. Supply one observation
-per observed ID, published from its due date through the cutoff. Error is actual
+per observed ID, published from its due date through the cutoff unless the
+ledger explicitly names the period end as described below. Error is actual
 minus target. An absolute error within tolerance counts as a hit. Unobserved
 rows remain pending or awaiting observation. There is no automatic results feed.
 Never backdate a prediction or use later disclosures to reconstruct a track record.
+
+#### Compare competing forecasts on the same evidence
+
+Use the estimate the analyst defends as the target. If a different case predicts
+the very same metric, period and accounting basis, preserve the competing estimate
+in the same row. These fields belong in the draft before compilation.
+
+```json
+{"id":"volume","metric":"Fiscal 2027 completed orders","period_end":"2027-12-31","target":100,"comparison":{"case":"recovery","target":110},"unit":"million orders","tolerance":3,"due":"2028-03-31","source":"Fiscal 2027 annual operating statistics"}
+```
+
+The comparison needs a distinct numerical target and a short case ID starting
+with a letter. Both use one unit, source and absolute tolerance. `period_end`
+must be later than issue and earlier than `due`. When supplied, repeat the exact
+period end on the observation. Its publication must be after period close and
+no later than the cutoff. An annual report filed in February can then settle a
+December forecast with a March review deadline. The score contains both signed
+errors, with the second under `comparison_score`. Count this as one observed
+outcome. A forecast can miss while its alternative hits, or both can miss.
+Keep older ledgers intact. Use a new dated edition to record competing estimates.
+
+For later editions, use the [quarterly review and decision backtest guide](docs/decision-backtests.md).
+Keep the original entry decision, updated thesis and operating forecast scores
+separate. The offline tools require supplied events and market data.
 
 ## Obtain an independent reading
 
 Freeze the package before creating a sheet. Replace the folder below with the
 actual run path. Keep the form and evaluation output outside the run.
+When the opening has a linked owner return, use the
+[blind calculation and reveal workflow](docs/blind-review.md) to create
+each form before distributing the manuscript. For other runs use this command.
 
 ```sh
 run=path/to/completed-run
@@ -424,8 +506,22 @@ python3 -m investmentideas.report_eval "$run" --family operating --sheet > revie
 Have a separate reader assess the manuscript before seeing any classifier output.
 Enter distinct `author` and `reviewer` names. For each of the
 [81 criteria across 14 domains](investmentideas/research_criteria.json), fill in
-`grade` (`met`, `partial`, `fail` or `na`), an exact `anchor` of 10–200 characters
-from the manuscript and a specific `note` of at least 12 characters. Explain
+`grade` (`met`, `partial`, `fail` or `na`), `section`, `anchor` and `note`.
+Use the enclosing Markdown heading without its leading hashes for `section`,
+or `Opening` for the lead before the first subsection. EV05 must cite the lead.
+Quote a distinct, exact passage of 40–200 characters at word boundaries from
+that section in `anchor`. Avoid headings, links and source lists.
+
+Use the `note` to connect a specific detail in the quotation to the question
+or pass standard and explain your judgment. The offline check looks for at
+least one substantive term from the question or pass standard in each of the
+anchor and note, two such terms across both, and a shared term between them.
+Write at least 12 characters of independent reasoning and include two content
+words of your own beyond the quote and standard. The check uses words of at
+least four letters and ignores common words, numbers and IDs. It can miss
+synonyms and cannot establish the truth of a claim.
+Substantially overlapping passages, numbered templates and copied rubric text cannot supply the evidence.
+Leave any sealed `rebuild` and `commitment` intact. Explain
 inapplicability with evidence. All critical criteria require `met`, each domain
 needs at least one `met` and any partial, failed or unverified item holds the
 edition. Reusing the same passage and rationale for multiple passes or waivers

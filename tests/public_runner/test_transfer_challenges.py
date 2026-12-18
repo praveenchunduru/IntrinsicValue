@@ -154,11 +154,14 @@ class TransferChallenges(unittest.TestCase):
                 finding_review.docket(folder, target)
         fixture.save('state', state)
         self.assertIn('prior findings', {i['id'] for i in initial['issues']})
-        self.assertNotIn('decision table', {i['id'] for i in initial['issues']})
+        self.assertIn('decision table', {i['id'] for i in initial['issues']})
         owner = historical.read(target / 'standard.json')['owner']
         path = target / 'memo.md'
         body = path.read_text(encoding='utf-8')
-        table = owner_evidence.decision_table(owner)
+        raw = owner_evidence.decision_table(owner)
+        table = owner_evidence.hold_prices(raw)
+        self.assertNotIn(raw, body)
+        self.assertIn('Withheld', table)
         for before, after in ((table, table.splitlines()[0] + '\n|---|---:|---:|\n| 10 years | 9999% | $99,999 |'),
                               (owner_evidence.range_line(result), 'Base value is USD 999.')):
             with self.subTest(before=before):
@@ -181,13 +184,15 @@ class TransferChallenges(unittest.TestCase):
                     for topic in fieldwork.CORE]
         draft = dict(fixture.draft(), decision_path=path, study_topics={k:k for k in fieldwork.CORE})
         folder, evaluation = initiation.build(fixture.folder, fixture.prepare(), draft, studies=chapters)
-        self.assertFalse({'decision table','operating research'} & {issue['id'] for issue in evaluation['issues']})
+        self.assertIn('decision table', {issue['id'] for issue in evaluation['issues']})
+        self.assertNotIn('operating research', {issue['id'] for issue in evaluation['issues']})
         record = historical.read(folder/'standard.json')
         result = historical.read(folder/'valuation.json')
         memo = (folder/'memo.md').read_text(encoding='utf-8')
         front, appendix = memo.split('## Evidence\n')
-        self.assertIn('| My forecast |', front)
-        self.assertNotIn('Operating scenarios range', front)
+        self.assertNotIn('| My forecast |', front)
+        self.assertIn('| My forecast |', appendix)
+        self.assertIn('Operating scenarios range', front)
         self.assertIn('Operating scenarios range', appendix)
         for old in ('$101.00', '12× earnings', owner_evidence.range_line(result), '### New evidence on customer'):
             self.assertIn(old, memo)
@@ -201,3 +206,46 @@ class TransferChallenges(unittest.TestCase):
             problems = {i['id'] for i in report_eval.evaluate(folder,'operating')['issues']}
             self.assertIn('operating research', problems)
         fixture.request.assert_not_called()
+
+
+class PairedOperations(unittest.TestCase):
+    def test_named_base_margins_do_not_override_actual_cost_paths(self):
+        from investmentideas import memo_style
+        from copy import deepcopy
+        plan,sources = inputs()
+        sales = dict(growth_rates=[.08]*10)
+        margin = dict(ebit_margins=[.29]*10)
+        key = 'new_sales_base_margins'
+        plan['counterfactuals']={key:dict(**sales,**margin,tax_rate=.10),
+                                 'both':dict(**sales,**margin),
+                                 'sales_base_margins':sales,'costs':margin}
+        result = valuation.evaluate(plan)
+        original = deepcopy((plan,result))
+        cases = result['counterfactuals']
+        bridge = fieldwork._isolate_operations(plan,cases)
+        self.assertEqual(set(bridge),{key,'both'})
+        for k,name in [('sales','sales_base_margins'),('margin','costs'),('joint','both')]:
+            self.assertAlmostEqual(bridge[key][k],cases[name]['per_share_value'])
+        self.assertAlmostEqual(bridge[key]['joint']+bridge[key]['other'],cases[key]['per_share_value'])
+        self.assertNotAlmostEqual(bridge[key]['other'],0)
+        text = fieldwork.casebook(plan,result,sources)['text']
+        corrected = memo_style.dispute_name(key,result)
+        self.assertNotIn('base margins',corrected)
+        self.assertIn('29.00%',corrected)
+        self.assertEqual(text.count(corrected),2)
+        self.assertIn('| sales base margins |',text)
+        self.assertIn('Sales path alone',text)
+        self.assertNotIn('| -0.00 |',text)
+        self.assertEqual(original,(plan,result))
+
+    def test_unchanged_final_margin_can_conceal_changes_along_the_way(self):
+        from investmentideas import memo_style
+        plan,_ = inputs()
+        margins = plan['scenarios']['base']['ebit_margins'][:]
+        margins[3] += .03
+        plan['counterfactuals']={'same_operating_margin':dict(ebit_margins=margins)}
+        result = valuation.evaluate(plan)
+        label = memo_style.dispute_name('same_operating_margin',result)
+        self.assertIn('changed operating margin',label)
+        self.assertIn(f"{margins[-1]:.2%}",label)
+        self.assertEqual(fieldwork._isolate_operations(plan,result['counterfactuals']),{})

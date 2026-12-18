@@ -284,7 +284,7 @@ def _annual_end(period):
 
 def _forecast_dates(plan, count):
     """Use an explicit fiscal calendar as a unit. Never mix a broken one with anniversaries."""
-    from .valuation import _one_year_after
+    from .valuation import _forecast_ends
     try:
         annual = plan['input_dates']['revenue']
         anchor = _annual_end(annual)
@@ -292,28 +292,8 @@ def _forecast_dates(plan, count):
             return []
         if (plan.get('valuation_timing') or {}).get('anchor_date', annual['end_date']) != annual['end_date']:
             return []
-        periods = plan.get('forecast_periods', [])
-        if not isinstance(periods, list):
-            return []
-        ends = []
-        for index in range(count):
-            if periods:
-                row = periods[index]
-                if not isinstance(row, dict) or row.get('year', index + 1) != index + 1:
-                    return []
-                end = date.fromisoformat(row.get('period_end', row.get('end_date')))
-                start = (anchor + timedelta(days=1)).isoformat()
-                days = (end - anchor).days
-                if (days not in (364, 365, 366, 371) or row.get('weeks', days / 7) != days / 7 or
-                        row.get('end_date', end.isoformat()) != end.isoformat() or
-                        any(row.get(k, start) != start for k in ('period_start', 'start_date'))):
-                    return []
-            else:
-                end = _one_year_after(anchor)
-            ends.append(end.isoformat())
-            anchor = end
-        return ends
-    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        return _forecast_ends(plan, anchor, count)
+    except (KeyError, TypeError, ValueError):
         return []
 
 
@@ -603,8 +583,17 @@ def render(ticker, plan, result, sources, opening, *, historical=False):
     quote = ((plan.get('input_dates') or {}).get('market_price') or {}).get('observed_at')
     lines = [f'# {ticker} · Investment memo', '']
     if historical:
-        lines += ['**Historical example.** Recalculated from saved public inputs. The argument was edited separately. '
+        lines += ['**Historical example. On hold for independent review.** Recalculated from saved public inputs. The argument was edited separately. '
                   'The evidence and quote retain their original dates.', '']
+        from .forecast_binding import _steady_state
+        applied, rate, neutral = _steady_state(cases['base'])
+        path = 'a changing discount rate' if 'initial_rate' in cases['base'] else 'a flat discount rate'
+        weights = '/'.join(f"{cases[k]['probability']:.0%}" for k in ('bear','base','bull'))
+        contrast = (f" At its {rate:.2%} cost of capital, the same business would be worth "
+                    f"{style.price(neutral)} per share." if neutral is not None and abs(applied-rate) > 1e-8 else '')
+        lines += [f"This edition uses {path} and {weights} bear/base/bull weights. "
+                  f"It assumes new capital earns {applied:.2%} after the forecast.{contrast} "
+                  "Compare examples only after aligning these assumptions.", '']
     lines += [f'**Base value {style.per_share(cases["base"]["per_share_value"])} per share** on {date}. '
               f'Bear {style.per_share(cases["bear"]["per_share_value"])}, bull {style.per_share(cases["bull"]["per_share_value"])}. '
               f'Amounts in {result["currency"]}.']

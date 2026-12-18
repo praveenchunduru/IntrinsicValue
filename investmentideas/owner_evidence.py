@@ -260,6 +260,93 @@ def build_owner_evidence(plan, result, inputs=None, *, source_ids=None):
                     gaps=[reason], markdown='\n'.join(lines).strip())
 
 
+_OBSERVATION = re.compile(r'(?:"([^"\r\n]+)"|“([^“”\r\n]+)”)\s*\[(S[1-9]\d*)\]')
+_ECONOMICS = re.compile(
+    r'\b(?:revenues?|sales|growth|volume|earnings|eps|income|profits?|margins?|cash|capital|'
+    r'investments?|equity|roe|roic|shares?|repurchases?|buybacks?|dividends?|payouts?)\b', re.I)
+
+
+def _verified_observation(match, catalog):
+    """A measured fact must come from the specific primary document beside the quote."""
+    from . import pipeline, risk_review
+    quote = ' '.join((match[1] or match[2]).split())
+    source = catalog.get(match[3], {})
+    data = source.get('data')
+    if (len(quote) < 30 or not _ECONOMICS.search(quote) or not risk_review._measured(quote)
+            or not isinstance(data, dict) or not isinstance(data.get('excerpts'), list)
+            or source.get('evidence_sha256') != pipeline._digest(data)):
+        return False
+    for item in data['excerpts']:
+        text = item.get('text') if isinstance(item, dict) else item
+        if isinstance(text, str) and quote in ' '.join(text.split()):
+            return True
+    return False
+
+
+def basis_issues(record, primary, sources):
+    """Keep unsupported illustrations calculable, with separate holds for fact and inference."""
+    from .inputs import issuer_primary_ids
+    primary = issuer_primary_ids(sources, primary, record.get('ticker'))
+    catalog = {s['id']: s for s in sources if s.get('id') in primary}
+    owner = record.get('owner')
+    paths = owner.get('path_basis') if isinstance(owner, dict) else None
+    items = list(paths.items()) if isinstance(paths, dict) else []
+    model = record.get('owner_model')
+    if isinstance(model, dict):
+        items.append((None, model.get('basis')))
+    for name, basis in items:
+        label = 'buyer' if name is None else 'path/' + name
+        basis = basis if isinstance(basis, str) else ''
+        quotes = list(_OBSERVATION.finditer(basis))
+        if not quotes or not all(_verified_observation(q, catalog) for q in quotes):
+            yield label + ' evidence', (
+                'Quote a measured financial observation of at least 30 characters in double quotes '
+                'followed by [S#]. Match the cited primary excerpt and its checksum.')
+        reason = re.sub(r'\[S\d+\]', '', _OBSERVATION.sub(' ', basis)).casefold()
+        if name is None:
+            # The source observation cannot supply the assumed buyer rates.
+            rates = [float(n)/100 for n in re.findall(r'(?<![\d.-])(\d+(?:\.\d+)?)\s*(?:%|percent\b)', reason)]
+            inputs = (model.get('buyer_growth'), model.get('buyer_roe'),
+                      owner.get('hurdle') if isinstance(owner, dict) else None)
+            linked = (re.search(r'\b(?:growth|grow\w*|extend\w*|expan\w*)\b', reason)
+                      and re.search(r'\b(?:roe|equity)\b', reason)
+                      and re.search(r'\b(?:hurdle|requir\w*|discount\w*)\b', reason)
+                      and all(_amount(x) and any(math.isclose(x, rate, abs_tol=.00005) for rate in rates)
+                              for x in inputs))
+            request = 'Explain equity growth, incremental ROE and the required hurdle, including all three rates.'
+        else:
+            linked = (re.search(r'\b(?:payouts?|dividends?|cash|distributions?)\b', reason)
+                      and re.search(r'\b(?:eps|earnings|multiple|exit|resale|sale|recovery|p/e)\b', reason))
+            request = 'Explain the assumed dividends and sale proceeds for this owner path.'
+        if not linked or len(set(re.findall(r'[^\W\d_]+', reason))) < 7:
+            yield label + ' rationale', request + ' Use at least seven distinct words outside the quotation.'
+
+
+def hold_prices(text):
+    """Keep the cash and resale evidence. Withhold buy thresholds in ungraded copies."""
+    lines, columns = [], []
+    for line in text.split('\n'):
+        if not line.startswith('|'):
+            columns = []
+        else:
+            cells = line.split('|')
+            if not columns:
+                columns = [i for i, cell in enumerate(cells)
+                           if re.fullmatch(r'ceiling|buffered (?:price|entry)|hurdle price|entry(?: after .+)?'
+                                           r'|(?:entry|buy|purchase|reopen|review|revisit|reconsider|reconsideration) (?:price|ceiling|threshold|level|trigger)'
+                                           r'|(?:buy|sell|purchase|enter|reopen|review|revisit|reconsider|accumulate) (?:at(?: or below)?|below|under|near|around|above|up to)',
+                                           cell.strip(' *_'), re.I)]
+            elif not line.startswith('|---'):
+                for i in columns:
+                    if i < len(cells):
+                        cells[i] = ' Withheld '
+                line = '|'.join(cells)
+        line = re.sub(r' and a buffered (?:entry|price) of [^\n]+?\.(?= |$)', '.', line)
+        line = re.sub(r' The buffered price is [^\n]+?\.(?= |$)', '', line)
+        lines.append(line)
+    return '\n'.join(lines)
+
+
 def verify_table(body, record, primary, plan=None, result=None, timely=None, legacy=None):
     """Reprice and render the full shareholder exhibit, including every zero-weight path."""
     try:
@@ -284,8 +371,9 @@ def verify_table(body, record, primary, plan=None, result=None, timely=None, leg
             del rebuilt['owner']['paths']
         expected = {k:v for k,v in owner.items() if k != 'ticker'}
         header = '| Years | Case | Weight | Total dividends | EPS × P/E | Sale | Required sale | IRR | Ceiling | Buffered entry |'
+        printed = hold_prices(rebuilt['markdown']) if 'open_at_build' in record else rebuilt['markdown']
         return (json.dumps(rebuilt['owner'], sort_keys=True) == json.dumps(expected, sort_keys=True)
-                and body.count(header) == 1 and body.count(rebuilt['markdown']) == 1)
+                and body.count(header) == 1 and body.count(printed) == 1)
     except (AttributeError,KeyError,ValueError,TypeError,IndexError,ArithmeticError):
         return False
 
@@ -321,7 +409,7 @@ def range_line(result):
 
 def study_returns(owner, path):
     """Use one explicitly identified later estimate. Retain the initial distribution separately."""
-    if (not isinstance(path,dict) or set(path)!={'study','dividends','exit_price','exit_pe'}
+    if (not isinstance(path,dict) or set(path)-{'eps'}!={'study','dividends','exit_price','exit_pe'}
             or not isinstance(path['study'],str) or not re.fullmatch('[a-z][a-z0-9_-]{1,59}',path['study'])
             or not isinstance(path['dividends'],list) or len(path['dividends'])!=10
             or any(not isinstance(path[k],dict) or set(path[k])!={'5','10'} for k in ('exit_price','exit_pe'))):
@@ -344,7 +432,15 @@ def study_returns(owner, path):
 def verify_opening(body, record, result):
     try:
         lead=body.split('\n## ',1)[0]
-        block=range_line(result)+'\n\n'+decision_table(record['owner'])
+        display = hold_prices if 'open_at_build' in record else str
+        block=range_line(result)+'\n\n'+display(decision_table(record['owner']))
+        if 'economic_link' in record:
+            comparison=body.split('\n## Evidence\n',1)[1]
+            if (range_line(result) not in lead or comparison.count(display(decision_table(record['owner'])))!=1
+                    or lead.count(range_line(result))!=1):
+                return False
+            if record.get('presentation')!=3:
+                return 'decision_path' not in record
         if record.get('presentation')==3:
             path=record['decision_path']
             chapter,=[r for r in record['studies']['studies'] if r['id']==path['study']]
@@ -358,12 +454,14 @@ def verify_opening(body, record, result):
             def printed_number(token):
                 return re.search(r'(?:^|[\s|(\[])'+re.escape(reviewer_id(token))
                                  +r'(?=$|[\s|)\]]|[.!?,](?!\d))',text) is not None
-            table=study_returns(record['owner'],path)
+            table=display(study_returns(record['owner'],path))
             style=ms.Style(record['owner']['currency'])
             # The return arithmetic is checked here. Whether the study justifies
             # the earnings and multiple remains a separate reader judgement.
-            return (lead.rstrip().endswith(table) and lead.count('| Annual return |')==1
-                    and original.count(block)==1 and body.count(block)==1
+            placement=(original.count(table)==1 and original.count(block)==1 and body.count(block)==1
+                       if 'economic_link' in record else lead.rstrip().endswith(table)
+                       and lead.count('| Annual return |')==1 and original.count(block)==1 and body.count(block)==1)
+            return (placement
                     and all(printed_number(style.price(x)) for x in path['exit_price'].values())
                     and all(printed_number(f'{pe:g}×') for pe in path['exit_pe'].values())
                     and '### Cash received by one shareholder' in original)

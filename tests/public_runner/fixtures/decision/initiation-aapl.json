@@ -1,0 +1,77 @@
+{
+  "headline": "Apple operating model replay for testing only",
+  "sections": [
+    {
+      "case": "iphone_growth_persistence",
+      "title": "iPhone growth persistence",
+      "metric": "operating_margin",
+      "paragraphs": [
+        "Synthetic replay of the operating sensitivities in the saved model [S4]."
+      ],
+      "inputs": []
+    },
+    {
+      "case": "services_growth_monetization",
+      "title": "Services growth monetization",
+      "metric": "operating_margin",
+      "paragraphs": [
+        "Synthetic replay of the operating sensitivities in the saved model [S4]."
+      ],
+      "inputs": []
+    },
+    {
+      "case": "product_margin_temporary_shock",
+      "title": "Product margin temporary shock",
+      "metric": "operating_margin",
+      "paragraphs": [
+        "Synthetic replay of the operating sensitivities in the saved model [S4]."
+      ],
+      "inputs": []
+    }
+  ],
+  "owner_model": {
+    "mode": "repurchase",
+    "governing_years": 10,
+    "excise": 0.01,
+    "exit_pe": {
+      "10": 11.428571428571429
+    },
+    "buyer_growth": 0.03,
+    "buyer_roe": 0.15,
+    "history_gap": "The test fixture supplies no ten-year multiple history.",
+    "basis": "Synthetic comparison of 3% growth, 15% buyer ROE and a 10% hurdle against Apple’s annual filing [S4]."
+  },
+  "owner": {
+    "alternative": "The test uses a ten percent annual hurdle.",
+    "probability_basis": "Use the saved historical scenario weights.",
+    "paths": {
+      "bear": {
+        "dividends": 1,
+        "eps": {
+          "5": 2,
+          "10": 3
+        },
+        "exit_pe": 16,
+        "basis": "Synthetic weak case for the historical issuer [S4]."
+      },
+      "base": {
+        "dividends": 2,
+        "eps": {
+          "5": 3,
+          "10": 4
+        },
+        "exit_pe": 20,
+        "basis": "Synthetic steady case for the historical issuer [S4]."
+      },
+      "bull": {
+        "dividends": 3,
+        "eps": {
+          "5": 5,
+          "10": 6
+        },
+        "exit_pe": 24,
+        "basis": "Synthetic strong case for the historical issuer [S4]."
+      }
+    }
+  }
+}

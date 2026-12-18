@@ -2411,6 +2411,51 @@ def snapshot_entities(sources):
     return symbols, ciks, issuers
 
 
+def issuer_primary_ids(sources, primary, ticker=None):
+    """Select company evidence without discarding peers from the research register."""
+    wanted = _class_symbol(ticker)
+    if not wanted:
+        symbols, _, _ = snapshot_entities([s for s in sources if s.get('kind') == 'market_snapshot'])
+        if len(symbols) != 1:
+            return set()
+        wanted, = symbols
+    # Match the registrant across share classes. A conflicting SEC archive path
+    # must never override the document metadata (or vice versa).
+    try:
+        from .sec_directory import _read_snapshot
+        directory = _read_snapshot()['directory']
+    except (RuntimeError, KeyError, TypeError):
+        directory = {}
+    ciks = {_cik(row['cik_str']) for row in directory.values()
+            if _class_symbol(row.get('ticker')) == wanted}
+    selected = set()
+    for source in sources:
+        sid = source.get('id')
+        if sid not in primary:
+            continue
+        data = source.get('data')
+        meta = data.get('metadata') if isinstance(data, dict) else None
+        if not isinstance(meta, dict):
+            continue
+        declared = _cik(meta.get('cik'))
+        if meta.get('cik') is not None and not declared:
+            continue
+        ids = {declared} - {None}
+        for url in (source.get('url'), meta.get('source_url')):
+            match = re.match(r'https?://(?:www\.)?sec\.gov/archives/edgar/data/(\d+)/', str(url), re.I)
+            if match:
+                ids.add(_cik(match[1]))
+        if len(ids)>1 or None in ids:
+            continue
+        symbol = _class_symbol(meta.get('ticker'))
+        if ids and ciks:
+            if ids <= ciks:
+                selected.add(sid)
+        elif symbol == wanted:
+            selected.add(sid)
+    return selected
+
+
 def snapshot_entity_conflict(ticker, sources, directory=None):
     """A plain refusal when a snapshot describes another company than ``ticker``, else None.
 

@@ -1,6 +1,8 @@
 # AAPL · Investment memo
 
-**Historical example.** Recalculated from saved public inputs. The argument was edited separately. The evidence and quote retain their original dates.
+**Historical example. On hold for independent review.** Recalculated from saved public inputs. The argument was edited separately. The evidence and quote retain their original dates.
+
+This edition uses a flat discount rate and 25%/50%/25% bear/base/bull weights. It assumes new capital earns 50.00% after the forecast. At its 10.02% cost of capital, the same business would be worth $137.96 per share. Compare examples only after aligning these assumptions.
 
 **Base value $160 per share** on 2026-09-26. Bear $97.7, bull $238. Amounts in USD.
 The quote was $344.17 on 2026-11-05 [S1].

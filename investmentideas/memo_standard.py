@@ -48,6 +48,23 @@ def _measured(text):
     return _threshold(re.sub(r'\[[SD]\d+(?:#[^\]]+)?\]|\]\([^)]+\)|https?://\S+', '', text))
 
 
+def _falsifiable(text):
+    """A count of customers in the sample is not itself a decision rule."""
+    return _measured(text) and bool(re.search(
+        r'(?i)\b(?:over|under|above|below|exceeds?|falls?|rises?|reaches?|at least|at most|less than|'
+        r'more than|drops?|declines?|grows?|increases?|decreases?)\b|[<>≤≥]', text))
+
+
+def approved_note(approved, current):
+    keys = ('thesis', 'falsifier')
+    if not all(isinstance(approved.get(k),str) for k in keys):
+        return '**No approved starting hypothesis is on file.**'
+    if all(approved[k].strip() == current[k].strip() for k in keys):
+        return ''
+    return ('**The conclusion or test changed after research.** The approved hypothesis was “'
+            + approved['thesis'].strip() + '” The original test was “' + approved['falsifier'].strip() + '”')
+
+
 def validate_thesis(value,ticker):
     keys={'ticker','thesis','market_belief','why_different','falsifier','cruxes','approved_by','approved_on'}
     if not isinstance(value,dict) or set(value)!=keys or value['ticker']!=ticker:
@@ -55,7 +72,7 @@ def validate_thesis(value,ticker):
     cruxes=value['cruxes']
     if (not all(_text(value[k]) for k in ('thesis','market_belief','why_different','falsifier'))
             or not _text(value['approved_by'],1) or value['market_belief'].strip().casefold()==value['thesis'].strip().casefold()
-            or re.search(r'[.!?]\s+\S|\n',value['thesis']) or not _measured(value['falsifier'])
+            or re.search(r'[.!?]\s+\S|\n',value['thesis']) or not _falsifiable(value['falsifier'])
             or not isinstance(cruxes,list) or len(cruxes)!=3 or not all(_text(x) for x in cruxes)
             or len(set(x.strip().casefold() for x in cruxes))!=3
             or len(json.dumps(value).encode())>12000):
@@ -107,6 +124,43 @@ def lint(body):
     return warnings
 
 
+def forecast_terms(row):
+    """Check a second estimate sealed with the primary, never a second observation."""
+    end = _period_end(row)
+    if 'comparison' not in row:
+        return end, None
+    other = row['comparison']
+    if (not isinstance(other, dict) or set(other) != {'case', 'target'}
+            or not isinstance(other['case'], str)
+            or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', other['case'])
+            or not _number(other['target']) or other['target'] == row['target']
+            or 'period_end' not in row):
+        raise ValueError('A comparison needs a case ID, a distinct numeric target and a dated period')
+    return end, other
+
+
+def _period_end(row):
+    if 'period_end' not in row:
+        return None
+    value = row['period_end']
+    if not isinstance(value, str):
+        raise ValueError('Expected a dated forecast period')
+    end = date.fromisoformat(value)
+    if (value != end.isoformat()
+            or not date.fromisoformat(row['issued']) < end < date.fromisoformat(row['due'])):
+        raise ValueError('The forecast period must end after issue and before the reporting deadline')
+    return end
+
+
+def _forecast_error(actual, target, tolerance):
+    # 3.39 - 3.35 in binary floats is slightly greater than the inclusive 0.04.
+    delta = Decimal(str(actual)) - Decimal(str(target))
+    hit = abs(delta) <= Decimal(str(tolerance))
+    if not math.isfinite(float(delta)):
+        raise ValueError('Forecast error outside the numerical range')
+    return dict(error=float(delta), status='hit' if hit else 'miss')
+
+
 def score_forecasts(forecasts,as_of,observations=()):
     """Preserve the original target. Score only observations published by the cutoff."""
     day=date.fromisoformat(as_of)
@@ -116,12 +170,13 @@ def score_forecasts(forecasts,as_of,observations=()):
     for row in forecasts:
         key=row['id']
         due=date.fromisoformat(row['due'])
-        if (not _text(key,1) or key in scored or {'observation','actual','error'} & row.keys()
+        if (not _text(key,1) or key in scored or {'observation','actual','error','status','comparison_score'} & row.keys()
                 or not _number(row['target']) or not _number(row['tolerance'])
                 or row['tolerance']<0 or not _text(row['unit'],1) or not _text(row['metric'])
                 or not _text(row['source'],3) or date.fromisoformat(row['issued'])>=due
                 or date.fromisoformat(row['issued'])>day):
             raise ValueError('Invalid, duplicate or undated forecast')
+        forecast_terms(row)
         scored[key]=dict(row,status='pending' if due>day else 'awaiting observation')
     seen=set()
     for entry in observations:
@@ -130,15 +185,20 @@ def score_forecasts(forecasts,as_of,observations=()):
             raise ValueError('Observation without a matching forecast')
         row=scored[key]
         when=date.fromisoformat(entry['published'])
+        end = _period_end(row)
+        if end is not None and (entry.get('period_end') != row['period_end'] or when <= end):
+            raise ValueError('Observation must cover the frozen period and be published after its close')
+        if {'comparison', 'comparison_score', 'target', 'tolerance', 'error', 'status'} & entry.keys():
+            raise ValueError('An observation cannot supply a forecast or a grade')
         if (key in seen or not _number(entry['actual']) or entry['unit']!=row['unit']
-                or not _text(entry['source'],3) or when<date.fromisoformat(row['due']) or when>day):
+                or not _text(entry['source'],3) or when>day
+                or (end is None and when<date.fromisoformat(row['due']))):
             raise ValueError('Duplicate, mismatched or unavailable forecast observation')
         seen.add(key)
-        # Compare reported decimals directly. In binary floats, 3.39 - 3.35
-        # is slightly greater than the inclusive tolerance of 0.04.
-        delta=Decimal(str(entry['actual']))-Decimal(str(row['target']))
-        hit=abs(delta)<=Decimal(str(row['tolerance']))
-        row.update(observation=entry,error=float(delta),status='hit' if hit else 'miss')
+        row.update(observation=entry, **_forecast_error(entry['actual'], row['target'], row['tolerance']))
+        if 'comparison' in row:
+            row['comparison_score'] = _forecast_error(
+                entry['actual'], row['comparison']['target'], row['tolerance'])
     return scored
 
 
@@ -165,9 +225,11 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
              and date.fromisoformat(thesis['approved_on'])<=started.astimezone(timezone.utc).date(),
              'No matching pre-research approval')
         opening=re.split(r'^## ',body,maxsplit=1,flags=re.M)[0]
+        need('thesis',approved_note(thesis,package) in opening,
+             'Print both the approved hypothesis and the original test if either changed')
         need('thesis',all(anchor(package[k],opening) for k in ('thesis','market_belief','why_different','falsifier'))
              and package['thesis'].strip().casefold()!=package['market_belief'].strip().casefold()
-             and _measured(package['falsifier']),
+             and _falsifiable(package['falsifier']),
              'Show the conclusion, opposing belief, disagreement and falsifier in the decision')
     except errors:
         gates['thesis'].append('Missing or invalid thesis approval or decision anchors')
@@ -258,9 +320,13 @@ def audit(body,plan,result,package,thesis,marker,opposition,source_ids):
                                     margin_of_safety=owner['margin_of_safety'])
             calculated=r['expected_cashflow_return']
             computed[str(horizon)]=r
+            excerpt = item['excerpt']
+            if 'open_at_build' in package:
+                from .owner_evidence import hold_prices
+                excerpt = hold_prices(excerpt)
             need('owner_returns',calculated['years']==horizon and len(r['cases'])>=2 and
                  all(_number(item[k]) and math.isclose(item[k],calculated[k],abs_tol=tol)
-                     for k,tol in (('irr',.00005),('buffered_entry',.005))) and anchor(item['excerpt']),
+                     for k,tol in (('irr',.00005),('buffered_entry',.005))) and anchor(excerpt),
                  'Recompute the '+str(horizon)+'-year owner path and entry price')
     except errors:
         gates['owner_returns'].append('Missing or invalid owner return assumptions')

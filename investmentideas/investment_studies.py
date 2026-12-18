@@ -10,7 +10,7 @@ import math
 import re
 from urllib.parse import urlsplit
 
-from . import cash_record, memo_style, owner_evidence, owner_scenarios, report_eval, risk_review, valuation
+from . import cash_record, growth_budget, inputs, memo_style, owner_evidence, owner_scenarios, report_eval, risk_review, valuation
 from .owner_returns import owner_return
 
 _INVALID = (ArithmeticError, AttributeError, IndexError, KeyError, TypeError, ValueError)
@@ -28,6 +28,16 @@ def _evidence(plan, result, sources):
     price, currency, quoted, valued, _ = owner_evidence._context(plan, result)
     timely, primary = risk_review._primary(sources, valued)
     refs = {k: [v] if isinstance(v,str) else v for k,v in plan['source_refs'].items()}
+    anchor = (plan.get('valuation_timing') or {}).get('anchor_date')
+    balance = (plan.get('net_debt_bridge') or {}).get('as_of')
+    dated = (plan.get('input_dates') or {}).get('net_debt') or {}
+    dates = [day for day in (anchor, balance, dated.get('instant')) if day is not None]
+    if len(set(dates)) > 1:
+        raise ValueError('The stub and dated net debt must use the same balance sheet')
+    ticker = plan.get('ticker')
+    issuers = [s for s in sources if s.get('kind') == 'sec_facts' and s['id'] in refs['revenue']]
+    if ticker and any(inputs.snapshot_entity_conflict(ticker, [src]) for src in issuers):
+        raise ValueError('Operating history belongs to another issuer')
     # A manual valuation may point to a dated market-data citation instead of
     # carrying the provider response. Always describe the price as a model input.
     quote = set()
@@ -36,6 +46,13 @@ def _evidence(plan, result, sources):
             continue
         if source.get('kind') == 'market_snapshot':
             data = source['data']
+            # Standalone research notebooks do not pass through initiation's
+            # identity preflight. Restrict the check to cited issuer history.
+            symbol = data.get('symbol')
+            if ticker and symbol and inputs._class_symbol(ticker) != inputs._class_symbol(symbol):
+                raise ValueError('The quote belongs to another security')
+            if symbol and any(inputs.snapshot_entity_conflict(symbol, [src]) for src in issuers):
+                raise ValueError('Quote and reported financials describe different issuers')
             if (data['currency'] != currency or not report_eval.finite(data['regularMarketPrice'])
                     or data['regularMarketPrice'] != price
                     or date.fromisoformat(data['quote_observed_at_utc'][:10]) != quoted):
@@ -226,7 +243,7 @@ def _duration(plan, result, growth, rate, historical, timely, filings, style):
     return _study('duration', 'What a longer advantage buys at different costs of capital', lines)
 
 
-def _resets(base, growth, rate, ret, filings, style):
+def _resets(base, growth, rate, ret, filings, style, research=None):
     rows = base['cashflows']
     if (base.get('steady_state_years') or base.get('terminal_rnd_net_investment')
             or not math.isclose(base['terminal_nopat'], rows[-1]['nopat'])):
@@ -234,32 +251,29 @@ def _resets(base, growth, rate, ret, filings, style):
     rows_out = ['| Reset period | Profit change at end | Fixed spend | Extra capital | Fixed profit | 5-year fade | 10-year fade |',
                 '|---|---:|---:|---:|---:|---:|---:|']
     shares, value = base['diluted_shares'], base['per_share_value']
-    profit, terminal = base['terminal_nopat'], base['pv_terminal_value']
     money = style.price
     for count in (6, 3):
-        if len(rows) <= count:
+        try:
+            test = growth_budget.alternatives(rows, ret, count)
+        except _INVALID:
             continue
-        added = pv_added = pv_profit = change = 0.
-        for prior, row in zip(rows[-count-1:-1], rows[-count:]):
-            gain = row['nopat'] - prior['nopat']
-            budget = row['net_reinvestment']
-            if gain < 0 or budget <= 0 or prior['nopat'] <= 0:
-                break
-            change += ret * budget - gain
-            pv_profit += change * row['discount_factor']
-            extra = gain / ret - budget
-            added += extra
-            pv_added += extra * row['discount_factor']
-        else:
-            funded = value + (pv_profit + change * terminal / profit) / shares
-            preserved = value - pv_added / shares
-            fades = []
-            for years in (5, 10):
-                tail = (profit + change) * _fade(growth, ret, rate, years) * rows[-1]['discount_factor']
-                fades.append(money(value + (pv_profit + tail - terminal) / shares))
-            rows_out.append(f"| Years {len(rows)-count+1}–{len(rows)} | {style.amount(change, True)} "
-                            f"| {money(funded)} | {style.amount(added, True)} | {money(preserved)} "
-                            f"| {fades[0]} | {fades[1]} |")
+        funded = preserved = 'Infeasible'
+        fades = ['Infeasible'] * 2
+        try:
+            spending = growth_budget.ledger(base, test['fixed_spend'], research)
+            funded = money(spending['per_share_value'])
+            for i, years in enumerate((5, 10)):
+                tail = spending['terminal_nopat'] * _fade(growth, ret, rate, years) * rows[-1]['discount_factor']
+                fades[i] = money(spending['per_share_value'] + (tail - spending['pv_terminal_value']) / shares)
+        except _INVALID:
+            pass
+        try:
+            preserved = money(growth_budget.ledger(base, test['fixed_profit'], research)['per_share_value'])
+        except _INVALID:
+            pass
+        rows_out.append(f"| Years {len(rows)-count+1}–{len(rows)} | {style.amount(test['profit_change'], True)} "
+                        f"| {funded} | {style.amount(test['extra_capital'], True)} | {preserved} "
+                        f"| {fades[0]} | {fades[1]} |")
     if len(rows_out) <= 2:
         return None
     return _study('reinvestment-reset', 'What if new capital earns its recent return sooner?', [
@@ -362,7 +376,7 @@ def _resale(plan, result, owner, timely, primary, quote, style):
     return _study('resale', 'What a buyer must pay to justify holding one share', lines)
 
 
-def studies(plan, result, sources, *, owner=None, raw_facts=None):
+def studies(plan, result, sources, *, owner=None, raw_facts=None, gaps=None):
     """Produce attachable chapters. Missing evidence withholds the dependent test."""
     try:
         replay, timely, primary, quote, filings = _evidence(plan, result, sources)
@@ -372,24 +386,61 @@ def studies(plan, result, sources, *, owner=None, raw_facts=None):
         spec = plan['scenarios']['base']
         growth = base.get('terminal_growth', spec.get('terminal_growth'))
         rate = base.get('terminal_rate', spec.get('wacc', replay.get('discount_rate_calculation', {}).get('applied_wacc')))
+        matched = history = None
+        try:
+            if 'reinvestment_reference' in plan:
+                matched = growth_budget.matched_history(plan, sources, raw_facts)
+                history = matched[2][-1]['rate']
+            else:
+                history = cash_record.latest_return(plan, sources, raw_facts)
+        except _INVALID:
+            pass
         if (report_eval.finite(growth) and report_eval.finite(rate)
                 and 0 < growth <= rate - valuation.MIN_TERMINAL_SPREAD):
-            try:
-                history = cash_record.latest_return(plan, sources, raw_facts)
-            except _INVALID:
-                history = None
             out.append(_duration(plan, replay, growth, rate, history, timely, filings, style))
             if history is not None and history >= growth:
-                reset = _resets(base, growth, rate, history, filings, style)
+                research = growth_budget.definitions_for(plan)['base'].get('rnd_share_path')
+                reset = _resets(base, growth, rate, history, filings, style, research)
                 if reset:
                     out.append(reset)
     except _INVALID:
+        if gaps is not None:
+            gaps.extend(['Withheld price hurdle. The quote, dated sources or model failed replay.',
+                         'Withheld advantage duration. The inputs could not be reconciled.'])
+            if owner:
+                gaps.append('Withheld resale analysis. Resolve the model and quote first.')
         return []
+    budget = None
+    if 'reinvestment_reference' in plan:
+        try:
+            budget = growth_budget.study(plan, replay, matched, owner) if matched else None
+        except _INVALID:
+            budget = None
+        if budget:
+            out.append(budget)
+        elif gaps is not None:
+            gaps.append('Withheld growth budget. Check the matched capital history and full forecast years.')
+    if raw_facts is not None and (matched or 'reinvestment_reference' not in plan):
+        from . import operating_precedents
+        try:
+            sid = matched[0] if matched else growth_budget.matched_operations(plan, sources, raw_facts)[0]['id']
+            comparison = operating_precedents.study(plan, replay, sources, raw_facts, sid, owner)
+        except _INVALID:
+            comparison = None
+        if comparison:
+            out.append(comparison)
+        elif budget:
+            budget['text'] += ('\n\nNo verified full-period comparison for sales growth and final margin. '
+                               'The shorter capital comparisons cannot establish how often both targets held.')
+    if gaps is not None and not any(row['id']=='model-duration' for row in out):
+        gaps.append('Withheld advantage duration. The growth and rate spread do not support this test.')
     if owner:
         try:
             resale = _resale(plan, replay, owner, timely, primary, quote, style)
             if resale:
                 out.append(resale)
         except _INVALID:
-            pass
+            resale = None
+        if not resale and gaps is not None:
+            gaps.append('Withheld resale analysis. Shareholder cash flows could not be reconciled.')
     return out

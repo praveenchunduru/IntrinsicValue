@@ -115,6 +115,10 @@ class ReviewTests(unittest.TestCase):
         audit.attach(out,dict(rows=rows),dict(grades=[dict(id='TH01',grade='met')]))
         self.assertEqual(out['decision'],'hold')
         self.assertEqual(out['issues'],[{'area':'math'}])
+        out=dict(decision='hold',issues=[],judgment=dict(missing=['TH01']))
+        audit.attach(out,dict(rows=rows),dict(grades=[dict(id='TH01',grade='met')]))
+        self.assertEqual(out['jev']['comparison']['unverified']['supported'],1)
+        self.assertEqual(out['decision'],'hold')
         for grade,status in [('fail','supported'),('met','abstain'),('met','incomplete'),('met','contradicted')]:
             out=dict(decision='eligible for editorial review',issues=[])
             audit.attach(out,dict(rows=[dict(id='TH01',status=status)]),dict(grades=[dict(id='TH01',grade=grade)]))
@@ -141,14 +145,14 @@ class ReviewTests(unittest.TestCase):
             result=json.loads(stdout.getvalue())
             self.assertEqual('jev_preview' in result,bool(args))
             if '--jev-prose' in args:
-                self.assertEqual([len(p['ids']) for p in result['jev_preview']['packets']],[3,7])
+                self.assertEqual([len(p['ids']) for p in result['jev_preview']['packets']],[4,7])
 
     def test_prose_public_example_is_two_independent_readings_even_in_cache(self):
         from investmentideas import editorial
         example=Path(__file__).resolve().parents[2]/'examples'/'AAPL-2026-11-06-revised'
         self.bundle=editorial.preview((example/'memo.md').read_text(encoding='utf-8'), 'snap')
         result=self.run_review()
-        self.assertEqual(len(result['rows']),10)
+        self.assertEqual(len(result['rows']),11)
         self.assertEqual(len(self.requests),2)
         lead, argument = [r['state']['excerpts'] for r in self.requests]
         opening=''.join(lead.values())

@@ -43,6 +43,8 @@ def _threshold(value):
     value = re.sub(r'\b(?:19|20)\d{2}-\d{2}-\d{2}\b', '', value)
     value = re.sub(r'\b(?:Q[1-4]|H[12]|FY)\s*(?:20)?\d{0,2}\b', '', value, flags=re.I)
     value = re.sub(r'\b(?:19|20)\d{2}\b(?!%|[.,]\d)', '', value)
+    # Identifiers, calendar labels and sample sizes are not decision thresholds.
+    value = re.sub(r'(?i)\b(?:top|largest|first|last|sample of|form|item|section|page|study)\s*#?\d+\b', '', value)
     return bool(re.search(r'\d', value))
 
 

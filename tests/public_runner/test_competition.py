@@ -67,7 +67,7 @@ class Disclosures(unittest.TestCase):
         self.assertIn('untrusted data',pipeline._later_evidence(sources,0))
         self.assertFalse(pipeline._evidence_rows(sources)[1])
         self.assertTrue(c.readiness([],self.cutoff)['gaps'])
-        self.assertEqual(len(c.readiness(sources,self.cutoff)['gaps']),1)
+        self.assertFalse(c.readiness(sources,self.cutoff)['gaps'])
         regulator = event('County',stage='authority',quote='The county authorized a second operator.')
         self.assertFalse(c.readiness(src.attach(sources,src.records([regulator],self.cutoff)),self.cutoff)['gaps'])
 

@@ -25,12 +25,13 @@ h2{scroll-margin-top:1rem}
 .iv-cases td,.iv-cases th{padding:.52rem .25rem;vertical-align:middle}
 .iv-cases tbody th{font-weight:500;background:transparent;overflow-wrap:anywhere}
 .iv-cases a{text-decoration-color:#91b3bb;text-underline-offset:3px}
-.iv-cases td:nth-child(2){width:34%;padding-inline:1rem}
+.iv-cases td:nth-last-child(2){width:34%;padding-inline:1rem}
+.iv-cases td.r{white-space:nowrap;text-align:right}
 .iv-cases td:last-child{width:1%;text-align:right;font-weight:650;white-space:nowrap}
 .iv-cases tbody tr:last-child th{border-bottom:0}
 @media screen and (max-width:540px){
  .iv-plot svg{min-width:30rem}
- .iv-cases td:nth-child(2){width:26%;padding-inline:.35rem}
+ .iv-cases td:nth-last-child(2){width:26%;padding-inline:.35rem}
  h1{font-size:1.7rem}
 }
 @media print{
@@ -157,7 +158,7 @@ def _history(metric, series, result, section_id):
             f'<div class="iv-plot" tabindex="0">{svg}</div><small>{" ".join(note + refs)}</small></figure>')
 
 
-def _decision(cruxes, result, links):
+def _decision(cruxes, result, links, *, expanded=False):
     """Enhance only the exact decision table, with a common scale on either side of zero."""
     currency = result.get('currency')
     if not isinstance(currency, str) or not re.fullmatch('[A-Z]{3}', currency):
@@ -175,30 +176,41 @@ def _decision(cruxes, result, links):
         if base is not None or revised is not None:
             if not (_number(base) and _number(revised) and math.isclose(revised - base, delta, abs_tol=1e-10)):
                 continue
-        rows.append((case, delta))
+        rows.append((case, delta, item))
     if not rows:
         return '', ''
     rows = sorted(rows, key=lambda row: -abs(row[1]))[:3]
     peak = abs(rows[0][1])
     table = ['| Dispute | Change per share vs base |', '|---|---:|']
+    if expanded:
+        table = ['| Dispute | Base | Case | Change per share vs base |','|---|---:|---:|---:|']
     bars = []
-    for case, delta in rows:
+    for case, delta, item in rows:
         title, anchor = links.get(case, (case, None))
         amount = f'{currency} {delta:+,.2f}'
-        table.append(f'| {title.replace("|", " / ")} | {amount} |')
+        pair = ''
+        if expanded:
+            if not (_number(item.get('base')) and _number(item.get('per_share_value'))):
+                return '', ''
+            left, right = (f"{currency} {item[key]:,.2f}" for key in ('base','per_share_value'))
+            pair = f"{left} | {right} | "
+        table.append(f'| {title.replace("|", " / ")} | {pair}{amount} |')
+        extra = f'<td class="r">{left}</td><td class="r">{right}</td>' if pair else ''
         text = escape(title if anchor else case.replace('_', ' ').capitalize())
         if anchor:
             text = f'<a href="#{anchor}">{text}</a>'
         width = abs(delta) / peak * 100
         x = 100 - width if delta < 0 else 100
         color = '#a04127' if delta < 0 else '#116871'
-        bars.append(f'<tr><th scope="row">{text}</th><td><svg viewBox="0 0 200 22" aria-hidden="true">'
+        bars.append(f'<tr><th scope="row">{text}</th>{extra}<td><svg viewBox="0 0 200 22" aria-hidden="true">'
                     f'<rect x="{x:.4f}" y="4" width="{width:.4f}" height="14" fill="{color}"/>'
                     '<line x1="100" x2="100" y1="0" y2="22" stroke="#6f818d"/></svg></td>'
                     f'<td>{amount}</td></tr>')
+    header = ('<thead><tr><th>Dispute</th><th class="r">Base</th><th class="r">Case</th>'
+              '<th class="r" colspan="2">Change per share vs base</th></tr></thead>' if expanded else '')
     figure = ('<figure class="iv-chart"><figcaption>Change in value per share'
               f'<span>{currency} versus the base case</span></figcaption>'
-              f'<table class="iv-cases"><tbody>{"".join(bars)}</tbody></table></figure>')
+              f'<table class="iv-cases">{header}<tbody>{"".join(bars)}</tbody></table></figure>')
     return memo_html.body('\n'.join(table)), figure
 
 
@@ -227,14 +239,15 @@ def render(markdown, trace, result, sections):
         return match[0] + ('\n' + chart if chart else '')
 
     page = _H2.sub(finding, page)
-    table, figure = _decision(trace.get('cruxes', []), result, links)
+    expanded = '| Dispute | Base | Case | Change per share vs base |' in markdown
+    table, figure = _decision(trace.get('cruxes', []), result, links, expanded=expanded)
     if figure:
         first = _H2.search(page)
         index = first.start() if first else page.index('<footer>')
         opening = page[:index]
         if table in opening:
             opening = opening.replace(table, figure, 1)
-        else:
+        elif not expanded:
             opening += figure + '\n'
         page = opening + page[index:]
     return page

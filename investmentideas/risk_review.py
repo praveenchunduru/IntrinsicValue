@@ -6,6 +6,7 @@ supports the causal claim, the size of the shock and the proposed response.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 import math
 import re
 
@@ -30,7 +31,30 @@ permanent harm even if reported earnings recover. Give a future review deadline.
 Cite primary evidence in each mechanism and funding field. Use explicit units for
 thresholds. Give cash amounts for liquidity and maturities for the same scope
 and state the maturity window. No hand-entered per-share impacts, probabilities or
-summed sensitivities. Leave missing fields open rather than inventing facts."""
+summed sensitivities. Leave missing fields open rather than inventing facts.
+When timing matters, especially for supplier or refinancing risk, add funding.calendar.
+A financing case requires it. For one borrower and one stressed path, give
+{"as_of":"YYYY-MM-DD","currency":"plan currency","cash":0,"blocked":0,
+"undrawn":0,"reserved":0,"expires":"YYYY-MM-DD or null if no line",
+"basis":"borrower, opening balances, transfer limits, backstops and assumptions [S#]",
+"events":[{"date":"YYYY-MM-DD","inflow":0,"outflow":0,"basis":"amounts and assumptions [S#]"}]}.
+Use currency units, never scaled millions. Replace placeholders with sourced amounts
+or explicit stresses. Include inaccessible cash in cash and identify it in blocked. Reserve overlapping
+capacity once in reserved. Do not repeat these amounts as outflows. Show at least
+two dates through the relevant maturity. With a calendar, write funding.maturities
+as one or more comma-separated entries like 'USD 1000000 due 2028-03-31 [S4]'.
+Use unscaled amounts without thousands separators. Include each amount in the
+same date's outflow. For pre-funded maturities covered by reserved credit,
+identify the matching part of that payment as backed on the event. Show repayment
+through line expiry if drawn. Credit is
+then released for payment once. Separate legal restrictions and other backstops
+from a management decision to keep capacity unused for a later maturity.
+For supplier stresses, distinguish faster terms on future purchases from
+acceleration of invoices already outstanding. Explain how many invoices
+change terms and when. For temporary use of capacity, cite permitted uses,
+notice, covenants, redraw conditions, timing of repayment and incremental
+interest. Include costs and distributions. Separate payments from later
+receipts. The calculation assumes no uncommitted refinancing."""
 
 
 def _line(value):
@@ -82,7 +106,7 @@ def _measured(text, field='indicator'):
 
 
 def _primary(sources, available):
-    """Reject ambiguous identifiers and known post-cutoff publications."""
+    """Allow historical evidence available by the cutoff. Check current coverage separately."""
     if isinstance(available, str):
         available = date.fromisoformat(available)
     if not isinstance(available,date):
@@ -100,9 +124,15 @@ def _primary(sources, available):
         if not isinstance(metadata,dict):
             ids.discard(source['id'])
             continue
-        for stamp in (source.get('published_at'), source.get('published_on'),
-                      data.get('published_at'), data.get('published_on'), metadata.get('filingDate'),
-                      metadata.get('acceptanceDateTime')):
+        dates = (source.get('published_at'), source.get('published_on'),
+                 data.get('published_at'), data.get('published_on'), metadata.get('filingDate'),
+                 metadata.get('acceptanceDateTime'), metadata.get('published_at'), metadata.get('published_on'))
+        if ((source.get('kind') in ('sec_filing','issuer_release','filing_supplement','attached_extract')
+             or source['id'] in primary and source.get('kind')!='sec_facts')
+                and not any(dates)):
+            ids.discard(source['id'])
+            continue
+        for stamp in dates:
             if not stamp:
                 continue
             try:
@@ -114,6 +144,50 @@ def _primary(sources, available):
             ids.discard(source['id'])
             break
     return ids, ids & primary
+
+
+def filing_issues(plan, sources, primary):
+    """Check operating initiations against the periodic coverage windows in credit_archive.
+
+    Age the period covered, so a recent filing about an old fiscal year cannot
+    refresh it. Historical and replayed editions use their own valuation date.
+    """
+    try:
+        cutoff = date.fromisoformat(plan['valuation_date'])
+    except (KeyError, TypeError, ValueError):
+        return [('filing dates', 'A valuation date is required to check filing coverage.')]
+    from .inputs import issuer_primary_ids
+    primary = issuer_primary_ids(sources, primary, plan.get('ticker'))
+    annual = []
+    quarters = []
+    for source in sources:
+        if (source.get('kind') not in ('sec_filing', 'regulatory_primary', 'filing_supplement')
+                or not isinstance(source.get('id'), str) or source['id'] not in primary):
+            continue
+        data = source.get('data')
+        meta = data.get('metadata') if isinstance(data, dict) else None
+        if not isinstance(meta, dict):
+            continue
+        try:
+            period = date.fromisoformat(meta['reportDate'])
+            filed = date.fromisoformat(meta['filingDate'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not period <= filed <= cutoff:
+            continue
+        form = meta.get('form')
+        if form in ('10-K', '20-F', '40-F'):
+            annual.append((period, form))
+        elif form == '10-Q':
+            quarters.append(period)
+    if not annual or (cutoff - max(annual)[0]).days > 460:
+        return [('annual filing', f'Provide a primary 10-K, 20-F or 40-F filed by {cutoff} '
+                'covering a fiscal year ending within the preceding 460 days.')]
+    period, form = max(annual)
+    if form == '10-K' and (cutoff - max([period, *quarters])).days > 150:
+        return [('interim filing', f'Provide a primary 10-Q or newer 10-K filed by {cutoff} '
+                'covering a period ending within the preceding 150 days.')]
+    return []
 
 
 def _diff(a, b):
@@ -324,6 +398,164 @@ def _review_date(replay, issued_on):
                date.fromisoformat(cutoff if issued_on is None else issued_on))
 
 
+def _reserve_test(rows, money):
+    """Compare preserving credit for dated principal with temporary use.
+
+    The upper bound releases only future backed tranches. A negative cash
+    balance continues to consume capacity even after the maturity is paid.
+    The sensitivity never changes the binding schedule or clears a finding.
+    """
+    constrained = [r for r in rows if r['future'] and r['early'] < 0]
+    if not constrained:
+        return ''
+    tight = min(constrained, key=lambda r: r['early'])
+    worst = min(rows, key=lambda r: r['early'] + r['future'])
+    minimum = worst['early'] + worst['future']
+    when = tight['date']
+    required = tight['capacity'] - tight['early']
+    end_required = max(Decimal(0), tight['capacity'] - tight['end'])
+    available = tight['capacity'] + tight['future']
+    if any(not math.isfinite(x) for x in (required, end_required, available, minimum)):
+        raise ValueError
+    verdict = (f"Even then the calendar falls short by {money(-minimum)} on {worst['date']}."
+               if minimum < 0 else
+               f"The smallest cushion would be {money(minimum)} on {worst['date']}.")
+    return (f"**The maturity reserve affects the cash test.** "
+            f"On {when}, cash needs imply {money(required)} of borrowing before receipts "
+            f"and {money(end_required)} after them. The schedule leaves {money(tight['capacity'])} "
+            f"available. If the borrower could temporarily use the {money(tight['future'])} "
+            f"reserved for later principal, capacity that day would reach {money(available)}. "
+            f"{verdict} This test keeps other backstops intact and pays each maturity in full. "
+            "It assumes no costs beyond those in the schedule. Access depends on permitted uses, "
+            "notice, draw conditions, repayment and interest. The original stress remains open.")
+
+
+def _calendar(data, cutoff, style, ids, primary, *, maturities=None):
+    """Stress one obligor. Capacity is a stock, never a periodic receipt.
+
+    Removing expired capacity also requires any earlier draw to be repaid.
+    Test payments before receipts on each date as a separate ordering stress.
+    """
+    keys = {'as_of','currency','cash','blocked','undrawn','reserved','expires','basis','events'}
+
+    def day(raw):
+        if not isinstance(raw,str) or date.fromisoformat(raw).isoformat()!=raw:
+            raise ValueError
+        return date.fromisoformat(raw)
+
+    def amount(x):
+        if type(x) not in (int,float) or not math.isfinite(x) or x<0:
+            raise ValueError
+        return Decimal(str(x))
+
+    def source(raw):
+        line = _line(raw)
+        refs = set(re.findall(r'\[(S\d+)(?:#[^\]]+)?\]',line))
+        if len(line)<16 or not refs<=ids or not refs & primary or '|' in line:
+            raise ValueError
+        return line
+
+    if not isinstance(data,dict) or set(data)!=keys or data['currency']!=style.code:
+        raise ValueError
+    start = day(data['as_of'])
+    basis = source(data['basis'])
+    liquid = amount(data['cash'])-amount(data['blocked'])
+    spare = amount(data['undrawn'])-amount(data['reserved'])
+    expiry = day(data['expires']) if data['expires'] is not None else None
+    if (start>cutoff or min(liquid,spare)<0 or bool(data['undrawn'])!=(expiry is not None)
+            or (expiry and expiry<=start)):
+        raise ValueError
+    events = data['events']
+    if not isinstance(events,list) or not 2<=len(events)<=48:
+        raise ValueError
+    # A free-form date range cannot certify that the stress includes
+    # each payment. Reconcile amounts by due date, including shared dates.
+    due = {}
+    if maturities is not None:
+        for term in maturities.split(','):
+            entry = re.fullmatch(r'([A-Z]{3}) (0|[1-9]\d*)(\.\d+)? due (\d{4}-\d\d-\d\d) \[(S\d+)\]',term.strip())
+            if not entry or entry[1]!=style.code or entry[5] not in primary or entry[5] not in ids:
+                raise ValueError
+            when = day(entry[4])
+            due[when] = due.get(when,Decimal(0))+Decimal(entry[2]+(entry[3] or ''))
+        if not sum(due.values()):
+            raise ValueError
+    # Include a facility expiry between payments even when the author omitted
+    # that date. Otherwise fresh receipts could mask a refinancing gap.
+    dates = {}
+    prev = start
+    reserved = amount(data['reserved'])
+    for event in events:
+        if not isinstance(event,dict) or set(event)-{'backed'}!={'date','inflow','outflow','basis'}:
+            raise ValueError
+        when = day(event['date'])
+        incoming,outgoing = amount(event['inflow']),amount(event['outflow'])
+        if when<=prev or not (incoming or outgoing):
+            raise ValueError
+        backed = amount(event.get('backed',0))
+        payable = due.pop(when,Decimal(0))
+        if payable>outgoing or backed>min(reserved,payable) or (backed and when>=expiry):
+            raise ValueError
+        reserved -= backed
+        dates[when] = incoming,outgoing,source(event['basis']),backed
+        prev = when
+    if due or prev<=cutoff:
+        raise ValueError
+    if expiry and expiry<prev:
+        dates.setdefault(expiry,(Decimal(0),Decimal(0),'Committed line expires.',Decimal(0)))
+    def money(value):
+        return style.price(float(value)) if 0<abs(value)<1 else style.amount(float(value))
+
+    terms = f" through the day before {expiry}" if expiry else ""
+    table = ['| Date | In | Out | Spare line | Payments first | Closing headroom | Evidence and assumptions |',
+             '|---|---:|---:|---:|---:|---:|---|']
+    rows = []
+    opening_spare = spare
+    # The validation loop leaves all unrelated encumbrances in reserved.
+    future = amount(data['reserved']) - reserved
+    for when,(incoming,outgoing,note,backed) in sorted(dates.items()):
+        if backed:
+            spare += backed
+            future -= backed
+            note += f' Payment uses {money(backed)} of the previously reserved line.'
+        capacity = spare if expiry and when<expiry else Decimal(0)
+        early = liquid-outgoing+capacity
+        liquid += incoming-outgoing
+        end = liquid+capacity
+        if not all(math.isfinite(x) for x in (early,end)):
+            raise ValueError
+        rows.append(dict(date=when.isoformat(),early=early,end=end,capacity=capacity,future=future))
+        amounts = ' | '.join(map(money,(incoming,outgoing,capacity,early,end)))
+        table.append(f'| {when} | {amounts} | {note} |')
+    low = min(rows,key=lambda row:row['end'])
+    first = min(rows,key=lambda row:row['early'])
+    issues = []
+    sensitivity = _reserve_test(rows, money)
+    qualifier = ' with the maturity reserve intact' if sensitivity else ''
+    if low['end']<0:
+        action = ("Verify temporary access or another committed remedy."
+                  if low['future'] else "Verify a committed remedy.")
+        label = qualifier if low['future'] else ''
+        issues.append(f"Closing funding gap of {money(-low['end'])} on {low['date']}{label}. {action}")
+    if expiry and prev<expiry and liquid<0 and spare>0:
+        issues.append(f"Unpaid draw of {money(min(spare,-liquid))} at the last event. "
+                      f"Extend the schedule through {expiry} or document earlier repayment.")
+    if first['early']<min(0.,low['end']):
+        label = qualifier if first['future'] else ''
+        issues.append(f"Payments before receipts leave a gap of {money(-first['early'])} on {first['date']}{label}. Verify settlement timing.")
+    lead = (f"**Liquidity between reporting dates.** On {start}, {money(data['cash'])} of cash includes "
+            f"{money(data['blocked'])} unavailable. The {money(data['undrawn'])} undrawn line has "
+            f"{money(data['reserved'])} reserved, leaving {money(opening_spare)}{terms}. {basis}")
+    explanation = (f"The lowest closing headroom is {money(low['end'])} on {low['date']}, versus "
+                   f"{money(rows[-1]['end'])} at the end. Payments first assumes each date’s outflows settle "
+                   "before its receipts. Headroom includes remaining credit once. The test adds no refinancing "
+                   "or automatic draw costs and makes no second deduction from equity.")
+    detail = [lead,'\n'.join(table),explanation]
+    if sensitivity:
+        detail.append(sensitivity)
+    return detail,issues
+
+
 def review(plan, result, sources, risk, *, issued_on=None):
     """Produce a loss comparison and blocking gaps. Never change the model."""
     if not isinstance(risk, dict) or not risk:
@@ -431,7 +663,7 @@ def _review(plan, result, sources, risk, issued_on):
         table = ['| Stress | Value | Change from base | Gap to quote | Gap as % of quote |',
                  '|---|---:|---:|---:|---:|']
         for item in cases:
-            table.append(f"| {item['case'].replace('_',' ')} | {style.per_share(item['per_share_value'])} | "
+            table.append(f"| {memo_style.dispute_name(item['case'],replay)} | {style.per_share(item['per_share_value'])} | "
                          f"{style.per_share(item['change_from_base'], True)} | "
                          f"{style.per_share(item['gap_to_quote'], True)} | "
                          f"{memo_style.fmt(item['fraction_to_quote'],'+.1%')} |")
@@ -442,7 +674,7 @@ def _review(plan, result, sources, risk, issued_on):
             lines.append('A negative equity value flags a funding gap. A shareholder without leverage '
                          'can lose at most the amount invested.')
         for item in cases:
-            lines += [f"**{item['case'].replace('_',' ')} · {item['kind']} · {item['impairment']}**",
+            lines += [f"**{memo_style.dispute_name(item['case'],replay)} · {item['kind']} · {item['impairment']}**",
                       item['mechanism'],
                       f"**Present value change per share.** Forecast cash flows "
                       f"{style.per_share(item['forecast_change'], True)}, later years "
@@ -467,13 +699,25 @@ def _review(plan, result, sources, risk, issued_on):
         if offsets:
             changes = (f"Changes in {_driver_names(losses)} each reduce value. "
                        f"Changes in {_driver_names(offsets)} offset part of the loss.")
-        lines += [f"**Combined stress in {coupled['case'].replace('_',' ')}.** {changes} {mechanism} {overlap}"]
+        lines += [f"**Combined stress in {memo_style.dispute_name(coupled['case'],replay)}.** {changes} {mechanism} {overlap}"]
     funding = risk.get('funding') or {}
     parts = [prose(funding,k,'Funding',cite=True,measure=k!='refinancing')
              for k in ('liquidity','maturities','refinancing')]
     if len(set(parts))!=3:
         issues.append('Separate cash available, cash due and the cost of refinancing.')
-    lines += ['**Funding under pressure.** '+' '.join(parts), '**What remains unknown.** '+prose(risk,'limits','Risk analysis')]
+    lines.append('**Funding under pressure.** '+' '.join(parts))
+    if set(funding)-{'liquidity','maturities','refinancing','calendar'}:
+        issues.append('Unverified fields in the funding record.')
+    if 'calendar' in funding:
+        try:
+            detail,gaps = _calendar(funding['calendar'],cutoff,style,ids,primary,maturities=parts[1])
+            lines.extend(detail)
+            issues.extend(gaps)
+        except (ArithmeticError,TypeError,ValueError):
+            issues.append('Reconcile the funding calendar with each dated maturity, payment, available resource and primary source.')
+    elif any(case['kind']=='financing' for case in cases):
+        issues.append('A financing case needs a dated funding calendar to test interim shortfalls.')
+    lines.append('**What remains unknown.** '+prose(risk,'limits','Risk analysis'))
     if issues:
         lines.insert(0,'**Risk review remains open.** '+issues[0])
     return dict(status='incomplete' if issues else 'review', markdown='\n\n'.join(x for x in lines if x),
