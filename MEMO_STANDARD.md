@@ -460,10 +460,31 @@ started later. The edition audit uses this issue date as its cutoff. Later,
 call `investmentideas.memo_standard.score_forecasts(forecasts, as_of, observations)`
 with the original rows, an ISO cutoff date and separate observations containing
 `id`, `actual`, matching `unit`, `published` and `source`. Supply one observation
-per observed ID, published from its due date through the cutoff. Error is actual
+per observed ID, published from its due date through the cutoff unless the
+ledger explicitly names the period end as described below. Error is actual
 minus target. An absolute error within tolerance counts as a hit. Unobserved
 rows remain pending or awaiting observation. There is no automatic results feed.
 Never backdate a prediction or use later disclosures to reconstruct a track record.
+
+#### Compare competing forecasts on the same evidence
+
+Use the estimate the analyst defends as the target. If a different case predicts
+the very same metric, period and accounting basis, preserve the competing estimate
+in the same row. These fields belong in the draft before compilation.
+
+```json
+{"id":"volume","metric":"Fiscal 2027 completed orders","period_end":"2027-12-31","target":100,"comparison":{"case":"recovery","target":110},"unit":"million orders","tolerance":3,"due":"2028-03-31","source":"Fiscal 2027 annual operating statistics"}
+```
+
+The comparison needs a distinct numerical target and a short case ID starting
+with a letter. Both use one unit, source and absolute tolerance. `period_end`
+must be later than issue and earlier than `due`. When supplied, repeat the exact
+period end on the observation. Its publication must be after period close and
+no later than the cutoff. An annual report filed in February can then settle a
+December forecast with a March review deadline. The score contains both signed
+errors, with the second under `comparison_score`. Count this as one observed
+outcome. A forecast can miss while its alternative hits, or both can miss.
+Keep older ledgers intact. Use a new dated edition to record competing estimates.
 
 For later editions, use the [quarterly review and decision backtest guide](docs/decision-backtests.md).
 Keep the original entry decision, updated thesis and operating forecast scores

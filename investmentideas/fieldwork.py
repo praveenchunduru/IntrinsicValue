@@ -24,7 +24,8 @@ TOPICS = {
         'from order size and one account from a representative cohort. Include the strongest customer-side evidence. '
         'Compare two periods with similar demand but different prices. Compute how much price or mix alone '
         'would erase apparent expense leverage. Test throughput per paid hour against a dated wage or cost index. '
-        'State which observation would separate productivity from pricing and what remains unobservable.'),
+        'Carry that cost path through the last forecast year. Compute the paid hours per unit that the budget '
+        'implies and reprice at flat staffing where labor matters. State what remains unobservable.'),
     'economics': (
         'Contribution from an additional sale',
         r'unit cost|cost per|gross (?:margin|profit)|average (?:ticket|revenue)|incremental (?:margin|cost)|delivery costs?',
@@ -34,7 +35,9 @@ TOPICS = {
         'The investment needed to replace and expand capacity',
         r'openings?|expansion|commissioning|utili[sz]ation|new facilit|capacity|construction|ramp.up',
         'Split maintenance from expansion, acquired from organic capacity, existing from new cohorts and owned from '
-        'leased assets. Reconcile units, productivity and capital through the final year. Price a one-period delay.'),
+        'leased assets. Match expensed rent with cash investment. Show whether measuring returns on asset growth '
+        'instead would reverse the conclusion. Reconcile units, productivity and capital through the final year. '
+        'Price a one-period delay.'),
     'accounts': (
         'Reported profit and recurring cash',
         r'adjusted|non.?gaap|one.time|restructuring|settlement|refund|capitalized|impairment',
@@ -47,9 +50,10 @@ TOPICS = {
         'appointments, incentives, and returns on deals against the price paid. Separate per-unit and aggregate costs.'),
     'ownership': (
         'Whose capital is at risk',
-        r'beneficial[ly ]|13[fdg]\b|form 4\b|insider|exercise price|10b5.1|redemptions?|restricted stock|share repurchase',
+        r'beneficial[ly ]|13[fdg]\b|form [45]\b|insider|exercise price|10b5.1|redemptions?|restricted stock|share repurchase',
         'Compare share counts and cash spent. Separate voluntary purchases and sales from grants, option exercises '
-        'and tax withholding. Check first disclosed holding, flow-adjusted changes and dated investor commentary. '
+        'and tax withholding. Reconcile gifts by event date to the proxy. Distinguish voting authority from '
+        'reported holdings. Check first disclosed holding, flow-adjusted changes and dated investor commentary. '
         'A filing date is not an investment date. Never infer conviction from a position alone.'),
     'outside': (
         'The earnings difference and the premium in the price',
@@ -66,7 +70,8 @@ TOPICS = {
         r'commercial paper|revolv|credit facility|covenant|supplier financ|private credit|unsecured|guarantee|restricted cash',
         'Trace dated maturities, issue and issuer ratings, spread and priority to the borrower. Reserve common '
         'backstops once. Test earlier supplier payments, blocked transfers, buyback suspension and refinancing together. '
-        'Compare the earliest cash shortfall with the final balance. Use a dated funding calendar when timing matters.'),
+        'Pair lost access to opening cash with weaker operating receipts through the next maturity. Compare '
+        'the earliest cash shortfall with the final balance. Use a dated funding calendar when timing matters.'),
     'obligations': (
         'Commitments, cancellations and permissions',
         r'commitments?|cancel[l]?ation|purchase obligations?|remaining performance|permit|regulat|tariff|legal proceedings|approval',

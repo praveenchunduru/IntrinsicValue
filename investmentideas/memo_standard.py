@@ -124,6 +124,43 @@ def lint(body):
     return warnings
 
 
+def forecast_terms(row):
+    """Check a second estimate sealed with the primary, never a second observation."""
+    end = _period_end(row)
+    if 'comparison' not in row:
+        return end, None
+    other = row['comparison']
+    if (not isinstance(other, dict) or set(other) != {'case', 'target'}
+            or not isinstance(other['case'], str)
+            or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}', other['case'])
+            or not _number(other['target']) or other['target'] == row['target']
+            or 'period_end' not in row):
+        raise ValueError('A comparison needs a case ID, a distinct numeric target and a dated period')
+    return end, other
+
+
+def _period_end(row):
+    if 'period_end' not in row:
+        return None
+    value = row['period_end']
+    if not isinstance(value, str):
+        raise ValueError('Expected a dated forecast period')
+    end = date.fromisoformat(value)
+    if (value != end.isoformat()
+            or not date.fromisoformat(row['issued']) < end < date.fromisoformat(row['due'])):
+        raise ValueError('The forecast period must end after issue and before the reporting deadline')
+    return end
+
+
+def _forecast_error(actual, target, tolerance):
+    # 3.39 - 3.35 in binary floats is slightly greater than the inclusive 0.04.
+    delta = Decimal(str(actual)) - Decimal(str(target))
+    hit = abs(delta) <= Decimal(str(tolerance))
+    if not math.isfinite(float(delta)):
+        raise ValueError('Forecast error outside the numerical range')
+    return dict(error=float(delta), status='hit' if hit else 'miss')
+
+
 def score_forecasts(forecasts,as_of,observations=()):
     """Preserve the original target. Score only observations published by the cutoff."""
     day=date.fromisoformat(as_of)
@@ -133,12 +170,13 @@ def score_forecasts(forecasts,as_of,observations=()):
     for row in forecasts:
         key=row['id']
         due=date.fromisoformat(row['due'])
-        if (not _text(key,1) or key in scored or {'observation','actual','error'} & row.keys()
+        if (not _text(key,1) or key in scored or {'observation','actual','error','status','comparison_score'} & row.keys()
                 or not _number(row['target']) or not _number(row['tolerance'])
                 or row['tolerance']<0 or not _text(row['unit'],1) or not _text(row['metric'])
                 or not _text(row['source'],3) or date.fromisoformat(row['issued'])>=due
                 or date.fromisoformat(row['issued'])>day):
             raise ValueError('Invalid, duplicate or undated forecast')
+        forecast_terms(row)
         scored[key]=dict(row,status='pending' if due>day else 'awaiting observation')
     seen=set()
     for entry in observations:
@@ -147,15 +185,20 @@ def score_forecasts(forecasts,as_of,observations=()):
             raise ValueError('Observation without a matching forecast')
         row=scored[key]
         when=date.fromisoformat(entry['published'])
+        end = _period_end(row)
+        if end is not None and (entry.get('period_end') != row['period_end'] or when <= end):
+            raise ValueError('Observation must cover the frozen period and be published after its close')
+        if {'comparison', 'comparison_score', 'target', 'tolerance', 'error', 'status'} & entry.keys():
+            raise ValueError('An observation cannot supply a forecast or a grade')
         if (key in seen or not _number(entry['actual']) or entry['unit']!=row['unit']
-                or not _text(entry['source'],3) or when<date.fromisoformat(row['due']) or when>day):
+                or not _text(entry['source'],3) or when>day
+                or (end is None and when<date.fromisoformat(row['due']))):
             raise ValueError('Duplicate, mismatched or unavailable forecast observation')
         seen.add(key)
-        # Compare reported decimals directly. In binary floats, 3.39 - 3.35
-        # is slightly greater than the inclusive tolerance of 0.04.
-        delta=Decimal(str(entry['actual']))-Decimal(str(row['target']))
-        hit=abs(delta)<=Decimal(str(row['tolerance']))
-        row.update(observation=entry,error=float(delta),status='hit' if hit else 'miss')
+        row.update(observation=entry, **_forecast_error(entry['actual'], row['target'], row['tolerance']))
+        if 'comparison' in row:
+            row['comparison_score'] = _forecast_error(
+                entry['actual'], row['comparison']['target'], row['tolerance'])
     return scored
 
 

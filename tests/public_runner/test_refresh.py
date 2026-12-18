@@ -31,6 +31,74 @@ class RefreshTests(unittest.TestCase):
         return plan_refresh(self.packet, as_of=day, updates=dict(
             ticker='TEST', events=list(events), observations=list(observations)))
 
+    def paired(self):
+        self.ledger[0].update(period_end='2024-01-20', comparison=dict(case='recovery', target=23))
+        self.save()
+        return dict(id='0', unit='cases', period_end='2024-01-20',
+                    published='2024-01-28', actual=21, source='January unit report')
+
+    def test_one_early_filing_settles_both_estimates_once(self):
+        seen = self.paired()
+        before = (self.packet / 'forecast-ledger.json').read_bytes()
+        for actual, primary, other in [(21,'hit','miss'), (22,'miss','hit'), (25,'miss','miss')]:
+            queue = self.plan(observations=[dict(seen, actual=actual)])['forecasts']
+            self.assertEqual(len(queue['pending']), 4)
+            graded, = queue['graded']
+            self.assertEqual((graded['status'],graded['error']), (primary, actual-20))
+            self.assertEqual(graded['comparison_score'], dict(status=other, error=actual-23))
+        self.assertEqual((self.packet / 'forecast-ledger.json').read_bytes(), before)
+        self.assertEqual(len(self.plan()['forecasts']['pending']), 5)
+        self.assertEqual(len(self.plan(day='2024-02-01')['forecasts']['awaiting']), 3)
+
+    def test_period_cannot_be_added_at_scoring_or_swapped(self):
+        seen = self.paired()
+        for invalid in (dict(id='1'), dict(period_end='2024-01-19'), dict(period_end=None),
+                        dict(published='2024-01-20'), dict(published='2024-02-01'),
+                        dict(comparison={'case':'new','target':21}), dict(tolerance=100),
+                        dict(status='hit'), dict(target=21)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.plan(observations=[dict(seen, **invalid)])
+        with self.assertRaises(ValueError):
+            self.plan(observations=[seen,dict(seen,actual=23)])
+
+    def test_comparison_cannot_supply_a_new_scale_or_grade(self):
+        self.paired()
+        for value in (None, {}, dict(case='a|b',target=16), dict(case='c',target=True),
+                      dict(case='c',target=20), dict(case='c',target=17,unit='boxes'),
+                      dict(case='c',target=17,status='hit')):
+            self.ledger[0]['comparison'] = value
+            self.save()
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.plan()
+
+    def test_period_must_be_fixed_before_the_observation(self):
+        self.paired()
+        for date in ('2024-01-01','2024-02-01','2024-02-31','20240120',None):
+            self.ledger[0]['period_end'] = date
+            self.save()
+            with self.subTest(date=date), self.assertRaises(ValueError):
+                self.plan()
+        del self.ledger[0]['period_end']
+        self.save()
+        with self.assertRaises(ValueError):
+            self.plan()
+
+    def test_ledger_displays_the_period_and_the_second_estimate(self):
+        from investmentideas.initiation import _forecast_evidence
+        self.paired()
+        printed = _forecast_evidence({'scenarios':{}}, self.ledger, self.record['issued_on'])[-1]
+        self.assertIn('period ending 2024-01-20', printed)
+        self.assertIn('20 cases vs recovery 23 cases', printed)
+        self.assertEqual(printed.count('vs recovery'), 1)
+
+    def test_comparison_accepts_the_exact_inclusive_boundary(self):
+        seen = self.paired()
+        self.ledger[0].update(target=3.43, tolerance=.04, comparison=dict(case='slow',target=3.35))
+        self.save()
+        row, = self.plan(observations=[dict(seen,actual=3.39)])['forecasts']['graded']
+        self.assertEqual(row['comparison_score'], dict(status='hit',error=.04))
+        self.assertEqual((row['status'],row['error']), ('hit',-.04))
+
     def test_backstop_is_a_source_check_without_fabricated_results(self):
         for row in self.ledger:
             row['due'] = '2025-01-01'

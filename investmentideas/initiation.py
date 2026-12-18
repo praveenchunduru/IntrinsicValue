@@ -82,6 +82,12 @@ add unavailable (a numerical bound and why). No made-up analogues or history.
 For forecasts give 5-10 independently testable predictions, each with id, metric,
 target (number), unit, tolerance (absolute number), due (YYYY-MM-DD after valuation)
 and source (specific future disclosure). Do not pretend these have been scored.
+Use the forecast you actually prefer. If the argument also gives a different
+estimate of the identical metric for the same fiscal period, keep both in one row.
+Specify period_end (YYYY-MM-DD after issue and before the reporting deadline)
+and comparison with case (short ASCII identifier) and target (number). Both
+estimates use the same unit, tolerance, disclosure and realized observation.
+Omit the comparison if there is no competing estimate on a matching basis.
 Owner object contains only alternative, probability_basis and paths in the following
 format. Ignore the two policy fields in the format, which are supplied separately.
 In each path basis, quote a measured earnings, sales, capital or payout observation
@@ -395,7 +401,14 @@ def _forecast_evidence(result, forecasts, dated):
               for key,case in result['scenarios'].items()]
     rows = ['| Prediction | Target | Tolerance | Due | Public evidence |','|---|---:|---:|---|---|']
     for row in forecasts:
-        cells = [row['metric'], str(row['target'])+' '+str(row['unit']),row['tolerance'],row['due'],row['source']]
+        metric = row['metric']
+        target = str(row['target'])+' '+str(row['unit'])
+        end, comparison = memo_standard.forecast_terms(row)
+        if end:
+            metric = f"{metric} (period ending {end})"
+        if comparison:
+            target += f" vs {comparison['case']} {comparison['target']} {row['unit']}"
+        cells = [metric, target,row['tolerance'],row['due'],row['source']]
         rows.append('| '+' | '.join(map(_cell,cells))+' |')
     return ['\n'.join(cases), '### What future results would settle',
             f'Forecasts as of {dated}. Tolerances are absolute and use the target units.', '\n'.join(rows)]
