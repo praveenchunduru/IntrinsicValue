@@ -203,7 +203,9 @@ class OwnerCash(unittest.TestCase):
                 text, calc = decision_link.render(p,result,record,{'S4'})
                 for path in (calc,calc['policy_test']):
                     self.assertEqual((path['funding'],path['interim']),(0.,0.))
-                findings = dict(decision_link.issues(p,result,dict(record,economic_link=calc)))
+                # Keep the trailing accounts available so the only change is dispute financing.
+                findings = dict(decision_link.issues(p,result,dict(record,economic_link=calc),
+                                                     sources=delivery.load('KO','sources')))
                 expected = {'investment income'}
                 if equity:
                     expected.add('financing/'+key)
