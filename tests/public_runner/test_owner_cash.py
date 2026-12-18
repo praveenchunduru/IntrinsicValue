@@ -228,6 +228,8 @@ class OwnerCash(unittest.TestCase):
                 text, calc = decision_link.render(plan,result,record,{'S4'})
                 flags = dict(decision_link.issues(plan,result,dict(record,economic_link=calc)))
                 self.assertIn(impact+' before purchase', flags['opening balance/'+key])
+                if margin > 0:
+                    self.assertIn('equity value in this case', flags['opening balance/'+key])
                 self.assertIn(flags['opening balance/'+key], text)
                 if margin < 0:
                     self.assertIn('$2.4B', flags['interim funding/'+key])

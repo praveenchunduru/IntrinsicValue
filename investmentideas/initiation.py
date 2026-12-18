@@ -49,6 +49,9 @@ Check pending and active rules across sourcing countries, exclusions and the par
 the cost. Reconcile expansion with management examples, local displacement, opening inventory
 and full installed cost. Name the monitoring test capable of changing the decision, estimate
 its per-share effect and compare it to the decision gap. Identify tests that cannot change it.
+Compare both forecasts on the same dates. A goal both paths already meet is a progress check.
+Identify the first observable difference, the cost of reaching it and what each path predicts.
+Show the strongest short and long holding cases separately, including a premium sale without a prior dip.
 Differentiate level and falling excess returns, rate paths and the dates of net debt and shares.
 If alternative cases use different labels, reconcile the actual sales and margin vectors.
 Only cite supplied [S#] evidence, with dates. Separate analyst choices from facts.

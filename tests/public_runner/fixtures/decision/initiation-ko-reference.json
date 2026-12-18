@@ -53,7 +53,7 @@
     {
       "area": "owner",
       "id": "opening balance/slower_volume_growth",
-      "reason": "Slower volume growth implies $8.9B of net cash flow before purchase. The estimated elapsed surplus is at least 5% of base equity. Reconcile cash and distributions to a more recent balance sheet."
+      "reason": "Slower volume growth implies $8.9B of net cash flow before purchase. The estimated elapsed surplus is at least 5% of the equity value in this case. Reconcile cash and distributions to a more recent balance sheet."
     },
     {
       "area": "owner",

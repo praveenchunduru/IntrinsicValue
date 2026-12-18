@@ -284,7 +284,7 @@ def _annual_end(period):
 
 def _forecast_dates(plan, count):
     """Use an explicit fiscal calendar as a unit. Never mix a broken one with anniversaries."""
-    from .valuation import _one_year_after
+    from .valuation import _forecast_ends
     try:
         annual = plan['input_dates']['revenue']
         anchor = _annual_end(annual)
@@ -292,28 +292,8 @@ def _forecast_dates(plan, count):
             return []
         if (plan.get('valuation_timing') or {}).get('anchor_date', annual['end_date']) != annual['end_date']:
             return []
-        periods = plan.get('forecast_periods', [])
-        if not isinstance(periods, list):
-            return []
-        ends = []
-        for index in range(count):
-            if periods:
-                row = periods[index]
-                if not isinstance(row, dict) or row.get('year', index + 1) != index + 1:
-                    return []
-                end = date.fromisoformat(row.get('period_end', row.get('end_date')))
-                start = (anchor + timedelta(days=1)).isoformat()
-                days = (end - anchor).days
-                if (days not in (364, 365, 366, 371) or row.get('weeks', days / 7) != days / 7 or
-                        row.get('end_date', end.isoformat()) != end.isoformat() or
-                        any(row.get(k, start) != start for k in ('period_start', 'start_date'))):
-                    return []
-            else:
-                end = _one_year_after(anchor)
-            ends.append(end.isoformat())
-            anchor = end
-        return ends
-    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        return _forecast_ends(plan, anchor, count)
+    except (KeyError, TypeError, ValueError):
         return []
 
 

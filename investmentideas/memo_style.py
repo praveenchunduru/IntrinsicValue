@@ -245,7 +245,10 @@ def dollar_amounts(text):
 # Text that is printed exactly as stored: web addresses, SEC accession numbers and timestamps.
 # The amount formatter once rewrote 000165204426000018 inside a filing link as "165,204B"
 # and broke every source link in the method notes (memo audits, 2026-11-27).
-PROTECTED = re.compile(r'https?://\S+|\b\d{10}-\d{2}-\d{6}\b|'
+# Rounding any one of the three sales amounts can reverse a threshold test.
+_SALES_TEST = (r'Year ending \d{4}-\d{2}-\d{2} sales (?:above|below|at least|at most) '
+               r'(?:\$|[A-Z]{3} )[\d,.]+ \(base (?:\$|[A-Z]{3} )[\d,.]+, linked case (?:\$|[A-Z]{3} )[\d,.]+\)')
+PROTECTED = re.compile(_SALES_TEST + r'|https?://\S+|\b\d{10}-\d{2}-\d{6}\b|'
                        r'\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?')
 
 

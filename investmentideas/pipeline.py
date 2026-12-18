@@ -244,6 +244,14 @@ Optional monitoring is a list of name, observation, review_by(YYYY-MM-DD), thres
 source_refs, direction ("lowers_value" or "raises_value": what crossing the threshold does to value)
 and exactly one of counterfactual(name) or calibration_comparison(name); the linked case must move
 value in that direction.
+For annual operating tests use a threshold object when the metric is modeled and the fiscal anchor
+is available. Set year (one-based forecast year, including a partial first year), metric (revenue in
+whole currency, revenue_growth, ebit_margin or incremental_return_3y), comparison (gt, ge, lt or le),
+and value (rates as fractions to one basis point). Give each test a unique name. Only the linked
+case should cross in the explicit forecast. Review after
+the year closes. Three-year return uses the change in annual NOPAT over cumulative net investment
+in the last three years, starting with a prior forecast observation. For outside observations use
+text. Identify milestones shared by both paths as progress checks. They cannot distinguish the cases.
 Python supplies each conditional value and change.
 These are analyst-selected decision thresholds. They are neither company guidance nor automatic forecasts.
 The observation, and every counterfactual name or label, states the evidence and the direction in one

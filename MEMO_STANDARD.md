@@ -331,6 +331,25 @@ threshold, future `review_by`, primary `source_refs`, direction and a distinct
 operating counterfactual. Hold discount rates and terminal growth constant.
 Compare each effect with the same base. Adding them can double count the change.
 
+A target both paths already meet tracks progress. It cannot settle the dispute.
+For a modeled annual observation, supply a structured `threshold` in the monitoring row.
+
+```json
+{"year": 3, "metric": "ebit_margin", "comparison": "ge", "value": 0.22}
+```
+
+Here only the alternative may reach 22% operating margin in forecast year three.
+Year one includes any partial period. Give the row a unique name and a review
+date after the explicit fiscal period ends. The engine checks the full and
+printed values against both paths. It reports the period, cutoff and both
+predictions. The other metrics are `revenue` in whole currency units,
+`revenue_growth` and `incremental_return_3y`. The last divides the three-year
+change in after-tax operating profit by cumulative net investment over those
+years. It requires four explicit annual profit levels and positive investment.
+Use `gt`, `ge`, `lt` or `le` and give rates as fractions to one basis point.
+External indicators still use text and require a reviewer to assess whether
+they distinguish the forecasts. A dropped optional test remains a research gap.
+
 Only `--family operating` can clear scope. Other families and the default
 `unclassified` return a hold with guidance on the analysis needed. Older packages
 may lack fields required to replay the model. Preserve those gaps, including any

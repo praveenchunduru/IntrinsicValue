@@ -1302,7 +1302,118 @@ def _counterfactuals(plan, actuals, definitions):
     return results
 
 
-def _monitoring(plan, counterfactuals, baseline, calibration_comparisons=()):
+def _forecast_ends(plan, anchor, count):
+    """Keep the fiscal calendar intact, including 52/53-week annual periods."""
+    try:
+        periods = plan.get('forecast_periods', [])
+        if not isinstance(periods, list):
+            return []
+        ends = []
+        for index in range(count):
+            if periods:
+                row = periods[index]
+                if (not isinstance(row, dict) or type(row.get('year', index + 1)) is not int
+                        or row.get('year', index + 1) != index + 1):
+                    return []
+                end = date.fromisoformat(row.get('period_end', row.get('end_date')))
+                start = (anchor + timedelta(days=1)).isoformat()
+                days = (end - anchor).days
+                if (row.get('period_end', end.isoformat()) != end.isoformat() or
+                        days not in (364, 365, 366, 371) or row.get('weeks', days / 7) != days / 7 or
+                        row.get('end_date', end.isoformat()) != end.isoformat() or
+                        any(row.get(k, start) != start for k in ('period_start', 'start_date'))):
+                    return []
+            else:
+                end = _one_year_after(anchor)
+            ends.append(end.isoformat())
+            anchor = end
+        return ends
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        return []
+
+
+def _operating_threshold(plan, item, base, case):
+    """Bind an annual operating signal to both forecasts, including the printed precision."""
+    import operator
+    from . import memo_style
+    spec = item['threshold']
+    tests = {'gt': (operator.gt, 'above'), 'ge': (operator.ge, 'at least'),
+             'lt': (operator.lt, 'below'), 'le': (operator.le, 'at most')}
+    labels = {'revenue': 'sales', 'revenue_growth': 'sales growth',
+              'ebit_margin': 'operating margin', 'incremental_return_3y': 'three-year incremental operating return'}
+    if (set(spec) != {'year', 'metric', 'comparison', 'value'}
+            or not isinstance(spec['metric'], str) or spec['metric'] not in labels
+            or not isinstance(spec['comparison'], str) or spec['comparison'] not in tests
+            or 'counterfactual' not in item or item.get('direction') not in ('raises_value', 'lowers_value')):
+        raise ValueError('Use a supported operating threshold and a directional operating counterfactual')
+    n, metric = spec['year'], spec['metric']
+    if (type(n) is not int or n < 1 or not base
+            or n > min(len(base['cashflows']), len(case['cashflows']))):
+        raise ValueError('Threshold year must be in both forecasts')
+    if any(path['cashflows'][n-1].get('phase') == 'steady_state' for path in (base, case)):
+        raise ValueError('A monitoring threshold needs an explicit forecast year')
+    anchor = (plan.get('valuation_timing') or {}).get('anchor_date')
+    dates = plan.get('input_dates', {})
+    if not isinstance(dates, dict) or not all(isinstance(dates.get(k, {}), dict) for k in ('revenue', 'net_debt')):
+        raise ValueError('Annual monitoring requires dated sales and net debt')
+    annual = dates.get('revenue', {}).get('end_date')
+    balance = dates.get('net_debt', {}).get('instant')
+    if not anchor and annual and annual == balance:
+        anchor = annual
+    if (not isinstance(anchor, str) or date.fromisoformat(anchor).isoformat() != anchor
+            or not isinstance(plan.get('valuation_date'), str)
+            or date.fromisoformat(plan['valuation_date']).isoformat() != plan['valuation_date']
+            or anchor > plan['valuation_date']
+            or any(day and day != anchor for day in (annual, balance))):
+        raise ValueError('Annual monitoring requires an anchored forecast')
+    first = dates.get('revenue', {}).get('start_date')
+    if first is not None and (not annual or not isinstance(first, str)
+                              or not 320 <= (date.fromisoformat(anchor) - date.fromisoformat(first)).days <= 400):
+        raise ValueError('Sales for an annual threshold need an annual reporting period')
+    ends = _forecast_ends(plan, date.fromisoformat(anchor), n)
+    if (not ends or date.fromisoformat(item['review_by']).isoformat() != item['review_by']
+            or not plan['valuation_date'] < ends[-1] < item['review_by']):
+        raise ValueError('Choose a future forecast period and review it after the period closes')
+
+    def measure(scenario):
+        series = scenario['cashflows']
+        if metric != 'incremental_return_3y':
+            return _number(series[n-1][metric], metric)
+        if n < 4:
+            raise ValueError('A three-year return needs four forecast profit observations')
+        capital = math.fsum(row['net_reinvestment'] for row in series[n-3:n])
+        if capital <= 0:
+            raise ValueError('Three-year incremental return needs positive cumulative investment in both paths')
+        return _number((series[n-1]['nopat'] - series[n-4]['nopat']) / capital, metric)
+
+    compare, phrase = tests[spec['comparison']]
+    a, b = measure(base), measure(case)
+    cut = _number(spec['value'], 'Operating threshold')
+    money = metric == 'revenue'
+    if money and cut < 0:
+        raise ValueError('Sales threshold must be nonnegative')
+    unit = '$' if plan['currency'] == 'USD' else plan['currency'] + ' '
+
+    def show(x):
+        if money:
+            return unit + memo_style.fixed(x, 2, commas=True)
+        return memo_style.pct(x, 2)
+
+    def printed(x):
+        return float(memo_style.fixed(x, 2) if money else memo_style.fixed(x, 4))
+
+    try:
+        clear = (not compare(a, cut) and compare(b, cut) and printed(cut) == cut
+                 and not compare(printed(a), cut) and compare(printed(b), cut))
+    except ArithmeticError:
+        clear = False
+    if not clear:
+        raise ValueError('The threshold must distinguish the linked case from base at full and displayed precision')
+    return (f"Year ending {ends[-1]} {labels[metric]} {phrase} {show(cut)} "
+            f"(base {show(a)}, linked case {show(b)})")
+
+
+def _monitoring(plan, counterfactuals, baseline, calibration_comparisons=(), *, base=None):
     """Bind disclosed observation thresholds to computed, conditional cases."""
     requested = plan.get('monitoring', [])
     if not isinstance(requested, list) or len(requested) > 16:
@@ -1311,7 +1422,10 @@ def _monitoring(plan, counterfactuals, baseline, calibration_comparisons=()):
     for item in requested:
         if not isinstance(item, dict):
             raise ValueError('Each monitoring item must be an observation record')
+        structured = isinstance(item.get('threshold'), dict)
         for field in ('name', 'observation', 'review_by', 'threshold'):
+            if field == 'threshold' and structured:
+                continue
             if not isinstance(item.get(field), str) or not item[field].strip():
                 raise ValueError(f'Monitoring requires explicit {field}')
         try:
@@ -1337,9 +1451,13 @@ def _monitoring(plan, counterfactuals, baseline, calibration_comparisons=()):
             if direction not in ('lowers_value', 'raises_value'):
                 raise ValueError('Monitoring direction must be lowers_value or raises_value')
             delta = case['per_share_value'] - baseline
-            if (direction == 'lowers_value') != (delta < 0):
+            if delta == 0 or (direction == 'lowers_value') != (delta < 0):
                 raise ValueError(f'Monitoring {item["name"]} says it {direction.replace("_", " ")}, but its linked case '
                                  f'changes base value by {delta:+.2f} per share; link a case with that effect or correct the direction')
+        if structured:
+            if sum(1 for signal in requested if isinstance(signal, dict) and signal.get('name') == item['name']) != 1:
+                raise ValueError('Use a unique name for an operating threshold')
+            item = dict(item, threshold=_operating_threshold(plan, item, base, case))
         rows.append({**copy.deepcopy(item), 'base_per_share_value': baseline,
                      'conditional_per_share_value': case['per_share_value'],
                      'value_change': _value_change(case['per_share_value'], baseline),
@@ -1636,6 +1754,8 @@ def _calibration_reconciliations(plan, spec):
                            'bridge_date': _measurement_day(bridge)})
     record = spec['market_equity']
     dates = plan.get('input_dates', {})
+    if not isinstance(dates, dict):
+        raise ValueError('input_dates must be a mapping of inputs to dates')
     quote_date = _measurement_day(dates.get('market_price'))
     share_date = _measurement_day(dates.get('shares_outstanding'))
     rate_date = _measurement_day(record)
@@ -2117,7 +2237,8 @@ def evaluate(plan):
     if 'calibration_comparisons' in plan:
         result['calibration_comparisons'] = _calibration_comparisons(canonical_plan,actuals,definitions['base'],scenarios['base']['per_share_value'])
     if 'monitoring' in plan:
-        result['monitoring'] = _monitoring(plan,counterfactuals,scenarios['base']['per_share_value'],result.get('calibration_comparisons',[]))
+        result['monitoring'] = _monitoring(plan, counterfactuals, scenarios['base']['per_share_value'],
+                                           result.get('calibration_comparisons', []), base=scenarios['base'])
     if versioned:
         rates, terminal = _rate_path(definitions['base'])
         result['discounting'] = {

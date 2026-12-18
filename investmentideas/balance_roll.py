@@ -142,6 +142,6 @@ def issues(plan, case):
     threshold = DEFICIT_LIMIT if elapsed < 0 else RETENTION_LIMIT
     if elapsed and abs(elapsed) >= threshold * abs(case['equity_value']):
         direction = 'deficit' if elapsed < 0 else 'surplus'
-        return [f'The estimated elapsed {direction} is at least {threshold:.0%} of base equity. '
+        return [f'The estimated elapsed {direction} is at least {threshold:.0%} of the equity value in this case. '
                 'Reconcile cash and distributions to a more recent balance sheet.']
     return []
