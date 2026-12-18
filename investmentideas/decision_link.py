@@ -175,7 +175,7 @@ def _dispute_financing(calc, plan, result):
                 "Verify availability and covenants. The return excludes the cost of this facility.")
 
 
-def issues(plan, result, record):
+def issues(plan, result, record, sources=()):
     """Flag material policy disagreements. The frozen operating plan sets the amounts."""
     from . import balance_roll
     case = result['scenarios']['base']
@@ -184,6 +184,13 @@ def issues(plan, result, record):
     calc = record.get('economic_link')
     if not calc:
         return
+    from . import resale_review
+    comparison = resale_review.review(plan,result,record,sources)
+    if sources and not comparison and (plan.get('reported_inputs') or {}).get('operating_reference'):
+        yield 'resale evidence', 'Reconcile the year of reported operating profit, its source and date before relying on resale multiples.'
+    for row in resale_review.switches(comparison):
+        yield 'resale dependence', (resale_review.warning(row) +
+                                    ' Explain the change using reinvestment returns, risk and comparable prices.')
     if calc['bridge']['investments'] > 0:
         yield 'investment income', ('Confirm distributions from separate investments and exclude income '
                                     'already counted in operations. The cash yield is an assumption.')

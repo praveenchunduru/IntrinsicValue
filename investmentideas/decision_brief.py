@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import math
 
-from . import balance_roll, growth_sources, memo_style, owner_cash, owner_evidence, valuation
+from . import balance_roll, growth_sources, memo_style, owner_cash, owner_evidence, resale_review, valuation
 from .owner_returns import owner_return
 
 
@@ -151,10 +151,10 @@ def _strategy(result,link,check,currency):
 
 def _exit_text(check, currency):
     n, irr, hurdle = check['years'],check['irr'],check['hurdle']
-    text = (f"**Owner return.** The base case yields {irr:.1%} a year over {n} years. Owners receive "
-            "the surplus cash and sell for the discounted value of the remaining cash flows.")
+    text = (f"**Owner return.** Paying out all surplus cash yields {irr:.1%} a year over {n} years. The sale price "
+            "equals the discounted value of the cash flows after the sale.")
     if check['held'] is not None:
-        text += f" At the opening earnings multiple, the return is {check['held']:.1%}."
+        text += f" At the opening multiple of first-year earnings, the return is {check['held']:.1%}."
     if check['required_sale']>0:
         required = _money(currency,check['required_sale'])
         if check['required_pe'] is not None:
@@ -304,7 +304,7 @@ def _timing_text(cases, currency):
             '\n'.join(table)]
 
 
-def layers(plan, result, record, summary, *, comparable):
+def layers(plan, result, record, summary, *, comparable, sources=()):
     """Preserve the complete return, financing and operating exhibits for replay."""
     currency = result['currency']
     link = record.get('economic_link')
@@ -317,6 +317,12 @@ def layers(plan, result, record, summary, *, comparable):
         check = exit_test(quote,link,record['owner']['hurdle'])
         facts['sale'] = check
         lead.append(_exit_text(check,currency))
+        if comparable:
+            review = resale_review.review(plan,result,record,sources)
+            facts['resale'] = review
+            appendix.extend(resale_review.exhibit(review,currency))
+            for row in resale_review.switches(review):
+                lead.append(resale_review.warning(row))
         if balance_roll.issues(plan,base):
             lead.append('The starting cash and debt estimates need reconciliation. They could change both value and return.')
         if link['funding'] or link['interim']>.01:

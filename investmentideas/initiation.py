@@ -307,7 +307,13 @@ def _opening(data, draft, owner):
     if record['economic_link']:
         record['payout_comparison'] = decision_link.payout_comparison(plan,result,data['trace']['history'],record)
     facts, lead, details = decision_brief.layers(plan,result,record,summary,
-                                                comparable=report_eval._quote_day(plan,result))
+                                                comparable=report_eval._quote_day(plan,result), sources=data['sources'])
+    from . import return_attribution
+    end = (plan.get('net_debt_bridge') or {}).get('as_of')
+    expense = return_attribution.expense_test(data['trace']['history'],end)
+    if expense and abs(expense['fraction']) >= .00005:
+        facts['expense'] = expense
+        details.append(return_attribution.expense_text(expense))
     record['decision_facts'] = facts
     record['decision_exhibits'] = details
     # Put the return next to the thesis and keep financing arithmetic in evidence.
@@ -436,7 +442,7 @@ def _evidence(data, draft, owner, record, lines):
             record['reported'][pointer] = dict(value=item['value'],source=item['sources'][0],evidence=evidence)
             receipt.append(evidence)
     if receipt:
-        lines.extend(['### Verified model inputs', '\n'.join('- '+s for s in receipt)])
+        lines.extend(['### Model inputs and their sources', '\n'.join('- '+s for s in receipt)])
     asset = data['trace'].get('asset_review')
     if asset and not any(asset['statement'] in line for line in lines):
         lines.extend(['### Nonoperating assets and the upper bound', asset['statement']])

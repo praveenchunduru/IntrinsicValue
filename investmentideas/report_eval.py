@@ -522,7 +522,8 @@ def _reader_checks(folder, plan, result, sources, record, check):
         if lead!='\n\n'.join(x for x in lines if x).strip():
             raise ValueError('The printed decision differs from the operating comparison')
         for key in ('economic_link','owner_model','payout_comparison','decision_path','presentation','verdicts',
-                    'thesis','market_belief','falsifier','why_different','risk_summary'):
+                    'thesis','market_belief','falsifier','why_different','risk_summary',
+                    'decision_facts','decision_exhibits'):
             if record.get(key)!=expected.get(key):
                 raise ValueError('Printed decision changed. Check '+key)
         if expected.get('economic_link') and not _printed_evidence(raw,initiation._sale_evidence(plan,expected)):
@@ -726,7 +727,7 @@ def evaluate(folder,family='unclassified',manuscript='memo.md',grade_sheet=None,
                     check('evidence',key,False,reason)
             linked = _reader_checks(folder,plan,result,sources,record,check)
             if linked:
-                for key, reason in decision_link.issues(plan,result,record):
+                for key, reason in decision_link.issues(plan,result,record,sources):
                     check('owner',key,False,reason)
             if linked and grade_sheet is not None:
                 matched = _independent_numbers(grade_sheet,record,result,folder,details=details)

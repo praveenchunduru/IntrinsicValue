@@ -21,7 +21,10 @@ TOPICS = {
         'Repeat demand and who chooses the supplier',
         r'retention|repeat (?:orders?|business)|renewal|switching|churn|transactions?|wallet share|reorders?',
         'Follow one purchase from payer to user. Separate price from units, renewals from new logos, order frequency '
-        'from order size and one account from a representative cohort. Include the strongest customer-side evidence.'),
+        'from order size and one account from a representative cohort. Include the strongest customer-side evidence. '
+        'Compare two periods with similar demand but different prices. Compute how much price or mix alone '
+        'would erase apparent expense leverage. Test throughput per paid hour against a dated wage or cost index. '
+        'State which observation would separate productivity from pricing and what remains unobservable.'),
     'economics': (
         'Contribution from an additional sale',
         r'unit cost|cost per|gross (?:margin|profit)|average (?:ticket|revenue)|incremental (?:margin|cost)|delivery costs?',

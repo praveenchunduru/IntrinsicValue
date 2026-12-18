@@ -131,3 +131,26 @@ print(report["summary"])  # One unfilled buy. The later 98 is irrelevant.
 ```
 
 Supply actual closes on the ceiling’s currency and share basis. Reserve total-return indexes for `backtest.score`. A next-session close at or below the ceiling counts as `within_limit`. A higher close counts as `unfilled` under this close-only convention. Neither result establishes an intraday fill or changes the call or its score. A pending session (`pending_entry`), absent close (`missing_price`) or gap over four calendar days (`calendar_gap`) stays unresolved.
+
+## Did the forecast miss the business or the sale price?
+
+Freeze a dated decision and all exclusions before opening the outcome file. Keep the same owners, financing, distributions, horizon, required return and price discount in both columns of a resale comparison. Shortening ten years to five is a separate experiment. Compare calls both on the full original roster and on common graded observations. Report the names moving into and out of abstention, along with missed winners, losing buys and unresolved events. Check the next executable purchase price against the signal limit separately.
+
+An initiation now measures the sale price in multiples of after-tax operating profit. The latest four contiguous quarters must reconcile to the reported annual run rate. An older packet may supply only a fiscal year, which is identified by date. The price includes net assets and claims once. The dividend stream stays fixed and all remaining cash goes to owners. An issuance or an interim funding need makes that horizon ineligible. A pass that depends on a lower multiple deserves as much scrutiny as a buy that needs expansion. Either change in the buffered decision raises a review finding. A flat multiple is a sensitivity derived from today's price. It supplies no independent estimate of fair value.
+
+A flat expense ratio also requires interpretation. When two comparable annual gross and operating margins exist, the exhibit computes the change in sales that alone would restore the previous expense ratio. Compare that size with realized price and mix, and check units per paid hour or another physical measure before crediting productivity.
+
+For a retrospective, call the following only after scoring the frozen book. Supply money in one currency and adjust shares and prices to the original split basis. Net wealth includes reinvested distributions and trading costs. This synthetic example starts with two shares outstanding and ten of net debt.
+
+```python
+from investmentideas.return_attribution import reconcile
+
+result = reconcile(quote=50, entry=51, exit_price=75, net_wealth=83,
+                   sales=100, profit=10, shares=2, adjustment=-10,
+                   end_sales=150, end_profit=18, end_shares=1.8, end_adjustment=-5)
+assert result["gain"] == 32
+```
+
+The terms add to the gain on one share. Change sales first at the original operating margin, then change the margin at the original market multiple. Reprice the business, update net assets, then spread the new equity across the final shares. A decline in shares can lift per-share value while debt rises. Read the two effects together. The calculation assigns interactions in this order and makes no causal claim. Acquisitions, changes in accounting and differences between diluted and end-of-period shares require separate checks. Missing evidence remains in a combined residual. Pass a corresponding result from investmentideas.resale.compare as forecast to reconcile the sale error separately from investor receipts.
+
+Do not reset the hurdle or adopt a new rule on the same companies that suggested it. Specify what would disqualify the rule and repeat the comparison on different issuers and periods. Overlapping observations are dependent. Even a clean reconstruction cannot establish live performance.

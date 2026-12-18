@@ -358,6 +358,13 @@ class InitiationTests(unittest.TestCase):
         mapped = {f'/scenarios/base/growth_rates/{k}': v for k, v in enumerate(rates)}
         mapped['/actuals/revenue'] = plan['actuals']['revenue']
         self.assertEqual(record['findings'][0]['inputs'], mapped)
+        stored = folder / 'standard.json'
+        original = stored.read_bytes()
+        for field in ('decision_facts', 'decision_exhibits'):
+            stored.write_text(json.dumps(dict(record, **{field: ['invented']})), encoding='utf-8')
+            reviewed = report_eval.evaluate(folder, 'operating', require_ready=True)
+            self.assertTrue(any(field in i['reason'] for i in reviewed['issues']))
+            stored.write_bytes(original)
         extra = folder / 'state.json'
         extra.write_text('{}', encoding='utf-8')
         self.cli(1, *args)
